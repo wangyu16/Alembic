@@ -531,5 +531,6 @@ oracle = "scenario"
 bound_to = [
   "packages/package-ops/src/agent-api.test.ts :: a question may carry more text, links to course pages and a request for the person's own words (with suggested words); each is bounded",
   "apps/web/src/lib/agent-endpoint.sql.test.ts :: a digest answered in part stays open; each answer keeps its first value and comes back with the person and their words; decisions on proposals come back too",
+  "apps/web/src/lib/jsonb-params.scan.test.ts :: no server code casts a parameter straight to jsonb",
 ]
 note = "agent-runtime-v3 §22 (Release D, D1). Coursewerk's half: its digest, plan approvals, corrections and interrupts as digest questions; answers recorded with its own tools."
