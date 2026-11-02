@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { LicenseSchema } from "@alembic/package-contract";
+import { DEFAULT_SITE_TYPE, LicenseSchema, siteType } from "@alembic/package-contract";
 import { createCourseRepoV3, SqlQueueStore } from "@alembic/package-ops";
 import { findUserInstallation } from "@alembic/github-bridge";
 import { githubUserIdOf, installationOwnership } from "@/lib/github-installation-owner";
@@ -77,7 +77,11 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   // The first commit is Alembic's own: Door C must never undo it as a change made on GitHub.
   const sqlOwn = directDb();
   if (sqlOwn) await new SqlQueueStore(sqlOwn).recordOwnCommit(created.packageId, created.head, `Created “${title}”`);
-  const guide = created.files.find((f) => f.startsWith("study-guide/"));
+  // The first unit document the site type lists (its website order), as made for the new course.
+  const def = siteType(DEFAULT_SITE_TYPE).definition;
+  const first = def.documents.find((d) => d.scope === "unit" && d.id === def.website?.unitLinks?.[0]) ?? def.documents.find((d) => d.scope === "unit");
+  const [pre, post] = first ? first.path.split("{unit}") : ["", ""];
+  const guide = first ? created.files.find((f) => f.startsWith(pre!) && f.endsWith(post!)) : undefined;
   if (guide) {
     const c = await clientForInstallation(cfg, installationId);
     const text = await c.getFileAtRef({ owner: created.repo.owner, repo: created.repo.name }, guide, created.head);

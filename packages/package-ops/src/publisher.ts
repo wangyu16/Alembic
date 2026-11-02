@@ -9,6 +9,8 @@
 
 import {
   assertPublishWritable,
+  DEFAULT_SITE_TYPE,
+  siteType,
   isPage,
   isProjectable,
   statusOf,
@@ -31,7 +33,10 @@ export type Unit =
 export const unitKey = (u: Unit): string =>
   u.kind === "chapter" ? `chapter:${u.slug}` : u.kind === "asset" ? `asset:${u.path}` : u.kind === "orphan" ? `orphan:${u.slug}` : u.kind;
 
-const SLOT_DIRS = ["study-guide", "slides", "practice", "concepts", "assessment-support"] as const;
+// The site type's unit folders (each unit document's folder, as `path` up to `{unit}`) and its site documents.
+const DEF = siteType(DEFAULT_SITE_TYPE).definition;
+const UNIT_FOLDERS = new Set(DEF.documents.filter((d) => d.scope === "unit").map((d) => d.path.split("{unit}")[0]!).filter((f) => /^[^/]+\/$/.test(f)));
+const SITE_DOCS = new Set(DEF.documents.filter((d) => d.scope === "site").map((d) => d.path));
 
 /** The chapter slug a path belongs to, if it is a slot file or chapter-scoped. */
 export function chapterSlugOf(path: string): string | null {
@@ -40,14 +45,17 @@ export function chapterSlugOf(path: string): string | null {
   const scoped = /^[a-z-]+\/chapters\/([^/]+)\//.exec(path);
   if (scoped) return scoped[1]!;
   // Any file directly in a slot folder is a chapter file, named by its stem —
-  // whatever its case or extension (G3 r2 M4). Only `concepts/course.md` is the course map.
-  const direct = /^(study-guide|slides|practice|concepts|assessment-support)\/([^/]+)$/.exec(path);
-  if (direct) {
-    if (direct[1] === "concepts" && direct[2] === "course.md") return null;
+  // whatever its case or extension (G3 r2 M4). A site document there (a course map) belongs to the course.
+  const direct = /^([^/]+\/)([^/]+)$/.exec(path);
+  if (direct && UNIT_FOLDERS.has(direct[1]!)) {
+    if (SITE_DOCS.has(path)) return null;
     return direct[2]!.replace(/\.[^.]*$/, "").replace(/\.slides$/i, "");
   }
   return null;
 }
+
+/** The site type's public figures folder (`figures.public` up to `{doc}`): figures are their own unit. */
+const FIGURES_FOLDER = (DEF.figures?.public ?? "").split("{doc}")[0] || null;
 
 /** Assign a working-repo path to its unit (publisher §2). */
 export function unitOf(path: string, chapters: ReadonlySet<string>, everPublishedChapters: ReadonlySet<string>): Unit {
@@ -57,7 +65,7 @@ export function unitOf(path: string, chapters: ReadonlySet<string>, everPublishe
     if (chapters.has(slug)) return { kind: "chapter", slug };
     return everPublishedChapters.has(slug) ? { kind: "chapter", slug } : { kind: "orphan", slug };
   }
-  if (path.startsWith("assets/")) return { kind: "asset", path };
+  if (FIGURES_FOLDER && path.startsWith(FIGURES_FOLDER)) return { kind: "asset", path };
   return { kind: "course" };
 }
 

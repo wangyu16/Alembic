@@ -4,9 +4,11 @@
  * instructor-only files. Pure: from the manifest's chapters and the paths of
  * the documents in the working tree.
  */
-import { activeProfile } from "@alembic/package-contract";
+import { activeProfile, DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
 // The chapter's parts are the content profile's (FD-10).
 const PARTS: ReadonlyArray<{ label: string; path: (slug: string) => string }> = activeProfile.unitParts.map((p) => ({ label: p.label, path: p.path }));
+// Course-wide documents go by the site type's own labels (a course map, an about page), never names Alembic knows.
+const SITE_LABELS = new Map(siteType(DEFAULT_SITE_TYPE).definition.documents.filter((d) => d.scope === "site").map((d) => [d.path, d.label]));
 
 export interface OutlineLink { label: string; path: string }
 export interface Outline {
@@ -36,7 +38,7 @@ export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: str
   }
   for (const d of [...left].sort()) {
     if (d.startsWith("private/")) out.instructor.push({ label: nice(d), path: d });
-    else out.course.push({ label: d === "concepts/course.md" ? "Course map" : nice(d), path: d });
+    else out.course.push({ label: SITE_LABELS.get(d) ?? nice(d), path: d });
   }
   return out;
 }

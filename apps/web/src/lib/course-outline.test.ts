@@ -15,7 +15,7 @@ describe("the course page as a course", () => {
     expect(o.chapters[1]!.draft).toBe(true);
     expect(o.chapters[0]!.missing).toEqual(["Slides", "Assessment guide", "Practice questions"]);
     expect(o.chapters[1]!.more).toEqual([{ label: "Extra reading", path: "study-guide/chapters/gases/extra-reading.md" }]);
-    expect(o.course.map((c) => c.label)).toEqual(["README", "Course map", "ATTRIBUTION"]);
+    expect(o.course.map((c) => c.label)).toEqual(["About this course", "Course map", "ATTRIBUTION"]);
     expect(o.instructor.map((c) => c.label)).toEqual(["Answer key"]);
   });
 });
