@@ -491,4 +491,4 @@ bound_to = [
   "packages/package-ops/src/agent-release.test.ts :: with a release, the job fetches it with its own headers from a file, checks the checksum, keeps it root-owned and read-only, links it as assistant/, and may run node",
   "packages/package-ops/src/agent-release.test.ts :: without a release, nothing is fetched and node isn't allowed",
 ]
-note = "agent-runtime-v3 §20 'the type package's own files in the job'. The endpoint's sandbox check is sandboxJob (K1.42); live run on instabox with a stand-in release."
+note = "agent-runtime-v3 §20. The endpoint uses sandboxJob (K1.42). Live 2026-11-02 on instabox (job aj-a925a2fde956): a stand-in release fetched, checked, run with node 22.23, its folder not writable."
