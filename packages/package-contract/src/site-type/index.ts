@@ -10,6 +10,7 @@ export { ALEMBIC_PATHS, parseSiteType, SITE_TYPE_SCHEMA, SiteTypeSchema, siteTyp
 export { docKey, fillStarter, profileFromDefinition } from "./profile-bridge";
 export * from "./addon-course-website";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
+export * from "./assistant-releases";
 import { editsFor } from "./edits";
 export { editsFor, type Edits } from "./edits";
 export { followFiles, isPage, setStatuses, statusOf, takesStatus, type FileStatus, type StatusChange, type StatusMap } from "./status";

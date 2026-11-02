@@ -481,3 +481,14 @@ bound_to = [
   "packages/package-ops/src/course-update.test.ts :: refused: a checksum mismatch, or different chapters (a course operation, not a file update)",
 ]
 
+
+[[claim]]
+id = "K1.50"
+claim = "A course type's assistant release reaches a job read-only and unaltered: only a release some site type pins (by sha256; the operator's override over the pinned one, a malformed pin never used) is served, only to a running job's own sandbox; the job fetches it with headers from a file, checks the checksum before unpacking, keeps it root-owned and read-only, links it as assistant/, and may then run node; a job of a type with no release fetches nothing."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-release.test.ts :: a release is the operator's override, else the pinned one, else none; a malformed one is never used",
+  "packages/package-ops/src/agent-release.test.ts :: with a release, the job fetches it with its own headers from a file, checks the checksum, keeps it root-owned and read-only, links it as assistant/, and may run node",
+  "packages/package-ops/src/agent-release.test.ts :: without a release, nothing is fetched and node isn't allowed",
+]
+note = "agent-runtime-v3 §20 'the type package's own files in the job'. The endpoint's sandbox check is sandboxJob (K1.42); live run on instabox with a stand-in release."

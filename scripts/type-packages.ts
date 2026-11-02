@@ -12,11 +12,19 @@
  *   npx tsx scripts/type-packages.ts stand-in <type>/<major> --note <text>
  *     Records a folder written in Alembic itself as a stand-in for the type
  *     package's release (until the real one is vendored over it).
+ *   npx tsx scripts/type-packages.ts assistant <folder> --type <type@major> --version <name> [--upload] [--pin]
+ *     Packs a type package's assistant release (agent-runtime-v3 §20: its
+ *     instructions, scripts and vendored node_modules; `CLAUDE.md` at the top)
+ *     and prints its pin. --upload stores it in the private bucket (needs
+ *     SUPABASE_URL and SUPABASE_SECRET_KEY); --pin writes the pin into
+ *     packages/package-contract/src/site-type/assistant-releases.ts. Testing
+ *     can instead set ALEMBIC_ASSISTANT_PINS on the web app and the worker.
  *   npx tsx scripts/type-packages.ts check
  *     Fails if a vendored folder doesn't match its recorded checksum, or the
  *     bundle is out of date (run by the contract package's tests too).
  */
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +93,35 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
 `;
 }
 
+async function assistant(src: string | undefined, type: string | undefined, version: string | undefined, upload: boolean, pin: boolean): Promise<void> {
+  if (!src || !type || !version || !/^[a-z0-9-]+@\d+$/.test(type) || !/^[A-Za-z0-9._+-]{1,80}$/.test(version)) throw new Error("assistant <folder> --type <type@major> --version <name> [--upload] [--pin]");
+  if (!existsSync(join(src, "CLAUDE.md"))) throw new Error(`${src} has no CLAUDE.md: the release's instructions start there`);
+  const out = join(root, ".assistant-release.tgz");
+  // Owner and modes are reset when a job unpacks it (root-owned, read-only); macOS metadata stays out.
+  execFileSync("tar", ["--no-xattrs", "--uid", "0", "--gid", "0", "-czf", out, "-C", src, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  const bytes = readFileSync(out);
+  const release = { version, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
+  if (upload) {
+    const url = process.env["SUPABASE_URL"], key = process.env["SUPABASE_SECRET_KEY"];
+    if (!url || !key) throw new Error("--upload needs SUPABASE_URL and SUPABASE_SECRET_KEY");
+    const r = await fetch(`${url}/storage/v1/object/assistant-releases/${release.sha256}.tar.gz`, {
+      method: "POST", headers: { authorization: `Bearer ${key}`, apikey: key, "content-type": "application/gzip", "x-upsert": "true" }, body: bytes,
+    });
+    if (!r.ok) throw new Error(`upload: ${r.status} ${(await r.text()).slice(0, 300)}`);
+    console.log(`stored ${release.sha256}.tar.gz (${release.bytes} bytes)`);
+  }
+  if (pin) {
+    const file = join(root, "packages/package-contract/src/site-type/assistant-releases.ts");
+    const text = readFileSync(file, "utf8");
+    const current = JSON.parse(/ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = (\{[\s\S]*?\});/.exec(text)?.[1]?.replace(/([a-zA-Z0-9]+):/g, '"$1":') || "{}") as Record<string, unknown>;
+    const next = { ...current, [type]: release };
+    writeFileSync(file, text.replace(/ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = \{[\s\S]*?\};/, `ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = ${JSON.stringify(next, null, 2)};`));
+    console.log(`pinned ${type} to ${version}`);
+  }
+  rmSync(out);
+  console.log(JSON.stringify({ [type]: release }));
+}
+
 const schemaText = () => JSON.stringify({ $id: "https://github.com/wangyu16/Alembic/packages/package-contract/schema/alembic.site-type-1.schema.json", title: "Alembic site type definition, schema 1", ...z.toJSONSchema(SiteTypeSchema) }, null, 2) + "\n";
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -105,6 +142,8 @@ if (cmd === "vendor") {
   writeFileSync(bundleFile, bundleText());
   writeFileSync(schemaFile, schemaText());
   console.log(`wrote ${relative(root, bundleFile)} and ${relative(root, schemaFile)}`);
+} else if (cmd === "assistant") {
+  assistant(rest[0], flag("type"), flag("version"), rest.includes("--upload"), rest.includes("--pin")).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
 } else if (cmd === "check") {
   const stale = readFileSync(bundleFile, "utf8") !== bundleText() || readFileSync(schemaFile, "utf8") !== schemaText();
   if (stale) { console.error("the bundle or the schema is out of date: run `npx tsx scripts/type-packages.ts bundle`"); process.exit(1); }

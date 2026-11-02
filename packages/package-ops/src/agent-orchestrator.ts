@@ -9,6 +9,7 @@
  * stopped. The harness is a type package's command (§16); the first one is Claude Code headless.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { assistantReleaseFor, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
 import { mintGatewayKey } from "./gateway-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
@@ -32,6 +33,8 @@ export interface OrchestratorConfig {
   maxMinutes?: number;
   /** This worker (the sandbox lease: one worker acts on a sandbox at a time). */
   holder?: string;
+  /** The operator's release pins (`ALEMBIC_ASSISTANT_PINS`, agent-runtime §20), over the pinned ones. */
+  assistantPins?: string;
   log?: (m: string) => void;
 }
 
@@ -120,7 +123,36 @@ sudo find /tmp /var/tmp /dev/shm -xdev -user ${user} -delete 2>/dev/null || true
  * placeholder, the job id and the job's own secret; another course user can't read it (home 700). The task reaches
  * the harness on stdin, never on a command line.
  */
-export function launchScript(user: string, job: string, maxMinutes: number): string {
+/** What the harness is told when the course type has its own release in the job (agent-runtime §20). */
+export const RELEASE_GUIDE = `
+This course type has its own instructions and scripts in the folder \`assistant/\` (read-only). Read \`assistant/CLAUDE.md\` first and follow it. Run its scripts with node, e.g. \`node assistant/<script>.mjs\`; they read and hand in through \`alembic\` like you do.
+`;
+
+/**
+ * The course type's release in the job (agent-runtime §20): fetched once per sandbox from the Alembic host with the
+ * job's own headers (from a config file, never a command line), checked against its pinned checksum, unpacked as root
+ * into a read-only cache, and linked into the job folder as \`assistant/\`. Anything wrong stops the job from starting.
+ */
+function releaseScript(release: { sha256: string; bytes: number }, job: string, dir: string, asUser: string): string {
+  const cache = `/opt/alembic/assistant/${release.sha256}`;
+  return `C=${cache}
+if [ ! -f "$C/.complete" ]; then
+  sudo mkdir -p /opt/alembic/assistant && sudo chmod 755 /opt/alembic /opt/alembic/assistant
+  T=$(sudo mktemp -d /opt/alembic/assistant/.dl.XXXXXX)
+  printf 'header = "x-alembic-sandbox: %s"\nheader = "x-alembic-job: %s"\nheader = "x-alembic-job-secret: %s"\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | sudo sh -c "umask 077; cat > $T/curl.cfg"
+  sudo curl -sSf -m 300 --max-filesize ${release.bytes} -K "$T/curl.cfg" -o "$T/release.tgz" "$ALEMBIC_HOST_URL/api/agent/assistant/${release.sha256}"
+  sudo rm -f "$T/curl.cfg"
+  echo "${release.sha256}  $T/release.tgz" | sudo sha256sum -c --quiet - || { sudo rm -rf "$T"; echo "the assistant release doesn't match its checksum" >&2; exit 5; }
+  sudo mkdir "$T/x" && sudo tar -xzf "$T/release.tgz" -C "$T/x" --no-same-owner --no-same-permissions
+  sudo chown -R root:root "$T/x" && sudo chmod -R u=rwX,go=rX "$T/x" && sudo touch "$T/x/.complete" && sudo chmod -R a-w "$T/x"
+  sudo mv -T "$T/x" "$C" 2>/dev/null || true
+  sudo rm -rf "$T"
+  [ -f "$C/.complete" ] || { echo "the assistant release couldn't be placed" >&2; exit 5; }
+fi
+${asUser} ln -s "$C" ${dir}/assistant`;
+}
+
+export function launchScript(user: string, job: string, maxMinutes: number, release: { sha256: string; bytes: number } | null = null): string {
   const home = `/home/${user}`;
   const dir = `${home}/jobs/${job}`;
   const asUser = `sudo -u ${user} -H`;
@@ -136,10 +168,11 @@ ${asUser} mkdir -m 700 ${home}/jobs ${dir} ${home}/tmp
 IFS= read -r ALEMBIC_JOB_SECRET_VALUE
 printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
 printf 'header = "x-alembic-sandbox: %s"\\nheader = "x-alembic-job: %s"\\nheader = "x-alembic-job-secret: %s"\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-curl'
+${release ? releaseScript(release, job, dir, asUser) : ""}
 unset ALEMBIC_JOB_SECRET_VALUE
 ${asUser} tee ${dir}/task.txt >/dev/null
 ${asUser} sh -c 'cat > ${dir}/CLAUDE.md' <<'GUIDE_EOF'
-${HARNESS_GUIDE}GUIDE_EOF
+${HARNESS_GUIDE}${release ? RELEASE_GUIDE : ""}GUIDE_EOF
 ${asUser} sh -c 'cat > ${dir}/run.sh' <<'RUN_EOF'
 #!/bin/bash
 cd "$(dirname "$0")"
@@ -154,7 +187,7 @@ x-alembic-job-secret: $ALEMBIC_JOB_SECRET"
 # Models (owner, 2026-11-02): Haiku 5.5 by default; Sonnet 5.5 allowed when a task needs it (\`--model claude-sonnet-5-5\`).
 export ANTHROPIC_MODEL=claude-haiku-5-5 ANTHROPIC_SMALL_FAST_MODEL=claude-haiku-5-5 CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
-timeout ${Math.round(maxMinutes * 60)} claude -p --allowedTools "Bash(alembic:*),Bash(jq:*),Bash(cat:*),Write,Read" --output-format json < task.txt > result.json 2> harness.err
+timeout ${Math.round(maxMinutes * 60)} claude -p --allowedTools "Bash(alembic:*),Bash(jq:*),Bash(cat:*)${release ? ",Bash(node:*)" : ""},Write,Read" --output-format json < task.txt > result.json 2> harness.err
 echo $? > exit.code
 RUN_EOF
 ${asUser} chmod 700 ${dir}/run.sh
@@ -254,8 +287,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const prep = await sandbox.exec({ cmd: prepareScript(user, c.host), timeoutSeconds: 300 });
     if (prep.exitCode !== 0) throw new Error(`prepare: ${prep.stderr.slice(-300)}`);
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
-    const script = launchScript(user, j.id, c.maxMinutes ?? 30);
-    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: `${secret}\n${j.task}`, timeoutSeconds: 120 });
+    // The course type's own release, if it has one (agent-runtime §20).
+    const release = assistantReleaseFor(DEFAULT_SITE_TYPE, c.assistantPins);
+    const script = launchScript(user, j.id, c.maxMinutes ?? 30, release);
+    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);
     await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', '{"text":"The assistant started."}'::jsonb)`, [j.session_id, j.id]);
     c.log?.(`agent job ${j.id} started for ${j.package_id}`);
