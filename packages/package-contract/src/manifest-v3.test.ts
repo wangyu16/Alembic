@@ -20,9 +20,20 @@ const working = {
 describe("manifest v3", () => {
   it("parses a working manifest; an older chapter mode is still read, and never published", () => {
     const m = WorkingManifestV3Schema.parse(working);
-    expect(m.chapters[0]!.mode).toBeUndefined();
-    expect(m.chapters[1]!.mode).toBe("draft");
-    expect(toPublicManifest(m, new Set(m.chapters.map((c) => c.slug))).chapters.every((c) => !("mode" in c))).toBe(true);
+    expect(m.units[0]!.mode).toBeUndefined();
+    expect(m.units[1]!.mode).toBe("draft");
+    expect(toPublicManifest(m, new Set(m.units.map((c) => c.slug))).units.every((c) => !("mode" in c))).toBe(true);
+  });
+
+  it("[K1.53] settings name the units `units` and the type package's tools `harness`; older names are read and never written; the public copy is built field by field", () => {
+    const m = WorkingManifestV3Schema.parse({ ...working, coursewerk: { version: "1.0.0" }, addons: ["course-website"], status: { "a.md": "completed" }, options: { editReturnsToDraft: true } });
+    expect(m.units.map((c) => c.slug)).toEqual(working.chapters.map((c: { slug: string }) => c.slug));
+    expect("chapters" in m).toBe(false);
+    expect(m.harness).toEqual({ name: "coursewerk", version: "1.0.0" });
+    expect("coursewerk" in m).toBe(false);
+    const pub = toPublicManifest(m, new Set([m.units[0]!.slug]));
+    expect(Object.keys(pub).sort()).toEqual(["createdAt", "harness", "license", "packageId", "schemaVersion", "title", "units"].sort());
+    expect(pub.units).toHaveLength(1);
   });
 
   it("[FD-10] details are the site type's: older top-level ones move into details, the old model's fields are dropped", () => {
@@ -43,7 +54,8 @@ describe("manifest v3", () => {
   });
 
   it("public manifest never names a repository and rejects unknown keys", () => {
-    const { publicRepo: _a, privateRepo: _b, ...noRepos } = working;
+    const { publicRepo: _a, privateRepo: _b, chapters, ...rest } = working;
+    const noRepos = { ...rest, units: chapters }; // what Alembic writes (the public copy never carries older names)
     expect(() => PublicManifestV3Schema.parse(working)).toThrow();
     expect(() => PublicManifestV3Schema.parse({ ...noRepos, privateRepo: working.privateRepo })).toThrow();
     expect(() => PublicManifestV3Schema.parse({ ...noRepos, repos: { private: "genchem-private" } })).toThrow();
@@ -52,7 +64,7 @@ describe("manifest v3", () => {
 
   it("toPublicManifest keeps working order and only published chapters, without repos", () => {
     const pub = toPublicManifest(WorkingManifestV3Schema.parse(working), new Set(["bonds", "atoms"]));
-    expect(pub.chapters.map((c) => c.slug)).toEqual(["atoms", "bonds"]);
+    expect(pub.units.map((c) => c.slug)).toEqual(["atoms", "bonds"]);
     expect(JSON.stringify(pub)).not.toContain("genchem-private");
     expect("privateRepo" in pub).toBe(false);
   });

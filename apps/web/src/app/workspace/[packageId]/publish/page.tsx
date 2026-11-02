@@ -73,8 +73,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const blobs = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
   const published = new Map(((publishedRows ?? []) as Array<{ path: string; blob_sha: string; source_blob: string | null; unit: string }>).map((r) => [r.path, r]));
   const everPublished = new Set([...published.values()].filter((r) => r.unit.startsWith("chapter:")).map((r) => r.unit.slice(8)));
-  const slugs = new Set(manifest.chapters.map((ch) => ch.slug));
-  const partLabel = (path: string) => activeProfile.unitParts.find((p) => manifest.chapters.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
+  const slugs = new Set(manifest.units.map((ch) => ch.slug));
+  const partLabel = (path: string) => activeProfile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
   type Row = { path: string; label: string; status: FileStatus; fate: Fate };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
@@ -174,7 +174,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           <p className="mt-1 text-sm">Publishing… this page updates by itself.</p>
         ) : last.outcome?.status === "committed" ? (
           <div className="mt-1 text-sm">
-            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{last.outcome.unchanged ? " (nothing had changed)" : ""}. {last.outcome.published.length} of {manifest.chapters.length} chapters have pages on the website.</p>
+            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{last.outcome.unchanged ? " (nothing had changed)" : ""}. {last.outcome.published.length} of {manifest.units.length} chapters have pages on the website.</p>
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
               <details className="mt-1">
@@ -209,7 +209,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           <thead><tr className="text-left"><th className="py-1">Chapter</th><th>Pages</th><th /></tr></thead>
           <tbody>
             {coursePages.length ? chapterRow("course", "The course", coursePages) : null}
-            {manifest.chapters.map((ch) => chapterRow(ch.slug, ch.title, byChapter.get(ch.slug) ?? []))}
+            {manifest.units.map((ch) => chapterRow(ch.slug, ch.title, byChapter.get(ch.slug) ?? []))}
           </tbody>
         </table>
         <p className="mt-3 text-xs text-muted">Mark a single page draft or completed, or take it off the website, from the page itself.</p>

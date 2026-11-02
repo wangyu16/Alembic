@@ -19,7 +19,7 @@ export const MAX_NEW_CHAPTERS = 30;
  * never collide with an existing or reserved one. Blank lines are skipped; titles are kept on one line.
  */
 export function addChapters(m: WorkingManifestV3, titles: string[]): { manifest: WorkingManifestV3; added: Array<{ slug: string; title: string }> } {
-  const taken = new Set(m.chapters.map((c) => c.slug));
+  const taken = new Set(m.units.map((c) => c.slug));
   const added: Array<{ slug: string; title: string }> = [];
   for (const raw of titles) {
     const title = raw.replace(/\s+/g, " ").trim().slice(0, 200);
@@ -31,7 +31,7 @@ export function addChapters(m: WorkingManifestV3, titles: string[]): { manifest:
     taken.add(slug);
     added.push({ slug, title });
   }
-  const manifest = WorkingManifestV3Schema.parse({ ...m, chapters: [...m.chapters, ...added] });
+  const manifest = WorkingManifestV3Schema.parse({ ...m, units: [...m.units, ...added] });
   return { manifest, added };
 }
 

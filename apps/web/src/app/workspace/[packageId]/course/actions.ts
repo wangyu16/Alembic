@@ -61,7 +61,7 @@ export async function startPartsAction(packageId: string, slug: string, which: C
     if (!sql || !c || !/^[a-z0-9-]{1,60}$/.test(slug)) back(packageId, "That chapter can't be changed here.");
     const head = await c!.repo.head();
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
-    const ch = m.chapters.find((x) => x.slug === slug);
+    const ch = m.units.find((x) => x.slug === slug);
     if (!ch) back(packageId, "That chapter isn't in the course.");
     const { paths } = await c!.client.listTree({ owner: c!.owner, repo: c!.name }, head);
     const have = new Set(paths);

@@ -55,7 +55,7 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
   let ownConfig: unknown = null;
   let settingsIgnored = false;
   try { ownConfig = decode(files.get("orz-site.json")); } catch { settingsIgnored = true; }
-  const manifest = decode(files.get("alembic.json")) as { title?: unknown; details?: unknown; chapters?: unknown } | null;
+  const manifest = decode(files.get("alembic.json")) as { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown } | null;
   const title = typeof manifest?.title === "string" && manifest.title.trim() ? manifest.title.trim() : null;
   const out = new Map(files);
   out.delete("orz-site.json");
@@ -82,7 +82,7 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
  * `unitLinks` names (only those published), with the definition's labels and names. The course-website add-on's home
  * page and this term's pages come before the units. Alembic names no document itself (FD-10).
  */
-export function courseIndexText(m: { title?: unknown; details?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): string {
+export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): string {
   const has = new Set(paths);
   // Every value written into the generated page is text, never markup (round 1 audit H1: the page is made after
   // Publish's raw-HTML cleaning, so titles and file names must be escaped here).
@@ -123,7 +123,9 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; chapter
         }
         lines.push("");
       }
-      const chapters = Array.isArray(m.chapters) ? (m.chapters as Array<{ slug?: unknown; title?: unknown }>) : [];
+      // The site's units (`chapters` in settings written before 2026-11-02, SITE-TYPE-CONTRACT §14).
+      const list = Array.isArray(m.units) ? m.units : m.chapters;
+      const chapters = Array.isArray(list) ? (list as Array<{ slug?: unknown; title?: unknown }>) : [];
       const listed = chapters.filter((c) => typeof c.slug === "string" && unitDocs.some((d) => has.has(d.path(c.slug as string))));
       if (listed.length) {
         lines.push(`## ${clean(cap(def.names.units ?? "units"))}`, "");

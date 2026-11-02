@@ -100,7 +100,9 @@ export function planCourseImport(i: ImportInput): ImportResult {
   }
   // No chapter list: the chapters are the units that have their required documents (each study guide), titled and
   // ordered by the documents' own headers ("Chapter 6: Thermochemistry" → 6), so a package needn't carry a list.
-  let chapters = (given.chapters ?? []).map((c) => ({ slug: c.slug, title: c.title }));
+  // A package's alembic.json may name them `units` or (older) `chapters`.
+  const givenUnits = ((given as { units?: unknown }).units ?? (given as { chapters?: unknown }).chapters ?? []) as Array<{ slug: string; title: string }>;
+  let chapters = givenUnits.map((c) => ({ slug: c.slug, title: c.title }));
   if (!chapters.length) {
     const reserved = new Set(activeProfile.reservedUnitSlugs);
     // The document that names a unit: the first required one in the site type's website order.
@@ -121,7 +123,7 @@ export function planCourseImport(i: ImportInput): ImportResult {
   const parsed = WorkingManifestV3Schema.safeParse({
     schemaVersion: 3, packageId: i.packageId, createdAt: new Date().toISOString(), type: DEFAULT_SITE_TYPE,
     title: i.title ?? given.title ?? "Imported course", license: i.license ?? given.license ?? siteType(DEFAULT_SITE_TYPE).definition.licences?.default ?? activeProfile.licences.allowed[0],
-    chapters,
+    units: chapters,
     // The course's details as the package gives them, only those the site type declares.
     ...detailsFrom(given as Record<string, unknown>),
   });
@@ -131,7 +133,7 @@ export function planCourseImport(i: ImportInput): ImportResult {
   // 3. Every file, checked as a write.
   const leftOut: ImportPlan["leftOut"] = [];
   const files: ImportPlan["files"] = [{ path: "alembic.json", text: `${JSON.stringify(manifest, null, 2)}\n` }];
-  const slugs = new Set(manifest.chapters.map((c) => c.slug));
+  const slugs = new Set(manifest.units.map((c) => c.slug));
   for (const [rawPath, bytes] of [...i.files].sort(([a], [b]) => a.localeCompare(b))) {
     if (rawPath === "SHA256SUMS" || rawPath === "alembic.json") continue;
     let path: string;

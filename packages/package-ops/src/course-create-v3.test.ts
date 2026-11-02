@@ -17,7 +17,7 @@ describe("createCourseRepoV3", () => {
     expect(out.head).toBe("head1");
     const m = WorkingManifestV3Schema.parse(JSON.parse(committed.find((f) => f.path === "alembic.json")!.content));
     expect(m.schemaVersion).toBe(3);
-    expect(m.chapters).toEqual([{ slug: "atoms-ions", title: "Atoms & Ions" }]);
+    expect(m.units).toEqual([{ slug: "atoms-ions", title: "Atoms & Ions" }]);
     const guide = committed.find((f) => f.path === "study-guide/atoms-ions.md")!.content;
     expect(guide).toMatch(/^\{\{nyml\nkind: document\nformat: 1\ntitle: Atoms & Ions\nuid: doc-[0-9a-z]+\n\}\}\n/);
   });
@@ -26,7 +26,7 @@ describe("createCourseRepoV3", () => {
     const deps = { generateFromTemplate: vi.fn(async () => ({ owner: "o", repo: "r" })), waitForHead: vi.fn(async () => "b"), commit: vi.fn(async (_c: unknown, i: { files: Array<{ path: string; content: string }> }) => { committed.push(...i.files); return "h"; }) };
     await createCourseRepoV3({ title: "Chem", owner: "o", templateOwner: "o", privateTemplate: "t", license: "CC-BY-4.0", chapters: ["Atoms", "", "Gases"], startParts: true }, deps);
     const m = WorkingManifestV3Schema.parse(JSON.parse(committed.find((f) => f.path === "alembic.json")!.content));
-    expect(m.chapters.map((c) => c.slug)).toEqual(["atoms", "gases"]);
+    expect(m.units.map((c) => c.slug)).toEqual(["atoms", "gases"]);
     // Every part of each chapter, and the site type's starting files (family SITE-TYPE-CONTRACT §5).
     expect(committed.map((f) => f.path).sort()).toEqual(["CITATION.cff", "LICENSE", "README.md", "alembic.json", "private/README.md",
       ...["atoms", "gases"].flatMap((s) => [`assessment-support/${s}.md`, `concepts/${s}.md`, `practice/${s}.md`, `slides/${s}.slides.md`, `study-guide/${s}.md`])].sort());

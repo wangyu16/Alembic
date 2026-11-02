@@ -83,7 +83,7 @@ describe("the public tree by file status (K1.23)", () => {
     const t = run();
     expect([...t.publishedChapters].sort()).toEqual(["atoms", "gases"]);
     const pub = JSON.parse(t.files.get("alembic.json")!.text!);
-    expect(pub.chapters.map((c: { slug: string }) => c.slug)).toEqual(["atoms", "gases"]);
+    expect(pub.units.map((c: { slug: string }) => c.slug)).toEqual(["atoms", "gases"]);
     expect(pub.status).toBeUndefined();
     expect(pub.privateRepo).toBeUndefined();
   });

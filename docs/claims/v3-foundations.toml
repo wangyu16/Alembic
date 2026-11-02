@@ -513,3 +513,12 @@ bound_to = [
   "packages/package-ops/src/course-committer.test.ts :: a log among the records only grows in an assistant's change: a rewrite of an earlier line is refused, an addition at its end lands",
 ]
 note = "agent-runtime-v3 §21; for Coursewerk's host anchor (its gate in a job without git)."
+
+[[claim]]
+id = "K1.53"
+claim = "A site's settings name its units `units` and the type package's tools `harness` ({name, version}); settings written with the older names (`chapters`, `coursewerk`) are read as the new ones and never written again; the public copy is built field by field (identity, title, licence, details, type, harness, theme, terms, the units with a page on the website), never with repositories, statuses, options or add-ons."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/manifest-v3.test.ts :: settings name the units `units` and the type package's tools `harness`; older names are read and never written; the public copy is built field by field",
+]
+note = "SITE-TYPE-CONTRACT §14 (the two Alembic contract steps left after the content-logic work). Raw readers (the website builder, the course page) read `units`, falling back to `chapters`."

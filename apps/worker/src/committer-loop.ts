@@ -121,7 +121,7 @@ async function raiseBothChanged(cfg: CommitterConfig, packageId: string, row: Qu
   const removed = new Map<string, RemovedChapter>();
   const deletes = both.filter((f) => f.reason === "edit-vs-delete" && unitPartForPath(f.path));
   if (deletes.length) {
-    const slugs = (text: string | null) => { try { return WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).chapters; } catch { return []; } };
+    const slugs = (text: string | null) => { try { return WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).units; } catch { return []; } };
     const listed = new Set(slugs(await repo.readFile(res.head, "alembic.json")).map((c) => c.slug));
     for (const f of deletes) {
       const slug = unitPartForPath(f.path)!.slug;

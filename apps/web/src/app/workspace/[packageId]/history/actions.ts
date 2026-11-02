@@ -78,7 +78,7 @@ async function mayRestoreRemoved(c: NonNullable<Awaited<ReturnType<typeof course
   const part = unitPartForPath(path);
   if (part) {
     const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
-    if (!m.success || !m.data.chapters.some((ch) => ch.slug === part.slug)) back(to, "This part belongs to a removed chapter: ask the owner or deputy to restore the chapter.");
+    if (!m.success || !m.data.units.some((ch) => ch.slug === part.slug)) back(to, "This part belongs to a removed chapter: ask the owner or deputy to restore the chapter.");
   }
 }
 

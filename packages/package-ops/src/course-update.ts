@@ -35,7 +35,7 @@ export function planCourseUpdate(i: { delivery: ImportInput["files"]; sums?: str
   if (!next.ok) return next;
   const before = planCourseImport({ files: i.imported, sums: null, packageId: i.packageId, ...(i.title ? { title: i.title } : {}), largeRecords: true });
   if (!before.ok) return { ok: false, problems: ["the delivery the course was imported from can't be read: " + before.problems[0]] };
-  const slugs = (m: typeof next.plan.manifest) => m.chapters.map((c) => c.slug).join(",");
+  const slugs = (m: typeof next.plan.manifest) => m.units.map((c) => c.slug).join(",");
   if (slugs(next.plan.manifest) !== slugs(before.plan.manifest)) return { ok: false, problems: ["the chapters differ from the imported delivery: change them with course operations first"] };
 
   const bytesOf = (f: { text: string } | { bytes: Uint8Array }) => ("text" in f ? new TextEncoder().encode(f.text) : f.bytes);

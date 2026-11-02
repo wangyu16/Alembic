@@ -246,7 +246,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   } catch {
     return { status: "stopped", reason: "The course manifest can't be read at this version" };
   }
-  const chapters = new Set(manifest.chapters.map((c) => c.slug));
+  const chapters = new Set(manifest.units.map((c) => c.slug));
   const previously = await store.publishedFiles(i.packageId);
   const everPublished = new Set(previously.filter((f) => f.unit.startsWith("chapter:")).map((f) => f.unit.slice(8)));
 

@@ -109,7 +109,7 @@ export const undoKey = (head: string) => `undo:${head}`;
  * -------------------------------------------------------------------------- */
 
 /** The manifest fields that are Alembic's (contract v3 §13.5): never taken from a push. */
-export const MECHANICS_FIELDS = ["packageId", "privateRepo", "publicRepo", "createdAt", "coursewerk", "upstream", "type"] as const;
+export const MECHANICS_FIELDS = ["packageId", "privateRepo", "publicRepo", "createdAt", "harness", "upstream", "type"] as const;
 
 export interface PushedFile {
   path: string;
@@ -160,9 +160,9 @@ export function classifyPushedContent(i: {
     else if (Object.entries(after.status ?? {}).some(([p, st]) => before?.status?.[p] !== st && (!i.pathsAfter.has(p) || !takesStatus(p) || (st === "completed" && !isPage(p))))) undo("alembic.json", "a status names a file that isn't a public page or file of the course");
     else {
       // Compared under the new titles (a renamed chapter that already lacked a part isn't a new problem).
-      const hadSlug = new Set(before ? before.chapters.map((c) => c.slug) : []);
-      const problemsBefore = new Set(before ? activeProfile.unitProblems(after.chapters.filter((c) => hadSlug.has(c.slug)), i.pathsAfter) : []);
-      const introduced = activeProfile.unitProblems(after.chapters, i.pathsAfter).filter((p) => !problemsBefore.has(p));
+      const hadSlug = new Set(before ? before.units.map((c) => c.slug) : []);
+      const problemsBefore = new Set(before ? activeProfile.unitProblems(after.units.filter((c) => hadSlug.has(c.slug)), i.pathsAfter) : []);
+      const introduced = activeProfile.unitProblems(after.units, i.pathsAfter).filter((p) => !problemsBefore.has(p));
       if (introduced.length) undo("alembic.json", introduced[0]!);
       else if (before && after.license !== before.license) {
         if (i.pusherIsOwner) v.regenerateLicense = after.license;
@@ -172,7 +172,7 @@ export function classifyPushedContent(i: {
       else if (!i.pusherIsOwner && JSON.stringify(rb) !== JSON.stringify(ra)) undo("alembic.json", "only the owner's changes to the course settings are taken from GitHub; make this change in Alembic");
     }
   }
-  const listed = new Set((parse(i.manifestAfter) ?? before)?.chapters.map((c) => c.slug) ?? []);
+  const listed = new Set((parse(i.manifestAfter) ?? before)?.units.map((c) => c.slug) ?? []);
   // Statuses naming files that are gone (deleted earlier, or in this push) are dropped quietly.
   const statusNow = (parse(i.manifestAfter) ?? before)?.status ?? {};
   for (const p of Object.keys(statusNow)) if (!i.pathsAfter.has(p) && !i.files.some((f) => f.path === p)) (v.dropStatus ??= []).push(p);

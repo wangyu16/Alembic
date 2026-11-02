@@ -38,6 +38,22 @@ const base = z.object({
   createdAt: z.iso.datetime(),
 });
 
+/** Older manifests' names (SITE-TYPE-CONTRACT §14): `chapters` is `units`, `coursewerk: {version}` is `harness`. */
+function renameLegacy(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const m = { ...(raw as Record<string, unknown>) };
+  if ("chapters" in m) {
+    if (m.units === undefined) m.units = m.chapters;
+    delete m.chapters;
+  }
+  if ("coursewerk" in m) {
+    const cw = m.coursewerk as { version?: unknown } | null;
+    if (m.harness === undefined && cw && typeof cw.version === "string") m.harness = { name: "coursewerk", version: cw.version };
+    delete m.coursewerk;
+  }
+  return m;
+}
+
 /**
  * Older manifests kept some details at the top level (a description, an audience): any top-level text whose key is
  * one of the site type's detail ids moves into `details` (the definition decides which; Alembic names none). Other
@@ -72,11 +88,12 @@ export type ChapterRefV3 = z.infer<typeof ChapterRefV3Schema>;
 
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
-  chapters: z.array(ChapterRefV3Schema).default([]),
+  /** The site's units in order (SITE-TYPE-CONTRACT §14: `chapters` before 2026-11-02, still read). */
+  units: z.array(ChapterRefV3Schema).default([]),
   /** The site type and major version this course follows (family SITE-TYPE-CONTRACT §3), e.g. "oer-course@1"; Alembic's. */
   type: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*@\d+$/).optional(),
-  /** The Coursewerk version this course runs (FC-16 v1); absent = no Coursewerk yet. */
-  coursewerk: z.object({ version: z.string().min(1) }).optional(),
+  /** The type package's tools this site runs, and their version (SITE-TYPE-CONTRACT §14: `coursewerk` before, still read); Alembic's. */
+  harness: z.object({ name: z.string().regex(/^[a-z0-9-]{1,40}$/), version: z.string().min(1).max(80) }).strict().optional(),
   /** Each file's status (family SITE-TYPE-CONTRACT §7): path → completed | withdrawn; a page not listed is a draft. Never public. */
   status: z.record(z.string().min(1).max(300), z.enum(["completed", "withdrawn"])).optional(),
   /** Add-ons switched on (course-website-addon), by id. */
@@ -88,16 +105,16 @@ const v3Fields = {
   options: z.object({ editReturnsToDraft: z.boolean().optional() }).strict().optional(),
 };
 
-function uniqueSlugs(m: { chapters: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
+function uniqueSlugs(m: { units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
   const seen = new Set<string>();
-  for (const c of m.chapters) {
+  for (const c of m.units) {
     if (seen.has(c.slug)) ctx.addIssue({ code: "custom", message: `Duplicate chapter slug "${c.slug}"` });
     seen.add(c.slug);
   }
 }
 
 /** The working-repo manifest. */
-export const WorkingManifestV3Schema = z.preprocess(liftDetails, base.extend(v3Fields).superRefine(uniqueSlugs));
+export const WorkingManifestV3Schema = z.preprocess((raw) => liftDetails(renameLegacy(raw)), base.extend(v3Fields).superRefine(uniqueSlugs));
 export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 
 /**
@@ -108,7 +125,7 @@ export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 export const PublicManifestV3Schema = base
   .omit({ privateRepo: true, publicRepo: true })
   .extend(v3Fields)
-  .omit({ status: true, options: true })
+  .omit({ status: true, options: true, addons: true })
   .strict()
   .superRefine(uniqueSlugs);
 
@@ -125,9 +142,17 @@ export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
  * working manifest, filtered to `publishedSlugs`.
  */
 export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>): PublicManifestV3 {
-  const { privateRepo: _priv, publicRepo: _pub, status: _status, options: _options, ...rest } = working;
+  // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
+  // (repositories, statuses, options, add-ons).
+  const w = working;
   return PublicManifestV3Schema.parse({
-    ...rest,
-    chapters: working.chapters.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
+    schemaVersion: w.schemaVersion, packageId: w.packageId, title: w.title, license: w.license, createdAt: w.createdAt,
+    ...(w.details ? { details: w.details } : {}),
+    ...(w.type ? { type: w.type } : {}),
+    ...(w.harness ? { harness: w.harness } : {}),
+    ...(w.theme ? { theme: w.theme } : {}),
+    ...(w.terms ? { terms: w.terms } : {}),
+    ...(w.currentTerm ? { currentTerm: w.currentTerm } : {}),
+    units: w.units.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
   });
 }

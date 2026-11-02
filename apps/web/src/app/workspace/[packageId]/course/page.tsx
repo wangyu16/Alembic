@@ -53,8 +53,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   let editReturnsToDraft = false;
   let site: { on: boolean; terms: Array<{ slug: string; title: string }>; current: string | null } = { on: false, terms: [], current: null };
   try {
-    const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { chapters?: typeof chapters; status?: StatusMap };
-    chapters = m.chapters ?? [];
+    const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { units?: typeof chapters; chapters?: typeof chapters; status?: StatusMap };
+    chapters = m.units ?? m.chapters ?? []; // `chapters` in settings written before 2026-11-02
     status = m.status;
     editReturnsToDraft = (m as { options?: { editReturnsToDraft?: boolean } }).options?.editReturnsToDraft === true;
     const mm = m as { addons?: string[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string };

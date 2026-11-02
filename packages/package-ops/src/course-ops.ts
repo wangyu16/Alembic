@@ -123,7 +123,7 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
 
 /** Plain words for history and the queue's summary. */
 function describe(op: CourseOp, m: WorkingManifestV3): string {
-  const title = (slug: string) => m.chapters.find((c) => c.slug === slug)?.title ?? slug;
+  const title = (slug: string) => m.units.find((c) => c.slug === slug)?.title ?? slug;
   switch (op.op) {
     case "addChapters": return op.titles.filter((t) => t.trim()).length === 1 ? `Added chapter “${oneLine(op.titles.find((t) => t.trim()), 120)}”` : "Added chapters";
     case "renameChapter": return `Renamed chapter “${title(op.slug)}” to “${op.title}”`;
@@ -156,7 +156,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     return { ok: false, reason: "the course settings can't be read" };
   }
   const summary = describe(op, m);
-  const has = (slug: string) => m.chapters.some((c) => c.slug === slug);
+  const has = (slug: string) => m.units.some((c) => c.slug === slug);
   const writes: CourseOpWrite[] = [];
   let next: WorkingManifestV3;
   switch (op.op) {
@@ -180,19 +180,19 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     }
     case "renameChapter":
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
-      next = { ...m, chapters: m.chapters.map((c) => (c.slug === op.slug ? { ...c, title: op.title } : c)) };
+      next = { ...m, units: m.units.map((c) => (c.slug === op.slug ? { ...c, title: op.title } : c)) };
       break;
     case "moveChapter": {
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
-      const rest = m.chapters.filter((c) => c.slug !== op.slug);
-      const ch = m.chapters.find((c) => c.slug === op.slug)!;
+      const rest = m.units.filter((c) => c.slug !== op.slug);
+      const ch = m.units.find((c) => c.slug === op.slug)!;
       const at = Math.min(op.toIndex, rest.length);
-      next = { ...m, chapters: [...rest.slice(0, at), ch, ...rest.slice(at)] };
+      next = { ...m, units: [...rest.slice(0, at), ch, ...rest.slice(at)] };
       break;
     }
     case "removeChapter":
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
-      next = { ...m, chapters: m.chapters.filter((c) => c.slug !== op.slug) };
+      next = { ...m, units: m.units.filter((c) => c.slug !== op.slug) };
       // Its parts go with it, at their current versions (§13.4); history keeps them for restoreChapter.
       for (const { part } of CHAPTER_PARTS) {
         const path = chapterPartPath(part, op.slug);
@@ -297,7 +297,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         for (let n = 1; has(slug); n++) slug = n === 1 ? `${op.slug}-restored` : `${op.slug}-restored-${n}`;
         title = `${title} (restored)`;
       }
-      next = { ...m, chapters: [...m.chapters, { slug, title }] };
+      next = { ...m, units: [...m.units, { slug, title }] };
       for (const f of snap.files) {
         const hit = activeProfile.unitParts.find((p) => p.path(op.slug) === f.path);
         if (!hit) continue;
@@ -320,9 +320,9 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
   for (const w of writes) (("content" in w && w.content === null) ? after.delete(w.path) : after.add(w.path));
   // Only problems this operation would introduce: a course that already breaks a rule can still be changed (and mended).
   // Problems are compared under the new titles, so renaming a chapter that already lacks a part isn't a new problem.
-  const hadSlug = new Set(m.chapters.map((c) => c.slug));
-  const before = new Set(activeProfile.unitProblems(parsed.data.chapters.filter((c) => hadSlug.has(c.slug)), paths));
-  const introduced = activeProfile.unitProblems(parsed.data.chapters, after).filter((p) => !before.has(p));
+  const hadSlug = new Set(m.units.map((c) => c.slug));
+  const before = new Set(activeProfile.unitProblems(parsed.data.units.filter((c) => hadSlug.has(c.slug)), paths));
+  const introduced = activeProfile.unitProblems(parsed.data.units, after).filter((p) => !before.has(p));
   if (introduced.length) return { ok: false, reason: introduced[0]! };
   writes.unshift({ path: "alembic.json", content: `${JSON.stringify(parsed.data, null, 2)}\n` });
   return { ok: true, manifest: parsed.data, writes, summary };

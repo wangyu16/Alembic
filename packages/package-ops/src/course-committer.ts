@@ -481,7 +481,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
     if (!part) return false;
     if (!listed) {
       try {
-        listed = new Set(WorkingManifestV3Schema.parse(JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null")).chapters.map((c) => c.slug));
+        listed = new Set(WorkingManifestV3Schema.parse(JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null")).units.map((c) => c.slug));
       } catch {
         listed = new Set();
       }
@@ -599,7 +599,7 @@ async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promi
   }
   let chapter: ChapterSnapshot["chapter"] | undefined;
   try {
-    chapter = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).chapters.find((c) => c.slug === slug);
+    chapter = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).units.find((c) => c.slug === slug);
   } catch {
     return undefined;
   }

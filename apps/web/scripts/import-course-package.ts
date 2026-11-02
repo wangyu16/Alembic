@@ -40,8 +40,8 @@ async function main(): Promise<void> {
   const r = planCourseImport({ files, sums, packageId, ...(title ? { title } : {}), ready, largeRecords: has("large-records") });
   if (!r.ok) { console.error("Can't import:\n- " + r.problems.slice(0, 30).join("\n- ")); process.exit(1); }
   const { plan } = r;
-  console.log(`${plan.manifest.title}: ${plan.manifest.chapters.length} chapters, ${plan.files.length} files${sums ? " (checksums matched)" : " (no checksums given)"}`);
-  plan.manifest.chapters.forEach((c, k) => console.log(`  ${k + 1}. ${c.title}`));
+  console.log(`${plan.manifest.title}: ${plan.manifest.units.length} chapters, ${plan.files.length} files${sums ? " (checksums matched)" : " (no checksums given)"}`);
+  plan.manifest.units.forEach((c, k) => console.log(`  ${k + 1}. ${c.title}`));
   if (plan.leftOut.length) {
     const why = new Map<string, number>();
     for (const x of plan.leftOut) why.set(x.why, (why.get(x.why) ?? 0) + 1);

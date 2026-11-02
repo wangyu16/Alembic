@@ -17,7 +17,7 @@ function run(text: string, paths: Set<string>, ops: CourseOp[]) {
     for (const w of r.writes) (("content" in w && w.content === null) ? paths.delete(w.path) : paths.add(w.path));
     text = (r.writes.find((w) => w.path === "alembic.json")! as { content: string }).content;
   }
-  return { text, paths, results, chapters: JSON.parse(text).chapters as Array<{ slug: string; title: string; mode: string }> };
+  return { text, paths, results, chapters: JSON.parse(text).units as Array<{ slug: string; title: string; mode: string }> };
 }
 
 describe("course operations applied at the head (K1.15)", () => {

@@ -20,7 +20,7 @@ describe("importing a course package (K1.32)", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.plan.files.map((f) => f.path).sort()).toEqual(["README.md", "alembic.json", "assets/gases/fig.png", "study-guide/gases.md"]);
-    expect(r.plan.manifest).toMatchObject({ packageId: "pkg-chem-abc123", type: "oer-course@1", chapters: [{ slug: "gases", title: "Gases" }] });
+    expect(r.plan.manifest).toMatchObject({ packageId: "pkg-chem-abc123", type: "oer-course@1", units: [{ slug: "gases", title: "Gases" }] }); // a package's `chapters` (older name) read as units
     expect(r.plan.manifest.status).toBeUndefined();
     expect(r.plan.suggestedCompleted).toEqual(["study-guide/gases.md"]);
   });
@@ -55,8 +55,8 @@ describe("importing a course package (K1.32)", () => {
     const reasons = new Set(r.plan.leftOut.filter((x) => !x.path.startsWith("metadata/") && x.path !== ".gitignore").map((x) => `${x.path}: ${x.why}`));
     expect([...reasons]).toEqual([]);
     // No chapter list in this copy: the 19 chapters come from the study guides' own headers, in their order.
-    expect(r.plan.manifest.chapters.length).toBe(19);
-    expect(r.plan.manifest.chapters[5]!.title).toBe("Thermochemistry");
+    expect(r.plan.manifest.units.length).toBe(19);
+    expect(r.plan.manifest.units[5]!.title).toBe("Thermochemistry");
     expect(r.plan.files.length).toBeGreaterThan(250);
   });
 });
