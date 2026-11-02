@@ -11,8 +11,16 @@ export interface AssistantRelease {
   readonly bytes: number;
 }
 
-/** Pinned releases by site type key (`type@major`). Empty: no type package has published one yet. */
-export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {};
+/** Pinned releases by site type key (`type@major`). */
+export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
+  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk main 254d38c
+  // (v1.0.0 + site import/hand-back, the host anchor, the job release); live on testing 2026-11-02 (job aj-91ff4e830884).
+  "oer-course@1": {
+    version: "coursewerk-1.0.0-job.254d38c",
+    sha256: "b1317032edfc7b1e961bf45667534096b494d949a22b2313e56387cbc857809a",
+    bytes: 8935431,
+  },
+};
 
 /** The most an archive may be (the job fetches and unpacks it at start). */
 export const ASSISTANT_MAX_BYTES = 200 * 1024 * 1024;

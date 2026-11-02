@@ -7,13 +7,15 @@ const pins = JSON.stringify({ "oer-course@1": { version: "stand-in-1", sha256: S
 
 describe("the course type's release in a job (agent-runtime §20)", () => {
   it("[K1.50] a release is the operator's override, else the pinned one, else none; a malformed one is never used", () => {
-    expect(assistantReleaseFor("oer-course@1")).toBeNull(); // no type package has published one yet
+    expect(assistantReleaseFor("oer-course@1")?.version).toMatch(/^coursewerk-/); // Coursewerk's pinned job release
+    expect(assistantReleaseFor("other-type@1")).toBeNull();
     expect(assistantReleaseFor("oer-course@1", pins)).toEqual({ version: "stand-in-1", sha256: SHA, bytes: 1234 });
     for (const bad of [{ version: "x", sha256: "abc", bytes: 1 }, { version: "x y", sha256: SHA, bytes: 1 }, { version: "x", sha256: SHA, bytes: 0 }, { version: "x", sha256: SHA, bytes: 1e12 }]) {
       expect(assistantReleaseFor("oer-course@1", JSON.stringify({ "oer-course@1": bad })), JSON.stringify(bad)).toBeNull();
     }
-    expect(assistantReleaseFor("oer-course@1", "{not json")).toBeNull();
-    expect(knownAssistantReleases(pins).map((r) => r.sha256)).toEqual([SHA]);
+    // An override that can't be read is ignored (the pinned one applies); a malformed entry for the type gives none.
+    expect(assistantReleaseFor("oer-course@1", "{not json")).toEqual(assistantReleaseFor("oer-course@1"));
+    expect(knownAssistantReleases(pins).map((r) => r.sha256)).toContain(SHA);
   });
 
   it("[K1.50] with a release, the job fetches it with its own headers from a file, checks the checksum, keeps it root-owned and read-only, links it as assistant/, and may run node", () => {
