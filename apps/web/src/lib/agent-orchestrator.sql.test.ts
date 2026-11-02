@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { courseUser, openForJob, orchestratorPass, sandboxKeyHash, type SandboxExec, type SqlClient } from "@alembic/package-ops";
+import { courseUser, openForJob, orchestratorPass, releaseAgentLeases, sandboxKeyHash, type SandboxExec, type SqlClient } from "@alembic/package-ops";
 import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 
 let db: PGlite;
@@ -78,7 +78,9 @@ describe("the agent orchestrator (agent-runtime §16–§18, C4 attack round)", 
     expect(launch).toContain("cat > /home/" + courseUser(pkg) + "/.alembic-curl"); // the helper's headers from a 600 file
     expect(ran.some((c) => c.includes("hidepid=2"))).toBe(true); // users can't see each other's processes
     expect(launch).toContain(`sudo -u ${courseUser(pkg)} -H tee /home/${courseUser(pkg)}/jobs/aj-000000000001/task.txt`); // written as the user
-    expect(launch).not.toContain("chown -R");
+    // Root never changes owners recursively in the course user's home (it could follow a link the user made); the
+    // course type's release is made root-owned only in the root-made download folder under /opt (agent-runtime §20).
+    for (const line of launch.split("\n").filter((l) => l.includes("chown -R"))) expect(line, line).toMatch(/chown -R root:root "\$T\/x"/);
     expect(launch).toContain("< task.txt"); // the task on stdin, never a command line (H1, M2)
     expect(launch).not.toContain("check chapter 6");
     expect(ran.some((c) => c.includes("meta skuid $U counter drop") && c.includes("ip daddr { $NS } udp dport 53"))).toBe(true); // DNS only to the resolvers (M3)
@@ -205,6 +207,16 @@ describe("the agent orchestrator (agent-runtime §16–§18, C4 attack round)", 
     expect((await orchestratorPass(cfg())).started).toBeNull();
     expect((await row("aj-00000000000b"))["status"]).toBe("starting");
     expect((await db.query<{ state: string }>(`select state from public.agent_sessions where package_id = $1`, [p3])).rows[0]!.state).toBe("paused:owner");
+  });
+
+  it("[K1.43] a worker that stops in order gives its sandbox lease back, so the next one acts at once", async () => {
+    await orchestratorPass(cfg());
+    expect(await releaseAgentLeases(sql, "w2")).toBe(0); // only its own
+    expect(await releaseAgentLeases(sql, "w1")).toBe(1);
+    const { rows } = await db.query<{ h: string | null }>(`select lease_holder as h from public.agent_sandboxes`);
+    expect(rows.every((r) => r.h === null)).toBe(true);
+    await orchestratorPass(cfg("w2"));
+    expect((await db.query<{ h: string | null }>(`select lease_holder as h from public.agent_sandboxes`)).rows[0]!.h).toBe("w2");
   });
 
   it("[K1.43] the orchestrator needs this worker's own name for its lease", async () => {

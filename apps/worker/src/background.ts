@@ -12,6 +12,7 @@ import { runDigests } from "./digest-job";
 import { providerFromEnv } from "@alembic/ai-assist";
 import { TRIAGE_EVERY_MS, dailyCapFromEnv, runContactTriage } from "./contact-triage-job";
 import { committerPass } from "./committer-loop";
+import { releaseAgentLeases } from "@alembic/package-ops";
 import { doorCPass } from "./door-c-loop";
 import { publishPass } from "./publish-loop";
 import { siteBuildPass } from "./site-build-loop";
@@ -77,6 +78,18 @@ if (databaseUrl && appId && appKey) {
     log,
   });
   log(`committer, door C${templateOwner && publicTemplate ? " and publish" : ""}${agentSandbox && agentKeys.length && agentHost ? ", agent" : ""} on (${holder})`);
+  // An orderly stop (a deploy): give the sandbox lease back so the next worker starts jobs at once, then exit.
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    void releaseAgentLeases(sql, holder)
+      .then((n) => log(`${signal}: stopping${n ? `, sandbox lease given back` : ""}`))
+      .catch((e) => log(`${signal}: stopping (lease not given back: ${e instanceof Error ? e.message : String(e)})`))
+      .finally(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => stop("SIGTERM"));
+  process.on("SIGINT", () => stop("SIGINT"));
 } else {
   log("committer off (DATABASE_URL / GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY not set)");
 }

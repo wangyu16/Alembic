@@ -380,6 +380,16 @@ async function lease(c: OrchestratorConfig): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/**
+ * Give back this worker's sandbox leases when it stops in order (a deploy): the next worker acts at once instead of
+ * waiting out the 15 minutes. A worker that dies without stopping still frees them when they run out.
+ */
+export async function releaseAgentLeases(sql: SqlClient, holder: string): Promise<number> {
+  const r = await sql.query<{ ref: string }>(
+    `update public.agent_sandboxes set lease_holder = null, lease_until = null where lease_holder = $1 returning ref`, [holder]);
+  return r.rows.length;
+}
+
 /** One pass of the orchestrator. */
 export async function orchestratorPass(c: OrchestratorConfig): Promise<{ started: string | null; finished: number }> {
   if (!(await lease(c))) return { started: null, finished: 0 };
