@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { CompareIncompleteError, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
-import { activeProfile, fileKind, isSvgPath, MAX_UPLOAD_BYTES, unitPartForPath } from "@alembic/package-contract";
+import { activeProfile, fileKind, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, unitPartForPath } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
@@ -98,7 +98,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
   const shaOf = new Map(entries.map((e) => [e.path, e.sha]));
   const sizeOf = new Map(entries.map((e) => [e.path, (e as { size?: number }).size ?? 0]));
   const relevant = changed.filter((c) => verdict.edits.includes(c.path) && (
-    c.path === "alembic.json" || c.path === "LICENSE" || c.path === "CITATION.cff" || activeProfile.serverOnlyFiles.includes(c.path) ||
+    c.path === "alembic.json" || licenceFileNames().has(c.path) || activeProfile.serverOnlyFiles.includes(c.path) ||
     c.status === "removed" || // any deleted file: a chapter part is restored, a status is dropped (round 1 audit M1)
     isSvgPath(c.path) || fileKind(c.path) !== "text"));
   if (relevant.length) {

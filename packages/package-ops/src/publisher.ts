@@ -36,14 +36,20 @@ export const unitKey = (u: Unit): string =>
 // The site type's unit folders (each unit document's folder, as `path` up to `{unit}`) and its site documents.
 const DEF = siteType(DEFAULT_SITE_TYPE).definition;
 const UNIT_FOLDERS = new Set(DEF.documents.filter((d) => d.scope === "unit").map((d) => d.path.split("{unit}")[0]!).filter((f) => /^[^/]+\/$/.test(f)));
+// The site type's unit folders (`unitFolders`, e.g. a part's per-unit folder), as the part before `{unit}`.
+const UNIT_FOLDER_PREFIXES = (DEF.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!).filter((p) => p.endsWith("/"));
 const SITE_DOCS = new Set(DEF.documents.filter((d) => d.scope === "site").map((d) => d.path));
 
 /** The chapter slug a path belongs to, if it is a slot file or chapter-scoped. */
 export function chapterSlugOf(path: string): string | null {
-  // Any folder under `<space>/chapters/` is chapter-scoped, valid slug or not
+  // Anything in one of the site type's unit folders is unit-scoped, valid slug or not
   // (an invalid name can never match a chapter, so it becomes an orphan) (G3 M1).
-  const scoped = /^[a-z-]+\/chapters\/([^/]+)\//.exec(path);
-  if (scoped) return scoped[1]!;
+  for (const prefix of UNIT_FOLDER_PREFIXES) {
+    if (path.startsWith(prefix)) {
+      const slug = path.slice(prefix.length).split("/")[0]!;
+      if (slug && path.length > prefix.length + slug.length) return slug;
+    }
+  }
   // Any file directly in a slot folder is a chapter file, named by its stem —
   // whatever its case or extension (G3 r2 M4). A site document there (a course map) belongs to the course.
   const direct = /^([^/]+\/)([^/]+)$/.exec(path);

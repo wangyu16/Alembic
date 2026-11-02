@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { activeProfile, can, canWritePath, editsForPath, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { activeProfile, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 
@@ -490,7 +490,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   const mayDelete = async (path: string): Promise<string | null> => {
     // Never through file entries, whoever asks (G7 r3 H1): the settings, the licence files, server-only and
     // harness files have their own ways (course operations, setLicense, the server, the harness).
-    if (path === "alembic.json" || path === "LICENSE" || path === "CITATION.cff" || isServerOnlyPath(path) || isRecordsPath(path)) return `${path}: this file can't be deleted or moved`;
+    if (path === "alembic.json" || licenceFileNames().has(path) || isServerOnlyPath(path) || isRecordsPath(path)) return `${path}: this file can't be deleted or moved`;
     if (await isListedPart(path)) return `${path}: a chapter's parts are removed with the chapter`;
     if (path.startsWith("private/") && !(role && can(role, "delete.private"))) return `${path}: only the owner or deputy deletes private files`;
     return null;
@@ -643,7 +643,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         if (repo.isAncestor && !(await repo.isAncestor(op.fromCommit, head))) return { status: "refused", reason: "that version isn't in this course's history" };
         ctx.snapshot = await chapterAt(repo, op.fromCommit, op.slug);
       }
-      if (op.op === "setLicense") ctx.citation = await repo.readFile(head, "CITATION.cff");
+      if (op.op === "setLicense") { const cff = citationFileName(); ctx.citation = cff ? await repo.readFile(head, cff) : null; }
       // A new term from the last term's pages: their text files (figures stay where they are, still linked).
       if (op.op === "addTerm" && op.copyFrom) {
         const from = `current/${op.copyFrom}/`;

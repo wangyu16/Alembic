@@ -3,9 +3,8 @@
  * and their starter texts are the content profile's (FD-10: Coursewerk's,
  * FD-09); this module only applies them.
  */
-import { activeProfile, assertPathAllowedInWorkingRepo, firstStudyGuide, isReservedChapterSlug, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
+import { activeProfile, assertPathAllowedInWorkingRepo, isReservedChapterSlug, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
 
-export { firstStudyGuide };
 
 export function chapterSlug(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "chapter-1";
@@ -32,7 +31,7 @@ export function addChapters(m: WorkingManifestV3, titles: string[]): { manifest:
     taken.add(slug);
     added.push({ slug, title });
   }
-  const manifest = WorkingManifestV3Schema.parse({ ...m, chapters: [...m.chapters, ...added.map((a) => ({ ...a, mode: "draft" as const }))] });
+  const manifest = WorkingManifestV3Schema.parse({ ...m, chapters: [...m.chapters, ...added] });
   return { manifest, added };
 }
 

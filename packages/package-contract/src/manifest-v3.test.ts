@@ -1,6 +1,6 @@
 /** Claim K1.6 (manifest part) of docs/specs/v3/package-contract-v3.md. */
 import { describe, expect, it } from "vitest";
-import { PublicManifestV3Schema, toPublicManifest, WorkingManifestV3Schema } from "./manifest-v3";
+import { courseDetail, PublicManifestV3Schema, toPublicManifest, WorkingManifestV3Schema } from "./manifest-v3";
 
 const working = {
   schemaVersion: 3,
@@ -18,10 +18,20 @@ const working = {
 };
 
 describe("manifest v3", () => {
-  it("parses a working manifest and defaults chapter mode to package", () => {
+  it("parses a working manifest; an older chapter mode is still read, and never published", () => {
     const m = WorkingManifestV3Schema.parse(working);
-    expect(m.chapters[0]!.mode).toBe("package");
+    expect(m.chapters[0]!.mode).toBeUndefined();
     expect(m.chapters[1]!.mode).toBe("draft");
+    expect(toPublicManifest(m, new Set(m.chapters.map((c) => c.slug))).chapters.every((c) => !("mode" in c))).toBe(true);
+  });
+
+  it("[FD-10] details are the site type's: older top-level ones move into details, the old model's fields are dropped", () => {
+    const m = WorkingManifestV3Schema.parse({ ...working, description: "About.", audience: "First years", discipline: "chemistry", keywords: ["x"], courseContext: {} });
+    expect(m.details).toEqual({ description: "About.", audience: "First years" });
+    for (const k of ["description", "audience", "discipline", "keywords", "courseContext"]) expect(k in m, k).toBe(false);
+    expect(courseDetail(m, "audience")).toBe("First years");
+    // A licence is an id; which ones a course may use is checked against its type by the operations.
+    expect(WorkingManifestV3Schema.parse({ ...working, license: "Some-Licence-1.0" }).license).toBe("Some-Licence-1.0");
   });
 
   it("rejects schemaVersion 2, the reserved slug and duplicate slugs", () => {

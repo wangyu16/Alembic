@@ -5,7 +5,7 @@
  * the payload's own file lists are never trusted).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { REGULAR_FILE_MODES, activeProfile, fileKind, isRecordsPath, isPage, isSvgPath, isTextBytes, mediaProblems, normalizePath, spaceForPathV3, svgProblems, takesStatus, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { REGULAR_FILE_MODES, activeProfile, fileKind, licenceFileNames, isRecordsPath, isPage, isSvgPath, isTextBytes, mediaProblems, normalizePath, spaceForPathV3, svgProblems, takesStatus, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
 
 /** `X-Hub-Signature-256: sha256=<hex>` over the raw body. */
 export function verifyGithubWebhook(rawBody: string, header: string | null, secret: string): boolean {
@@ -177,7 +177,7 @@ export function classifyPushedContent(i: {
   const statusNow = (parse(i.manifestAfter) ?? before)?.status ?? {};
   for (const p of Object.keys(statusNow)) if (!i.pathsAfter.has(p) && !i.files.some((f) => f.path === p)) (v.dropStatus ??= []).push(p);
   for (const f of i.files) {
-    if (f.path === "LICENSE" || f.path === "CITATION.cff") { undo(f.path, "the licence files are written by Alembic"); continue; }
+    if (licenceFileNames().has(f.path)) { undo(f.path, "the licence files are written by Alembic"); continue; }
     if (activeProfile.serverOnlyFiles.includes(f.path)) { undo(f.path, "Alembic's own note"); continue; }
     if (f.status === "removed") {
       const part = unitPartForPath(f.path);

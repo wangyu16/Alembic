@@ -117,7 +117,7 @@ async function publishRun(cfg: PublishConfig, req: Claimed): Promise<PublishOutc
       try {
         created = await any.generateFromTemplate({
           templateOwner: cfg.templateOwner, templateRepo: cfg.publicTemplate, owner, name, private: false,
-          description: "Open course materials published with Alembic",
+          description: "Published with Alembic",
         });
       } catch (e) {
         // Already there (an earlier run made it and didn't record it, review M4): adopt it only if it is

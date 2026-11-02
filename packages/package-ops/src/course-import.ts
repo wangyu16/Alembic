@@ -14,6 +14,7 @@ import {
   activeProfile,
   assertPathAllowedInWorkingRepo,
   DEFAULT_SITE_TYPE,
+  siteType,
   fileKind,
   isPage,
   isRecordsPath,
@@ -62,6 +63,17 @@ const HIDDEN = (p: string) => p.split("/").some((seg) => seg.startsWith(".")) &&
 
 export type ImportResult = { ok: true; plan: ImportPlan } | { ok: false; problems: string[] };
 
+/** The details a package's alembic.json gives (in `details`, or at the top level as older ones did), for the site type's detail ids. */
+function detailsFrom(given: Record<string, unknown>): { details?: Record<string, string> } {
+  const out: Record<string, string> = {};
+  const nested = given.details && typeof given.details === "object" ? (given.details as Record<string, unknown>) : {};
+  for (const d of siteType(DEFAULT_SITE_TYPE).definition.details ?? []) {
+    const v = typeof nested[d.id] === "string" ? nested[d.id] : given[d.id];
+    if (typeof v === "string" && v.trim()) out[d.id] = v.slice(0, d.max);
+  }
+  return Object.keys(out).length ? { details: out } : {};
+}
+
 export function planCourseImport(i: ImportInput): ImportResult {
   const problems: string[] = [];
   // 1. Checksums: every listed file present and matching; every file listed (fail closed).
@@ -91,25 +103,27 @@ export function planCourseImport(i: ImportInput): ImportResult {
   let chapters = (given.chapters ?? []).map((c) => ({ slug: c.slug, title: c.title }));
   if (!chapters.length) {
     const reserved = new Set(activeProfile.reservedUnitSlugs);
-    // The document that names a chapter: its study guide (the first required part otherwise).
-    const naming = activeProfile.unitParts.find((x) => x.id === "study-guide")?.id ?? activeProfile.requiredParts[0];
+    // The document that names a unit: the first required one in the site type's website order.
+    const def = siteType(DEFAULT_SITE_TYPE).definition;
+    const naming = (def.website?.unitLinks ?? []).find((id) => activeProfile.requiredParts.includes(id)) ?? activeProfile.requiredParts[0];
+    const unitWord = (def.names.unit ?? "unit").replace(/[^A-Za-z ]/g, "");
     const found = new Map<string, { title: string; n: number }>();
     for (const [p, b] of i.files) {
       const u = unitPartForPath(p);
       if (!u || reserved.has(u.slug) || u.part !== naming) continue;
       const header = /^\{\{nyml[\s\S]*?\ntitle:[ \t]*([^\n]+)/.exec(new TextDecoder().decode(b.subarray(0, 2000)))?.[1]?.trim();
-      const num = /^(?:chapter|unit)\s+(\d+)/i.exec(header ?? "")?.[1];
-      const title = (header ?? u.slug.replace(/-/g, " ")).replace(/^(?:chapter|unit)\s+\d+\s*[:.\-–—]\s*/i, "").slice(0, 200) || u.slug;
+      const num = new RegExp(`^(?:${unitWord}|unit)\\s+(\\d+)`, "i").exec(header ?? "")?.[1];
+      const title = (header ?? u.slug.replace(/-/g, " ")).replace(new RegExp(`^(?:${unitWord}|unit)\\s+\\d+\\s*[:.\\-–—]\\s*`, "i"), "").slice(0, 200) || u.slug;
       found.set(u.slug, { title, n: num ? Number(num) : 1e6 });
     }
     chapters = [...found].sort(([a, x], [b, y]) => x.n - y.n || a.localeCompare(b)).map(([slug, v]) => ({ slug, title: v.title }));
   }
   const parsed = WorkingManifestV3Schema.safeParse({
     schemaVersion: 3, packageId: i.packageId, createdAt: new Date().toISOString(), type: DEFAULT_SITE_TYPE,
-    title: i.title ?? given.title ?? "Imported course", license: i.license ?? given.license ?? activeProfile.licences.open[0] ?? activeProfile.licences.allowed[0],
+    title: i.title ?? given.title ?? "Imported course", license: i.license ?? given.license ?? siteType(DEFAULT_SITE_TYPE).definition.licences?.default ?? activeProfile.licences.allowed[0],
     chapters,
-    ...(given.description ? { description: given.description } : {}),
-    ...(given.audience ? { audience: given.audience } : {}),
+    // The course's details as the package gives them, only those the site type declares.
+    ...detailsFrom(given as Record<string, unknown>),
   });
   if (!parsed.success) return { ok: false, problems: [`the course settings can't be used: ${parsed.error.issues[0]?.message ?? "invalid"}`] };
   const manifest = parsed.data;

@@ -8,17 +8,16 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { activeProfile, COURSE_WEBSITE, HOME_PAGE, homePageStarter, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { activeProfile, COURSE_WEBSITE, DEFAULT_SITE_TYPE, SITE_TYPES, HOME_PAGE, homePageStarter, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, CHAPTER_PARTS } from "./chapter-parts";
-import { licenseFileContent } from "./license-file";
 
 export type CourseOp =
   | { op: "addChapters"; titles: string[]; startParts: boolean }
   | { op: "renameChapter"; slug: string; title: string }
   | { op: "moveChapter"; slug: string; toIndex: number }
   | { op: "removeChapter"; slug: string }
-  | { op: "setChapterMode"; slug: string; mode: "draft" | "package" }
-  | { op: "setCourseDetails"; title?: string; description?: string; audience?: string } // `level`: D-126 item 8
+  /** The title and the course's details, by the site type's detail ids (`details`; an empty text removes one). */
+  | { op: "setCourseDetails"; title?: string; details?: Record<string, string> }
   | { op: "setLicense"; license: string }
   | { op: "restoreChapter"; slug: string; fromCommit: string }
   /** Files' status (family SITE-TYPE-CONTRACT §7), many at once: mark pages draft or completed; take files off the website or bring them back. */
@@ -35,11 +34,17 @@ export const MAX_STATUS_PATHS = 1000;
 
 /** What restoreChapter brings back: the chapter's entry and its part files as they were at `fromCommit` (read by the committer). */
 export interface ChapterSnapshot {
-  chapter: { slug: string; title: string; mode: "draft" | "package" };
+  chapter: { slug: string; title: string };
   files: Array<{ path: string; content: string }>;
 }
 
-export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "removeChapter", "setChapterMode", "setCourseDetails", "setLicense", "restoreChapter"] as const;
+/** The course's site type (its `type`, else the default one), loaded with its files. */
+function loadedType(m: { type?: string }) {
+  return SITE_TYPES.get(m.type ?? DEFAULT_SITE_TYPE) ?? SITE_TYPES.get(DEFAULT_SITE_TYPE)!;
+}
+const siteDefinition = () => SITE_TYPES.get(DEFAULT_SITE_TYPE)!.definition;
+
+export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "removeChapter", "setCourseDetails", "setLicense", "restoreChapter"] as const;
 
 /** A file a course operation writes: text (null deletes it), or an existing blob reused (a copied figure). */
 export type CourseOpWrite = { path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" };
@@ -65,16 +70,25 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
       return slugOk(r.slug) && Number.isInteger(r.toIndex) && (r.toIndex as number) >= 0 ? { op: "moveChapter", slug: r.slug, toIndex: r.toIndex as number } : null;
     case "removeChapter":
       return slugOk(r.slug) ? { op: "removeChapter", slug: r.slug } : null;
-    case "setChapterMode":
-      return slugOk(r.slug) && (r.mode === "draft" || r.mode === "package") ? { op: "setChapterMode", slug: r.slug, mode: r.mode } : null;
     case "setCourseDetails": {
-      const out: CourseOp = { op: "setCourseDetails" };
-      for (const k of ["title", "description", "audience"] as const) {
-        if (r[k] === undefined) continue;
-        if (typeof r[k] !== "string") return null;
-        out[k] = k === "description" ? String(r[k]).trim().slice(0, 2000) : oneLine(r[k], 200);
+      // The details the site type declares (`details`: id, type, max); anything else is refused.
+      const out: { op: "setCourseDetails"; title?: string; details?: Record<string, string> } = { op: "setCourseDetails" };
+      if (r.title !== undefined) {
+        if (typeof r.title !== "string" || !oneLine(r.title, 200)) return null;
+        out.title = oneLine(r.title, 200);
       }
-      return Object.keys(out).length > 1 ? out : null;
+      if (r.details !== undefined && (!r.details || typeof r.details !== "object" || Array.isArray(r.details))) return null;
+      const defs = siteDefinition().details ?? [];
+      // In `details`, or (as older proposals sent them) at the top level under a detail id.
+      const given: Record<string, unknown> = { ...Object.fromEntries(defs.filter((d) => r[d.id] !== undefined).map((d) => [d.id, r[d.id]])), ...((r.details ?? {}) as Record<string, unknown>) };
+      for (const [id, v] of Object.entries(given as Record<string, unknown>)) {
+        const d = defs.find((x) => x.id === id);
+        if (!d || typeof v !== "string") return null;
+        const text = d.type === "text" ? v.trim().slice(0, d.max) : oneLine(v, d.max);
+        if (d.type === "url" && text && !/^https:\/\/[^\s]+$/.test(text)) return null;
+        (out.details ??= {})[id] = text;
+      }
+      return out.title !== undefined || out.details ? out : null;
     }
     case "setLicense":
       return typeof r.license === "string" && activeProfile.licences.allowed.includes(r.license) ? { op: "setLicense", license: r.license } : null;
@@ -115,7 +129,6 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "renameChapter": return `Renamed chapter “${title(op.slug)}” to “${op.title}”`;
     case "moveChapter": return `Moved chapter “${title(op.slug)}”`;
     case "removeChapter": return `Removed chapter “${title(op.slug)}”`;
-    case "setChapterMode": return `Chapter “${title(op.slug)}” ${op.mode === "draft" ? "back to draft" : "ready for publishing"}`;
     case "setCourseDetails": return "Changed the course details";
     case "setLicense": return `Changed the licence to ${op.license}`;
     case "restoreChapter": return `Restored chapter “${op.slug}”`;
@@ -186,24 +199,31 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         if (paths.has(path)) writes.push({ path, content: null });
       }
       break;
-    case "setChapterMode":
-      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
-      next = { ...m, chapters: m.chapters.map((c) => (c.slug === op.slug ? { ...c, mode: op.mode } : c)) };
-      break;
     case "setCourseDetails": {
-      const { op: _op, ...fields } = op;
-      next = { ...m, ...fields } as WorkingManifestV3;
+      const details = { ...(m.details ?? {}) };
+      for (const [id, v] of Object.entries(op.details ?? {})) if (v) details[id] = v; else delete details[id];
+      next = { ...m, ...(op.title !== undefined ? { title: op.title } : {}), details };
+      if (!Object.keys(details).length) delete (next as { details?: unknown }).details;
       break;
     }
     case "setLicense": {
-      // The licence files follow in the same commit (contract v3 §13.1, K1.18): LICENSE regenerated; an existing
-      // CITATION.cff keeps everything but its licence line (it is written with author data this module doesn't have).
-      next = { ...m, license: op.license as WorkingManifestV3["license"] };
-      writes.push({ path: "LICENSE", content: licenseFileContent(next.license) });
-      if (ctx.citation != null) {
+      // The licence's files follow in the same commit (contract v3 §13.1, K1.18), as the site type hands them
+      // (`licences.choices[].files`); the old licence's files the new one doesn't have go. An existing citation file
+      // (`licences.citation.file`, Citation File Format) keeps everything but its `license:` line (it holds author
+      // data this module doesn't have); the line is there only for an open licence.
+      const t = loadedType(m);
+      const choices = t.definition.licences?.choices ?? [];
+      const to = choices.find((c) => c.id === op.license);
+      if (!to) return { ok: false, reason: "this course type doesn't offer that licence" };
+      next = { ...m, license: op.license };
+      const from = choices.find((c) => c.id === m.license);
+      for (const [name, file] of Object.entries(to.files)) writes.push({ path: name, content: t.files[file] ?? "" });
+      for (const name of Object.keys(from?.files ?? {})) if (!(name in to.files) && paths.has(name)) writes.push({ path: name, content: null });
+      const cff = t.definition.licences?.citation?.file;
+      if (cff && ctx.citation != null) {
         const lines = ctx.citation.split("\n").filter((l) => !/^license:/.test(l));
-        if (activeProfile.licences.open.includes(op.license)) lines.splice(Math.max(1, lines.findIndex((l) => /^title:/.test(l)) + 1), 0, `license: ${op.license}`);
-        writes.push({ path: "CITATION.cff", content: lines.join("\n") });
+        if (to.open) lines.splice(Math.max(1, lines.findIndex((l) => /^title:/.test(l)) + 1), 0, `license: ${op.license}`);
+        writes.push({ path: cff, content: lines.join("\n") });
       }
       break;
     }
@@ -277,7 +297,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         for (let n = 1; has(slug); n++) slug = n === 1 ? `${op.slug}-restored` : `${op.slug}-restored-${n}`;
         title = `${title} (restored)`;
       }
-      next = { ...m, chapters: [...m.chapters, { slug, title, mode: snap.chapter.mode }] };
+      next = { ...m, chapters: [...m.chapters, { slug, title }] };
       for (const f of snap.files) {
         const hit = activeProfile.unitParts.find((p) => p.path(op.slug) === f.path);
         if (!hit) continue;

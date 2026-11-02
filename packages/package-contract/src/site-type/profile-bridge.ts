@@ -9,7 +9,7 @@
  * definition's `edits` decides combining), no legacy folders, and a file the definition doesn't place is a course-wide
  * file (the owner's or deputy's). What remains maps the definition onto the core's types.
  */
-import { PACKAGE_SPACES, type PackageSpace } from "../spaces";
+
 import type { ContentProfile, MediaKind, PathClass, UnitPart } from "../profile/types";
 import { type SiteType } from "./schema";
 import { EXAMS_FOLDER, HOME_PAGE, TERM_ROOT } from "./addon-course-website";
@@ -18,7 +18,7 @@ import { EXAMS_FOLDER, HOME_PAGE, TERM_ROOT } from "./addon-course-website";
 const MEDIA: Readonly<Record<string, MediaKind>> = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
 
 /** The course-website add-on's own folder (its term pages: course-website-addon §1), placed in every course. */
-const ADDON_FOLDERS: Readonly<Record<string, PackageSpace>> = { [TERM_ROOT]: "current" };
+const ADDON_FOLDERS: Readonly<Record<string, string>> = { [TERM_ROOT]: TERM_ROOT };
 
 /** One line, safe inside a document header and a heading (as the hand-written profile did). */
 const oneLine = (t: string, fallback: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || fallback;
@@ -60,17 +60,15 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
       id: d.id,
       label: d.label,
       path: (slug: string) => `${pre}${slug}${post}`,
-      published: true,
       starter: (title: string, uid: string) => (starter !== undefined ? fillStarter(starter, title, uid) : `{{nyml\nkind: document\nformat: 1\ntitle: ${oneLine(title, "Untitled chapter")}\nuid: ${uid}\n}}\n`),
     };
   });
 
-  // Top-level folders and their spaces (the core's space type is fixed until it reads the definition directly).
-  const folders: Record<string, PackageSpace> = {};
+  // Top-level folders: each is its own space, by name (opaque to the core); only "private" means something to it.
+  const folders: Record<string, string> = {};
   const addFolder = (dir: string) => {
     if (dir === "" || folders[dir]) return;
-    if (!(PACKAGE_SPACES as readonly string[]).includes(dir)) throw new Error(`site type ${def.type}: folder "${dir}" has no space in Alembic's core yet`);
-    folders[dir] = dir as PackageSpace;
+    folders[dir] = dir;
   };
   for (const d of def.documents) if (d.path.includes("/")) addFolder(topDir(d.path));
   for (const f of def.unitFolders ?? []) addFolder(topDir(f.path));
@@ -138,7 +136,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
       allowed: (def.licences?.choices ?? []).map((c) => c.id),
       open: (def.licences?.choices ?? []).filter((c) => c.open).map((c) => c.id),
     },
-    pathClass(path: string, space: PackageSpace): PathClass {
+    pathClass(path: string, space: string): PathClass {
       if (path === "alembic.json") return "settings";
       // The course-website add-on's places: editors write them (course-website-addon §1).
       if (path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`)) return "material";

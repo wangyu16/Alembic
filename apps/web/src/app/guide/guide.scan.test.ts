@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
 import { GUIDE_GROUPS, GUIDE_ORDER, guideNeighbours } from "./guide-nav";
 
 const APP = join(__dirname, "..");
@@ -60,6 +61,35 @@ describe("guide", () => {
       if (f.endsWith("guide-nav.ts") || f.includes("_components")) continue; // code, not reading
       readerText(readFileSync(f, "utf8")).split("\n").forEach((line, i) => {
         if (banned.test(line)) offenders.push(`${f.slice(GUIDE.length + 1)}:${i + 1}: ${line.trim().slice(0, 80)}`);
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("describes today's flow: no retired course-plan approval or chapter draft/ready mode", () => {
+    const retired = /\b(?:five parts|course plans?|mark(?:ed|s)? (?:the )?(?:chapter )?ready|approv\w* (?:the|its|course) plan|Approve it as it is now|Publish anyway|answer keys?)\b/i;
+    const offenders: string[] = [];
+    for (const f of walk(GUIDE)) {
+      if (f.includes("_components")) continue;
+      readerText(readFileSync(f, "utf8")).split("\n").forEach((line, i) => {
+        if (retired.test(line)) offenders.push(`${f.slice(GUIDE.length + 1)}:${i + 1}: ${line.trim().slice(0, 80)}`);
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("hard-codes no course structure: a unit's document names and folders come from the site type definition", () => {
+    const def = siteType(DEFAULT_SITE_TYPE).definition;
+    // Multi-word labels only: single words such as "Slides" are also ordinary words for a format.
+    const labels = def.documents.map((d) => d.label).filter((l) => /\s/.test(l));
+    const folders = [...new Set(def.documents.map((d) => d.path.split("/")[0]!).filter((x) => !x.includes(".")))];
+    expect(labels.length).toBeGreaterThan(0);
+    const pattern = new RegExp(`(?:${labels.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})|["'\`](?:${folders.join("|")})/`, "i");
+    const offenders: string[] = [];
+    for (const f of [...walk(GUIDE), ...walk(join(APP, "try")), ...walk(join(APP, "..", "lib", "try"))]) {
+      if (f.includes("_components") || f.endsWith("interim-guides.ts") || f.endsWith("examples.ts")) continue;
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        if (!line.trim().startsWith("*") && !line.trim().startsWith("//") && pattern.test(line)) offenders.push(`${f}:${i + 1}: ${line.trim().slice(0, 80)}`);
       });
     }
     expect(offenders).toEqual([]);

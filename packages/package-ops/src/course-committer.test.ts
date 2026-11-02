@@ -435,11 +435,11 @@ describe("course operations in the committer (contract v3 §13.3)", () => {
     const { repo, q } = course();
     let once = true;
     repo.beforeMove = () => { if (once) { once = false; repo.push({ "study-guide/atoms.md": sg("pushed") }); } };
-    q.add(op("o1", "owner", { op: "setChapterMode", slug: "atoms", mode: "draft" }));
+    q.add(op("o1", "owner", { op: "renameChapter", slug: "atoms", title: "Atoms again" }));
     await drainCourse(P, "w", q, repo);
     expect(q.status("o1")).toBe("done");
     expect(repo.file("study-guide/atoms.md")).toBe(sg("pushed"));
-    expect((JSON.parse(repo.file("alembic.json")!) as { chapters: Array<{ mode: string }> }).chapters[1]!.mode).toBe("draft");
+    expect((JSON.parse(repo.file("alembic.json")!) as { chapters: Array<{ title: string }> }).chapters[1]!.title).toBe("Atoms again");
   });
 
   it("[K1.16] restoreChapter (from the removal's parent) brings the chapter and its parts back; a reused slug comes back under a free one, marked restored", async () => {
@@ -455,10 +455,10 @@ describe("course operations in the committer (contract v3 §13.3)", () => {
     // With the real parent id (the fake's ids aren't 40 hex), apply the operation directly.
     const r = applyCourseOp(repo.file("alembic.json"), new Set(["alembic.json", "study-guide/atoms.md", "study-guide/gases.md"]),
       { op: "restoreChapter", slug: "gases", fromCommit: "a".repeat(40) }, () => "doc-x",
-      { snapshot: { chapter: { slug: "gases", title: "Gases", mode: "package" }, files: [{ path: "study-guide/gases.md", content: base }] } });
+      { snapshot: { chapter: { slug: "gases", title: "Gases" }, files: [{ path: "study-guide/gases.md", content: base }] } });
     // Parts the snapshot lacked but the profile now requires are started (concept map and assessment guide: owner 2026-10-30).
     expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "study-guide/gases-restored.md", "concepts/gases-restored.md", "assessment-support/gases-restored.md"]);
-    expect(r.ok && r.manifest.chapters.at(-1)).toEqual({ slug: "gases-restored", title: "Gases (restored)", mode: "package" });
+    expect(r.ok && r.manifest.chapters.at(-1)).toEqual({ slug: "gases-restored", title: "Gases (restored)" });
   });
   it("[K1.18] only the owner changes the licence, and LICENSE and the citation's licence line follow in the same commit", async () => {
     const { repo, q } = course();

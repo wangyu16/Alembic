@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { DEFAULT_SITE_TYPE, LicenseSchema, siteType } from "@alembic/package-contract";
+import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
+import { courseLicences } from "@/lib/site-type-words";
 import { createCourseRepoV3, SqlQueueStore } from "@alembic/package-ops";
 import { findUserInstallation } from "@alembic/github-bridge";
 import { githubUserIdOf, installationOwnership } from "@/lib/github-installation-owner";
@@ -25,7 +26,9 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
   const title = String(formData.get("title") ?? "").trim().slice(0, 200);
-  const license = LicenseSchema.safeParse(formData.get("license"));
+  // One of the course type's licences (its `licences.choices`).
+  const chosen = String(formData.get("license") ?? "");
+  const license = courseLicences().choices.some((c) => c.id === chosen) ? { success: true as const, data: chosen } : { success: false as const };
   // One title per line: someone who knows their table of contents sets up the whole course at once (RC.26).
   const chapters = String(formData.get("chapters") ?? "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
   if (chapters.length > 30) redirect("/workspace?v3=too-many");

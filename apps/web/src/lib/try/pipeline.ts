@@ -4,7 +4,7 @@
  * the file must parse as an orz document without errors; a failed part is
  * made once more, then replaced by the ready-made example. Nothing is saved.
  */
-import { PARTS, systemPrompt, type PartId, type PartSpec } from "./guides";
+import { isPlanning, PARTS, systemPrompt, UNIT_WORD, type PartId, type PartSpec } from "./guides";
 import { sourcesSection, type WikiSource } from "./wikipedia";
 
 export type TryEvent =
@@ -59,7 +59,7 @@ export async function runTry(input: { topic: string; level?: string }, deps: Try
     const title = `${spec.title}: ${topic}`;
     const context = [
       `Topic: ${topic}`, `Level: ${level}`,
-      made["concepts"] ? `The chapter's concept map (follow it):\n${made["concepts"]}` : "",
+      ...PARTS.filter((p) => isPlanning(p.id) && made[p.id]).map((p) => `The ${UNIT_WORD}'s ${p.title.toLowerCase()} (follow it):\n${made[p.id]}`),
       reading ? `Background from Wikipedia (use it; don't copy long passages):\n${reading}` : "",
     ].filter(Boolean).join("\n\n");
     let text: string | null = null;
@@ -72,7 +72,7 @@ export async function runTry(input: { topic: string; level?: string }, deps: Try
       }
     }
     if (text === null) { emitExample(spec, deps, emit); continue; }
-    if (spec.id === "study-guide") text = text.trimEnd() + "\n" + sourcesSection(sources);
+    if (spec.sources) text = text.trimEnd() + "\n" + sourcesSection(sources);
     made[spec.id] = text;
     emit({ type: "file", part: spec.id, path: spec.path(slug), kind: spec.kind, text });
     emit({ type: "step", part: spec.id, title: spec.title, purpose: spec.purpose, status: "done" });

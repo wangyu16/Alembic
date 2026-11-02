@@ -17,7 +17,7 @@ import { mergeRemote } from "./merge";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
 import { activeProfile, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
-import { relativePath } from "@/lib/course-move";
+import { relativePath } from "@/lib/relative-path";
 
 /** Above this a Present post would be refused by the host before reaching Alembic. */
 const PRESENT_MAX_BYTES = 4_000_000;

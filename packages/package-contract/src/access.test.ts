@@ -9,12 +9,12 @@ describe("A2.1 the matrix", () => {
 
   it("matches the design's owner-only, deputy and co-author rows", () => {
     const ownerOnly = ["publish.first", "list", "share", "license.change", "members.manage", "snapshot.restore-course",
-      "coursewerk.update", "handout", "transfer", "archive", "allowance.fund"] as const;
+      "handout", "transfer", "archive", "allowance.fund"] as const;
     for (const a of ownerOnly) {
       expect(can("owner", a), a).toBe(true);
       for (const r of ["deputy", "co-author", "agent", "none"] as const) expect(can(r, a), `${a}/${r}`).toBe(false);
     }
-    for (const a of ["publish.later", "publish.anyway", "obligation.confirm", "suggestion.decide", "update.take"] as const) {
+    for (const a of ["publish.later", "publish.anyway", "suggestion.decide", "update.take"] as const) {
       expect(can("deputy", a), a).toBe(true);
       expect(can("co-author", a), a).toBe(false);
     }

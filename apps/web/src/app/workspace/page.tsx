@@ -5,6 +5,7 @@ import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
 import { SubmitButton } from "./submit-button";
 import { v3Enabled } from "@/lib/db";
+import { courseLicences, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
 import { reconcileArchivedPackages } from "./lifecycle-actions";
 import { PackageActions } from "./_components/package-actions";
 import { PackageSnapshots } from "./_components/package-snapshots";
@@ -13,6 +14,7 @@ import { ArchivedPackages } from "./_components/archived-packages";
 // Per-user page: never prerendered (and must not require env at build time).
 export const dynamic = "force-dynamic";
 
+// The previous model's package form (hidden when the new workspace is on): its own licence list, retired with it (A1).
 const LICENSES = [
   "CC-BY-4.0",
   "CC-BY-SA-4.0",
@@ -115,16 +117,16 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           <form action={createCourseV3Action} className="mt-4 flex flex-col gap-3">
             <div className="flex flex-col gap-3 sm:flex-row">
               <input name="title" required placeholder="Course title" className="input flex-1" />
-              <select name="license" defaultValue="CC-BY-4.0" className="input">
-                {LICENSES.map((l) => <option key={l} value={l}>{LICENSE_OPTION_LABEL[l]}</option>)}
+              <select name="license" defaultValue={courseLicences().default} className="input" aria-label="Licence">
+                {courseLicences().choices.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
               </select>
             </div>
             <label className="text-sm">
               Chapters, one per line (optional; you can add more later)
-              <textarea name="chapters" rows={3} className="input mt-1 w-full" placeholder={"Introduction\nAtoms and Molecules"} />
+              <textarea name="chapters" rows={3} className="input mt-1 w-full" placeholder={unitPlaceholder()} />
             </label>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="start" /> Start all five parts of each chapter now (concept map, study guide, slides, assessment guide, practice); without this, each starts with its study guide
+              <input type="checkbox" name="start" /> {startDocumentsText()}
             </label>
             <div><SubmitButton className="btn btn-primary" pending="Creating… (about 15 seconds)">Create course</SubmitButton></div>
           </form>

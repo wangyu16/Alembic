@@ -6,6 +6,7 @@
 
 import { isRecordsPath, isServerOnlyPath, normalizePath, spaceForPathV3 } from "./contract-v3";
 import { activeProfile, type PathClass } from "./profile";
+import { licenceFileNames } from "./site-type";
 
 export const ROLES = ["owner", "deputy", "co-author", "agent", "operator", "none"] as const;
 export type Role = (typeof ROLES)[number];
@@ -31,8 +32,6 @@ export const ACTIONS = [
   "source.see-pointer",
   "agent.answer",
   "correction.keep-undo",
-  "finding.fix",
-  "obligation.confirm",
   "both-changed.decide",
   "edited-elsewhere.accept-undo",
   "suggestion.decide",
@@ -40,9 +39,6 @@ export const ACTIONS = [
   "history.restore-doc",
   "snapshot.create",
   "snapshot.restore-course",
-  "steering.change",
-  "steering.propose",
-  "coursewerk.update",
   "handout",
   "transfer",
   "transfer.succession",
@@ -102,8 +98,6 @@ export const ACCESS_MATRIX: Readonly<Record<Action, Readonly<Record<Role, Rule>>
   "source.see-pointer":        { owner: Y, deputy: Y, "co-author": Y, agent: Y, operator: N, none: N },
   "agent.answer":              { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
   "correction.keep-undo":      { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
-  "finding.fix":               { owner: Y, deputy: Y, "co-author": Y, agent: Y, operator: N, none: N },
-  "obligation.confirm":        { owner: Y, deputy: Y, "co-author": N, agent: N, operator: N, none: N },
   "both-changed.decide":       { owner: Y, deputy: Y, "co-author": isAddressed, agent: N, operator: N, none: N },
   "edited-elsewhere.accept-undo": { owner: Y, deputy: Y, "co-author": isMaterialsPath, agent: N, operator: N, none: N },
   "suggestion.decide":         { owner: Y, deputy: Y, "co-author": N, agent: N, operator: N, none: N },
@@ -111,9 +105,6 @@ export const ACCESS_MATRIX: Readonly<Record<Action, Readonly<Record<Role, Rule>>
   "history.restore-doc":       { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
   "snapshot.create":           { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
   "snapshot.restore-course":   { owner: Y, deputy: N, "co-author": N, agent: N, operator: N, none: N },
-  "steering.change":           { owner: Y, deputy: Y, "co-author": N, agent: N, operator: N, none: N },
-  "steering.propose":          { owner: Y, deputy: Y, "co-author": Y, agent: Y, operator: N, none: N },
-  "coursewerk.update":         { owner: Y, deputy: N, "co-author": N, agent: N, operator: N, none: N },
   handout:                     { owner: Y, deputy: N, "co-author": N, agent: N, operator: N, none: N },
   transfer:                    { owner: Y, deputy: N, "co-author": N, agent: N, operator: N, none: N },
   "transfer.succession":       { owner: N, deputy: N, "co-author": N, agent: N, operator: Y, none: N },
@@ -153,7 +144,7 @@ export function editActionForPath(path: string): "edit.materials" | "edit.privat
   const p = normalizePath(path);
   // The core's own mechanics files (Alembic's, FD-09): server-generated, harness records, the licence files.
   if (isServerOnlyPath(p) || isRecordsPath(p)) return null;
-  if (p === "LICENSE" || p === "CITATION.cff") return null;
+  if (licenceFileNames().has(p)) return null;
   // Everything else is classified by the content profile (FD-10), then mapped to a permission here.
   return ACTION_FOR_CLASS[activeProfile.pathClass(p, spaceForPathV3(p))];
 }

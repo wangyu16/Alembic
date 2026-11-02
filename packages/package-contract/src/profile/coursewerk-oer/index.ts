@@ -24,7 +24,7 @@ export function firstStudyGuide(chapterTitle: string, uid: string): string {
 // INTERIM (D-126 item 5): starter structures follow the shape of Coursewerk's parts; Coursewerk to confirm.
 const PARTS: readonly UnitPart[] = [
   {
-    id: "concepts", label: "Concept map", published: false,
+    id: "concepts", label: "Concept map",
     path: (s) => `concepts/${s}.md`,
     starter: (title, uid) => {
       const t = oneLine(title);
@@ -56,13 +56,13 @@ Where students usually get stuck, and why.
     },
   },
   {
-    id: "study-guide", label: "Study guide", published: true,
+    id: "study-guide", label: "Study guide",
     path: (s) => `study-guide/${s}.md`,
     starter: (title, uid) => firstStudyGuide(oneLine(title), uid),
   },
   {
     // INTERIM (D-126 item 1): `.slides.md` with an FC-18 header; Coursewerk still writes `slides/<slug>.md` with a deck block.
-    id: "slides", label: "Slides", published: true,
+    id: "slides", label: "Slides",
     path: (s) => `slides/${s}.slides.md`,
     starter: (title, uid) => {
       const t = oneLine(title);
@@ -80,7 +80,7 @@ Where students usually get stuck, and why.
     },
   },
   {
-    id: "assessment-support", label: "Assessment guide", published: false,
+    id: "assessment-support", label: "Assessment guide",
     path: (s) => `assessment-support/${s}.md`,
     starter: (title, uid) => {
       const t = oneLine(title);
@@ -108,7 +108,7 @@ What a student who has met this objective understands.
     },
   },
   {
-    id: "practice", label: "Practice", published: true,
+    id: "practice", label: "Practice",
     path: (s) => `practice/${s}.md`,
     starter: (title, uid) => {
       const t = oneLine(title);

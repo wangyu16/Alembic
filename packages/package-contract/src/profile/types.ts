@@ -5,7 +5,6 @@
  * the first one (FD-09: Coursewerk owns course content). Pure data and pure
  * functions only.
  */
-import type { PackageSpace } from "../spaces";
 
 /**
  * What a path is to the project, in the core's generic terms. The core maps
@@ -29,8 +28,6 @@ export interface UnitPart {
   readonly label: string;
   /** The part's file for a unit slug. */
   path(slug: string): string;
-  /** Shown on the published site (vs. kept in the public copy only). */
-  readonly published: boolean;
   /** The text a newly started part begins with. */
   starter(unitTitle: string, uid: string): string;
 }
@@ -43,7 +40,7 @@ export interface ContentProfile {
   /** Root files allowed in a project. */
   readonly rootFiles: readonly string[];
   /** Top-level folders and the space each one is. */
-  readonly folders: Readonly<Record<string, PackageSpace>>;
+  readonly folders: Readonly<Record<string, string>>;
   /** Files from the project's template that are notes, not documents: never listed, never written by a person. */
   readonly serverOnlyFiles: readonly string[];
   /** Private subfolders allowed (fail closed on any other). */
@@ -63,7 +60,7 @@ export interface ContentProfile {
   /** Licences a project may carry, and which of them are open. */
   readonly licences: { readonly allowed: readonly string[]; readonly open: readonly string[] };
   /** Classify a normalised, classifiable path (the core has already applied hygiene and its own mechanics paths). */
-  pathClass(path: string, space: PackageSpace): PathClass;
+  pathClass(path: string, space: string): PathClass;
   /** Tree-aware problems with a manifest's units against the project's files (empty = valid). */
   unitProblems(units: ReadonlyArray<{ slug: string; title: string }>, files: ReadonlySet<string>): string[];
 }

@@ -10,18 +10,18 @@ export const metadata = {
 const ROLES: Array<{ role: string; can: string; cannot: string }> = [
   {
     role: "Owner",
-    can: "Everything: writes every part, adds chapters, marks chapters ready or back to draft, approves course plans, publishes, invites and removes people, names a deputy.",
+    can: "Everything: writes every page, adds chapters, marks pages completed or back to draft, takes pages off the website and brings them back, sets the course options, publishes, invites and removes people, names a deputy.",
     cannot: "—",
   },
   {
     role: "Deputy",
-    can: "A co-author the owner trusts with more, until a date the owner chooses (at most about six months ahead): writes, adds chapters, marks chapters ready, approves course plans, publishes.",
+    can: "A co-author the owner trusts with more, until a date the owner chooses (at most about six months ahead): writes, adds chapters, marks pages completed, takes pages off the website and brings them back, sets the course options, publishes.",
     cannot: "Invite or remove people, or name a deputy.",
   },
   {
     role: "Co-author",
-    can: "Writes every part of every chapter, the course plan included. Sees the Publish page.",
-    cannot: "Add chapters, mark chapters ready, approve course plans or publish.",
+    can: "Writes every page of every chapter, marks pages completed or back to draft. Sees the Publish page.",
+    cannot: "Add chapters, take pages off the website, change the course options or publish.",
   },
 ];
 
@@ -30,7 +30,7 @@ export default function TogetherPage() {
     <GuidePageShell
       slug="together"
       title="Working together"
-      lede="A course can have several people. The owner decides who works on it; everyone writes; the owner, or a deputy, approves and publishes."
+      lede="A course can have several people. The owner decides who works on it; everyone writes and marks pages completed; the owner, or a deputy, publishes."
     >
       <GuideSection heading="Who can do what">
         <div className="overflow-x-auto">
@@ -116,9 +116,9 @@ export default function TogetherPage() {
           <Link href="/guide/writing">Writing and saving</Link>.
         </p>
         <p>
-          When a co-author changes a concept map or an assessment guide, the owner or
-          deputy approves the course plan again before that chapter&rsquo;s changes are
-          published.
+          When anyone edits a completed page, the change goes public at the next
+          Publish, unless the owner or deputy has turned on the course option that
+          returns an edited completed page to draft.
         </p>
       </GuideSection>
 

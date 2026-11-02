@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { GuidePageShell, GuideSection, GuideShot } from "../_components/guide-page-shell";
+import { LabelList, sectionDocs, unitDocs } from "../_components/course-type";
 
 export const metadata = {
   title: "Writing and saving — Alembic Guide",
@@ -20,12 +21,12 @@ export default function WritingPage() {
     <GuidePageShell
       slug="writing"
       title="Writing and saving"
-      lede="Every part of a chapter opens in the same editor. You type; Alembic keeps every change on your computer at once and saves it to the course shortly after. This page explains the editor, and exactly when your words reach the course."
+      lede="Every document of a chapter opens in the same editor. You type; Alembic keeps every change on your computer at once and saves it to the course shortly after. This page explains the editor, and exactly when your words reach the course."
     >
       <GuideSection heading="Opening a document">
         <p>
-          On the course page, click a part under a chapter, for example{" "}
-          <strong>Study guide</strong>. The top bar shows <strong>← Course</strong>{" "}
+          On the course page, click one of a chapter&rsquo;s documents, for example{" "}
+          <strong>{unitDocs[0]?.label}</strong>. The top bar shows <strong>← Course</strong>{" "}
           (back to the course page) and the document&rsquo;s title. On the right are the
           saving line and <strong>Download</strong>; slides also have{" "}
           <strong>Present</strong>.
@@ -34,7 +35,7 @@ export default function WritingPage() {
           src="/guide/doc-study.webp"
           width={1100}
           height={513}
-          alt="A study guide open in the editor, in Split view: the text on the left and the finished page on the right. Toolbar: Editor, Split, Preview, Theme, Width, a Saved dot, Sync scroll and Save. Above it: 'Saved to the course' and Download."
+          alt="A document open in the editor, in Split view: the text on the left and the finished page on the right. Toolbar: Editor, Split, Preview, Theme, Width, a Saved dot, Sync scroll and Save. Above it: 'Saved to the course' and Download."
         />
       </GuideSection>
 
@@ -146,10 +147,17 @@ export default function WritingPage() {
           if you need one back now, <Link href="/contact">write to us</Link>.
         </p>
         <p>
-          In a study guide, each section that starts with a <code>##</code> heading
-          counts as its own place: two people writing in different sections at the same
-          time never get in each other&rsquo;s way. In the other parts, the whole
-          document is one place, so agree who is writing which part.
+          {sectionDocs.length ? (
+            <>
+              In the <LabelList labels={sectionDocs.map((d) => d.label.toLowerCase())} />,
+              each section that starts with a <code>##</code> heading counts as its own
+              place: two people writing in different sections at the same time never
+              get in each other&rsquo;s way. In the other documents, the whole document
+              is one place, so agree who is writing which.
+            </>
+          ) : (
+            <>The whole document is one place, so agree who is writing which.</>
+          )}
         </p>
       </GuideSection>
 
@@ -158,8 +166,9 @@ export default function WritingPage() {
           A picture already on the web can be shown by its address:{" "}
           <code>![A short description](https://…/picture.png)</code>. Always write the
           description; it is read aloud to students who can&rsquo;t see the picture.
-          Adding your own pictures from the editor is not possible yet; see{" "}
-          <Link href="/guide/coming-later">Coming later</Link> for what to do meanwhile.
+          You can also add a picture of your own from the editor (up to 4 MB): it is
+          kept with the course, and a picture added to a page in the private
+          instructor folder is kept there too, so it is never published.
         </p>
       </GuideSection>
     </GuidePageShell>

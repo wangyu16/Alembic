@@ -48,6 +48,20 @@ export function siteType(key: string): LoadedSiteType {
   return t;
 }
 
+/**
+ * The files Alembic writes for a site's licence (its type's `licences`: every choice's files and the citation file).
+ * Alembic keeps them in step with the licence, so nobody edits, moves or deletes them by hand.
+ */
+export function licenceFileNames(key: string = DEFAULT_SITE_TYPE): ReadonlySet<string> {
+  const l = (SITE_TYPES.get(key) ?? siteType(DEFAULT_SITE_TYPE)).definition.licences;
+  return new Set([...(l?.choices ?? []).flatMap((c) => Object.keys(c.files)), ...(l?.citation ? [l.citation.file] : [])]);
+}
+
+/** The citation file Alembic keeps the licence line of (its type's `licences.citation.file`), if any. */
+export function citationFileName(key: string = DEFAULT_SITE_TYPE): string | null {
+  return (SITE_TYPES.get(key) ?? siteType(DEFAULT_SITE_TYPE)).definition.licences?.citation?.file ?? null;
+}
+
 /** How concurrent edits to a file of the default site type are combined (its definition's `edits`). */
 export function editsForPath(path: string): import("./edits").Edits {
   return editsFor(siteType(DEFAULT_SITE_TYPE).definition, path);

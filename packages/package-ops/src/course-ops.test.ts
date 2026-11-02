@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyCourseOp, parseCourseOp, type CourseOp } from "./course-ops";
 
-const manifest = (chapters: Array<{ slug: string; title: string; mode?: string }>) =>
-  `${JSON.stringify({ schemaVersion: 3, packageId: "pkg-x-abc123", title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-29T00:00:00Z", chapters: chapters.map((c) => ({ mode: "package", ...c })) }, null, 2)}\n`;
+const manifest = (chapters: Array<{ slug: string; title: string }>) =>
+  `${JSON.stringify({ schemaVersion: 3, packageId: "pkg-x-abc123", title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-29T00:00:00Z", chapters }, null, 2)}\n`;
 const parts = (slug: string) => [`concepts/${slug}.md`, `study-guide/${slug}.md`, `slides/${slug}.slides.md`, `assessment-support/${slug}.md`, `practice/${slug}.md`];
 let n = 0;
 const uid = () => `doc-test${String(++n).padStart(8, "0")}`;
@@ -27,11 +27,10 @@ describe("course operations applied at the head (K1.15)", () => {
     const out = run(start, paths, [
       { op: "renameChapter", slug: "gases", title: "The Gas Laws" },
       { op: "renameChapter", slug: "atoms", title: "Atomic Structure" },
-      { op: "setChapterMode", slug: "atoms", mode: "draft" },
       { op: "moveChapter", slug: "atoms", toIndex: 0 },
     ]);
     expect(out.results.every((r) => r.ok)).toBe(true);
-    expect(out.chapters).toEqual([{ slug: "atoms", title: "Atomic Structure", mode: "draft" }, { slug: "gases", title: "The Gas Laws", mode: "package" }]);
+    expect(out.chapters).toEqual([{ slug: "atoms", title: "Atomic Structure" }, { slug: "gases", title: "The Gas Laws" }]);
   });
   it("[K1.15] an operation that no longer applies is refused with a reason, and nothing is written", () => {
     const out = run(manifest([{ slug: "gases", title: "Gases" }]), new Set(parts("gases")), [
@@ -67,7 +66,10 @@ describe("course operations applied at the head (K1.15)", () => {
     expect(parseCourseOp({ op: "removeChapter", slug: "../x" })).toBeNull();
     expect(parseCourseOp({ op: "setCourseDetails" })).toBeNull();
     const d = applyCourseOp(manifest([]), new Set(), parseCourseOp({ op: "setCourseDetails", description: "An open course." })!, uid);
-    expect(d.ok && JSON.parse((d.writes[0] as { content: string }).content).description).toBe("An open course.");
+    expect(d.ok && JSON.parse((d.writes[0] as { content: string }).content).details).toEqual({ description: "An open course." });
+    // [FD-10] only the site type's details, each within its own limit
+    expect(parseCourseOp({ op: "setCourseDetails", details: { discipline: "chemistry" } })).toBeNull();
+    expect(parseCourseOp({ op: "setCourseDetails", details: { audience: "x".repeat(500) } })).toEqual({ op: "setCourseDetails", details: { audience: "x".repeat(200) } });
   });
   it("[K1.15] renaming a chapter that already lacks a required part isn't a new problem (problems compare under the new title)", () => {
     const r = applyCourseOp(manifest([{ slug: "gases", title: "Gases" }]), new Set(["study-guide/gases.md"]), { op: "renameChapter", slug: "gases", title: "The Gas Laws" }, uid);

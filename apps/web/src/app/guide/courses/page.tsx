@@ -1,26 +1,19 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
+import { defaultLicence, FIRST_UNIT, LabelList, licences, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
 
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
   description:
-    "What a course holds, how to create one, the five parts of every chapter, draft chapters, adding chapters, and everything on the course page.",
+    "What a course holds, how to create one, the documents of each chapter and where their list comes from, page status, adding chapters, and everything on the course page.",
 };
-
-const PARTS: Array<{ name: string; what: string }> = [
-  { name: "Concept map", what: "The chapter's key ideas and how they connect: its scope, a summary, what students need first, the objectives section by section, and where students usually get stuck. Part of the course plan." },
-  { name: "Study guide", what: "The main reading for students, with formulas, tables and diagrams." },
-  { name: "Slides", what: "A deck to teach the chapter in class." },
-  { name: "Assessment guide", what: "What students should be able to do, and how questions check it, objective by objective. Part of the course plan." },
-  { name: "Practice", what: "Questions with worked answers." },
-];
 
 export default function CoursesPage() {
   return (
     <GuidePageShell
       slug="courses"
       title="Courses and chapters"
-      lede="A course is a title, a licence, and chapters in order. Every chapter has the same five parts. This page covers creating a course, adding chapters, and everything you find on the course page."
+      lede="A course is a title, a licence, and chapters in order. Which documents each chapter has comes from the course's type. This page covers creating a course, adding chapters, and everything you find on the course page."
     >
       <GuideSection heading="Where your course is kept">
         <p>
@@ -30,8 +23,8 @@ export default function CoursesPage() {
           it through Alembic.
         </p>
         <p>
-          When you publish, Alembic makes a <strong>public copy</strong> of the ready
-          chapters, also in your GitHub account, and builds the{" "}
+          When you publish, Alembic makes a <strong>public copy</strong> of the pages
+          marked completed, also in your GitHub account, and builds the{" "}
           <strong>course website</strong> from it. The public copy and the website are
           open to everyone. See <Link href="/guide/publish">Publishing and your website</Link>.
         </p>
@@ -47,22 +40,27 @@ export default function CoursesPage() {
             <strong>Course title.</strong> It becomes the title of your website.
           </li>
           <li>
-            <strong>Licence.</strong> How others may reuse your work.{" "}
-            <em>CC BY 4.0</em> (chosen for you): anyone may reuse it with credit.{" "}
-            <em>CC BY-SA 4.0</em>: with credit, and they share theirs the same way.{" "}
-            <em>CC BY-NC 4.0</em>: with credit, not for profit.{" "}
-            <em>CC BY-NC-SA 4.0</em>: both of those. <em>CC0 1.0</em>: no conditions at
-            all. <em>Private (all rights reserved)</em>: no reuse without asking you.
+            <strong>Licence.</strong> How others may reuse your work. The choices are
+            those of your course&rsquo;s type:
+            <ul data-testid="licence-choices">
+              {licences.map((l) => (
+                <li key={l.id}>
+                  {l.label}
+                  {l.id === defaultLicence?.id ? " (chosen for you)" : ""}
+                </li>
+              ))}
+            </ul>
             Choose with care: the licence can&rsquo;t yet be changed from the workspace.
           </li>
           <li>
-            <strong>Chapters, one per line</strong> (optional). Up to 30. Leave it
-            empty and the course starts with one chapter called <em>Introduction</em>.
+            <strong>Chapters, one per line</strong> (optional). Up to 30.
+            {FIRST_UNIT ? <> Leave it empty and the course starts with one {UNIT} called <em>{FIRST_UNIT}</em>.</> : null}
           </li>
           <li>
-            <strong>Start every chapter&rsquo;s five parts now</strong>. Ticked: every
-            chapter starts with all five parts. Not ticked: each chapter starts with its
-            study guide only, and you start the others when you want them.
+            <strong>A tick box</strong> to start every document of each {UNIT} now. Ticked: every {UNIT}{" "}
+            starts with all {unitDocs.length} of its documents. Not ticked: each {UNIT} starts
+            with only <LabelList labels={requiredUnitDocs.map((d) => d.label)} />, and you
+            start the others when you want them.
           </li>
         </ul>
         <p>
@@ -76,54 +74,48 @@ export default function CoursesPage() {
         </p>
       </GuideSection>
 
-      <GuideSection heading="The five parts of a chapter">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[0.95rem]">
-            <thead>
-              <tr className="border-b border-edge text-ink">
-                <th scope="col" className="py-2 pr-4 font-medium">Part</th>
-                <th scope="col" className="py-2 font-medium">What it is for</th>
-              </tr>
-            </thead>
-            <tbody>
-              {PARTS.map((p) => (
-                <tr key={p.name} className="border-b border-edge-soft align-top">
-                  <th scope="row" className="py-2 pr-4 font-medium whitespace-nowrap text-ink">{p.name}</th>
-                  <td className="py-2">{p.what}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <GuideSection heading="The documents of a chapter">
         <p>
-          The <strong>concept map</strong> and the <strong>assessment guide</strong>{" "}
-          together are the chapter&rsquo;s <strong>course plan</strong>. The owner (or
-          deputy) approves the plan before the chapter is published, and again after
-          the plan changes.
+          Which documents a {UNIT} has, what they are called and where they are kept
+          come from your course&rsquo;s <strong>type</strong>, not from Alembic. Your
+          course&rsquo;s type gives every {UNIT} these:
         </p>
+        <UnitDocsTable />
         <p>
-          Each part starts with a few headings or an example to show its shape: the
-          concept map and assessment guide with their sections, the slides with a title
-          slide, practice with one question and its answer. Keep the headings; replace
-          the rest.
+          Each document starts from the type&rsquo;s own starter: a few headings or an
+          example to show its shape. Keep what helps; replace the rest.
         </p>
+        {siteDocs.length ? (
+          <p>
+            Documents for the whole course rather than one {UNIT}:{" "}
+            <LabelList labels={siteDocs.map((d) => d.label)} />.
+          </p>
+        ) : null}
         <GuideNote>
           <p>
-            All five parts appear on your public website once the chapter is published,
-            the assessment guide included. Don&rsquo;t put anything students must not
-            see, such as answer keys for graded tests, in a chapter&rsquo;s parts.
+            Every page you mark completed appears on your public website after the
+            next Publish. Don&rsquo;t put anything students must not see in such a
+            page: only files in the private instructor folder stay private, because of
+            where they are (see <Link href="/guide/publish">Publishing and your website</Link>).
           </p>
         </GuideNote>
       </GuideSection>
 
-      <GuideSection heading="Draft and ready chapters">
+      <GuideSection heading="Draft and completed pages">
         <p>
-          Every new chapter starts as a <strong>draft</strong>, shown by a grey{" "}
-          <strong>Draft</strong> label on the course page. Drafts are not published.
-          When a chapter is ready for students, the owner or deputy presses{" "}
-          <strong>Mark ready</strong> on the Publish page. <strong>Back to draft</strong>{" "}
-          there turns it back: the website then keeps the chapter as it was last
-          published, and new edits wait.
+          Every new page starts as a <strong>draft</strong>. Drafts are not published.
+          When a page is done, anyone who writes in the course presses{" "}
+          <strong>Mark completed</strong> at the top of the page, or marks many at once
+          on the Publish page; the next Publish puts it on the website.{" "}
+          <strong>Back to draft</strong> turns it back: the website then keeps the page
+          as it was last published, and new edits wait. The owner or deputy can also{" "}
+          <strong>Take off the website</strong> a published page, and{" "}
+          <strong>Bring back</strong> one taken off.
+        </p>
+        <p>
+          A course option (owner or deputy) makes any saved edit to a completed page
+          turn it back into a draft, so changes go public only after someone marks the
+          page completed again.
         </p>
       </GuideSection>
 
@@ -142,27 +134,28 @@ export default function CoursesPage() {
             <strong>Publish</strong>: the other course pages.
           </li>
           <li>
-            The chapters, numbered in order. Under each, its parts; click one to open it
-            in the editor. Parts not yet started are listed after{" "}
-            <strong>Not started</strong>, each with a <strong>Start</strong> button, and{" "}
-            <strong>Start all</strong> when more than one is missing.
+            The {UNITS}, numbered in order, each with how many of its pages are
+            completed. Beside each, its documents (a ✓ marks a completed page); click
+            one to open it in the editor. Documents not yet started each have a{" "}
+            <strong>Start</strong> button, and <strong>Start all</strong> when more than
+            one is missing.
           </li>
           <li>
             <strong>Add chapters</strong> (owner and deputy only).
           </li>
           <li>
             <strong>Course-wide files</strong>: documents that belong to the whole
-            course rather than one chapter, such as the <em>Course map</em>.
+            course rather than one {UNIT}.
           </li>
           <li>
-            <strong>Instructor only</strong>: documents that are never published and
-            never appear on the website. You can read what is there; writing your own
-            private instructor documents in the workspace is{" "}
+            <strong>Instructor only</strong>: the private folder. Files there are never
+            published and never appear on the website, because of where they are.
+            Starting your own private instructor documents in the workspace is{" "}
             <Link href="/guide/coming-later">coming later</Link>.
           </li>
         </ul>
         <p>
-          When you add chapters or start parts, a note at the top says they appear in a
+          When you add {UNITS} or start documents, a note at the top says they appear in a
           few seconds, and the page refreshes by itself until they do.
         </p>
       </GuideSection>
@@ -171,9 +164,9 @@ export default function CoursesPage() {
         <p>
           Open <strong>Add chapters</strong> on the course page. Type or paste chapter
           titles, one per line; a whole table of contents is fine, up to 30 at a time.
-          Keep <strong>Also start each chapter&rsquo;s five parts</strong> ticked to
-          start all their parts too. Press <strong>Add</strong>. The chapters are added
-          at the end of the course, as drafts.
+          Keep the tick box ticked to start every document of each new {UNIT} too.
+          Press <strong>Add</strong>. The {UNITS} are added at the end of the course;
+          their pages start as drafts.
         </p>
         <p>
           Add chapters in the order you teach them: chapters can&rsquo;t yet be moved,

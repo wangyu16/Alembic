@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { GUIDE_GROUPS, type GuidePage as GuidePageMeta } from "./guide-nav";
+import { listText, SITE, UNIT, unitDocs } from "./_components/course-type";
 
 export const metadata = {
   title: "Guide — Alembic",
@@ -270,11 +271,11 @@ export default function GuidePage() {
         </h1>
         <div className="flex max-w-2xl flex-col gap-3 text-lg leading-relaxed text-muted text-pretty">
           <p>
-            Alembic helps you build a course chapter by chapter: for each chapter a
-            concept map, a study guide, slides, an assessment guide and practice
-            questions. Your course is kept privately in your own GitHub account, and
-            your words are saved to it as you write. When chapters are ready, one
-            Publish puts them on an open course website for your students.
+            Alembic helps you build a {SITE} {UNIT} by {UNIT}, with the documents your
+            course&rsquo;s type gives each {UNIT}: {listText(unitDocs.map((d) => d.label.toLowerCase()))}.
+            Your course is kept privately in your own GitHub account, and your words
+            are saved to it as you write. When pages are completed, one Publish puts
+            them on an open course website for your students.
           </p>
           <p>
             New here? Start with the <Link href="/guide/start" className="link">Quick start</Link>.

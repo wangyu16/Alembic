@@ -1,7 +1,9 @@
 /**
  * Wikipedia as try mode's only outside source (design §12.5): a search, then
  * plain-text extracts of the top articles. Every URL passes the fetch policy
- * (Wikipedia only). The chapter ends with their CC BY-SA attribution.
+ * (Wikipedia only). The sample ends with their attribution. CC BY-SA 4.0 is
+ * Wikipedia's own text licence, a fact about the source: it is not one of the
+ * course type's licence choices and says nothing about the course's licence.
  */
 import { checkFetchUrl } from "@alembic/package-contract";
 
@@ -35,5 +37,5 @@ export async function wikipediaSources(topic: string, n = 2, chars = 3500): Prom
 
 export function sourcesSection(sources: WikiSource[]): string {
   if (sources.length === 0) return "";
-  return `\n## Sources\n\n${sources.map((s) => `- [${s.title}](${s.url}), Wikipedia, licensed CC BY-SA 4.0.`).join("\n")}\n\nThis demo also uses the model's own knowledge. It uses no textbooks or uploads, and it is not checked as a real course would be.\n`;
+  return `\n## Sources\n\n${sources.map((s) => `- [${s.title}](${s.url}), from Wikipedia, whose text is licensed CC BY-SA 4.0.`).join("\n")}\n\nThis demo also uses the model's own knowledge. It uses no textbooks or uploads, and no one has checked what it wrote.\n`;
 }

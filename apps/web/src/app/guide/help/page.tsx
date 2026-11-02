@@ -38,12 +38,13 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     ),
   },
   {
-    q: "My chapter isn’t on the website.",
+    q: "My page isn’t on the website.",
     a: (
       <>
-        Open the Publish page. The chapter must be marked ready, its course plan
-        approved, and the checks passed; <em>The most recent Publish</em> says which of
-        these held it back. Then press Publish again. See{" "}
+        Open the Publish page. Only pages marked completed go up: the badge beside
+        each page says what Publish will do with it. Mark the page completed, then
+        press Publish again. If the page couldn&rsquo;t be built, it is listed under
+        the website&rsquo;s address; open it to fix it. See{" "}
         <Link href="/guide/publish">Publishing and your website</Link>.
       </>
     ),
@@ -102,7 +103,7 @@ export default function HelpPage() {
       <GuideSection heading="When something isn’t working">
         <p>It helps us most if you include:</p>
         <ul>
-          <li>the course name, and which chapter and part;</li>
+          <li>the course name, and which page;</li>
           <li>what you pressed, and what you expected;</li>
           <li>the exact words of any message on the page (copy them, or take a picture of the screen).</li>
         </ul>

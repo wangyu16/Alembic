@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { GuideExample, GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
+import { UNIT, UNITS } from "../_components/course-type";
 
 export const metadata = {
   title: "Fast path for experienced users — Alembic Guide",
   description:
-    "Already know your course? Create it with all chapters and parts in one step, paste a table of contents into Add chapters, start every part, mark chapters ready and publish.",
+    "Already know your course? Create it with all chapters and their documents in one step, paste a table of contents into Add chapters, start every document, mark pages completed and publish.",
 };
 
 export default function FastPathPage() {
@@ -18,13 +19,13 @@ export default function FastPathPage() {
         <p>
           On your <Link href="/workspace">Workspace</Link>, in the{" "}
           <strong>New course</strong> box: type the title, choose the licence, paste
-          your table of contents into <strong>Chapters, one per line</strong>, tick{" "}
-          <strong>Start every chapter&rsquo;s five parts now</strong>, and press{" "}
+          your table of contents into <strong>Chapters, one per line</strong>, tick the
+          box to start every document of each {UNIT}, and press{" "}
           <strong>Create course</strong>. About 15 seconds later the course page opens
-          with every chapter and all its parts.
+          with every {UNIT} and all its documents.
         </p>
         <GuideExample label="Paste one chapter title per line. No numbers needed: the course numbers them in this order.">
-          {"Matter and Measurement\nAtoms, Molecules, and Ions\nStoichiometry\nReactions in Aqueous Solutions\nGases"}
+          {"First chapter title\nSecond chapter title\nThird chapter title"}
         </GuideExample>
         <GuideNote>
           <p>
@@ -39,24 +40,23 @@ export default function FastPathPage() {
       <GuideSection heading="2 · Add chapters to a course you already have">
         <p>
           On the course page, open <strong>Add chapters</strong>, paste the titles one
-          per line, keep <strong>Also start each chapter&rsquo;s five parts</strong>{" "}
-          ticked, and press <strong>Add</strong>. The chapters are added at the end, as
-          drafts, and appear after a few seconds (up to a minute when the course is busy). Only the course&rsquo;s owner or deputy
+          per line, keep the box to start every document ticked, and press{" "}
+          <strong>Add</strong>. The {UNITS} are added at the end, their pages as drafts,
+          and appear after a few seconds (up to a minute when the course is busy). Only the course&rsquo;s owner or deputy
           sees this box.
         </p>
       </GuideSection>
 
-      <GuideSection heading="3 · Start any missing parts">
+      <GuideSection heading="3 · Start any missing documents">
         <p>
-          A chapter with parts not yet started shows them under{" "}
-          <strong>Not started</strong>. Press <strong>Start all</strong> to start them
-          together, or one <strong>Start …</strong> button for a single part.
+          A {UNIT} with documents not yet started shows a <strong>Start …</strong>{" "}
+          button for each. Press <strong>Start all</strong> to start them together.
         </p>
       </GuideSection>
 
       <GuideSection heading="4 · Write, or paste what you have">
         <p>
-          Open each part from the course page and write, or paste text you already
+          Open each document from the course page and write, or paste text you already
           have. Text written in Markdown keeps its formatting; see{" "}
           <Link href="/guide/formats">Writing formats</Link>. Your words are saved to
           the course 30 seconds after you stop typing, or at once with{" "}
@@ -71,13 +71,13 @@ export default function FastPathPage() {
         </p>
       </GuideSection>
 
-      <GuideSection heading="5 · Mark ready, approve, Publish">
+      <GuideSection heading="5 · Mark pages completed, then Publish">
         <p>
-          Open <strong>Publish</strong>. For each chapter you want public: press{" "}
-          <strong>Mark ready</strong>, read its concept map and assessment guide, and
-          press <strong>Approve it as it is now</strong>. Then press{" "}
-          <strong>Publish</strong> once for the whole course. Chapters still in draft
-          are left out; they join a later Publish.
+          Open <strong>Publish</strong>. Press <strong>Mark chapter completed</strong>{" "}
+          in each {UNIT}&rsquo;s row you want public, or{" "}
+          <strong>Mark all … drafts completed</strong> for the whole course. Then press{" "}
+          <strong>Publish</strong> once. Pages still in draft are left out; they join a
+          later Publish once they are completed.
         </p>
       </GuideSection>
 
@@ -85,20 +85,21 @@ export default function FastPathPage() {
         <p>
           When the Publish is done, the Publish page shows the course website&rsquo;s
           address. Give it to your students. To update the website later, edit and
-          press <strong>Publish</strong> again; chapters changed since the last time
-          are marked <em>edited since the last Publish</em>.
+          press <strong>Publish</strong> again: completed pages changed since the last
+          time are marked <em>goes up</em> on the Publish page.
         </p>
       </GuideSection>
 
       <GuideSection heading="Worth knowing">
         <ul>
           <li>
-            Changing a concept map or an assessment guide after approving it means
-            approving it again before that chapter&rsquo;s changes are published.
+            An edit to a completed page goes public at the next Publish. If you want
+            every change looked at first, the owner or deputy can turn on the course
+            option that makes an edit return a completed page to draft.
           </li>
           <li>
-            Co-authors can write everything in the chapters; only the owner or deputy
-            adds chapters, marks them ready, approves and publishes. See{" "}
+            Co-authors write everything and mark pages completed; only the owner or
+            deputy adds {UNITS} and publishes. See{" "}
             <Link href="/guide/together">Working together</Link>.
           </li>
           <li>

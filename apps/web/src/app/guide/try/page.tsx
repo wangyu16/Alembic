@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection, GuideShot } from "../_components/guide-page-shell";
+import { listText } from "../_components/course-type";
+import { PARTS, UNIT_WORD } from "@/lib/try/guides";
 
 export const metadata = {
   title: "Try it without an account — Alembic Guide",
@@ -28,13 +30,13 @@ export default function TryGuidePage() {
             unless a workshop leader gave you one.
           </li>
           <li>
-            Press <strong>Make a sample chapter</strong>. The five parts appear one after
-            another, in the order a chapter is built: concept map, assessment guide,
-            study guide, slides, practice. Each says <em>Writing…</em> and then{" "}
-            <em>Done</em>.
+            Press <strong>Make a sample {UNIT_WORD}</strong>. Its documents appear one
+            after another, the planning documents first:{" "}
+            {listText(PARTS.map((p) => p.title.toLowerCase()))}. Each says{" "}
+            <em>Writing…</em> and then <em>Done</em>.
           </li>
           <li>
-            Press <strong>Open in the editor</strong> under any part to read it and try
+            Press <strong>Open in the editor</strong> under any document to read it and try
             the editor. You can type in it.
           </li>
         </ol>
@@ -42,7 +44,7 @@ export default function TryGuidePage() {
           src="/guide/try.webp"
           width={1100}
           height={458}
-          alt="The Try it page: a yellow note says this is a demo and nothing is saved; a short introduction lists the five parts of a chapter in order; a Try it button."
+          alt="The Try it page: a yellow note says this is a demo and nothing is saved; a short introduction lists the documents of a sample chapter in order; a Try it button."
         />
       </GuideSection>
 
@@ -50,8 +52,9 @@ export default function TryGuidePage() {
         <ul>
           <li>
             The sample is written by a fast, low-cost AI model from its own knowledge
-            and Wikipedia; the Wikipedia articles it used are listed at the end. It is a
-            demonstration, not checked as a real course is.
+            and Wikipedia; the Wikipedia articles it used are listed at the end, with
+            Wikipedia&rsquo;s own licence. It is a demonstration: no one has checked what
+            it wrote.
           </li>
           <li>
             Nothing is kept. When you leave the page the sample is gone. In the editor,{" "}
@@ -61,10 +64,6 @@ export default function TryGuidePage() {
           <li>
             The number of samples per day is limited. Past the limit, or when the
             service is resting, you get a ready-made sample chapter instead.
-          </li>
-          <li>
-            The concept map step shows <em>Plan approved (a click in the real
-            product)</em>: in your own course, you approve the plan yourself.
           </li>
         </ul>
         <GuideNote>

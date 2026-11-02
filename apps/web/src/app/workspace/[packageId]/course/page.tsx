@@ -7,6 +7,7 @@ import { clientForCourse } from "@/lib/github";
 import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
+import { unitPlaceholder } from "@/lib/site-type-words";
 import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { CHAPTER_PARTS } from "@alembic/package-ops";
 import { SubmitButton } from "../../submit-button";
@@ -141,7 +142,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <form action={addChaptersAction.bind(null, packageId)} className="mt-3 space-y-3">
             <label className="block text-sm text-muted">
               Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
-              <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={"Atoms and Molecules\nStoichiometry\nGases"} />
+              <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder()} />
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="start" defaultChecked /> Start all {CHAPTER_PARTS.length} parts of each chapter ({CHAPTER_PARTS.map((x) => x.label.toLowerCase()).join(", ")}); without this, each starts with {activeProfile.unitParts.filter((p) => activeProfile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase()).join(", ")}

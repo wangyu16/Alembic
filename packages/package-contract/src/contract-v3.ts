@@ -14,7 +14,13 @@
 import { activeProfile } from "./profile";
 import { z } from "zod";
 import { PathLayerError } from "./layers";
-import { SpaceBoundaryViolation, type PackageSpace } from "./spaces";
+import { SpaceBoundaryViolation } from "./spaces";
+
+/**
+ * A v3 space: a top-level folder of the site type, by name (opaque to the core), or one of the core's own two:
+ * "private" (never public) and "metadata" (Alembic's root files and dot-folders).
+ */
+export type SpaceV3 = string;
 
 /* -------------------------------------------------------------------------- *
  * §2.1 Path hygiene
@@ -65,10 +71,10 @@ export const ROOT_FILES_V3: readonly string[] = activeProfile.rootFiles;
 export const ROOT_DIRS_V3 = [".alembic", ".github"] as const;
 
 /** Top-level folders: the active content profile's (FD-10). */
-const SPACE_DIRS_V3: Readonly<Record<string, PackageSpace>> = activeProfile.folders;
+const SPACE_DIRS_V3: Readonly<Record<string, SpaceV3>> = activeProfile.folders;
 
 /** v3 classification: hygiene first, then the first segment decides. */
-export function spaceForPathV3(path: string): PackageSpace {
+export function spaceForPathV3(path: string): SpaceV3 {
   const p = normalizePath(path);
   const [first, ...rest] = p.split("/");
   if (rest.length === 0) {

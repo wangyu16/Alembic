@@ -1,9 +1,10 @@
 import { GuideExample, GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
+import { LabelList, sectionDocs } from "../_components/course-type";
 
 export const metadata = {
   title: "Writing formats — Alembic Guide",
   description:
-    "How to write in Alembic documents, with examples: headings, emphasis, lists, tables, pictures, math, chemistry, boxes, tabs, multiple-choice questions, and slides.",
+    "How to write in Alembic documents, with examples: headings, emphasis, lists, tables, pictures, math, chemistry, boxes, tabs, line breaks, and slides.",
 };
 
 export default function FormatsPage() {
@@ -26,10 +27,13 @@ export default function FormatsPage() {
         <GuideExample label="A line starting with # is the page title; ## starts a section, ### a smaller one.">
           {"# Gases\n\n## Pressure\n\n### Units of pressure"}
         </GuideExample>
-        <p>
-          In a study guide, each <code>##</code> section is its own place when two
-          people write at once, so give each topic its own <code>##</code> heading.
-        </p>
+        {sectionDocs.length ? (
+          <p>
+            In the <LabelList labels={sectionDocs.map((d) => d.label.toLowerCase())} />,
+            each <code>##</code> section is its own place when two people write at once,
+            so give each topic its own <code>##</code> heading.
+          </p>
+        ) : null}
         <GuideExample label="Bold, italic, highlighted, subscript and superscript.">
           {"**bold**   *italic*   ==highlighted==   H~2~O   x^2^"}
         </GuideExample>
@@ -77,21 +81,25 @@ export default function FormatsPage() {
         </GuideExample>
       </GuideSection>
 
-      <GuideSection heading="Tabs and practice questions">
+      <GuideSection heading="Tabs">
         <p>
-          Practice questions use tabs: one tab for the question, one for the answer.
+          Tabs show one panel at a time; the reader clicks a tab&rsquo;s name to switch.
           The outer mark has four colons, each tab three.
         </p>
         <GuideExample>
-          {":::: tabs\n::: tab Q 1\n*multiple-choice* Which gas law relates pressure and volume at constant temperature?\n\nA. Boyle's law\\\nB. Charles's law\\\nC. Avogadro's law\\\nD. Dalton's law\n:::\n::: tab Answer\n**A.** At constant temperature, $P_1V_1 = P_2V_2$.\n:::\n::::"}
+          {":::: tabs\n::: tab First\nWhat the first tab shows.\n:::\n::: tab Second\nWhat the second tab shows.\n:::\n::::"}
+        </GuideExample>
+      </GuideSection>
+
+      <GuideSection heading="Line breaks">
+        <GuideExample label="Short lines that belong together, such as a list of options: end every line but the last with a backslash. Without it the lines run together into one.">
+          {"A. First option\\\nB. Second option\\\nC. Third option"}
         </GuideExample>
         <GuideNote>
           <p>
-            <strong>Multiple-choice options:</strong> end every option line but the last
-            with a backslash <code>\</code>, as above. Without it the options run
-            together into one line. Write <code>A.</code> rather than <code>(A)</code>:
-            the letter <code>(C)</code> in brackets turns into the © sign unless you
-            write <code>\(C)</code>.
+            Write <code>A.</code> rather than <code>(A)</code>: the letter{" "}
+            <code>(C)</code> in brackets turns into the © sign unless you write{" "}
+            <code>\(C)</code>.
           </p>
         </GuideNote>
       </GuideSection>

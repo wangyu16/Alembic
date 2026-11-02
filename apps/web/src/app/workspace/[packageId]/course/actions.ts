@@ -36,7 +36,7 @@ async function member(packageId: string) {
 
 /**
  * Add chapters to the end of the course, as drafts (RC.26): one title per line, so a whole table of contents
- * goes in at once. With `start`, each new chapter's five parts are started too. Owner or deputy: the chapter
+ * goes in at once. With `start`, each new chapter's documents are all started too. Owner or deputy: the chapter
  * list is a course setting, changed by compare-and-swap like a status change.
  */
 export async function addChaptersAction(packageId: string, form: FormData): Promise<void> {

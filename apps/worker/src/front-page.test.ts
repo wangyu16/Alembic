@@ -3,7 +3,7 @@ import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
 import { courseIndexText } from "./orz-site-builder";
 
 const base = siteType(DEFAULT_SITE_TYPE).definition;
-const m = { title: "Chem", description: "About.", chapters: [{ slug: "gases", title: "Gases" }] };
+const m = { title: "Chem", details: { description: "About." }, chapters: [{ slug: "gases", title: "Gases" }] };
 const paths = ["study-guide/gases.md", "practice/gases.md", "README.md", "concepts/course.md"];
 
 describe("the website's front page comes from the site type definition (FD-10)", () => {
@@ -13,6 +13,9 @@ describe("the website's front page comes from the site type definition (FD-10)",
     expect(text.indexOf("[Study guide]")).toBeLessThan(text.indexOf("[Practice questions]"));
     expect(text).toContain("[About this course](<README.md>)");
     expect(text).toContain("[Course map](<concepts/course.md>)");
+    expect(text).toContain("About.");
+    // an older published manifest kept the detail at the top level
+    expect(courseIndexText({ title: "Chem", description: "Older.", chapters: [] } as never, [])).toContain("Older.");
   });
 
   it("another definition gives another page: no folder or label is Alembic's own", () => {

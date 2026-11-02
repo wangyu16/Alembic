@@ -9,7 +9,7 @@ describe("adding chapters (RC.26)", () => {
     const { manifest, added } = addChapters(m, ["Gases", "", "  Thermo   chemistry ", "Gases", "化学", "化学", "Course"]);
     expect(added.map((a) => a.slug)).toEqual(["gases-2", "thermo-chemistry", "gases-3", "chapter-1", "chapter-1-2", "course-chapter"]);
     expect(added[1]!.title).toBe("Thermo chemistry");
-    expect(manifest.chapters.slice(1).every((c) => c.mode === "draft")).toBe(true);
+    expect(manifest.chapters.slice(1).every((c) => !("mode" in c))).toBe(true); // chapter modes are retired (page status instead)
     expect(manifest.chapters[0]).toEqual(m.chapters[0]);
     expect(new Set(manifest.chapters.map((c) => c.slug)).size).toBe(manifest.chapters.length);
   });

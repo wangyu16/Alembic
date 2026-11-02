@@ -19,7 +19,7 @@ import {
 } from "@alembic/package-contract";
 import { addChapters, CHAPTER_PARTS, chapterPartPath, chapterPartText } from "./chapter-parts";
 
-export { chapterSlug, firstStudyGuide } from "./chapter-parts";
+export { chapterSlug } from "./chapter-parts";
 
 export interface CourseRepoDeps {
   generateFromTemplate(i: { templateOwner: string; templateRepo: string; owner: string; name: string; private: boolean; description: string }): Promise<{ owner: string; repo: string }>;
@@ -34,7 +34,7 @@ export interface NewCourse {
   templateOwner: string;
   privateTemplate: string;
   license: WorkingManifestV3["license"];
-  /** Chapter titles in order (blank ones skipped); none gives one "Introduction" chapter. */
+  /** Chapter titles in order (blank ones skipped); none gives one, titled as the site type says (`units.first`). */
   chapters?: string[];
   /** Start every chapter's parts at once (otherwise only the required ones). */
   startParts?: boolean;
@@ -53,7 +53,7 @@ export async function createCourseRepoV3(n: NewCourse, deps: CourseRepoDeps): Pr
   const packageId = newPackageId(n.title);
   const empty = WorkingManifestV3Schema.parse({ schemaVersion: 3, packageId, title: n.title, license: n.license, createdAt: new Date().toISOString(), chapters: [], type: DEFAULT_SITE_TYPE });
   const titles = (n.chapters ?? []).filter((t) => t.trim());
-  const { manifest, added } = addChapters(empty, titles.length ? titles : ["Introduction"]);
+  const { manifest, added } = addChapters(empty, titles.length ? titles : [siteType(DEFAULT_SITE_TYPE).definition.units?.first ?? "1"]);
   const files = [{ path: "alembic.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];
   for (const ch of added) {
     for (const { part } of CHAPTER_PARTS) {

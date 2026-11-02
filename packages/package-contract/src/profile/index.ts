@@ -6,7 +6,6 @@
 import { DEFAULT_SITE_TYPE, profileFromDefinition, siteType } from "../site-type";
 
 export type { ContentProfile, MediaKind, PathClass, UnitPart } from "./types";
-export { COURSEWERK_CONTENT_VERSION, firstStudyGuide } from "./coursewerk-oer";
 
 /** Built from the vendored site type definition (family docs/SITE-TYPE-CONTRACT.md), through the bridge. */
 export const activeProfile = (() => { const t = siteType(DEFAULT_SITE_TYPE); return profileFromDefinition(t.definition, t.files); })();

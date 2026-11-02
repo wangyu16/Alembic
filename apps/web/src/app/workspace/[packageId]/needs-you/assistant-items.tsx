@@ -44,7 +44,7 @@ export function describeOp(op: CourseOp): string {
     case "moveChapter": return `Move chapter “${op.slug}”`;
     case "removeChapter": return `Remove chapter “${op.slug}”`;
     case "setLicense": return `Change the licence to ${op.license}`;
-    case "setCourseDetails": return "Change the course's title or description";
+    case "setCourseDetails": return "Change the course's title or details";
     case "setStatus": return `Mark ${op.paths.length} page${op.paths.length === 1 ? "" : "s"} ${op.status}`;
     default: return `Change the course (${op.op})`;
   }

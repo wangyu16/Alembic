@@ -4,7 +4,7 @@ import { GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 export const metadata = {
   title: "Coming later — Alembic Guide",
   description:
-    "What is planned for Alembic but not available yet — the course helper that drafts chapters, bringing in your existing files, adding figures, history and restore, offline use, workshops — and what to do meanwhile.",
+    "What is planned for Alembic but not available yet — the course helper that drafts chapters, bringing in your existing files, history and restore, offline use, workshops — and what to do meanwhile.",
 };
 
 export default function ComingLaterPage() {
@@ -16,38 +16,26 @@ export default function ComingLaterPage() {
     >
       <GuideSection heading="A course helper that drafts and revises chapters">
         <p>
-          An AI helper inside your course that drafts a chapter&rsquo;s parts from your
-          concept map and sources, and revises them when you ask, with every change
+          An AI helper inside your course that drafts a chapter&rsquo;s documents from
+          your plan and sources, and revises them when you ask, with every change
           waiting for your approval. <Link href="/guide/try">Try it</Link> shows the idea
           on a sample chapter.
         </p>
         <p>
-          <strong>Meanwhile:</strong> you write the parts yourself, or paste text you
+          <strong>Meanwhile:</strong> you write the pages yourself, or paste text you
           already have.
         </p>
       </GuideSection>
 
       <GuideSection heading="Bringing in your existing files">
         <p>
-          Turning the slides, Word documents and PDFs you already have into chapter
-          parts.
+          Turning the slides, Word documents and PDFs you already have into pages of
+          your course.
         </p>
         <p>
           <strong>Meanwhile:</strong> copy the text across by hand, then format it (see{" "}
           <Link href="/guide/formats">Writing formats</Link>). If you have a whole course
           to move, <Link href="/contact">write to us</Link>.
-        </p>
-      </GuideSection>
-
-      <GuideSection heading="Adding figures from the editor">
-        <p>Pasting or dropping your own pictures into a document.</p>
-        <p>
-          <strong>Meanwhile:</strong> show a picture that is already on the web by its
-          address (see <Link href="/guide/writing">Writing and saving</Link>). Figures
-          that came with a course we moved into Alembic for you are already in it. If
-          you are at home on GitHub, you can add a picture to the{" "}
-          <em>assets</em> folder of your course there and show it with{" "}
-          <code>![A short description](../assets/picture.png)</code>.
         </p>
       </GuideSection>
 
@@ -66,9 +54,9 @@ export default function ComingLaterPage() {
 
       <GuideSection heading="Changing the shape of a course">
         <p>
-          Renaming, moving and removing chapters; changing the licence; writing your
+          Renaming, moving and removing chapters; changing the licence; starting your
           own private instructor documents; giving the course website a description;
-          adding documents beyond the five parts; taking a chapter off the website.
+          adding documents to a chapter beyond those its course type gives it.
         </p>
         <p>
           <strong>Meanwhile:</strong> add chapters in teaching order and choose the

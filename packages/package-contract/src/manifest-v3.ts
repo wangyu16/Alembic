@@ -4,19 +4,60 @@
  * Two schemas: the WORKING manifest (in the private working repo; may name
  * both repositories) and the PUBLIC manifest (written by Publish; must never
  * name the working repo, and lists only the chapters present in the public
- * tree). v3 extends v2's fields; lineage stays in `adaptedFrom`.
+ * tree). Alembic's own fields only (mechanism): what the course says about
+ * itself is in `details`, by the site type definition's detail ids (FD-10).
+ * The old model's fields (`discipline`, `courseContext`, `accessibility`,
+ * `adaptedFrom`, …) are dropped (SITE-TYPE-CONTRACT §12).
  */
 
 import { z } from "zod";
-import { PackageManifestSchema } from "./manifest";
+import { RepoRefSchema } from "./manifest";
 import { isReservedChapterSlug } from "./contract-v3";
+import { DEFAULT_SITE_TYPE, SITE_TYPES } from "./site-type";
 
 export const MANIFEST_SCHEMA_VERSION_V3 = 3;
 
 export const ChapterModeSchema = z.enum(["draft", "package"]);
 export type ChapterMode = z.infer<typeof ChapterModeSchema>;
 
-const base = PackageManifestSchema.omit({ schemaVersion: true, chapters: true });
+/** A licence id; which ones a site may use is its site type's (`licences.choices`), checked by the operations. */
+export const LicenceIdSchema = z.string().regex(/^[A-Za-z0-9.-]+$/).max(40);
+/** The course's details by the definition's detail ids (`details`); values are text, bounded. */
+const DetailsSchema = z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), z.string().max(10_000));
+
+const base = z.object({
+  /** Stable platform-wide id (not the repo name). */
+  packageId: z.string().min(1),
+  title: z.string().min(1),
+  license: LicenceIdSchema,
+  details: DetailsSchema.optional(),
+  publicRepo: RepoRefSchema.optional(),
+  privateRepo: RepoRefSchema.optional(),
+  /** The website's orz theme id (presentation). */
+  theme: z.string().max(60).optional(),
+  createdAt: z.iso.datetime(),
+});
+
+/**
+ * Older manifests kept some details at the top level (a description, an audience): any top-level text whose key is
+ * one of the site type's detail ids moves into `details` (the definition decides which; Alembic names none). Other
+ * fields of the old model are dropped when the manifest is read.
+ */
+function liftDetails(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const m = { ...(raw as Record<string, unknown>) };
+  const key = typeof m.type === "string" && SITE_TYPES.has(m.type) ? m.type : DEFAULT_SITE_TYPE;
+  const ids = (SITE_TYPES.get(key)?.definition.details ?? []).map((d) => d.id);
+  const details = m.details && typeof m.details === "object" && !Array.isArray(m.details) ? { ...(m.details as Record<string, unknown>) } : {};
+  for (const id of ids) {
+    if (typeof m[id] === "string") {
+      if (details[id] === undefined && (m[id] as string).trim()) details[id] = m[id];
+      delete m[id];
+    }
+  }
+  if (Object.keys(details).length) m.details = details;
+  return m;
+}
 
 const ChapterRefV3Schema = z.object({
   slug: z
@@ -24,16 +65,14 @@ const ChapterRefV3Schema = z.object({
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .refine((s) => !isReservedChapterSlug(s), { message: "This chapter slug is reserved" }),
   title: z.string().min(1),
-  /** Coursewerk's mode for this chapter; Draft chapters are never published. */
-  mode: ChapterModeSchema.default("package"),
+  /** Retired (2026-10-30: page status replaced chapter modes); still read so older manifests parse, never written. */
+  mode: ChapterModeSchema.optional(),
 });
 export type ChapterRefV3 = z.infer<typeof ChapterRefV3Schema>;
 
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
   chapters: z.array(ChapterRefV3Schema).default([]),
-  /** Who the course is for ("first-year undergraduates"). */
-  audience: z.string().max(500).optional(),
   /** The site type and major version this course follows (family SITE-TYPE-CONTRACT §3), e.g. "oer-course@1"; Alembic's. */
   type: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*@\d+$/).optional(),
   /** The Coursewerk version this course runs (FC-16 v1); absent = no Coursewerk yet. */
@@ -58,7 +97,7 @@ function uniqueSlugs(m: { chapters: Array<{ slug: string }> }, ctx: z.Refinement
 }
 
 /** The working-repo manifest. */
-export const WorkingManifestV3Schema = base.extend(v3Fields).superRefine(uniqueSlugs);
+export const WorkingManifestV3Schema = z.preprocess(liftDetails, base.extend(v3Fields).superRefine(uniqueSlugs));
 export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 
 /**
@@ -72,6 +111,12 @@ export const PublicManifestV3Schema = base
   .omit({ status: true, options: true })
   .strict()
   .superRefine(uniqueSlugs);
+
+/** One of the course's details (the definition's detail id), or undefined. */
+export function courseDetail(m: { details?: Record<string, string> | undefined }, id: string): string | undefined {
+  const v = m.details?.[id];
+  return typeof v === "string" && v.trim() ? v : undefined;
+}
 export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
 
 /**
@@ -83,6 +128,6 @@ export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: Rea
   const { privateRepo: _priv, publicRepo: _pub, status: _status, options: _options, ...rest } = working;
   return PublicManifestV3Schema.parse({
     ...rest,
-    chapters: working.chapters.filter((c) => publishedSlugs.has(c.slug)),
+    chapters: working.chapters.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
   });
 }

@@ -36,14 +36,14 @@ export const GUIDE_GROUPS: GuideGroup[] = [
         slug: "start",
         href: "/guide/start",
         title: "Quick start: your first hour",
-        blurb: "Sign in, make a course, write a study guide and slides, and publish a course website.",
+        blurb: "Sign in, make a course, write your first pages, mark them completed, and publish a course website.",
         status: "live",
       },
       {
         slug: "fast-path",
         href: "/guide/fast-path",
         title: "Fast path for experienced users",
-        blurb: "Your whole table of contents in one step, every part started, ready, published.",
+        blurb: "Your whole table of contents in one step, every document started, pages completed, published.",
         status: "live",
       },
     ],
@@ -57,7 +57,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
         slug: "courses",
         href: "/guide/courses",
         title: "Courses and chapters",
-        blurb: "Making a course, the five parts of a chapter, adding chapters, and the course page.",
+        blurb: "Making a course, the documents of a chapter, draft and completed pages, adding chapters, and the course page.",
         status: "live",
       },
       {
@@ -78,7 +78,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
         slug: "publish",
         href: "/guide/publish",
         title: "Publishing and your website",
-        blurb: "When a chapter is ready, approving the course plan, Publish, and your course website.",
+        blurb: "Completed and draft pages, Publish, taking a page off the website, and your course website.",
         status: "live",
       },
       {
@@ -92,7 +92,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
         slug: "formats",
         href: "/guide/formats",
         title: "Writing formats",
-        blurb: "Headings, tables, math, chemistry, boxes, tabs, questions and slides — with examples.",
+        blurb: "Headings, tables, math, chemistry, boxes, tabs and slides — with examples.",
         status: "live",
       },
       {

@@ -2,8 +2,9 @@
 
 /**
  * Try mode (C7; design §12.5): a demo, not a workspace. The visitor names a
- * topic, watches a short sample chapter being made in the real authoring
- * order, and opens each file in the real orz editor. Nothing is saved.
+ * topic, watches a short sample unit being made (its documents, labels and
+ * order from the course type's definition, passed in by the page), and
+ * opens each file in the real orz editor. Nothing is saved.
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -13,9 +14,10 @@ type Status = "working" | "done" | "example";
 interface Step { part: string; title: string; purpose: string; status: Status }
 interface File { part: string; path: string; kind: "md" | "slides"; text: string }
 
-const ORDER = ["concepts", "assessment", "study-guide", "slides", "practice"];
+/** One part of the sample, from the course type's definition (passed in by the page). */
+export interface TryPart { id: string; title: string; purpose: string }
 
-export function TryApp() {
+export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
   const [phase, setPhase] = useState<"intro" | "form" | "making" | "made">("intro");
   const [topic, setTopic] = useState("");
   const [code, setCode] = useState("");
@@ -62,28 +64,24 @@ export function TryApp() {
     }
   }
 
-  const ordered = ORDER.map((p) => steps[p]).filter(Boolean) as Step[];
+  const ordered = parts.map((p) => steps[p.id]).filter(Boolean) as Step[];
   const fileByPart = new Map(files.map((f) => [f.part, f]));
 
   return (
     <main className="mx-auto w-full max-w-5xl p-6">
       <p className="notice notice-warn" role="note">
-        <b>This is a demo.</b> Nothing you make here is saved. Demo output is not checked as a real course would be.
+        <b>This is a demo.</b> Nothing you make here is saved, and no one has checked what the demo writes.
       </p>
 
       {phase === "intro" ? (
         <section className="mt-6 space-y-3">
-          <h1 className="text-3xl font-semibold">See how a course chapter comes together</h1>
-          <p>A chapter in Alembic has five parts, made in a fixed order. Here an AI assistant makes a short sample for you; in your own courses you write them yourself (an AI helper for real courses is coming later):</p>
+          <h1 className="text-3xl font-semibold">See how a course {unit} comes together</h1>
+          <p>Here an AI assistant makes a short sample {unit} for you, one document after another: the planning documents first, then the materials for students. In your own courses you write them yourself (an AI helper for real courses is coming later):</p>
           <ol className="list-decimal space-y-1 pl-6">
-            <li><b>Concept map</b>: the chapter&apos;s key ideas and how they connect. The educator approves it first.</li>
-            <li><b>Assessment guide</b>: what students should be able to do, and how it is checked.</li>
-            <li><b>Study guide</b>: the main reading, with equations, tables and diagrams.</li>
-            <li><b>Slides</b>: a deck to teach it in class.</li>
-            <li><b>Practice</b>: questions with worked answers.</li>
+            {parts.map((p) => <li key={p.id}><b>{p.title}</b>: {p.purpose}</li>)}
           </ol>
           <p>Everything is written as plain-text documents that open in the orz editors, are kept in the educator&apos;s own GitHub account, and publish as an open course website.</p>
-          <p>Name any topic, and a fast, low-cost AI model will make a short sample chapter while you watch. It uses its own knowledge and Wikipedia; no textbooks or uploads.</p>
+          <p>Name any topic, and a fast, low-cost AI model will make a short sample {unit} while you watch. It uses its own knowledge and Wikipedia; no textbooks or uploads.</p>
           <button type="button" className="btn btn-primary" onClick={() => setPhase("form")}>Try it</button>
         </section>
       ) : null}
@@ -99,7 +97,7 @@ export function TryApp() {
           <label className="flex flex-col text-sm">Workshop code (if you have one)
             <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={40} placeholder="WKS-…" autoComplete="off" className="mt-1 w-40 rounded border px-2 py-1.5 font-mono" disabled={phase === "making"} />
           </label>
-          <button type="submit" disabled={phase === "making"} className="btn btn-primary">{phase === "making" ? "Making…" : phase === "made" ? "Make another" : "Make a sample chapter"}</button>
+          <button type="submit" disabled={phase === "making"} className="btn btn-primary">{phase === "making" ? "Making…" : phase === "made" ? "Make another" : `Make a sample ${unit}`}</button>
         </form>
       ) : null}
 
@@ -115,7 +113,6 @@ export function TryApp() {
                 <span className="text-sm">{s.status === "working" ? "Writing…" : s.status === "done" ? "Done" : "Ready-made example"}</span>
               </div>
               <p className="text-sm text-muted">{s.purpose}</p>
-              {s.part === "concepts" && s.status !== "working" ? <p className="mt-1 text-sm">✓ Plan approved (a click in the real product).</p> : null}
               {fileByPart.get(s.part) ? (
                 <button type="button" className="mt-2 text-sm underline" onClick={() => setOpen(open === s.part ? null : s.part)}>{open === s.part ? "Close" : "Open in the editor"}</button>
               ) : null}
@@ -129,7 +126,7 @@ export function TryApp() {
         <section className="mt-8 space-y-2 rounded border p-4">
           {sources.length ? <p className="text-sm">Sources: {sources.map((s, i) => <span key={s.url}>{i ? ", " : ""}<a className="underline" href={s.url} target="_blank" rel="noreferrer">{s.title}</a></span>)} (Wikipedia, CC BY-SA 4.0).</p> : null}
           <h2 className="text-xl font-semibold">Use it for real</h2>
-          <p>Real courses are made with you approving each step, with your own sources, kept in your GitHub account and published as an open course website.</p>
+          <p>In a real course you write each page with your own sources, mark it completed when it is done, and publish it as an open course website. The course is kept in your GitHub account.</p>
           <ul className="list-disc pl-6">
             <li><Link className="underline" href="/guide/start">Quick start</Link>: your first hour, step by step. The <Link className="underline" href="/guide">full guide</Link> covers everything else.</li>
             <li>Questions, or interested in a workshop (planned, not yet scheduled)? <Link className="underline" href="/contact?from=/try">Write to us</Link>.</li>

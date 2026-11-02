@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { WorkingManifestV3Schema } from "@alembic/package-contract";
-import { chapterSlug, createCourseRepoV3, firstStudyGuide, repoNameFor } from "./course-create-v3";
+import { chapterSlug, createCourseRepoV3, repoNameFor } from "./course-create-v3";
+import { firstStudyGuide } from "../../package-contract/src/profile/coursewerk-oer";
 
 describe("createCourseRepoV3", () => {
   it("generates a private repo in the owner's account and commits a valid v3 manifest and first chapter", async () => {
@@ -16,7 +17,7 @@ describe("createCourseRepoV3", () => {
     expect(out.head).toBe("head1");
     const m = WorkingManifestV3Schema.parse(JSON.parse(committed.find((f) => f.path === "alembic.json")!.content));
     expect(m.schemaVersion).toBe(3);
-    expect(m.chapters).toEqual([{ slug: "atoms-ions", title: "Atoms & Ions", mode: "draft" }]);
+    expect(m.chapters).toEqual([{ slug: "atoms-ions", title: "Atoms & Ions" }]);
     const guide = committed.find((f) => f.path === "study-guide/atoms-ions.md")!.content;
     expect(guide).toMatch(/^\{\{nyml\nkind: document\nformat: 1\ntitle: Atoms & Ions\nuid: doc-[0-9a-z]+\n\}\}\n/);
   });
