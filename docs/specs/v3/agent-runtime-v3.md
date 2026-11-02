@@ -532,4 +532,7 @@ So a type package's scripts run unchanged on a plain folder (no git in a job):
 | `alembic push <folder> [--dry-run]` | what changed against the pull, as ordinary hand-ins: changed and new text files (based on the version pulled), deletions, pictures (base64, based on the blob pulled), records that only grew at the end as appends; hidden files and links never. Split within the hand-in limits and chained with `dependsOn`; each is waited for (a person typing holds it); a refusal stops it and says how many landed. When all have landed, the folder is pulled again. |
 
 Nothing new is trusted: every push goes through the hand-in checks and the committer like any other change. Pull is
-one GitHub tree listing and one archive request; it refuses a course over 200 MB (read files one by one then).
+one GitHub tree listing and one archive request; it refuses a course over 200 MB (read files one by one then). Node in a
+job trusts the system's certificates (`NODE_EXTRA_CA_CERTS`), as curl does: the sandbox's outbound proxy adds its own.
+Live 2026-11-02 on General Chemistry (63 MB): a one-line change pulled, pushed and landed; a second job removed it
+and the page is byte-identical to the delivery again.

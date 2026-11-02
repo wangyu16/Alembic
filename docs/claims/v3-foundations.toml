@@ -503,4 +503,4 @@ bound_to = [
   "packages/package-ops/src/agent-sync.test.ts :: pull never overwrites changes not handed in",
   "packages/package-ops/src/agent-sync.test.ts :: a large push is split within the hand-in limits and chained in order; a refusal stops it and says how far it got",
 ]
-note = "agent-runtime-v3 §21. The test runs the sandbox script itself with node and the system's tar against a local stand-in for the endpoints."
+note = "agent-runtime-v3 §21. The test runs the sandbox script itself with node and the system's tar against a local stand-in for the endpoints. Live 2026-11-02 on GenChem (jobs aj-c4c057dbe78a, then the removal): pulled 63 MB, one change pushed and landed, removed again, page byte-identical to the delivery. Found live: node needed the system's certificates (fixed, 6c1121b)."
