@@ -687,6 +687,20 @@ describe("the agent's changesets: C4 entry conditions (agent-runtime §15)", () 
     expect(repo.file(LOG)).toBe("a\nb\n");
   });
 
+  it("[K1.52] a log among the records only grows in an assistant's change: a rewrite of an earlier line is refused, an addition at its end lands", async () => {
+    const { repo, q } = setup();
+    repo.push({ [LOG]: "a\nb\n" });
+    q.add(cs("c1", [{ path: LOG, baseVersion: h("a\nb\n"), text: "a\nB\nc\n" }]));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("c1")).toBe("refused");
+    expect(JSON.stringify(q.rows.find((r) => r.id === "c1")!.result)).toMatch(/a log only grows/);
+    expect(repo.file(LOG)).toBe("a\nb\n");
+    q.add(cs("c2", [{ path: LOG, baseVersion: h("a\nb\n"), text: "a\nb\nc\n" }]));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("c2")).toBe("done");
+    expect(repo.file(LOG)).toBe("a\nb\nc\n");
+  });
+
   it("[K1.36] at execution the asker must still be an editor and the course or session not blocked; automatic jobs are capped at co-author", async () => {
     const { repo, q } = setup();
     const blocked = new Set<string>(["c2"]);

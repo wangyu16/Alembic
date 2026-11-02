@@ -504,3 +504,12 @@ bound_to = [
   "packages/package-ops/src/agent-sync.test.ts :: a large push is split within the hand-in limits and chained in order; a refusal stops it and says how far it got",
 ]
 note = "agent-runtime-v3 §21. The test runs the sandbox script itself with node and the system's tar against a local stand-in for the endpoints. Live 2026-11-02 on GenChem (jobs aj-c4c057dbe78a, then the removal): pulled 63 MB, one change pushed and landed, removed again, page byte-identical to the delivery. Found live: node needed the system's certificates (fixed, 6c1121b)."
+
+[[claim]]
+id = "K1.52"
+claim = "In an assistant's change, a log among the records (a .jsonl file) only grows at its end: a change that alters or removes an earlier line is refused whole; an addition at the end lands. (A type package can then anchor its hash-chained log on Alembic's copy; Door C already undoes record changes made on GitHub.)"
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a log among the records only grows in an assistant's change: a rewrite of an earlier line is refused, an addition at its end lands",
+]
+note = "agent-runtime-v3 §21; for Coursewerk's host anchor (its gate in a job without git)."

@@ -319,6 +319,11 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           }
           continue;
         }
+        // A log among the records (a `.jsonl` file) only grows at its end in an assistant's change: its type package
+        // anchors its history on Alembic's copy (a hash-chained log), so a rewrite is never taken (agent-runtime §21).
+        if (row.kind === "changeset" && isRecordsPath(file.path) && /\.jsonl$/i.test(file.path) && currentText !== null && file.text !== null && !file.text.startsWith(currentText)) {
+          return { status: "refused", reason: `${file.path}: a log only grows; add lines at its end (an earlier line was changed or removed)` };
+        }
         const baseText = file.baseVersion === null ? null : await store.baseText(row.packageId, file.path, file.baseVersion);
         const d = await decideFile({
           path: file.path,
