@@ -519,5 +519,17 @@ No key is ever visible in the sandbox; the job's hold bounds its spending.
 **The end.** The harness's last message is the job's result, shown to the person: one or two plain sentences, no
 technical terms. What was handed in stays whether the job finishes or not.
 
-**Not yet (next):** the type package's own files in the job (skills and scripts from its release, placed read-only in the
-job folder); until then the type package's instructions arrive in the request or as a course file the assistant reads.
+**The type package's own files** (built 2026-11-02, K1.50): its release, pinned by checksum, is linked read-only into the job
+folder as `assistant/`; the harness is told to read `assistant/CLAUDE.md` first and may run `node`.
+
+## 21. A working copy of the course in the job (2026-11-02)
+
+So a type package's scripts run unchanged on a plain folder (no git in a job):
+
+| Command | What it does |
+|---|---|
+| `alembic pull <folder>` | the whole course at its head (what `alembic read` may read), with `.alembic/pull.json`: each text file's version and length, each other file's blob id, the records folders. Each version is remembered with the commit, as a read does. Refuses to overwrite changes not handed in yet. |
+| `alembic push <folder> [--dry-run]` | what changed against the pull, as ordinary hand-ins: changed and new text files (based on the version pulled), deletions, pictures (base64, based on the blob pulled), records that only grew at the end as appends; hidden files and links never. Split within the hand-in limits and chained with `dependsOn`; each is waited for (a person typing holds it); a refusal stops it and says how many landed. When all have landed, the folder is pulled again. |
+
+Nothing new is trusted: every push goes through the hand-in checks and the committer like any other change. Pull is
+one GitHub tree listing and one archive request; it refuses a course over 200 MB (read files one by one then).

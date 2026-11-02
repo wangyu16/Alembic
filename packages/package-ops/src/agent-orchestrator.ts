@@ -10,6 +10,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { assistantReleaseFor, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
+import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
@@ -77,6 +78,11 @@ sudo tee /usr/local/bin/alembic >/dev/null <<'EOF'
 ${HELPER}
 EOF
 sudo chmod 755 /usr/local/bin/alembic
+sudo mkdir -p /usr/local/lib/alembic
+sudo tee /usr/local/lib/alembic/sync.mjs >/dev/null <<'SYNC_EOF'
+${SYNC_SCRIPT}
+SYNC_EOF
+sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs
 echo ok`;
 }
 
@@ -91,8 +97,10 @@ case "$1" in
   figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;
   status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;
   changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;
+  pull)    exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
+  push)    exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
   event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;
-  *) echo "usage: alembic read <path> | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
+  *) echo "usage: alembic read <path> | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
 esac
 echo`;
 
@@ -102,6 +110,7 @@ export const HARNESS_GUIDE = `You are a course assistant working on one course t
 - \`alembic handin <file.json>\` hands in a change. The JSON is {"changesetId": "<8-64 chars of A-Za-z0-9_->", "files": [{"path": "...", "baseVersion": "<the version from read>", "text": "<the whole new text>"}]}; build it with jq so the text is escaped.
 - \`alembic figure <changesetId> <course path> <local file>\` adds a picture (PNG, JPEG, GIF, WebP or a safe SVG; at most 4 MB) at that path, e.g. assets/<chapter>/figure.png; then refer to it from the page as usual
 - \`alembic status <changesetId>\` shows what became of it
+- \`alembic pull <folder>\` puts the whole course in a folder; edit the files there (or run tools on them), then \`alembic push <folder>\` hands in what changed and pulls again. \`alembic push <folder> --dry-run\` shows what it would hand in. Pull again before more work if the course may have changed.
 - \`alembic event progress "<text>"\` tells the person what you are doing
 You never write to the course any other way. Keep each file's header block exactly as it is.
 End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON or commands; the teacher sees your last message as the result.

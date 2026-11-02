@@ -8,10 +8,12 @@ import "server-only";
  */
 import { createHash } from "node:crypto";
 import {
-  appliedAppend, openForJob, parseEvent, someoneTyping, parseHandIn, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
+  appliedAppend, openForJob, parseEvent, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
+  type PullFile,
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { canWritePath, fileKind, isRecordsPath, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { activeProfile, canWritePath, fileKind, isRecordsPath, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { treeReader } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
 import { courseRepo } from "@/lib/course-v3";
@@ -312,6 +314,40 @@ export async function readFile(ctx: AgentCtx, rawPath: string): Promise<Reply> {
   const version = sha(text);
   await ctx.sql.query(`insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, $2, $3, $4) on conflict do nothing`, [ctx.claims.package_id, path, version, head]);
   return { status: 200, body: { path, head, version, text } };
+}
+
+/** The most a pull may carry (the archive is built in memory). */
+const PULL_MAX_BYTES = 200 * 1024 * 1024;
+
+/**
+ * `GET /api/agent/pull` (§21): the whole course at its head for \`alembic pull\`, as one archive with its manifest.
+ * Only what \`alembic read\` may read; each text file's version is remembered with the commit (as a read does), so a
+ * later push based on it is combined with others' edits.
+ */
+export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Array; head: string; files: number } | { ok: false; reply: Reply }> {
+  const course = await courseRepo(ctx.claims.package_id);
+  if (!course) return { ok: false, reply: fail(503, "the course's files can't be reached now; try again") };
+  const coords = { owner: course.owner, repo: course.name };
+  const head = await course.repo.head();
+  const listing = await course.client.listTreeEntries(coords, head);
+  if (listing.truncated) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
+  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null);
+  if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
+  const read = treeReader(course.client, coords);
+  const files: PullFile[] = [];
+  for (const e of wanted) {
+    const bytes = await read(head, e.path);
+    if (!bytes) continue;
+    files.push(fileKind(e.path) === "text" ? { path: e.path, kind: "text", text: new TextDecoder().decode(bytes) } : { path: e.path, kind: "blob", bytes, blob: e.sha });
+  }
+  const a = pullArchive(head, files, { records: activeProfile.recordsFolders, media: Object.keys(activeProfile.media) });
+  if (a.versions.length) {
+    await ctx.sql.query(
+      `insert into public.doc_versions (package_id, path, version, commit_sha) select $1, p, v, $4 from unnest($2::text[], $3::text[]) as t(p, v) on conflict do nothing`,
+      [ctx.claims.package_id, a.versions.map((v) => v.path), a.versions.map((v) => v.version), head],
+    );
+  }
+  return { ok: true, gz: a.gz, head, files: a.fileCount };
 }
 
 /**
