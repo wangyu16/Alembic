@@ -82,6 +82,19 @@ describe("reading the agent's hand-in (agent-runtime §11, §14, §15)", () => {
     expect(parseDigest({ questions: [{ id: "q1", text: "A?", choices: ["a\u0007", "b"] }] }).ok).toBe(false);
   });
 
+  it("[K1.54] a question may carry more text, links to course pages and a request for the person's own words (with suggested words); each is bounded", () => {
+    const q = { id: "plan-gases", text: "Approve the plan for Gases?", choices: ["Approve", "Not yet"], recommended: "Approve" };
+    const ok = parseDigest({ questions: [{ ...q, detail: "Two documents.\nVersion 2.", refs: ["concepts/gases.md", "concepts/gases.md"], words: "required", wordsSuggested: "I approve it." }] });
+    expect(ok.ok && ok.value[0]).toEqual({ ...q, detail: "Two documents.\nVersion 2.", refs: ["concepts/gases.md"], words: "required", wordsSuggested: "I approve it." });
+    for (const bad of [
+      { detail: "x".repeat(2001) },
+      { refs: ["../outside.md"] },
+      { refs: Array.from({ length: 11 }, (_, k) => `p${k}.md`) },
+      { words: "always" },
+      { wordsSuggested: "no words requested" },
+    ]) expect(parseDigest({ questions: [{ ...q, ...bad }] }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false);
+  });
+
   it("[K1.40] events: a closed list of kinds (no questions, no approvals), payloads at most 64 KiB", () => {
     expect(parseEvent({ kind: "progress", payload: { text: "Reading chapter 6" } }).ok).toBe(true);
     for (const kind of ["question", "approve", "publish", "both-changed"]) expect(parseEvent({ kind, payload: {} }).ok).toBe(false);

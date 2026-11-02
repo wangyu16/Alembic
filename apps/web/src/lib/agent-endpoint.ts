@@ -368,18 +368,43 @@ export async function catchUp(ctx: AgentCtx, since: string | null): Promise<Repl
     }
     if (Array.isArray(files) && files.length > 300) files = "too-much";
   }
-  const answers = await ctx.sql.query<{ id: string; payload: Record<string, unknown>; answer: unknown; answered_at: string }>(
-    `select id::text, payload, answer, answered_at::text from public.needs_you
-      where package_id = $1 and kind = 'question' and origin = 'agent' and state = 'answered' and payload->>'sessionId' = $2
+  // This course's digests with any answer (a digest answered in part stays open, §22), each answer with who gave it,
+  // their own words and when; and the people's decisions on the assistant's proposed course changes (§12 M3).
+  const digests = await ctx.sql.query<{ id: string; payload: Record<string, unknown>; answer: { answers?: Record<string, { answer: string; words?: string; by?: string; at?: string; via?: string } | string> } | null; answered_at: string | null; answered_by: string | null }>(
+    `select id::text, payload, answer, answered_at::text, answered_by::text from public.needs_you
+      where package_id = $1 and kind = 'question' and origin = 'agent' and payload->>'sessionId' = $2 and answer is not null
       order by answered_at desc limit 50`,
     [ctx.claims.package_id, ctx.claims.session_id],
   );
+  const decisions = await ctx.sql.query<{ id: string; payload: Record<string, unknown>; answer: { decision?: string } | null; answered_at: string; answered_by: string | null }>(
+    `select n.id::text, n.payload, n.answer, n.answered_at::text, n.answered_by::text from public.needs_you n
+      join public.agent_jobs j on j.id = n.payload->>'jobId' and j.session_id = $2
+      where n.package_id = $1 and n.kind = 'approve' and n.payload->>'from' = 'assistant' and n.state = 'answered'
+      order by n.answered_at desc limit 50`,
+    [ctx.claims.package_id, ctx.claims.session_id],
+  );
+  const people = new Set<string>();
+  for (const d of digests.rows) for (const a of Object.values(d.answer?.answers ?? {})) if (typeof a === "object" && a.by) people.add(a.by);
+  for (const d of decisions.rows) if (d.answered_by) people.add(d.answered_by);
+  for (const d of digests.rows) if (d.answered_by) people.add(d.answered_by);
+  const names = new Map<string, string>();
+  if (people.size) {
+    const r = await ctx.sql.query<{ id: string; name: string | null }>(`select id::text, coalesce(display_name, github_username) as name from public.profiles where id = any($1::uuid[])`, [[...people]]);
+    for (const p of r.rows) names.set(p.id, p.name ?? "");
+  }
+  const person = (id: string | null | undefined) => (id ? { id, name: names.get(id) ?? "" } : null);
+  const answers = digests.rows.flatMap((d) => Object.entries(d.answer?.answers ?? {}).map(([question, a]) => {
+    // Older answers were plain strings, answered by the item's answerer.
+    const v = typeof a === "string" ? { answer: a, by: d.answered_by ?? undefined, at: d.answered_at ?? undefined } : a;
+    return { item: d.id, changesetId: d.payload["changesetId"] ?? null, question, answer: v.answer, ...(v.words ? { words: v.words } : {}), ...(v.via ? { via: v.via } : {}), by: person(v.by), at: v.at ?? d.answered_at };
+  }));
   return {
     status: 200,
     body: {
       head,
       ...(files === "too-much" ? { tooMuch: "too much changed: read the files" } : { files }),
-      answers: answers.rows.map((a) => ({ item: a.id, changesetId: a.payload["changesetId"] ?? null, answer: a.answer, at: a.answered_at })),
+      answers,
+      decisions: decisions.rows.map((d) => ({ item: d.id, changesetId: d.payload["changesetId"] ?? null, action: d.payload["action"] ?? null, decision: d.answer?.decision ?? null, by: person(d.answered_by), at: d.answered_at })),
     },
   };
 }

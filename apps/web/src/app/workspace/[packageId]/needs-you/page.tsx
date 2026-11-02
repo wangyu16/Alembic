@@ -14,7 +14,7 @@ const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "m
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed"]);
 
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string }> } | null; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 export default async function NeedsYouPage({ params }: { params: Promise<{ packageId: string }> }) {
   const { packageId } = await params;
@@ -29,7 +29,7 @@ export default async function NeedsYouPage({ params }: { params: Promise<{ packa
 
   const { data } = await supabase
     .from("needs_you")
-    .select("id, kind, chapter, payload, created_at, addressed_to")
+    .select("id, kind, chapter, payload, answer, created_at, addressed_to")
     .eq("package_id", packageId)
     .in("state", ["waiting", "shown"]);
   const items = ((data ?? []) as Item[])
@@ -56,7 +56,7 @@ export default async function NeedsYouPage({ params }: { params: Promise<{ packa
                   <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>
                   {i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}</p> : null}
                   {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
-                    <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} />
+                    <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
                   ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
                     <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
                   ) : !canAct ? (

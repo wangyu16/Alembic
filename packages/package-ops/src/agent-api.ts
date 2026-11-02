@@ -31,6 +31,9 @@ export const HANDIN_LIMITS = {
   /** Questions in a digest; one open digest per person (§14.1, §15 M5), so this is also the open-question cap. */
   questions: 20,
   questionText: 500,
+  /** More text under a question (evidence, a short diff), and the course pages it links to. */
+  questionDetail: 2000,
+  questionRefs: 10,
   choices: 6,
   choiceText: 120,
   /** Open question items per invoker per course (§14.1, §15 M5). */
@@ -47,7 +50,12 @@ export const HANDIN_LIMITS = {
   siteRecordBytes: 100 * 1024 * 1024, // owner 2026-11-01 (was 50 MB)
 } as const;
 
-export interface DigestQuestion { id: string; text: string; choices?: string[]; recommended?: string }
+/**
+ * One question of the assistant's digest (§14.1, §22). Alembic shows it and returns the answer; it interprets none of
+ * it. `detail`: more text (evidence, a short diff); `refs`: course pages it concerns (links); `words`: ask for the
+ * person's own words ("required": no answer without them), `wordsSuggested` prefilled for them to keep or change.
+ */
+export interface DigestQuestion { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }
 
 export interface HandIn {
   changesetId: string;
@@ -190,6 +198,7 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
   for (const [k, q] of list.entries()) {
     if (!isObj(q)) return { ok: false, reason: `digest.questions[${k}]: an object` };
     const id = q["id"], text = q["text"], choices = q["choices"], rec = q["recommended"];
+    const detail = q["detail"], refs = q["refs"], words = q["words"], suggested = q["wordsSuggested"];
     if (typeof id !== "string" || !QID.test(id) || ids.has(id)) return { ok: false, reason: `digest.questions[${k}].id: unique, at most 64 letters, digits, . - _` };
     ids.add(id);
     if (typeof text !== "string" || !text.trim() || text.length > HANDIN_LIMITS.questionText || !oneLine(text.replace(/\n/g, " "))) return { ok: false, reason: `digest.questions[${k}].text: 1–${HANDIN_LIMITS.questionText} characters of plain text` };
@@ -202,7 +211,19 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
       if (new Set(cs).size !== cs.length) return { ok: false, reason: `digest.questions[${k}].choices: each choice once` };
     }
     if (rec !== undefined && (typeof rec !== "string" || !cs || !cs.includes(rec))) return { ok: false, reason: `digest.questions[${k}].recommended: one of the choices` };
-    out.push({ id, text: text.trim(), ...(cs ? { choices: cs } : {}), ...(typeof rec === "string" ? { recommended: rec } : {}) });
+    if (detail !== undefined && (typeof detail !== "string" || detail.length > HANDIN_LIMITS.questionDetail)) return { ok: false, reason: `digest.questions[${k}].detail: at most ${HANDIN_LIMITS.questionDetail} characters` };
+    let rs: string[] | undefined;
+    if (refs !== undefined) {
+      if (!Array.isArray(refs) || refs.length > HANDIN_LIMITS.questionRefs || refs.some((r) => typeof r !== "string")) return { ok: false, reason: `digest.questions[${k}].refs: at most ${HANDIN_LIMITS.questionRefs} course paths` };
+      try { rs = [...new Set((refs as string[]).map((r) => normalizePath(r)))]; } catch { return { ok: false, reason: `digest.questions[${k}].refs: course paths` }; }
+    }
+    if (words !== undefined && words !== "required" && words !== "optional") return { ok: false, reason: `digest.questions[${k}].words: "required" or "optional"` };
+    if (suggested !== undefined && (typeof suggested !== "string" || !suggested.trim() || suggested.length > HANDIN_LIMITS.questionText || words === undefined)) return { ok: false, reason: `digest.questions[${k}].wordsSuggested: up to ${HANDIN_LIMITS.questionText} characters, with words` };
+    out.push({
+      id, text: text.trim(), ...(cs ? { choices: cs } : {}), ...(typeof rec === "string" ? { recommended: rec } : {}),
+      ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}), ...(rs?.length ? { refs: rs } : {}),
+      ...(words ? { words: words as "required" | "optional" } : {}), ...(typeof suggested === "string" ? { wordsSuggested: suggested.trim() } : {}),
+    });
   }
   return { ok: true, value: out };
 }

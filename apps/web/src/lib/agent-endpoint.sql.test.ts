@@ -28,6 +28,7 @@ vi.mock("@/lib/course-v3", () => ({
 const KEY = { kid: "t1", secret: new Uint8Array(32).fill(3) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, handIn, changesetStatus, postEvent, catchUp, sandboxGatewayKey } = await import("./agent-endpoint");
+const { recordDigestAnswers } = await import("./digest-answers");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 let owner: string, deputy: string, co: string, pkg: string;
@@ -115,11 +116,40 @@ describe("the agent endpoints (agent-runtime §2, §4, §14, §15)", () => {
     const live = await db.query<{ dedupe_key: string; state: string; addressed_to: string[] }>(`select dedupe_key, state, addressed_to::text[] as addressed_to from public.needs_you where package_id = $1 and dedupe_key like 'digest:%' order by dedupe_key`, [pkg]);
     expect(live.rows.map((r) => [r.dedupe_key, r.state])).toEqual([["digest:cs-digest-01", "superseded"], ["digest:cs-digest-02", "waiting"]]);
     expect(live.rows[1]!.addressed_to).toEqual([co]);
-    await db.query(`update public.needs_you set state = 'answered', answer = '{"q1":"Yes"}', answered_by = $2, answered_at = now() where dedupe_key = 'digest:cs-digest-02' and package_id = $1`, [pkg, co]);
+    const item = (await db.query<{ id: string }>(`select id::text from public.needs_you where dedupe_key = 'digest:cs-digest-02' and package_id = $1`, [pkg])).rows[0]!.id;
+    expect(await recordDigestAnswers(c.sql, { id: item, packageId: pkg, userId: co, answers: { q1: { answer: "Yes", by: co, at: "2026-11-02T00:00:00Z" } } })).toBe(true);
     const up = await catchUp(c, "e".repeat(40));
-    expect(up.body["answers"]).toEqual([expect.objectContaining({ changesetId: "cs-digest-02", answer: { q1: "Yes" } })]);
+    expect(up.body["answers"]).toEqual([expect.objectContaining({ changesetId: "cs-digest-02", question: "q1", answer: "Yes", by: expect.objectContaining({ id: co }) })]);
     expect(up.body["files"]).toEqual([{ path: "study-guide/gases.md", status: "modified" }]); // a source pointer is never listed
     expect((await catchUp(c, "d".repeat(40))).status).toBe(400); // not in the course's history
+  });
+
+  it("[K1.54] a digest answered in part stays open; each answer keeps its first value and comes back with the person and their words; decisions on proposals come back too", async () => {
+    const c = await ctx();
+    await handIn(c, { changesetId: "cs-digest-54", digest: { questions: [
+      { id: "plan-gases", text: "Approve the plan for Gases?", choices: ["Approve", "Not yet"], recommended: "Approve", detail: "Concept map and assessment guide, version 2.", refs: ["concepts/gases.md"], words: "required", wordsSuggested: "I approve the Gases plan." },
+      { id: "sig-figs", text: "Three significant figures?", choices: ["Yes", "No"] },
+    ] } });
+    const item = (await db.query<{ id: string }>(`select id::text from public.needs_you where dedupe_key = 'digest:cs-digest-54' and package_id = $1`, [pkg])).rows[0]!.id;
+    const ans = (a: string, words?: string) => ({ answer: a, ...(words ? { words } : {}), by: co, at: "2026-11-02T10:00:00Z" });
+    // Someone else can't answer it; the asker answers one question: it stays open.
+    expect(await recordDigestAnswers(c.sql, { id: item, packageId: pkg, userId: owner, answers: { "sig-figs": ans("No") } })).toBe(false);
+    expect(await recordDigestAnswers(c.sql, { id: item, packageId: pkg, userId: co, answers: { "plan-gases": ans("Approve", "I approve the plan as it is.") } })).toBe(true);
+    expect((await db.query<{ state: string }>(`select state from public.needs_you where id = $1::uuid`, [item])).rows[0]!.state).toBe("shown");
+    // A second answer to the same question doesn't replace the first; the last question closes the digest.
+    await recordDigestAnswers(c.sql, { id: item, packageId: pkg, userId: co, answers: { "plan-gases": ans("Not yet"), "sig-figs": ans("Yes") } });
+    expect((await db.query<{ state: string }>(`select state from public.needs_you where id = $1::uuid`, [item])).rows[0]!.state).toBe("answered");
+    await db.query(`update public.profiles set display_name = 'Co Author' where id = $1`, [co]);
+    // A decision on a proposed course change.
+    await handIn(c, { changesetId: "cs-op-54", courseOps: [{ op: "renameChapter", slug: "gases", title: "Gas Laws" }] });
+    await db.query(`update public.needs_you set state = 'answered', answer = '{"decision":"declined"}', answered_by = $2, answered_at = now() where dedupe_key like 'agent-op:cs-op-54:%' and package_id = $1`, [pkg, owner]);
+    const up = await catchUp(c, null);
+    const mine = (up.body["answers"] as Array<Record<string, unknown>>).filter((a) => a["changesetId"] === "cs-digest-54");
+    expect(mine).toEqual(expect.arrayContaining([
+      expect.objectContaining({ question: "plan-gases", answer: "Approve", words: "I approve the plan as it is.", by: { id: co, name: "Co Author" } }),
+      expect.objectContaining({ question: "sig-figs", answer: "Yes" }),
+    ]));
+    expect(up.body["decisions"]).toEqual(expect.arrayContaining([expect.objectContaining({ changesetId: "cs-op-54", decision: "declined", by: expect.objectContaining({ id: owner }) })]));
   });
 
   it("[K1.41] a log append lands on the version read; a stale one refuses the hand-in", async () => {

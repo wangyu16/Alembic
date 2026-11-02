@@ -539,3 +539,25 @@ one GitHub tree listing and one archive request; it refuses a course over 200 MB
 job trusts the system's certificates (`NODE_EXTRA_CA_CERTS`), as curl does: the sandbox's outbound proxy adds its own.
 Live 2026-11-02 on General Chemistry (63 MB): a one-line change pulled, pushed and landed; a second job removed it
 and the page is byte-identical to the delivery again.
+
+## 22. The type package's needs, in Needs you (D1, 2026-11-02)
+
+A type package's tools reach the person only through the assistant's digest (owner, 2026-10-30: never as a Publish
+gate, a badge or a warning in Alembic). Alembic shows; it interprets nothing.
+
+**A question in the digest** (`digest.questions[]`, ≤ 20): `id`, `text` (one line, ≤ 500), `choices` (2–6) and
+`recommended`, and now optionally:
+- `detail`: more text (evidence, a short diff), ≤ 2000;
+- `refs`: course pages it concerns (≤ 10 course paths), shown as links;
+- `words`: `"required"` (no answer without the person's own words) or `"optional"`, with `wordsSuggested` prefilled for
+  the person to keep or change.
+
+**Answers.**
+- **The digest:** each question is answered on its own. The digest stays open until every question has an answer, and a question keeps its first answer.
+- **Accept all suggested:** takes each recommendation, with its suggested words where words are required; a question that requires words and has none suggested stays open.
+
+**Catch-up** (`alembic changes`) returns:
+- `answers[]`: `{item, changesetId, question, answer, words?, via?, by: {id, name}, at}`, also from a digest still partly open;
+- `decisions[]` on the assistant's proposed course changes: `{item, changesetId, action, decision, by, at}`.
+
+The type package records them with its own tools (Coursewerk: `answer`, `approve`, `confirm`, `revert`, with the person's name and words). Its checks, bindings and log stay its own.
