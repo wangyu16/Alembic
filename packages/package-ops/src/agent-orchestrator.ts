@@ -97,8 +97,9 @@ case "$1" in
   figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;
   status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;
   changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;
-  pull)    exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
-  push)    exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
+  # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
+  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
+  push)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
   event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;
   *) echo "usage: alembic read <path> | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
 esac
@@ -188,6 +189,8 @@ cd "$(dirname "$0")"
 # Hard limits the user can't raise: processes, file size (round 3, M2, M1).
 ulimit -Hu 512 -Su 512; ulimit -Hf 2097152 -Sf 2097152
 export TMPDIR="$HOME/tmp"
+# Node (a type package's scripts, a verifier) trusts the system's certificates too, as curl does.
+[ -f /etc/ssl/certs/ca-certificates.crt ] && export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 . "$HOME/.alembic-env"
 export ANTHROPIC_BASE_URL="$ALEMBIC_HOST/api/agent/ai" ANTHROPIC_API_KEY=sandbox
 export ANTHROPIC_CUSTOM_HEADERS="x-alembic-sandbox: $ALEMBIC_SANDBOX
