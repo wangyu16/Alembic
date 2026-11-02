@@ -17,8 +17,8 @@ licence, accessibility, copyright, attribution, answer keys, what counts as read
 Coursewerk's: Coursewerk defines it, and Alembic only runs what the Coursewerk profile hands
 it. A file is public or private by where it is, never by its text. Before adding any check,
 rule or message that looks at content, stop: it belongs in Coursewerk, not Alembic.
-The current Coursewerk lives on `manyu-oracle2` (ask that project); the family root's
-`coursewerk/` folder is an old copy.
+Coursewerk is maintained in the family root's `coursewerk/` (FD-12, 2026-11-02); its own
+`CLAUDE.md` governs work there.
 
 Educators are NOT developers — never surface Git/developer concepts in
 educator-facing UI or messages (use save, preview, publish, snapshot, restore,
