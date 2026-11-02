@@ -501,6 +501,7 @@ bound_to = [
   "packages/package-ops/src/agent-sync.test.ts :: the archive carries every file and a manifest with each text file's version and each picture's blob id",
   "packages/package-ops/src/agent-sync.test.ts :: pull writes the course and its manifest; push hands in changes, new files, deletions, pictures and records that grew as appends, each based on what was pulled; then it pulls again",
   "packages/package-ops/src/agent-sync.test.ts :: pull never overwrites changes not handed in",
+  "packages/package-ops/src/agent-sync.test.ts :: a dry run lists every problem a push would hit (a file over 4 MB); a push then hands in nothing and says why",
   "packages/package-ops/src/agent-sync.test.ts :: a large push is split within the hand-in limits and chained in order; a refusal stops it and says how far it got",
 ]
 note = "agent-runtime-v3 §21. The test runs the sandbox script itself with node and the system's tar against a local stand-in for the endpoints. Live 2026-11-02 on GenChem (jobs aj-c4c057dbe78a, then the removal): pulled 63 MB, one change pushed and landed, removed again, page byte-identical to the delivery. Found live: node needed the system's certificates (fixed, 6c1121b)."

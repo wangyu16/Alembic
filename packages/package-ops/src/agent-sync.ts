@@ -53,15 +53,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha256 = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const blobSha = (b) => createHash("sha1").update("blob " + b.length + "\0").update(b).digest("hex");
 
-/** Every file under dir (relative, "/"-separated), hidden files and folders left out; links are refused. */
-function walk(dir) {
+/** Every file under dir (relative, "/"-separated), hidden files and folders left out; links are noted as problems. */
+function walk(dir, problems) {
   const out = [];
   const visit = (d) => {
     for (const name of readdirSync(d).sort()) {
       if (name.startsWith(".")) continue;
       const p = join(d, name);
       const st = lstatSync(p);
-      if (st.isSymbolicLink()) die("links can't be handed in: " + relative(dir, p));
+      if (st.isSymbolicLink()) { problems.push("links can't be handed in: " + relative(dir, p)); continue; }
       if (st.isDirectory()) visit(p);
       else if (st.isFile()) out.push(relative(dir, p).split(sep).join("/"));
     }
@@ -85,11 +85,13 @@ function looksText(meta, path, bytes) {
   try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; }
 }
 
-/** What changed in dir against its pull: entries ready for hand-ins. */
+/** What changed in dir against its pull: entries ready for hand-ins, and what a hand-in would refuse (problems). */
 function changes(dir, meta) {
   const isRecord = (p) => meta.records.some((r) => p.startsWith(r + "/"));
   const out = [];
-  const local = new Set(walk(dir));
+  const problems = [];
+  out.problems = problems;
+  const local = new Set(walk(dir, problems));
   for (const path of local) {
     const bytes = readFileSync(join(dir, path));
     const was = meta.files[path];
@@ -97,7 +99,7 @@ function changes(dir, meta) {
     if (text) {
       const t = bytes.toString("utf8");
       if (was && was.version === sha256(t)) continue;
-      if (Buffer.byteLength(t, "utf8") > LIMITS.fileBytes) die(path + " is over 4 MB; a file must stay under that (split a log into parts)");
+      if (Buffer.byteLength(t, "utf8") > LIMITS.fileBytes) { problems.push(path + " is over 4 MB; a file must stay under that (split a log into parts)"); continue; }
       if (was && isRecord(path) && t.length > was.length && sha256(t.slice(0, was.length)) === was.version) {
         out.push({ kind: "append", record: true, path, entry: { path, baseVersion: was.version, append: t.slice(was.length) }, bytes: Buffer.byteLength(t.slice(was.length), "utf8") });
       } else {
@@ -105,7 +107,7 @@ function changes(dir, meta) {
       }
     } else {
       if (was && was.blob === blobSha(bytes)) continue;
-      if (bytes.length > LIMITS.figureBytes) die(path + " is over 4 MB; a picture must stay under that");
+      if (bytes.length > LIMITS.figureBytes) { problems.push(path + " is over 4 MB; a picture must stay under that"); continue; }
       const entry = { path, encoding: "base64", content: bytes.toString("base64") };
       if (was) entry.baseBlob = was.blob;
       out.push({ kind: "figure", record: false, path, entry, bytes: bytes.length, b64: entry.content.length });
@@ -114,7 +116,7 @@ function changes(dir, meta) {
   for (const path of Object.keys(meta.files)) {
     if (local.has(path)) continue;
     const was = meta.files[path];
-    if (was.kind !== "text") die(path + " was removed; pictures can't be removed this way");
+    if (was.kind !== "text") { problems.push(path + " was removed; pictures can't be removed this way"); continue; }
     out.push({ kind: "file", record: isRecord(path), path, entry: { path, baseVersion: was.version, text: null }, bytes: 0 });
   }
   return out;
@@ -143,7 +145,7 @@ async function pull(dir, force) {
   const old = readMeta(dir);
   if (old && !force) {
     const pending = changes(dir, old);
-    if (pending.length) die("This folder has changes not handed in yet (" + pending.slice(0, 5).map((p) => p.path).join(", ") + (pending.length > 5 ? ", ..." : "") + "). Hand them in with: alembic push " + dir + "  (or pull into a new folder).", 3);
+    if (pending.length || pending.problems.length) die("This folder has changes not handed in yet (" + pending.slice(0, 5).map((p) => p.path).concat(pending.problems.slice(0, 2)).join(", ") + (pending.length > 5 ? ", ..." : "") + "). Hand them in with: alembic push " + dir + "  (or pull into a new folder).", 3);
   }
   const res = await call("GET", "/api/agent/pull");
   if (!res.ok) die("pull: " + res.status + " " + (await res.text()).slice(0, 300));
@@ -173,6 +175,11 @@ async function push(dir, dryRun) {
   const meta = readMeta(dir);
   if (!meta) die("No pull here: run alembic pull " + dir + " first.", 2);
   const items = changes(dir, meta);
+  if (items.problems.length) {
+    const list = items.problems.map((p) => "- " + p).join("\n");
+    if (dryRun) say("A push would be refused as the folder is now:\n" + list);
+    else die("Nothing was handed in; fix these first:\n" + list, 4);
+  }
   if (!items.length) { say("Nothing to hand in: the folder is as pulled."); return; }
   const batches = split(items);
   say(items.length + " change" + (items.length === 1 ? "" : "s") + " in " + batches.length + " hand-in" + (batches.length === 1 ? "" : "s") + ": " + items.slice(0, 8).map((i) => (i.entry.text === null ? "removed " : i.kind === "append" ? "appended to " : meta.files[i.path] ? "changed " : "added ") + i.path).join("; ") + (items.length > 8 ? "; ..." : ""));

@@ -143,6 +143,21 @@ describe("alembic pull / push (agent-runtime §21)", () => {
     expect((await run(["push", dir])).out).toMatch(/Nothing to hand in/);
   }, 60_000);
 
+  it("[K1.51] a dry run lists every problem a push would hit (a file over 4 MB); a push then hands in nothing and says why", async () => {
+    reset();
+    const dir = join(home, "work-big");
+    expect((await run(["pull", dir])).code).toBe(0);
+    writeFileSync(join(dir, "private/coursewerk/LOG.jsonl"), "x".repeat(4 * 1024 * 1024 + 10));
+    writeFileSync(join(dir, "study-guide/gases.md"), "# Gases changed\n");
+    const dry = await run(["push", dir, "--dry-run"]);
+    expect(dry.code, dry.err).toBe(0);
+    expect(dry.out).toMatch(/would be refused[\s\S]*LOG\.jsonl is over 4 MB/);
+    const r = await run(["push", dir]);
+    expect(r.code).toBe(4);
+    expect(r.err).toMatch(/Nothing was handed in[\s\S]*LOG\.jsonl is over 4 MB/);
+    expect(handins).toEqual([]);
+  }, 60_000);
+
   it("[K1.51] pull never overwrites changes not handed in", async () => {
     reset();
     const dir = join(home, "work2");
