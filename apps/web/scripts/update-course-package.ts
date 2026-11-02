@@ -5,8 +5,8 @@
  *   set -a; . ~/alembic-testing.env; set +a
  *   npx tsx apps/web/scripts/update-course-package.ts <new delivery> --imported <delivery imported> --course <packageId> [--write]
  *
- * Without --write it prints the plan. With --write: changed figures go to GitHub and the upload ledger; every change
- * lands as ONE change of the course (a system change: records included), each file based on the version imported, so
+ * Without --write it prints the plan. With --write: changed figures go to GitHub and the upload ledger; the changes
+ * land as system changes of the course (records included) of at most 6 MB each, one after another, each file based on the version imported, so
  * anything edited in the course since is combined by the version rule. Statuses (completed pages) are untouched.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -26,6 +26,8 @@ const readAll = (root: string) => {
   return out;
 };
 const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is not set`); return v; };
+/** The most text one queued change carries (the queue keeps it inline; 27 MB timed out). */
+const BATCH_BYTES = 6 * 1024 * 1024;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main(): Promise<void> {
@@ -68,17 +70,39 @@ async function main(): Promise<void> {
         files.push({ path: c.path, baseVersion: c.baseVersion ?? null, text: c.text ?? null });
       }
     }
-    const id = await new SqlQueueStore(sql).insert({ packageId: course, kind: "system", idem: `update:${Date.now()}`, payload: { files, summary: `Update from the type package (${r.changes.length} files)` } });
-    for (let k = 0; k < 200; k++) {
-      const [q] = await pg`select status, result, last_error from public.write_queue where id = ${id}::uuid`;
-      if (!["queued", "processing", "retry"].includes(q.status as string)) {
-        const res = (q.result ?? {}) as { files?: Array<{ outcome: string; path: string }>; reason?: string };
-        const outcomes = new Map<string, number>();
-        for (const f of res.files ?? []) outcomes.set(f.outcome, (outcomes.get(f.outcome) ?? 0) + 1);
-        console.log(`applied: ${q.status} ${res.reason ?? ""} ${JSON.stringify(Object.fromEntries(outcomes))} ${q.last_error ?? ""}`);
-        break;
+    // The queue holds text inline, so a big delivery goes as several changes of at most BATCH_BYTES, applied one
+    // after another; a record's parts (`LOG.jsonl`, `LOG.2.jsonl`, …) always travel together.
+    const size = (f: RowFile) => (f.text?.length ?? 0) + 200;
+    const groups = new Map<string, RowFile[]>();
+    for (const f of files) {
+      const key = f.path.replace(/\.\d+(\.jsonl)$/, "$1");
+      groups.set(key, [...(groups.get(key) ?? []), f]);
+    }
+    const batches: RowFile[][] = [];
+    let cur: RowFile[] = [], curBytes = 0;
+    for (const g of groups.values()) {
+      const b = g.reduce((n, f) => n + size(f), 0);
+      if (cur.length && curBytes + b > BATCH_BYTES) { batches.push(cur); cur = []; curBytes = 0; }
+      cur.push(...g); curBytes += b;
+    }
+    if (cur.length) batches.push(cur);
+    const stamp = Date.now();
+    for (const [k, batch] of batches.entries()) {
+      const part = batches.length > 1 ? `, part ${k + 1} of ${batches.length}` : "";
+      const id = await new SqlQueueStore(sql).insert({ packageId: course, kind: "system", idem: `update:${stamp}:${k}`, payload: { files: batch, summary: `Update from the type package (${r.changes.length} files${part})` } });
+      let settled = false;
+      for (let t = 0; t < 300 && !settled; t++) {
+        const [q] = await pg`select status, result, last_error from public.write_queue where id = ${id}::uuid`;
+        if (!["queued", "processing", "retry"].includes(q.status as string)) {
+          settled = true;
+          const res = (q.result ?? {}) as { files?: Array<{ outcome: string; path: string }>; reason?: string };
+          const outcomes = new Map<string, number>();
+          for (const f of res.files ?? []) outcomes.set(f.outcome, (outcomes.get(f.outcome) ?? 0) + 1);
+          console.log(`applied${part}: ${q.status} ${res.reason ?? ""} ${JSON.stringify(Object.fromEntries(outcomes))} ${q.last_error ?? ""}`);
+          if (q.status !== "done") throw new Error("stopped: this part didn't land, the later parts were not sent");
+        } else await sleep(4000);
       }
-      await sleep(4000);
+      if (!settled) throw new Error(`stopped: part ${k + 1} is still waiting; the later parts were not sent`);
     }
   } finally { await pg.end(); }
 }

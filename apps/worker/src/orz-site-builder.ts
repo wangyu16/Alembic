@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
 import { cleanRawHtml, type MdToken } from "@alembic/package-ops";
+import { DEFAULT_SITE_TYPE, siteType, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -75,51 +76,66 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
   return { files: out, ownConfig, title, ownIndex, ...(indexFallback ? { indexFallback } : {}), ...(settingsIgnored ? { settingsIgnored: true as const } : {}) };
 }
 
-const PART_LINKS: ReadonlyArray<[string, (s: string) => string]> = [
-  ["Concept map", (s) => `concepts/${s}.md`], ["Study guide", (s) => `study-guide/${s}.md`], ["Slides", (s) => `slides/${s}.slides.md`],
-  ["Assessment guide", (s) => `assessment-support/${s}.md`], ["Practice", (s) => `practice/${s}.md`],
-];
-
-/** The course website's front page: title, description, then each chapter in order with its parts (only those published). */
-export function courseIndexText(m: { title?: unknown; description?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], home: string | null = null): string {
+/**
+ * The course website's front page (SITE-TYPE-CONTRACT §5 `website`), from the site type's own definition: its
+ * `front` entries in order (the title, a detail, the units, links to site documents), each unit with the documents
+ * `unitLinks` names (only those published), with the definition's labels and names. The course-website add-on's home
+ * page and this term's pages come before the units. Alembic names no document itself (FD-10).
+ */
+export function courseIndexText(m: { title?: unknown; description?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): string {
   const has = new Set(paths);
   // Every value written into the generated page is text, never markup (round 1 audit H1: the page is made after
   // Publish's raw-HTML cleaning, so titles and file names must be escaped here).
   const clean = (t: string) => t.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim()
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\[\]\\`*_])/g, "\\$1");
   const target = (p: string) => `<${p.split("/").map(encodeURIComponent).join("/")}>`;
-  const title = typeof m.title === "string" && m.title.trim() ? clean(m.title) : "Course";
-  const headerTitle = typeof m.title === "string" && m.title.trim() ? m.title.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim() : "Course";
-  const lines = ["{{nyml", "kind: document", "format: 1", `title: ${headerTitle}`, "}}", "", `# ${title}`, ""];
-  if (typeof m.description === "string" && m.description.trim()) lines.push(clean(m.description), "");
-  // The course-website add-on (course-website-addon §3): the home page's own content first, then this term's pages.
-  if (home) {
-    const body = home.replace(/^\{\{nyml[\s\S]*?\n\}\}\n?/, "").replace(/^(?:[ \t]*\n)*#[ \t]+[^\n]*\n/, "").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
-    if (body) lines.push(body, "");
-  }
-  const term = typeof m.currentTerm === "string" ? m.currentTerm : null;
-  const termPages = term ? paths.filter((p) => p.startsWith(`current/${term}/`) && /\.md$/i.test(p)).sort() : [];
-  if (termPages.length) {
-    const terms = Array.isArray(m.terms) ? (m.terms as Array<{ slug?: unknown; title?: unknown }>) : [];
-    const title = terms.find((t) => t.slug === term)?.title;
-    lines.push(`## This semester${typeof title === "string" ? `: ${clean(title)}` : ""}`, "");
-    for (const p of termPages) {
-      const name = (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-      lines.push(`- [${clean(name)}](${target(p)})`);
+  const plainTitle = typeof m.title === "string" && m.title.trim() ? m.title : null;
+  const headerTitle = plainTitle ? plainTitle.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim() : "Course";
+  const lines = ["{{nyml", "kind: document", "format: 1", `title: ${headerTitle}`, "}}", ""];
+  const doc = (id: string) => def.documents.find((d) => d.id === id);
+  const unitDocs = (def.website?.unitLinks ?? def.documents.filter((d) => d.scope === "unit").map((d) => d.id))
+    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit")
+    .map((d) => ({ label: d.label, path: (slug: string) => d.path.split("{unit}").join(slug) }));
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const front = def.website?.front ?? [{ show: "title" }, { show: "detail", id: "description" }, { show: "units" }];
+  for (const e of front as Array<{ show: string; id?: string; doc?: string }>) {
+    if (e.show === "title") lines.push(`# ${plainTitle ? clean(plainTitle) : "Course"}`, "");
+    else if (e.show === "detail" && e.id) {
+      const v = (m as Record<string, unknown>)[e.id];
+      if (typeof v === "string" && v.trim()) lines.push(clean(v), "");
+    } else if (e.show === "units") {
+      // The course-website add-on (course-website-addon §3): the home page's own content first, then this term's pages.
+      if (home) {
+        const body = home.replace(/^\{\{nyml[\s\S]*?\n\}\}\n?/, "").replace(/^(?:[ \t]*\n)*#[ \t]+[^\n]*\n/, "").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+        if (body) lines.push(body, "");
+      }
+      const term = typeof m.currentTerm === "string" ? m.currentTerm : null;
+      const termPages = term ? paths.filter((p) => p.startsWith(`current/${term}/`) && /\.md$/i.test(p)).sort() : [];
+      if (termPages.length) {
+        const terms = Array.isArray(m.terms) ? (m.terms as Array<{ slug?: unknown; title?: unknown }>) : [];
+        const title = terms.find((t) => t.slug === term)?.title;
+        lines.push(`## This semester${typeof title === "string" ? `: ${clean(title)}` : ""}`, "");
+        for (const p of termPages) {
+          const name = (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+          lines.push(`- [${clean(name)}](${target(p)})`);
+        }
+        lines.push("");
+      }
+      const chapters = Array.isArray(m.chapters) ? (m.chapters as Array<{ slug?: unknown; title?: unknown }>) : [];
+      const listed = chapters.filter((c) => typeof c.slug === "string" && unitDocs.some((d) => has.has(d.path(c.slug as string))));
+      if (listed.length) {
+        lines.push(`## ${clean(cap(def.names.units ?? "units"))}`, "");
+        listed.forEach((c, k) => {
+          const links = unitDocs.filter((d) => has.has(d.path(c.slug as string))).map((d) => `[${clean(d.label)}](${target(d.path(c.slug as string))})`);
+          lines.push(`${k + 1}. **${clean(typeof c.title === "string" ? c.title : (c.slug as string))}** — ${links.join(" · ")}`);
+        });
+        lines.push("");
+      }
+    } else if (e.show === "link" && e.doc) {
+      const d = doc(e.doc);
+      if (d && d.scope === "site" && has.has(d.path)) lines.push(`[${clean(d.label)}](${target(d.path)})  `);
     }
-    lines.push("");
   }
-  const chapters = Array.isArray(m.chapters) ? (m.chapters as Array<{ slug?: unknown; title?: unknown }>) : [];
-  const listed = chapters.filter((c) => typeof c.slug === "string" && PART_LINKS.some(([, p]) => has.has(p(c.slug as string))));
-  if (listed.length) {
-    lines.push("## Chapters", "");
-    listed.forEach((c, k) => {
-      const links = PART_LINKS.filter(([, p]) => has.has(p(c.slug as string))).map(([label, p]) => `[${label}](${target(p(c.slug as string))})`);
-      lines.push(`${k + 1}. **${clean(typeof c.title === "string" ? c.title : (c.slug as string))}** — ${links.join(" · ")}`);
-    });
-    lines.push("");
-  }
-  for (const [name, p] of [["README", "README.md"], ["Course map", "concepts/course.md"]] as const) if (has.has(p)) lines.push(`[${name}](${p})  `);
   // The home page is shown above; its own page is not linked again.
   return lines.join("\n") + "\n";
 }
