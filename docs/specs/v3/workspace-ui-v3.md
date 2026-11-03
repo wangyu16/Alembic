@@ -142,3 +142,31 @@ edits. Full editing is for larger screens. Tabs: Course · Page · Assistant · 
 
   The orz editors already use ⌘S, ⌘E, ⌘P, ⌘\, ⌘Z/⌘⇧Z/⌘Y, ⌘F, ⌘⇧K and ⌘⇧Enter, so none of these clash. Every
   action also has a button or menu item that shows its shortcut.
+
+## 12. Doors kept open for later (owner, 2026-11-03)
+
+Not built now. The first build must not close either door.
+
+**Editors for asset kinds.** Simple editors that edit an asset in place, with basic functions only, never
+comprehensive tools.
+- **Plug-in kinds:** each asset kind is an entry in Alembic's kind list. The entry declares:
+  - its safety checks;
+  - how it is shown (the viewer);
+  - its description fields;
+  - optionally an editor.
+
+  The editor is a module loaded only when that kind is opened, so adding one never touches the workspace shell. The
+  structure and plot editors (`ketcher-editor`, `plot-editor`) are the pattern to follow.
+- **An editor opens where the asset opens:** the page area, with the same document bar (views, History, Share). It
+  saves through the same write path as any edit, and the asset's description stays editable beside it.
+- **Without an editor,** an asset still shows, with Replace and Download.
+
+**The assistant's skills and tools.** Task-specific skills and tools, for example to create an asset.
+- **Tools:** the assistant's tools in a job are the `alembic` commands (agent-runtime §20). New tools are added
+  there: for example, `alembic asset add` with its description, built on today's `alembic figure`. Every tool goes
+  through the hand-in checks, so nothing it makes skips the write path.
+- **Skills:** a job already receives the course type's skills (its read-only release, §20). Alembic's own skills,
+  for its own tasks such as making a kind of asset, arrive the same way: a pinned, read-only folder beside it. So
+  adding a skill is a release, not a change to the workspace.
+- **Invoking them from the workspace:** the assistant panel can offer task shortcuts (e.g. "Make a figure…") next to
+  the scope chip. Each one simply starts a job with its skill named, so new tasks need no new screens.
