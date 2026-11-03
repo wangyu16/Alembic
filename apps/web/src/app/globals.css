@@ -269,3 +269,9 @@ html[data-theme="light"] { color-scheme: light; }
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* The studio's sliding outline (workspace UI v3): from an already-visible start, eased out. */
+@keyframes studio-slide {
+  from { transform: translateX(-12px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}

@@ -41,6 +41,8 @@ export async function middleware(request: NextRequest) {
   const { url, anonKey } = supabaseEnv();
   // Course document pages get a per-request nonce and their CSP (K4 step 2). Next reads the
   // policy from the request to put the nonce on its own scripts; the page hands it to the editor.
+  // The path, for server components that lay out by route (the course studio hides the site header).
+  request.headers.set("x-pathname", request.nextUrl.pathname);
   const csp = isDocPage(request.nextUrl.pathname) ? docPageCsp(newNonce(), url) : null;
   if (csp) {
     request.headers.set("x-nonce", /'nonce-([^']+)'/.exec(csp)![1]!);

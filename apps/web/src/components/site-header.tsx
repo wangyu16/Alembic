@@ -2,6 +2,8 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getRenderTheme } from "@/lib/theme";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { headers } from "next/headers";
+import { isStudioPath } from "@/lib/studio";
 
 /**
  * Auth-aware top navigation. Server component: renders Sign in for anonymous
@@ -14,6 +16,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
  * mobile pass.
  */
 export async function SiteHeader() {
+  // A course's studio pages have their own compact bar (workspace UI v3): the page owns the screen.
+  if (isStudioPath((await headers()).get("x-pathname"))) return null;
   let user = null;
   let isAdmin = false;
   try {
