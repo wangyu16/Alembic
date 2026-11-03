@@ -57,24 +57,44 @@ over the page on small screens and can be pinned on wide ones.
 
 ## 6. Assets (owner, 2026-11-03)
 
-- **Not only figures.** Assets can be pictures, audio, video, PDFs, small animations or simulations, data files and
-  more. **Which kinds are allowed stays open:** the set is extensible, each kind added deliberately.
-- **Code-carrying kinds need care.** A JavaScript animation or simulation runs code on the course website, so it is
-  published only inside a safe container (an isolated frame) and is checked like pages are today. This is a mechanism
-  decision for Alembic; which kinds a course type wants is the type's.
-- **Every asset carries a description,** so it can be found and shared as an element on its own (element sharing):
-  - title;
-  - description (also its alt text);
-  - kind;
-  - source;
-  - credit and licence;
-  - where it is used (derived, not typed).
+- **Not only figures.** An asset can be any supported kind of element. The name is "Assets", never "Figures".
+- **The kinds are Alembic's, for every course** (owner): one list kept by Alembic. Any course may use any supported
+  kind, not a list per course type.
+  - **Now:** images (PNG, JPEG, GIF, WebP, safe SVG), as today with their checks.
+  - **Next, when convenient (nothing urgent):**
+    - **PDF:** shown as a download or link;
+    - **audio:** MP3, M4A, OGG;
+    - **data files:** CSV, JSON.
+    None of them runs code.
+  - **Video: not stored** (owner). Alembic suggests publishing it on a video site (YouTube) first and linking it from
+    the page.
+  - **Later:** code (animations, simulations). Follow the Observable notebook example: code runs in an isolated frame
+    on its own web address, never inside the course page. Not today's work.
+- **Every asset describes itself, so it can be found by meaning** (owner). Discover is searched with questions like
+  "an animation showing how gas pressure changes with volume", not only with keywords. The description is written for
+  that:
 
-  What is *required* for a course type to publish (for example, rights evidence) is the type package's rule, not
-  Alembic's.
-- **Open contract point:** today's site type field is `figures` (a folder pattern). It becomes `assets`, and the
-  asset record's format is decided with it (SITE-TYPE-CONTRACT; RULES §3 order: the contract first, then Alembic,
-  then Coursewerk).
+  | Field | Meaning | When |
+  |---|---|---|
+  | title | a short name | asked when added (prefilled from the file name) |
+  | what it shows or does | a few sentences in plain words; also its alt text | asked when added (the assistant suggests one) |
+  | subject | e.g. Chemistry | prefilled from the course |
+  | topic | e.g. gas laws, Boyle's law | asked; the assistant suggests from the unit and the description |
+  | source, credit, licence | where it comes from; the licence defaults to the course's | optional |
+  | kind, size, added by, added on | | filled in by Alembic |
+  | where it is used | the pages that show it | worked out by Alembic, never stored |
+
+  - **Where it is kept:** a small file beside each asset with the same name plus `.about.json` (e.g.
+    `assets/gases/barometer.png.about.json`). It moves, copies and is deleted with its asset; two people describing
+    different assets never edit the same file; a copied asset brings its description along.
+  - **Privacy follows place:** a public asset's description is published with it, so the website and Discover can
+    show it; a private one stays private.
+  - **What is required before publishing** (for example, rights evidence) is the course type's rule. Alembic only
+    asks for title, what it shows or does, subject and topic, and never blocks on them.
+- **Search by meaning:** Discover and Go to… search titles, descriptions, subjects and topics by meaning as well as by
+  words. The search method itself (for example, embeddings) is decided when Discover is built.
+- **Open contract point:** today's site type field `figures` (a folder pattern) becomes `assets`
+  (SITE-TYPE-CONTRACT; RULES §3 order: the contract first, then Alembic, then Coursewerk).
 
 ## 7. Views
 
@@ -103,8 +123,20 @@ edits. Full editing is for larger screens. Tabs: Course · Page · Assistant · 
   reachable, mostly one step closer than now.
 - Alembic's look: the calm, dark-first studio, one copper accent, serif titles over a working sans (DESIGN.md).
 
-## 11. Open decisions for building
+## 11. Decided for building (owner, 2026-11-03)
 
-- **The asset record:** its format and where it lives (beside each asset, or one record per course).
-- **Which asset kinds come first,** and the safe container for code-carrying ones.
-- **The keyboard map:** ⌘K, ⌘J and Esc are proposed. They must not clash with the orz editors' own keys.
+- **Asset descriptions:** the `.about.json` file beside each asset, with the fields in §6.
+- **Asset kinds:**
+  - images now;
+  - PDF, audio and data files next, when convenient;
+  - video linked from a video site, never stored;
+  - code later, Observable-style.
+  The kinds are global to Alembic.
+- **Keyboard:**
+  - **⌘K:** Go to…;
+  - **⌘J:** the assistant;
+  - **⌘.:** Focus;
+  - **Esc:** closes a panel, only when the cursor is not in the editor (the editor uses Esc itself).
+
+  The orz editors already use ⌘S, ⌘E, ⌘P, ⌘\, ⌘Z/⌘⇧Z/⌘Y, ⌘F, ⌘⇧K and ⌘⇧Enter, so none of these clash. Every
+  action also has a button or menu item that shows its shortcut.
