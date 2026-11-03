@@ -13,13 +13,13 @@ export interface AssistantRelease {
 
 /** Pinned releases by site type key (`type@major`). */
 export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
-  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk main ee09d11 (v1.0.0 +
-  // site import/hand-back, the host anchor, the job release, its needs in Alembic's Needs you); live on testing
-  // 2026-11-02 (jobs aj-9bbd41c455b5: 10 questions handed in; aj-da8d7ee196f0: an answer recorded).
+  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk main e593d8e (v1.0.0 +
+  // site import/hand-back, the host anchor, the job release, its needs in Needs you, and units read from `units` or
+  // `chapters`, after Alembic's rename of 2026-11-02).
   "oer-course@1": {
-    version: "coursewerk-1.0.0-needs.ee09d11",
-    sha256: "516b76f8dd8f9890b7ee1229b4ddbffeddfef04b05c77716d1324506679e3163",
-    bytes: 8945007,
+    version: "coursewerk-1.0.0-units.e593d8e",
+    sha256: "67bf0639e649b842cb3e6631491f20cdd4f3fc3e961d84f99b0e52ac142b7213",
+    bytes: 8945756,
   },
 };
 
