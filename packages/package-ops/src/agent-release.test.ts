@@ -41,3 +41,11 @@ describe("the course type's release in a job (agent-runtime §20)", () => {
     expect(s).not.toContain("assistant/");
   });
 });
+
+describe("long commands in a job", () => {
+  it("[K1.43] a command may run up to 20 minutes (a type package's full check), inside the job's limit", () => {
+    const s = launchScript("cw_x", "aj-abcdefghijkl", 30, null);
+    expect(s).toContain("BASH_DEFAULT_TIMEOUT_MS=1200000");
+    expect(s).toContain("BASH_MAX_TIMEOUT_MS=1200000");
+  });
+});
