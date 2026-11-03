@@ -93,8 +93,10 @@ over the page on small screens and can be pinned on wide ones.
     asks for title, what it shows or does, subject and topic, and never blocks on them.
 - **Search by meaning:** Discover and Go to… search titles, descriptions, subjects and topics by meaning as well as by
   words. The search method itself (for example, embeddings) is decided when Discover is built.
-- **Open contract point:** today's site type field `figures` (a folder pattern) becomes `assets`
-  (SITE-TYPE-CONTRACT; RULES §3 order: the contract first, then Alembic, then Coursewerk).
+- **Open contract points** (SITE-TYPE-CONTRACT; RULES §3 order: the contract first, then Alembic, then Coursewerk):
+  - today's site type field `figures` (a folder pattern) becomes `assets`;
+  - the media kinds a definition lists today become Alembic's own global list, so a definition names where assets
+    live, not which kinds are allowed.
 
 ## 7. Views
 
@@ -102,7 +104,7 @@ over the page on small screens and can be pinned on wide ones.
 - Present for slide decks and Print for paged documents, where they apply.
 - **Open its plan beside:** where the course type relates a document to its plan, they open side by side in one
   click.
-- Focus hides every bar; Esc brings them back.
+- Focus hides every bar; ⌘. or the Focus button brings them back (Esc belongs to the editor).
 - The last view is remembered for each kind of document.
 
 ## 8. The course Overview
