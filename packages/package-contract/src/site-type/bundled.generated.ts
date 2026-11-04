@@ -149,7 +149,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "who": "editor"
         }
       ],
-      "figures": {
+      "assets": {
         "public": "assets/{doc}",
         "private": "private/instructor/figures/{doc}"
       },
@@ -305,11 +305,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.0",
-      "commit": "c0c657a987f8f7853f76e5902a5f544b14f6ac3f",
+      "tag": "v1.0.1",
+      "commit": "c1ca62449187011f89a42fb89983d44496ab272e",
       "version": "1.0.0-dev.1",
-      "copiedAt": "2026-11-02T16:58:06.384Z",
-      "checksum": "2359814472121154d2fdbdd445c76a834c1147554b5032c4c11b176b2e22c755"
+      "copiedAt": "2026-11-04T17:23:18.257Z",
+      "checksum": "3fcd4d663ac17d5e1d87cfcc9c5162d597cfd93dc5d8644e18ccc28f9fc7e87f"
     }
   }
 };

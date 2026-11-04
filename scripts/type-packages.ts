@@ -70,7 +70,9 @@ function vendor(src: string, meta: Record<string, string>): void {
   const dest = join(vendorRoot, parsed.def.type, major);
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
-  cpSync(src, dest, { recursive: true, filter: (p) => !p.split(/[\\/]/).some((part) => part.startsWith(".") && part !== ".") });
+  // Hidden files are left out, judged inside the folder only (a source given as "../x" once copied nothing).
+  cpSync(src, dest, { recursive: true, filter: (p) => !relative(src, p).split(/[\\/]/).some((part) => part.startsWith(".") && part !== "." && part !== "") });
+  if (!existsSync(join(dest, "site-type.json"))) throw new Error(`nothing was copied from ${src}`);
   writeFileSync(join(dest, "VENDOR.json"), JSON.stringify({ ...meta, version: parsed.def.version, copiedAt: new Date().toISOString(), checksum: checksumOf(dest) }, null, 2) + "\n");
   console.log(`vendored ${parsed.def.type}@${parsed.def.version} into ${relative(root, dest)}`);
 }
@@ -113,9 +115,12 @@ async function assistant(src: string | undefined, type: string | undefined, vers
   if (pin) {
     const file = join(root, "packages/package-contract/src/site-type/assistant-releases.ts");
     const text = readFileSync(file, "utf8");
-    const current = JSON.parse(/ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = (\{[\s\S]*?\});/.exec(text)?.[1]?.replace(/([a-zA-Z0-9]+):/g, '"$1":') || "{}") as Record<string, unknown>;
-    const next = { ...current, [type]: release };
-    writeFileSync(file, text.replace(/ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = \{[\s\S]*?\};/, `ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = ${JSON.stringify(next, null, 2)};`));
+    // Only this type's entry changes; the file's comments (why each pin is what it is) stay as written.
+    const entry = `  "${type}": {\n    version: ${JSON.stringify(release.version)},\n    sha256: ${JSON.stringify(release.sha256)},\n    bytes: ${release.bytes},\n  },\n`;
+    const at = new RegExp(`  "${type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}": \\{[\\s\\S]*?\\n  \\},\\n`);
+    const next = at.test(text) ? text.replace(at, entry) : text.replace(/(ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = \{\n)/, `$1${entry}`);
+    if (next === text) throw new Error("the pin file doesn't have the expected shape; pin it by hand");
+    writeFileSync(file, next);
     console.log(`pinned ${type} to ${version}`);
   }
   rmSync(out);
