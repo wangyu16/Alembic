@@ -118,7 +118,7 @@ export function StudioShell(p: {
   // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
   const router = useRouter();
   const panelOpen = /\/(assistant|needs-you|beside)$/.test(pathname) && Boolean(from || at);
-  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
+  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history|assets)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
   const withFrom = (seg: string) => `${base}/${seg}${docPath ? `?from=${encodeURIComponent(docPath)}` : here_ ? `?at=${here_}` : ""}`;
   useEffect(() => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -207,11 +207,11 @@ export function StudioShell(p: {
         </Link>
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-muted">
           {/* On a phone only the page you're on shows; the course is one tap away in the outline. */}
-          <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden 2xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate font-serif text-[15px] text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
+          <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate font-serif text-[15px] text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
           {here ? (
             <>
-              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 2xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate hover:text-accent md:inline" title={here.unit}>{here.unit}</a></> : null}
-              <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "2xl:block"}`} />
+              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate hover:text-accent md:inline" title={here.unit}>{here.unit}</a></> : null}
+              <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "xl:block"}`} />
               {inHistory ? (
                 <><a href={docHref(p.packageId, docPath!)} className="hidden truncate hover:text-accent sm:inline">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
               ) : <span className="shrink-0 whitespace-nowrap text-ink">{here.label}</span>}
@@ -274,7 +274,7 @@ export function StudioShell(p: {
 }
 
 const SECTION_LABEL: Record<string, string> = {
-  course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant",
+  course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Assets",
 };
 
 function locate(o: StudioOutline, path: string): { unit: string | null; label: string } | null {
@@ -332,7 +332,13 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onG
               {!outline.semester ? <p className="px-2 py-1 text-muted">Pages for one semester (syllabus, schedule, exams) go here when semester pages are on: turn them on in the <Link prefetch={false} href={`${base}/course`} className="underline">course options</Link>.</p>
                 : outline.semester.items.length ? outline.semester.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet.</p>}
             </Group>
-            <Group label="Assets"><p className="px-2 py-1 text-muted">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`} <span className="text-faint">· pictures and files the pages use</span></p></Group>
+            <Group label="Assets">
+              <Link prefetch={false} href={`${base}/assets`} className="flex items-center gap-2 rounded-md px-2 py-1 text-ink hover:bg-elevated" data-testid="outline-assets">
+                <span aria-hidden className="size-1.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`}</span>
+                <span className="text-xs text-faint">pictures and files</span>
+              </Link>
+            </Group>
             <Group label="Private">
               {outline.private.length ? outline.private.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet. Instructor-only pages (answer keys, notes) go here and are never published.</p>}
             </Group>

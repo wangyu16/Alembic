@@ -73,7 +73,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   for (const d of def.documents) if (d.path.includes("/")) addFolder(topDir(d.path));
   for (const f of def.unitFolders ?? []) addFolder(topDir(f.path));
   for (const f of def.folders ?? []) addFolder(topDir(f.path));
-  if (def.figures) addFolder(topDir(def.figures.public));
+  if (def.assets) addFolder(topDir(def.assets.public));
   if (def.records) addFolder(topDir(def.records.public));
   addFolder("private");
   for (const [dir, space] of Object.entries(ADDON_FOLDERS)) folders[dir] = space;
@@ -93,7 +93,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   const privateSubfolders = new Set<string>(["sources"]); // private/sources/ is Alembic's own (contract §4)
   for (const p of def.private ?? []) if (!fixedPrivateFiles.includes(p.path)) privateSubfolders.add(p.path.split("/")[1]!);
   if (def.records) privateSubfolders.add(def.records.private.split("/")[1]!);
-  if (def.figures) privateSubfolders.add(def.figures.private.split("/")[1]!);
+  if (def.assets) privateSubfolders.add(def.assets.private.split("/")[1]!);
   privateSubfolders.add(EXAMS_FOLDER.split("/")[1]!); // the add-on's private Exams folder
 
   // Reserved slugs: a slug equal to the unit part of a site document's path that matches a unit pattern.
@@ -128,7 +128,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
     requiredParts: unitDocs.filter((d) => d.required).map((d) => d.id),
     figureFolder(docPath: string): string {
       const key = docKey(def, docPath);
-      const pattern = docPath.startsWith("private/") ? def.figures?.private ?? "private/instructor/figures/{doc}" : def.figures?.public ?? "assets/{doc}";
+      const pattern = docPath.startsWith("private/") ? def.assets?.private ?? "private/instructor/figures/{doc}" : def.assets?.public ?? "assets/{doc}";
       return pattern.replace("{doc}", key);
     },
     media: MEDIA,
@@ -148,7 +148,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
       if (!path.includes("/")) return "project-file";
       if (space === "private") {
         const entry = (def.private ?? []).find((p) => under(path, p.path));
-        if (def.figures && under(path, def.figures.private.split("/{doc}")[0]!)) return "private-editable";
+        if (def.assets && under(path, def.assets.private.split("/{doc}")[0]!)) return "private-editable";
         return entry?.who === "editor" ? "private-editable" : "private-protected";
       }
       const folder = (def.folders ?? []).find((f) => under(path, f.path));

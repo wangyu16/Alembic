@@ -25,3 +25,4 @@ export * from "./fetch-policy";
 export * from "./profile";
 export * from "./files";
 export * from "./site-type";
+export * from "./asset-about";

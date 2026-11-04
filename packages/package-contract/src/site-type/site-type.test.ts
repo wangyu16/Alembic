@@ -26,7 +26,14 @@ describe("the definition's cross-field rules (contract §5 Validation)", () => {
   const base = () => JSON.parse(JSON.stringify(course.definition));
   const problems = (mut: (d: any) => void) => { const d = base(); mut(d); const r = parseSiteType(d); return r.ok ? [] : r.problems; };
   it("refuses unit documents without a unit name", () => expect(problems((d) => { delete d.names.unit; })).toContain("unit documents need names.unit"));
-  it("refuses placeholders where they don't belong", () => expect(problems((d) => { d.folders.push({ path: "notes/{unit}", who: "editor" }); }).join()).toMatch(/only documents, unit folders and figures/));
+  it("refuses placeholders where they don't belong", () => expect(problems((d) => { d.folders.push({ path: "notes/{unit}", who: "editor" }); }).join()).toMatch(/only documents, unit folders and assets/));
+  it("reads a definition's old `figures` as `assets` (contract draft 12), and refuses one naming both", () => {
+    const d = base(); d.figures = d.assets; delete d.assets;
+    const r = parseSiteType(d);
+    expect(r.ok && r.def.assets).toEqual(base().assets);
+    expect(r.ok && "figures" in r.def).toBe(false);
+    expect(problems((x) => { x.figures = x.assets; }).join()).toMatch(/name one/);
+  });
   it("refuses private entries outside private/ and public folders inside it", () => {
     expect(problems((d) => { d.private.push({ path: "secret", who: "editor" }); }).join()).toMatch(/must be under private/);
     expect(problems((d) => { d.folders.push({ path: "private/x", who: "editor" }); }).join()).toMatch(/declare it in private/);

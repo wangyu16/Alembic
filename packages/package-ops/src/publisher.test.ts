@@ -32,6 +32,9 @@ describe("units (P.1, Q.8)", () => {
     expect(relativeLinks("study-guide/atoms.md", "[a](gases.md) ![f](../assets/fig.svg) [x](https://e.org) [y](#top) <img src=\"../assets/p.png\"> [h](/)").sort())
       .toEqual(["assets/fig.svg", "assets/p.png", "study-guide/gases.md"]);
     expect(relativeLinks("study-guide/atoms.md", "![f](../assets/My%20Figure.png) ![g](<../assets/My Figure.png>)")).toEqual(["assets/My Figure.png"]);
+    // The editors' size note after the address (the figures a kept draft shows must still be found).
+    expect(relativeLinks("study-guide/atoms.md", "![a](../assets/tree.svg =700x) ![b](../assets/h.png =x300 \"T\") ![c](../assets/w.jpg =640x480)").sort())
+      .toEqual(["assets/h.png", "assets/tree.svg", "assets/w.jpg"]);
   });
 });
 

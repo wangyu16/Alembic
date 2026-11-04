@@ -1,5 +1,5 @@
 /**
- * A course page's name for people, from its path alone: "study-guide/thermochemistry.md" → "Thermochemistry · Study
+ * A course page's name for people, from its path alone: a unit part's file → "<Unit> · <Part label>" (e.g. "Gases · Study
  * guide". The part comes from the course type (its unit parts); the unit from the file's name. Pure.
  */
 import { activeProfile } from "@alembic/package-contract";

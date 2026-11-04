@@ -126,6 +126,20 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
   panel's buttons), and the bar at the top still fits.
 - **O5** No file names or technical words; nothing cut off on a phone or a laptop.
 
+## Block X: assets (step 6, added 2026-11-04 before it was verified)
+
+- **X1** The outline's Assets place opens the course's assets: every picture the course holds, each with a preview,
+  its name (its title once described) and how many pages show it; grouped under the chapter whose pages show it.
+  The outline's count and the view's count agree.
+- **X2** Finding: typing words from what an asset shows, its topic or its name narrows the list; "Without a
+  description" shows only those not described yet; the view says how many are described.
+- **X3** Opening an asset shows it larger, the pages that use it (each opens the page), and its description:
+  title, what it shows or does, subject, topic, and (if you like) source, credit and licence. Where a page already
+  describes the picture (its alt text), one click starts the description from those words. Saving says so; the
+  description is still there after a reload, and is never lost when it can't be read.
+- **X4** A co-author can describe assets too; nothing in the view shows file paths beyond the file's own name, or
+  technical words. Esc or ✕ closes an asset; the view fits a phone.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).
@@ -151,3 +165,6 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
 - **2026-11-04, P7 (after the first Block P round).** A reload with the panel open lost the page (the full Assistant
   page came instead). P7 now reads: *The Assistant's or Needs you's own address shows its full page; opened with
   the page it was called from (a reload with the panel open), it brings back that page with the panel beside it.*
+- **2026-11-04, S3 (after the assets round).** On a document the bar's trail keeps the page's name whole; below
+  laptop width (1280 px) the course's name gives way first and then the chapter's (the course is one click away:
+  the outline, the More menu, the phone's Course tab).

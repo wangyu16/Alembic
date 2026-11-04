@@ -61,7 +61,7 @@ export function chapterSlugOf(path: string): string | null {
 }
 
 /** The site type's public figures folder (`figures.public` up to `{doc}`): figures are their own unit. */
-const FIGURES_FOLDER = (DEF.figures?.public ?? "").split("{doc}")[0] || null;
+const FIGURES_FOLDER = (DEF.assets?.public ?? "").split("{doc}")[0] || null;
 
 /** Assign a working-repo path to its unit (publisher §2). */
 export function unitOf(path: string, chapters: ReadonlySet<string>, everPublishedChapters: ReadonlySet<string>): Unit {
@@ -172,7 +172,8 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
 export function relativeLinks(fromPath: string, text: string): string[] {
   const out = new Set<string>();
   // Inline links (also <with spaces>), images, src/href attributes (either quote), and reference definitions (G3 L1, r2 L3).
-  const re = /\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
+  // An image may carry the editors' size note after its address ("x.svg =700x", "=x300", "=700x300").
+  const re = /\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+=\d*x\d*)?(?:\s+"[^"]*")?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
   for (const m of text.matchAll(re)) {
     let raw = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").split("#")[0]!.split("?")[0]!;
     try {

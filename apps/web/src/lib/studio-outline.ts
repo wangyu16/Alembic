@@ -4,11 +4,13 @@ import "server-only";
  * course type: the whole-course documents, the units with their documents, This semester (the course-website
  * add-on), Assets, Private. Read once per visit to a course (the studio layout persists across its pages).
  */
-import { activeProfile, COURSE_WEBSITE, DEFAULT_SITE_TYPE, EXAMS_FOLDER, HOME_PAGE, isPage, isServerOnlyPath, siteType, statusOf, termFolder, type StatusMap } from "@alembic/package-contract";
+import { isAboutPath, COURSE_WEBSITE, DEFAULT_SITE_TYPE, EXAMS_FOLDER, HOME_PAGE, isPage, isServerOnlyPath, siteType, statusOf, termFolder, type StatusMap } from "@alembic/package-contract";
 import { clientForCourse } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseOutline } from "@/lib/course-outline";
 import { kindOfPath } from "@/lib/orz-editor/kit";
+import { assetRoots } from "@/lib/assets-index";
+import { assetContentType } from "@/lib/course-assets";
 
 export type PageState = "completed" | "draft" | "withdrawn" | null;
 export interface OutlineItem { label: string; path: string; state: PageState; private?: boolean }
@@ -54,9 +56,9 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
   const o = courseOutline(units, rest);
   const def = siteType(DEFAULT_SITE_TYPE).definition;
   const unitsWord = def.names.units ?? "units";
-  // Assets: what sits under the course type's figure folders (any kind; the studio's Assets view comes later).
-  const figureRoot = activeProfile.figureFolder("x/y.md").split("/")[0];
-  const assets = figureRoot ? paths.filter((p) => p.startsWith(`${figureRoot}/`) && !kindOfPath(p)).length : 0;
+  // Assets: the files the Assets view shows (Alembic's kinds, under the course type's asset places; no descriptions).
+  const roots = assetRoots();
+  const assets = paths.filter((p) => roots.some((r) => p.startsWith(r)) && !isAboutPath(p) && assetContentType(p)).length;
   return {
     units: o.chapters.map((ch) => ({ slug: ch.slug, title: ch.title, items: [...ch.parts, ...ch.more].map((x) => item(x.label, x.path)) })),
     unitsLabel: unitsWord.charAt(0).toUpperCase() + unitsWord.slice(1),

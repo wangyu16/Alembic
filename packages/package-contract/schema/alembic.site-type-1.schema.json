@@ -279,6 +279,28 @@
         "additionalProperties": false
       }
     },
+    "assets": {
+      "type": "object",
+      "properties": {
+        "public": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000-\\u001f]+$"
+        },
+        "private": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000-\\u001f]+$"
+        }
+      },
+      "required": [
+        "public",
+        "private"
+      ],
+      "additionalProperties": false
+    },
     "figures": {
       "type": "object",
       "properties": {

@@ -62,6 +62,8 @@ export const SiteTypeSchema = z.object({
   relations: z.array(z.object({ from: Id, to: Id, kind: z.enum(["plans", "pairs"]) }).strict()).max(100).optional(),
   rootFiles: z.array(z.object({ name: z.string().regex(/^[^/]+$/), who: Who }).strict()).max(50).optional(),
   folders: z.array(z.object({ path: SitePath, who: Who }).strict()).max(50).optional(),
+  // Where a page's assets live (contract draft 12). `figures` is its name before draft 12: read as `assets`.
+  assets: z.object({ public: SitePath, private: SitePath }).strict().optional(),
   figures: z.object({ public: SitePath, private: SitePath }).strict().optional(),
   private: z.array(z.object({ path: SitePath, who: Who }).strict()).max(50).optional(),
   records: z.object({ private: SitePath, public: SitePath }).strict().optional(),
@@ -116,7 +118,7 @@ export function siteTypeProblems(def: SiteType): string[] {
     if (def.website?.front?.some((e) => e.show === "units")) out.push('front entry "units" needs names.unit');
   }
 
-  // Patterns: {unit} only in unit documents and unit folders (exactly once), {doc} only in figures; {term} only in add-ons.
+  // Patterns: {unit} only in unit documents and unit folders (exactly once), {doc} only in assets; {term} only in add-ons.
   for (const d of def.documents) {
     const ph = placeholders(d.path);
     if (d.scope === "unit" && (ph.length !== 1 || ph[0] !== "unit")) out.push(`unit document "${d.id}": its path needs {unit} once`);
@@ -132,15 +134,16 @@ export function siteTypeProblems(def: SiteType): string[] {
     if (ph.length !== 1 || ph[0] !== "unit" || !f.path.endsWith("{unit}/")) out.push(`unit folder ${f.path}: it ends with {unit}/`);
     if (!groupIds.has(f.group)) out.push(`unit folder ${f.path}: unknown group "${f.group}"`);
   }
-  if (def.figures) for (const [k, p] of Object.entries(def.figures)) {
+  if (def.figures && def.assets) out.push("assets and figures: name one (figures is assets' old name)");
+  if (def.assets) for (const [k, p] of Object.entries(def.assets)) {
     const ph = placeholders(p);
-    if (ph.length !== 1 || ph[0] !== "doc" || !p.endsWith("{doc}")) out.push(`figures.${k}: it ends with {doc}`);
+    if (ph.length !== 1 || ph[0] !== "doc" || !p.endsWith("{doc}")) out.push(`assets.${k}: it ends with {doc}`);
   }
-  if (def.figures && !def.figures.private.startsWith("private/")) out.push("figures.private must be under private/");
-  if (def.figures && def.figures.public.startsWith("private/")) out.push("figures.public can't be under private/");
+  if (def.assets && !def.assets.private.startsWith("private/")) out.push("assets.private must be under private/");
+  if (def.assets && def.assets.public.startsWith("private/")) out.push("assets.public can't be under private/");
   const others = [...(def.folders ?? []).map((f) => f.path), ...(def.private ?? []).map((p) => p.path), ...(def.rootFiles ?? []).map((r) => r.name)];
   if (def.records) others.push(def.records.private, def.records.public);
-  for (const p of others) if (placeholders(p).length) out.push(`${p}: only documents, unit folders and figures use placeholders`);
+  for (const p of others) if (placeholders(p).length) out.push(`${p}: only documents, unit folders and assets use placeholders`);
 
   // Privacy by place.
   for (const p of def.private ?? []) if (!under(p.path, "private")) out.push(`private entry ${p.path} must be under private/`);
@@ -190,6 +193,10 @@ export function siteTypeProblems(def: SiteType): string[] {
 export function parseSiteType(raw: unknown): { ok: true; def: SiteType } | { ok: false; problems: string[] } {
   const r = SiteTypeSchema.safeParse(raw);
   if (!r.success) return { ok: false, problems: r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };
-  const problems = siteTypeProblems(r.data);
-  return problems.length ? { ok: false, problems } : { ok: true, def: r.data };
+  if (r.data.figures && r.data.assets) return { ok: false, problems: ["assets and figures: name one (figures is assets' old name)"] };
+  // A definition written before draft 12 says `figures`: it is read as `assets`.
+  const { figures, ...rest } = r.data;
+  const def = figures ? { ...rest, assets: figures } : r.data;
+  const problems = siteTypeProblems(def);
+  return problems.length ? { ok: false, problems } : { ok: true, def };
 }
