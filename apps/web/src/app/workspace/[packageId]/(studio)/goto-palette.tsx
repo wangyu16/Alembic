@@ -129,7 +129,7 @@ export function GotoPalette({ packageId, outline, open, onClose }: { packageId: 
     else if (ev.key === "Enter") { ev.preventDefault(); go(entries[active]); }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-canvas/50 px-2 pt-[10vh]" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} data-testid="goto">
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-canvas/50 px-2 pt-[10vh]" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} data-testid="goto">
       <div role="dialog" aria-modal="true" aria-label="Go to a page" className="panel w-full max-w-xl overflow-hidden shadow-2xl" onKeyDown={onKey}>
         <div className="flex items-center gap-2 border-b border-edge px-3">
           <Search aria-hidden className="size-4 shrink-0 text-muted" />

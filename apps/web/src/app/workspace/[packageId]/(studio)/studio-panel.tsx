@@ -1,0 +1,71 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Bell, Pin, PinOff, Sparkles, X } from "lucide-react";
+
+/**
+ * The studio's side panel (workspace UI v3 §5): the assistant or Needs you beside the page, which stays as it was.
+ * It slides over the page and can be pinned beside it (remembered on this device); ✕ or Esc closes it and the page
+ * is where it was left.
+ */
+const PIN_KEY = "alembic.studio.panelPinned";
+/** Which panel is open (on this device), so a pinned panel opens again beside the next page. */
+export const OPEN_KEY = "alembic.studio.panelOpen";
+
+export function StudioPanel({ packageId, tab, from, placeholder = false, children }: { packageId: string; tab: "assistant" | "needs-you"; from: string | null; placeholder?: boolean; children: React.ReactNode }) {
+  const router = useRouter();
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => { setPinned(localStorage.getItem(PIN_KEY) === "1"); }, []);
+  // While open, the page makes room when pinned (the studio reads this mark).
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>("[data-testid=studio]");
+    if (!root) return;
+    root.dataset.panel = pinned ? "pinned" : "over";
+    return () => { delete root.dataset.panel; };
+  }, [pinned]);
+  // Open while mounted; closing it (✕, Esc, ⌘J, Back, another course page) forgets it. Leaving by a full page load
+  // keeps it, so a pinned panel comes back beside the next page.
+  useEffect(() => { if (placeholder) return; localStorage.setItem(OPEN_KEY, tab); return () => localStorage.removeItem(OPEN_KEY); }, [tab, placeholder]);
+  const close = () => router.back();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest("[data-testid=orz-editor-host]") || t.closest("[data-testid=goto]"))) return;
+      if (document.querySelector("details[data-popover][open]")) return;
+      close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened from a page that is not a document (the overview, Publish…): the tabs keep saying so.
+  const [at, setAt] = useState<string | null>(null);
+  useEffect(() => { setAt(new URLSearchParams(window.location.search).get("at")); }, []);
+  const q = from ? `?from=${encodeURIComponent(from)}` : at ? `?at=${encodeURIComponent(at)}` : "";
+  const tabClass = (on: boolean) => `flex items-center gap-1.5 rounded-md px-2.5 py-1.5 ${on ? "bg-elevated text-ink" : "text-muted hover:text-ink"}`;
+  return (
+    <aside
+      aria-label={tab === "assistant" ? "Assistant" : "Needs you"} data-testid="studio-panel"
+      className={`fixed bottom-0 right-0 top-11 z-40 flex w-full flex-col border-l border-edge bg-surface sm:w-[28rem] ${pinned || placeholder ? "" : "shadow-[-4px_0_24px_-8px_rgb(0_0_0/0.35)] motion-safe:animate-[studio-panel_180ms_cubic-bezier(0.16,1,0.3,1)]"}`}
+    >
+      <div className={`flex shrink-0 items-center gap-1 border-b border-edge-soft px-2 py-1.5 text-sm ${placeholder ? "pointer-events-none" : ""}`}>
+        <Link replace prefetch={false} href={`/workspace/${packageId}/assistant${q}`} className={tabClass(tab === "assistant")} aria-current={tab === "assistant" ? "page" : undefined}>
+          <Sparkles aria-hidden className="size-4" />Assistant
+        </Link>
+        <Link replace prefetch={false} href={`/workspace/${packageId}/needs-you${q}`} className={tabClass(tab === "needs-you")} aria-current={tab === "needs-you" ? "page" : undefined}>
+          <Bell aria-hidden className="size-4" />Needs you
+        </Link>
+        <span className="flex-1" />
+        <button type="button" onClick={() => { const v = !pinned; setPinned(v); localStorage.setItem(PIN_KEY, v ? "1" : "0"); }} className="hidden rounded p-1.5 text-muted hover:bg-elevated hover:text-ink lg:block" title={pinned ? "Let it slide over the page" : "Keep it beside the page"}>
+          {pinned ? <PinOff aria-hidden className="size-4" /> : <Pin aria-hidden className="size-4" />}<span className="sr-only">{pinned ? "Unpin" : "Pin"}</span>
+        </button>
+        <button type="button" onClick={close} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-ink" title="Close (Esc)" data-testid="studio-panel-close">
+          <X aria-hidden className="size-4" /><span className="sr-only">Close</span>
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+    </aside>
+  );
+}

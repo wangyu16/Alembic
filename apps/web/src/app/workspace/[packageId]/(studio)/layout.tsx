@@ -10,7 +10,7 @@ import { StudioShell } from "./studio-shell";
  * bar, the outline rail, the page area). Pages outside the group (the old model's) never get it. The layout persists
  * while the person moves between the course's pages, so the outline is read once per visit.
  */
-export default async function CourseLayout({ children, params }: { children: React.ReactNode; params: Promise<{ packageId: string }> }) {
+export default async function CourseLayout({ children, panel, params }: { children: React.ReactNode; panel?: React.ReactNode; params: Promise<{ packageId: string }> }) {
   const { packageId } = await params;
   if (!v3Enabled()) return children;
   const supabase = await createSupabaseServerClient();
@@ -21,10 +21,14 @@ export default async function CourseLayout({ children, params }: { children: Rea
   if (!role) return children;
   const [{ data: course }, { data: needs }, theme] = await Promise.all([
     supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
-    supabase.from("needs_you").select("addressed_to").eq("package_id", packageId).in("state", ["waiting", "shown"]),
+    supabase.from("needs_you").select("addressed_to, payload, answer").eq("package_id", packageId).in("state", ["waiting", "shown"]),
     getRenderTheme(),
   ]);
-  const needsYou = ((needs ?? []) as Array<{ addressed_to: string[] }>).filter((n) => n.addressed_to.length === 0 || n.addressed_to.includes(user.id)).length;
+  // The count is of what waits for an answer: a set of questions counts each question not yet answered.
+  type Need = { addressed_to: string[]; payload: { digest?: boolean; questions?: Array<{ id: string }> } | null; answer: { answers?: Record<string, unknown> } | null };
+  const needsYou = ((needs ?? []) as Need[])
+    .filter((n) => n.addressed_to.length === 0 || n.addressed_to.includes(user.id))
+    .reduce((sum, n) => sum + (n.payload?.digest && n.payload.questions?.length ? Math.max(1, n.payload.questions.filter((q) => !(n.answer?.answers && q.id in n.answer.answers)).length) : 1), 0);
   let outline: StudioOutline | null = null;
   try {
     outline = await loadStudioOutline(packageId);
@@ -36,6 +40,8 @@ export default async function CourseLayout({ children, params }: { children: Rea
   return (
     <StudioShell packageId={packageId} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>
       {children}
+      {/* The side panel (assistant, Needs you) opened from a course page; the page stays beneath it. */}
+      {panel}
     </StudioShell>
   );
 }

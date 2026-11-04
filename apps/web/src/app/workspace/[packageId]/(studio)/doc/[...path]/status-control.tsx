@@ -53,7 +53,7 @@ export function StatusControl({ packageId, path, status: initial, published, can
           <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 px-1.5 [&::-webkit-details-marker]:hidden" title="This page's status">
             {badge}<ChevronDown aria-hidden className="size-3.5" />
           </summary>
-          <div className="panel absolute right-0 z-40 mt-1 flex w-60 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+          <div className="panel absolute right-0 z-50 mt-1 flex w-60 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
             <p className="px-2 py-1 text-xs text-muted sm:hidden">This page: {word}</p>
             {actions}
             {editReturnsToDraft && status === "completed" ? <p className="px-2 py-1 text-xs text-muted">An edit makes it a draft again (a course option).</p> : null}

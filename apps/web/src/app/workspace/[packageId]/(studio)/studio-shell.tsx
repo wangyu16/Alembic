@@ -5,10 +5,11 @@
  */
 import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronRight, Lock, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
 import { GotoPalette, loadGotoIndex, rememberRecent } from "./goto-palette";
+import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
 import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
@@ -33,12 +34,19 @@ export function StudioShell(p: {
   const closeOutline = () => { setOpen(false); toggleRef.current?.focus(); };
 
   // Where the person is: the open document (or its History), found in the outline.
+  // With the side panel open (Assistant, Needs you) the address is the panel's; the page beneath is in `from`.
+  const search = useSearchParams();
+  const from = search?.get("from") ?? null;
+  const at = search?.get("at") ?? null;
   const [docPath, inHistory] = useMemo(() => {
     const m = /^\/workspace\/[^/]+\/(doc|history)\/(.+)$/.exec(pathname);
-    return m ? [m[2]!.split("/").map(decodeURIComponent).join("/"), m[1] === "history"] as const : [null, false] as const;
-  }, [pathname]);
+    if (m) return [m[2]!.split("/").map(decodeURIComponent).join("/"), m[1] === "history"] as const;
+    if (from && /\/(assistant|needs-you)$/.test(pathname)) return [from, false] as const;
+    return [null, false] as const;
+  }, [pathname, from]);
   const here = useMemo(() => (docPath && p.outline ? locate(p.outline, docPath) : null), [docPath, p.outline]);
-  const section = SECTION_LABEL[/^\/workspace\/[^/]+\/([^/]+)/.exec(pathname)?.[1] ?? ""];
+  const onPanelPath = /\/(assistant|needs-you)$/.test(pathname);
+  const section = from && onPanelPath ? undefined : at && onPanelPath ? SECTION_LABEL[at] : SECTION_LABEL[/^\/workspace\/[^/]+\/([^/]+)/.exec(pathname)?.[1] ?? ""];
 
   // A new page closes the sliding outline; Esc closes it too (not while typing: the editor keeps Esc).
   useEffect(() => { setOpen(false); }, [pathname]);
@@ -106,6 +114,39 @@ export function StudioShell(p: {
   }, []);
   // Go to…'s sections are fetched quietly once the page has settled, so the first search rarely waits.
   useEffect(() => { const t = setTimeout(() => { void loadGotoIndex(p.packageId); }, 4000); return () => clearTimeout(t); }, [p.packageId]);
+  // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
+  const router = useRouter();
+  const panelOpen = /\/(assistant|needs-you)$/.test(pathname) && Boolean(from || at);
+  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
+  const withFrom = (seg: string) => `${base}/${seg}${docPath ? `?from=${encodeURIComponent(docPath)}` : here_ ? `?at=${here_}` : ""}`;
+  useEffect(() => {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const onJ = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "j" || e.shiftKey || e.altKey || !(mac ? e.metaKey : e.ctrlKey)) return;
+      e.preventDefault(); e.stopPropagation();
+      if (panelOpen) router.back(); else { setOpening("assistant"); router.push(withFrom("assistant")); }
+    };
+    window.addEventListener("keydown", onJ, true);
+    return () => window.removeEventListener("keydown", onJ, true);
+  });
+  // The panel shows the moment it is asked for; its content follows from the server.
+  const [opening, setOpening] = useState<"assistant" | "needs-you" | null>(null);
+  useEffect(() => { setOpening(null); }, [pathname]);
+  useEffect(() => { if (!opening) return; const t = setTimeout(() => setOpening(null), 10_000); return () => clearTimeout(t); }, [opening]);
+  // The panel comes back beside a page: asked for by the address (#panel=…, after a reload), or kept pinned while
+  // moving between pages.
+  useEffect(() => {
+    if (!docPath || panelOpen || inHistory) return;
+    const m = /^#panel=(assistant|needs-you)$/.exec(window.location.hash);
+    if (m) { history.replaceState(history.state, "", window.location.pathname + window.location.search); router.push(withFrom(m[1]!)); return; }
+    const tab = localStorage.getItem("alembic.studio.panelOpen");
+    if (localStorage.getItem("alembic.studio.panelPinned") === "1" && (tab === "assistant" || tab === "needs-you")) router.push(withFrom(tab));
+  }, [docPath]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The page's name as shown here, for the assistant's scope ("The Periodic Table · Slides").
+  useEffect(() => {
+    if (!docPath || !here) return;
+    try { sessionStorage.setItem(`alembic.here.${p.packageId}`, JSON.stringify({ path: docPath, label: here.unit ? `${here.unit} · ${here.label}` : here.label })); } catch { /* storage off */ }
+  }, [docPath, here, p.packageId]);
   // Recent: each page opened, on this device.
   useEffect(() => { if (docPath && !inHistory) rememberRecent(p.packageId, docPath); }, [docPath, inHistory, p.packageId]);
 
@@ -144,12 +185,12 @@ export function StudioShell(p: {
         </button>
         {/* A page's own controls (a document: status, Share…, its page menu) come up here, so nothing sits between this bar and the page. */}
         <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
-        <Link href={`${base}/needs-you`} prefetch={false} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
+        <Link href={withFrom("needs-you")} prefetch={false} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("needs-you"); }} aria-current={panelOpen && pathname.endsWith("/needs-you") ? "page" : undefined} className="btn btn-ghost btn-sm shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
           <Bell aria-hidden className="size-4" />
           <span className="hidden md:inline">Needs you</span>
           {p.needsYou ? <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-[var(--accent-ink)]">{p.needsYou}</span> : null}
         </Link>
-        <Link href={`${base}/assistant`} prefetch={false} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-assistant" title="Ask the course assistant">
+        <Link href={withFrom("assistant")} prefetch={false} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("assistant"); }} aria-current={panelOpen && pathname.endsWith("/assistant") ? "page" : undefined} className="btn btn-ghost btn-sm shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent" data-testid="studio-assistant" title="Ask the course assistant (⌘J)">
           <Sparkles aria-hidden className="size-4" />
           <span className="hidden md:inline">Assistant</span>
         </Link>
@@ -176,6 +217,7 @@ export function StudioShell(p: {
           </>
         ) : null}
         <div className="min-w-0 flex-1 overflow-auto" id="studio-page">{p.children}</div>
+        {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder><p className="px-4 py-4 text-sm text-muted">Opening…</p></StudioPanel> : null}
         <GotoPalette packageId={p.packageId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
       </div>
     </div>
@@ -308,7 +350,7 @@ function MoreMenu({ base, handle, theme, onGoto }: { base: string; handle: strin
       <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
         <MoreHorizontal aria-hidden className="size-4" /><span className="sr-only">More</span>
       </summary>
-      <div className="panel absolute right-0 z-40 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+      <div className="panel absolute right-0 z-50 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
         <span className="flex flex-col sm:hidden">
           <button type="button" data-close onClick={onGoto} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Go to…</button>
           <MenuLink href={`${base}/publish`}>Publish…</MenuLink>

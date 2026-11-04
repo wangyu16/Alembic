@@ -18,7 +18,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
       <input type="hidden" name="packageId" value={packageId} />
       <input type="hidden" name="id" value={id} />
       {questions.filter((q) => q.id in answered).map((q) => (
-        <p key={q.id} className="text-sm text-muted" data-testid="digest-answered">{q.text} <span className="text-ink">— {shown(answered[q.id]!)}</span></p>
+        <p key={q.id} className="text-sm text-muted" data-testid="digest-answered">{q.text} <span className="text-ink">— you answered: {shown(answered[q.id]!)}</span></p>
       ))}
       {open.map((q) => (
         <fieldset key={q.id} className="space-y-1" data-testid="digest-question">

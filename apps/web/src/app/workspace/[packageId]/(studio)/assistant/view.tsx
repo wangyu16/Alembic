@@ -1,0 +1,121 @@
+import { ReportText } from "@/components/report-text";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { can, type Role } from "@alembic/package-contract";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { v3Enabled } from "@/lib/db";
+import { LocalTime } from "@/lib/local-time";
+import { SubmitButton } from "../../../submit-button";
+import { RefreshWhile } from "../publish/refresh-while";
+import { stopAssistantAction } from "./actions";
+import { AskForm } from "./ask-form";
+import { pageName } from "@/lib/page-name";
+
+type Job = { id: string; task: string; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
+const STATUS: Record<string, string> = {
+  starting: "Getting ready…", running: "Working…", done: "Finished", failed: "Didn't finish", cancelled: "Stopped", paused: "Paused",
+};
+
+/**
+ * The course assistant (C4 step 4): ask, see the cost first, watch it work, see what it did. As a page, or inside the
+ * studio's side panel (`panel`), where it also knows the page it was called from (`from`) for its scope.
+ */
+export async function AssistantView({ packageId, message, panel = false, from = null }: { packageId: string; message?: string | undefined; panel?: boolean; from?: string | null }) {
+  if (!v3Enabled()) redirect(`/workspace/${packageId}`);
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/assistant`)}`);
+  const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  if (!role) redirect("/workspace");
+  const mayAsk = can(role as Role, "agent.talk");
+  const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
+    supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
+    supabase.from("agent_jobs").select("id, task, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
+    supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
+  ]);
+  const jobs = (jobRows ?? []) as Job[];
+  const live = jobs.find((j) => j.status === "starting" || j.status === "running" || (j.status === "cancelled" && !j.ended_at));
+  // A request that finished in the last 15 minutes shows first, with its report (the panel would otherwise reset to
+  // an empty form and leave the answer below, out of sight).
+  const recent = !live ? jobs.find((j) => j.ended_at && Date.now() - new Date(j.ended_at).getTime() < 15 * 60_000 && j.status !== "starting") ?? null : null;
+  const { data: events } = live
+    ? await supabase.from("agent_session_events").select("seq, kind, payload, at").eq("job_id", live.id).order("seq", { ascending: false }).limit(12)
+    : { data: [] as Array<{ seq: number; kind: string; payload: { text?: string }; at: string }> };
+  let balance = 0;
+  if (account) {
+    const { data: lots } = await supabase.from("credit_lots").select("remaining, expires_at").eq("account_id", account.id).gt("remaining", 0);
+    const now = Date.now();
+    balance = (lots ?? []).filter((l) => !l.expires_at || new Date(l.expires_at).getTime() > now).reduce((n, l) => n + Number(l.remaining), 0) - Number(account.debt ?? 0);
+  }
+  const { data: changes } = jobs.length
+    ? await supabase.from("agent_changesets").select("job_id, status").in("job_id", jobs.map((j) => j.id))
+    : { data: [] as Array<{ job_id: string; status: string }> };
+  const landed = (job: string) => (changes ?? []).filter((c) => c.job_id === job && (c.status === "done" || c.status === "queued")).length;
+
+  return (
+    <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
+      <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+      {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
+      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone&apos;s edit: you see it in History, and nothing is published until someone publishes.</p>
+      <RefreshWhile active={Boolean(live)} everyMs={4000} />
+      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+
+      {recent ? (
+        <section className="panel mt-4 border-accent/40 p-4" data-testid="assistant-finished" aria-live="polite">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className={`font-medium ${recent.status === "done" ? "text-ok" : "text-muted"}`}>{STATUS[recent.status] ?? recent.status}</h2>
+            <span className="text-xs text-muted"><LocalTime at={recent.ended_at!} />{recent.settled_at ? ` · ${Number(recent.spent_credits).toFixed(1)} credits` : " · credit being settled"}{landed(recent.id) ? ` · ${landed(recent.id)} change${landed(recent.id) === 1 ? "" : "s"} saved` : ""}</span>
+          </div>
+          <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent.task)}</p>
+          {recent.summary ? <ReportText className="mt-2 text-sm" text={recent.summary} /> : null}
+        </section>
+      ) : null}
+      {live ? (
+        <section className="panel mt-6 p-4" data-testid="assistant-live" aria-live="polite">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-medium">{STATUS[live.status] ?? live.status}</h2>
+            <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
+          </div>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live.task)}</p>
+          {(events ?? []).length ? (
+            <ol className="mt-3 space-y-1 text-sm text-muted" data-testid="assistant-progress">
+              {[...(events ?? [])].reverse().map((e) => <li key={e.seq}>{String((e.payload as { text?: unknown })?.text ?? "").slice(0, 300) || e.kind}</li>)}
+            </ol>
+          ) : null}
+          {mayAsk && live.status !== "cancelled" ? (
+            <form action={stopAssistantAction} className="mt-4">
+              <input type="hidden" name="packageId" value={packageId} />
+              <SubmitButton className="btn btn-ghost btn-sm" pending="Stopping…">Stop</SubmitButton>
+            </form>
+          ) : null}
+        </section>
+      ) : mayAsk ? (
+        <div className="mt-6"><AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} balance={balance} compact={panel} /></div>
+      ) : (
+        <p className="notice mt-6">Only the course&apos;s editors can ask the assistant.</p>
+      )}
+
+      {jobs.filter((j) => j !== live && j !== recent).length ? (
+        <section className="mt-8" data-testid="assistant-history">
+          <h2 className="font-medium">Earlier</h2>
+          <ul className="panel mt-3 divide-y divide-edge-soft">
+            {jobs.filter((j) => j !== live && j !== recent).map((j) => (
+              <li key={j.id} className="p-4 text-sm">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
+                  <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {j.settled_at ? `${Number(j.spent_credits).toFixed(1)} credits` : "credit being settled (a few minutes)"}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
+                </div>
+                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j.task)}</p>
+                {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted">See exactly what changed in <Link href={`/workspace/${packageId}/history`}>History</Link>.</p>
+        </section>
+      ) : null}
+    </main>
+  );
+}
+
+/** A request as the person wrote it, with its scope line in words (the page's file stays for the assistant only). */
+const shownTask = (t: string) => t.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1");

@@ -6,9 +6,16 @@ import { can, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { JOB_SIZES, MAX_TASK } from "./sizes";
+import { normalizePath } from "@alembic/package-contract";
+import { pageName } from "@/lib/page-name";
 
 const id = (p: string) => `${p}-${randomBytes(12).toString("hex").slice(0, 12)}`;
-const back = (packageId: string, m?: string) => redirect(`/workspace/${packageId}/assistant${m ? `?m=${encodeURIComponent(m)}` : ""}`);
+const back = (packageId: string, m?: string, from?: string | null) => {
+  const q = new URLSearchParams();
+  if (m) q.set("m", m);
+  if (from) q.set("from", from);
+  return redirect(`/workspace/${packageId}/assistant${q.size ? `?${q}` : ""}`);
+};
 
 async function editor(packageId: string) {
   const supabase = await createSupabaseServerClient();
@@ -27,6 +34,15 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
   if (!task) return back(packageId, "Say what the assistant should do.");
   if (task.length > MAX_TASK) return back(packageId, `Please keep the request under ${MAX_TASK} characters.`);
+  // The scope chip (workspace UI v3 §5): the request carries where it may work, in words and with the page's file.
+  const scope = String(formData.get("scope") ?? "course");
+  let path: string | null = null;
+  try { path = scope === "course" ? null : normalizePath(String(formData.get("path") ?? "")); } catch { path = null; }
+  const passage = String(formData.get("passage") ?? "").slice(0, 3000).trim();
+  const scoped = path && scope === "selection" && passage
+    ? `Scope: only this passage of ${pageName(path)} (${path}); change nothing else:\n«${passage}»\n\n${task}`
+    : path ? `Scope: only the page ${pageName(path)} (${path}); change no other page.\n\n${task}`
+    : task;
   const sql = directDb();
   if (!sql) return back(packageId, "The assistant isn't available here.");
   const bal = await sql.query<{ b: string | null }>(
@@ -39,12 +55,12 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
     await sql.query(
       `insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits)
        select $1, s.id, $2, $3, 'invoker', $4, 'starting', $5 from public.agent_sessions s where s.package_id = $2`,
-      [id("aj"), packageId, user.id, task, size.hold]);
+      [id("aj"), packageId, user.id, scoped, size.hold]);
   } catch {
     return back(packageId, "The assistant is already working on this course. Wait for it to finish, or stop it.");
   }
   revalidatePath(`/workspace/${packageId}/assistant`);
-  back(packageId);
+  back(packageId, undefined, String(formData.get("from") ?? "") || null);
 }
 
 /** Stop the course's current job: a waiting one never starts; a running one is stopped and its credit settled. */

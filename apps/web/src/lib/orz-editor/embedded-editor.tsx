@@ -85,7 +85,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     if (!m) return;
     let want = "";
     try { want = decodeURIComponent(m[1]!).toLowerCase(); } catch { return; }
-    history.replaceState(null, "", window.location.pathname + window.location.search);
+    history.replaceState(history.state, "", window.location.pathname + window.location.search);
     const norm = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
     let tries = 0;
     // The editor draws inside its own shadow root (and its preview may be a frame there): look through all of it.
@@ -135,6 +135,21 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     };
     look();
   }, [ready]);
+  // The selected passage, for the assistant's "This selection" scope (this browser tab only; cleared when nothing is
+  // selected).
+  useEffect(() => {
+    if (!ready || !editor.current) return;
+    const key = `alembic.selection.${p.packageId}`;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const off = editor.current.on("selection", (sel: { from: number; to: number }) => {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => {
+        const text = sel.to > sel.from ? (editor.current?.getText() ?? "").slice(sel.from, sel.to) : "";
+        try { if (text.trim()) sessionStorage.setItem(key, JSON.stringify({ path: p.docPath, text: text.slice(0, 3000) })); else sessionStorage.removeItem(key); } catch { /* storage off */ }
+      }, 200);
+    });
+    return () => { if (t) clearTimeout(t); off(); };
+  }, [ready, p.packageId, p.docPath]);
   // Go to… closing hands the cursor back to the text it came from (the editor's own focus: its shadow root keeps it).
   useEffect(() => {
     const back = () => editor.current?.focus();
@@ -414,7 +429,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
       <details className="relative shrink-0" data-popover data-testid="page-menu">
         <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>
-        <div className="panel absolute right-0 z-40 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+        <div className="panel absolute right-0 z-50 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
           <p className="px-2 py-1.5 text-xs text-muted">{ready ? label : "Opening…"}</p>
           {p.historyHref ? <Link prefetch={false} href={p.historyHref} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="history-link">History</Link> : null}
           {p.kind === "slides" ? <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" disabled={!ready} data-close data-testid="present" onClick={() => void present()}>Present</button> : null}

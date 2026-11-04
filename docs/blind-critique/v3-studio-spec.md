@@ -73,6 +73,26 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
 - **G6** In the outline, each chapter shows its progress (pages completed of its pages).
 - **G7** Nothing in Go to… shows file names or technical words; on a phone it fits the screen.
 
+## Block P: the assistant beside the page (step 3, added 2026-11-04 before it was verified)
+
+- **P1** From a document, the Assistant button (or ⌘J, Ctrl+J on Windows) opens the assistant beside the page: the
+  page stays exactly as it was (its text, where it was scrolled, typing not yet saved). ✕, Esc (when not typing) or
+  ⌘J again closes it and the page is as it was left. The bar still says which page you are on.
+- **P2** The assistant shows, next to the request, what it may work on: *This selection* (when text is selected in
+  the page), *This page*, or *Whole course*. It starts from where you are (a selection, the page, or the course
+  overview), and one click changes it. A request that clearly reaches further ("…in every chapter") offers *Whole
+  course* with one tap; the assistant never widens it by itself.
+- **P3** Before anything starts, the cost shows: the sizes with what they usually use and at most, and the credit
+  you have.
+- **P4** Needs you opens in the same place (its own button in the bar, or a tab beside Assistant), and its answers
+  work there.
+- **P5** On a wide screen the panel can be kept beside the page (the page narrows instead of being covered), and it
+  stays that way next time.
+- **P6** While the assistant works, its progress shows in the panel and the page stays usable; its report shows
+  when it finishes, in plain words.
+- **P7** The panel's own address, opened directly, shows the full Assistant or Needs you page.
+- **P8** On a phone the panel fills the screen, fits it, and closes back to the page.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).
@@ -95,3 +115,6 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
 - **2026-11-03, S1 and S3 on a phone (after round 2).** At phone width the logo and the course name step aside so
   the page's name fits: S1's "one logo" is "at most one logo"; the course stays one tap away (the outline and the
   More menu). On a phone the status shows as a coloured dot, its word in the status menu.
+- **2026-11-04, P7 (after the first Block P round).** A reload with the panel open lost the page (the full Assistant
+  page came instead). P7 now reads: *The Assistant's or Needs you's own address shows its full page; opened with
+  the page it was called from (a reload with the panel open), it brings back that page with the panel beside it.*

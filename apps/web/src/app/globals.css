@@ -294,3 +294,7 @@ html[data-theme="light"] { color-scheme: light; }
   table.stack-sm tr { padding: 0.5rem 0; }
   table.stack-sm td { padding: 0.125rem 0; }
 }
+
+/* The studio's side panel (assistant, Needs you): slides in from the right; pinned, the page makes room for it. */
+@keyframes studio-panel { from { transform: translateX(16px); opacity: .6 } to { transform: none; opacity: 1 } }
+@media (min-width: 1024px) { [data-testid="studio"][data-panel="pinned"] #studio-page { margin-right: 28rem; } }

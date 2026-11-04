@@ -46,7 +46,7 @@ export function SharePanel({ packageId, page, rows: initial, canEdit, unnamed = 
   return (
     <details className="relative hidden shrink-0 sm:block" data-popover data-testid="share-panel">
       <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden">Share…</summary>
-      <div className="panel absolute right-0 z-40 mt-1 max-h-[70vh] overflow-auto w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 text-sm shadow-lg">
+      <div className="panel absolute right-0 z-50 mt-1 max-h-[70vh] overflow-auto w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 text-sm shadow-lg">
         <p className="text-muted">Share a figure or a section on its own, with a permanent address that credits this course.</p>
         <ul className="mt-2 space-y-1.5">
           {rows.map((r) => (

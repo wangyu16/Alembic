@@ -1,103 +1,13 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { answerItemAction, restoreChapterFromItemAction } from "./actions";
-import { restoreVersionAction } from "../history/actions";
-import { parseCourseOp } from "@alembic/package-ops";
-import { DigestItem, ProposalItem } from "./assistant-items";
+import { docHref } from "@/lib/studio";
+import { NeedsYouView } from "./view";
 
 export const dynamic = "force-dynamic";
 
-/** Kinds only the owner (or deputy) decides — mirrors needs_you_answer. */
-const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "method-version", "reconnect", "ready"]);
-/** Kinds this page answers itself; the rest open where they are decided. */
-const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed"]);
-
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
-
-export default async function NeedsYouPage({ params }: { params: Promise<{ packageId: string }> }) {
+export default async function NeedsYouPage({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ from?: string }> }) {
   const { packageId } = await params;
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/needs-you`)}`);
-  const { data: role } = await supabase.rpc("course_role", { p: packageId });
-  if (!role) redirect("/workspace");
-  const decides = role === "owner" || role === "deputy";
-
-  const { data } = await supabase
-    .from("needs_you")
-    .select("id, kind, chapter, payload, answer, created_at, addressed_to")
-    .eq("package_id", packageId)
-    .in("state", ["waiting", "shown"]);
-  const items = ((data ?? []) as Item[])
-    .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
-    .sort((a, b) => NEEDS_YOU_RANK[a.kind] - NEEDS_YOU_RANK[b.kind] || a.created_at.localeCompare(b.created_at));
-  const groups = new Map<string, Item[]>();
-  for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
-
-  return (
-    <main className="mx-auto max-w-2xl p-6">
-      <p className="studio-hide text-sm"><Link href="/workspace">← Your courses</Link></p>
-      <h1 className="page-title mt-2">Needs you</h1>
-      <p className="studio-hide mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/people`}>People</Link></p>
-      {items.length === 0 ? <p className="mt-4">Nothing needs you right now.</p> : null}
-      {[...groups].map(([chapter, list]) => (
-        <section key={chapter} className="mt-6">
-          <h2 className="font-medium">{chapter}</h2>
-          <ul className="mt-2 divide-y rounded border">
-            {list.map((i) => {
-              const title = i.payload?.title;
-              const canAct = decides || !OWNER_KINDS.has(i.kind);
-              return (
-                <li key={i.id} className="p-3 text-sm">
-                  <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>
-                  {i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}</p> : null}
-                  {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
-                    <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
-                  ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
-                    <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
-                  ) : !canAct ? (
-                    <p className="mt-1 text-muted">Waiting for the course owner.</p>
-                  ) : HERE.has(i.kind) ? (
-                    <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2">
-                      <input type="hidden" name="packageId" value={packageId} />
-                      <input type="hidden" name="id" value={i.id} />
-                      {i.kind === "question" ? (
-                        <>
-                          <label className="sr-only" htmlFor={`a-${i.id}`}>Your answer</label>
-                          <input id={`a-${i.id}`} name="text" required className="input min-w-0 flex-1" placeholder="Your answer" />
-                          <button className="btn btn-primary btn-sm">Answer</button>
-                        </>
-                      ) : i.kind === "to-confirm" ? (
-                        <button className="btn btn-primary btn-sm">Confirm</button>
-                      ) : i.kind === "both-changed" && i.payload?.action?.op === "restoreChapter" ? (
-                        <>
-                          {decides ? <button className="btn btn-primary btn-sm" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</button> : null}
-                          <button className="underline">Leave it removed</button>
-                        </>
-                      ) : i.kind === "both-changed" ? (
-                        <>
-                          {i.payload?.keptCommit && i.payload.path ? (
-                            <button className="btn btn-primary btn-sm" title="Bring the other version back as the newest one" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>Use the other version</button>
-                          ) : null}
-                          <button className="underline" title="Both versions are kept.">Keep it as it is</button>
-                        </>
-                      ) : (
-                        <button className="underline" title="It won't come back unless it changes.">Dismiss</button>
-                      )}
-                    </form>
-                  ) : (
-                    <p className="mt-1"><Link className="underline" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-    </main>
-  );
+  const { from } = await searchParams;
+  // Its address with the page it was opened from (a reload, a shared link): back to that page, the panel beside it.
+  if (from) redirect(`${docHref(packageId, from)}#panel=needs-you`);
+  return <NeedsYouView packageId={packageId} />;
 }
