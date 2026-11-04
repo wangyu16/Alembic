@@ -93,6 +93,23 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
 - **P7** The panel's own address, opened directly, shows the full Assistant or Needs you page.
 - **P8** On a phone the panel fills the screen, fits it, and closes back to the page.
 
+## Block V: views (step 4, added 2026-11-04 before it was verified)
+
+- **V1** A document can be seen as the text, the page, or both side by side (the editor's own Editor / Preview /
+  Split). The view last used is remembered for each kind of document on this device: open another slides deck
+  and it opens as the last one was left. On a phone, the phone's own last view is kept separately.
+- **V2** A slides deck can be presented from the Page menu; a print document can be printed from it (where the
+  course has one).
+- **V3** Where the course relates a page to another (its plan, what it plans, its pair: a study guide's concept map
+  and slides; practice questions' assessment guide; a concept map's study guide), the page's bar offers to open
+  it beside the page, in one click: the related page shows next to it, read-only, with "Open it" to edit it. It
+  closes like the assistant (✕, Esc, Back), can be pinned (the page narrows), and when pinned, the next page
+  opens its own related page of the same kind. A page with no related page offers nothing.
+- **V4** Focus: a button in the bar (and ⌘., Ctrl+. on Windows) hides the course's bar, the rail and any side
+  panel, so only the page shows; a small "Show bars" in the corner (and ⌘. again) brings them back. Esc does not
+  leave Focus (Esc belongs to the editor).
+- **V5** None of this shows file names or technical words, and on a phone nothing is cut off.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).

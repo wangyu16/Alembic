@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { canWritePath, isPage, normalizePath, statusOf, type StatusMap } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { pendingStatus } from "@/lib/pending-status";
+import { relatedDocs } from "@/lib/related-docs";
+import { BesideMenu } from "./beside-menu";
 import { directDb } from "@/lib/db";
 import { v3Enabled } from "@/lib/db";
 import { courseRepo, freshHead, recordDocVersion } from "@/lib/course-v3";
@@ -100,6 +102,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft} />
             ) : null}
+            <BesideMenu packageId={packageId} from={path} related={relatedDocs(path, (x) => tree.entries.some((e) => e.path === x))} />
             <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />
           </>} />
       </div>

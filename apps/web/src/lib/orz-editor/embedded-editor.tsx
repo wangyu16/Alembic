@@ -150,6 +150,30 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     });
     return () => { if (t) clearTimeout(t); off(); };
   }, [ready, p.packageId, p.docPath]);
+  // The last view (Editor, Split, Preview) is remembered for each kind of document, on this device and per screen
+  // size (workspace UI v3 §7): opening the next slides deck opens it as the last one was left.
+  useEffect(() => {
+    if (!ready || !editor.current) return;
+    const key = `alembic.view.${p.kind}.${window.innerWidth < 768 ? "narrow" : "wide"}`;
+    const saved = localStorage.getItem(key);
+    if (saved === "split" || saved === "editor" || saved === "preview") { try { editor.current.setMode(saved); } catch { /* the editor refuses: keep its own */ } }
+    let last = editor.current.getMode();
+    const keep = () => { const m = editor.current?.getMode(); if (m && m !== last) { last = m; localStorage.setItem(key, m); } };
+    const t = setInterval(keep, 2000);
+    // Right after a click or a key in the editor's toolbar (the view buttons, ⌘\), not only every 2 s.
+    const soon = () => setTimeout(keep, 150);
+    const h = host.current;
+    h?.addEventListener("pointerup", soon);
+    h?.addEventListener("keyup", soon);
+    window.addEventListener("pagehide", keep);
+    return () => { clearInterval(t); h?.removeEventListener("pointerup", soon); h?.removeEventListener("keyup", soon); window.removeEventListener("pagehide", keep); keep(); };
+  }, [ready, p.kind]);
+  // ⌘P in a paged document's editor or preview prints its pages (the kit's print event), not the workspace.
+  useEffect(() => {
+    if (!ready || !editor.current || p.kind !== "paged") return;
+    const on = editor.current.on as unknown as (event: "print", fn: () => void) => () => void;
+    return on.call(editor.current, "print", () => { void printPage(); });
+  }, [ready, p.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   // Go to… closing hands the cursor back to the text it came from (the editor's own focus: its shadow root keeps it).
   useEffect(() => {
     const back = () => editor.current?.focus();
@@ -369,6 +393,20 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   }, []);
 
   /** Present (slides): the deck as its own page in a new tab, where it plays as a slideshow (RC.22). */
+  /** Print a paged document (workspace UI v3 §7): the kit lays it out as pages and prints them, figures included. */
+  const printPage = async () => {
+    const e = editor.current;
+    if (!e || p.kind !== "paged") return;
+    const kit = (await import("orz-paged-browser")) as unknown as {
+      renderPreview(text: string, o: { document: true; pages: true; nonce?: string }): Promise<string>;
+      printDocument(html: string, o?: { nonce?: string; title?: string }): Promise<boolean>;
+    };
+    const text = await linkFigures(e.getText(), (t) => resolveCoursePath(p.docPath, t), (path) => p.assetUrls?.get(path), window.location.origin);
+    const html = await kit.renderPreview(text, { document: true, pages: true, ...(p.nonce ? { nonce: p.nonce } : {}) });
+    const ok = await kit.printDocument(html, { ...(p.nonce ? { nonce: p.nonce } : {}), title: "Print" });
+    if (!ok) setConflict("This page couldn't be prepared for printing. Use Download, open the file, and print it from there.");
+  };
+
   const present = async () => {
     const e = editor.current;
     if (!e) return;
@@ -433,6 +471,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           <p className="px-2 py-1.5 text-xs text-muted">{ready ? label : "Opening…"}</p>
           {p.historyHref ? <Link prefetch={false} href={p.historyHref} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="history-link">History</Link> : null}
           {p.kind === "slides" ? <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" disabled={!ready} data-close data-testid="present" onClick={() => void present()}>Present</button> : null}
+          {p.kind === "paged" ? <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" disabled={!ready} data-close data-testid="print" onClick={() => void printPage()}>Print</button> : null}
           <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated disabled:text-muted" disabled={!ready} data-close data-testid="download" onClick={() => void download()}>{ready ? "Download" : "Download (opening the page…)"}</button>
         </div>
       </details>

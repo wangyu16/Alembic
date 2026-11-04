@@ -7,7 +7,8 @@ import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, ChevronRight, Lock, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
+import { Bell, ChevronRight, Lock, Maximize2, Minimize2, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
+import { relatedDocs } from "@/lib/related-docs";
 import { GotoPalette, loadGotoIndex, rememberRecent } from "./goto-palette";
 import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -41,11 +42,11 @@ export function StudioShell(p: {
   const [docPath, inHistory] = useMemo(() => {
     const m = /^\/workspace\/[^/]+\/(doc|history)\/(.+)$/.exec(pathname);
     if (m) return [m[2]!.split("/").map(decodeURIComponent).join("/"), m[1] === "history"] as const;
-    if (from && /\/(assistant|needs-you)$/.test(pathname)) return [from, false] as const;
+    if (from && /\/(assistant|needs-you|beside)$/.test(pathname)) return [from, false] as const;
     return [null, false] as const;
   }, [pathname, from]);
   const here = useMemo(() => (docPath && p.outline ? locate(p.outline, docPath) : null), [docPath, p.outline]);
-  const onPanelPath = /\/(assistant|needs-you)$/.test(pathname);
+  const onPanelPath = /\/(assistant|needs-you|beside)$/.test(pathname);
   const section = from && onPanelPath ? undefined : at && onPanelPath ? SECTION_LABEL[at] : SECTION_LABEL[/^\/workspace\/[^/]+\/([^/]+)/.exec(pathname)?.[1] ?? ""];
 
   // A new page closes the sliding outline; Esc closes it too (not while typing: the editor keeps Esc).
@@ -116,7 +117,7 @@ export function StudioShell(p: {
   useEffect(() => { const t = setTimeout(() => { void loadGotoIndex(p.packageId); }, 4000); return () => clearTimeout(t); }, [p.packageId]);
   // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
   const router = useRouter();
-  const panelOpen = /\/(assistant|needs-you)$/.test(pathname) && Boolean(from || at);
+  const panelOpen = /\/(assistant|needs-you|beside)$/.test(pathname) && Boolean(from || at);
   const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
   const withFrom = (seg: string) => `${base}/${seg}${docPath ? `?from=${encodeURIComponent(docPath)}` : here_ ? `?at=${here_}` : ""}`;
   useEffect(() => {
@@ -137,16 +138,51 @@ export function StudioShell(p: {
   // moving between pages.
   useEffect(() => {
     if (!docPath || panelOpen || inHistory) return;
-    const m = /^#panel=(assistant|needs-you)$/.exec(window.location.hash);
-    if (m) { history.replaceState(history.state, "", window.location.pathname + window.location.search); router.push(withFrom(m[1]!)); return; }
+    const besideHref = (show: string) => `${base}/beside?from=${encodeURIComponent(docPath)}&show=${encodeURIComponent(show)}`;
+    const m = /^#panel=(assistant|needs-you|beside:(.+))$/.exec(window.location.hash);
+    if (m) {
+      history.replaceState(history.state, "", window.location.pathname + window.location.search);
+      router.push(m[2] ? besideHref(decodeURIComponent(m[2])) : withFrom(m[1]!));
+      return;
+    }
     const tab = localStorage.getItem("alembic.studio.panelOpen");
-    if (localStorage.getItem("alembic.studio.panelPinned") === "1" && (tab === "assistant" || tab === "needs-you")) router.push(withFrom(tab));
+    if (localStorage.getItem("alembic.studio.panelPinned") !== "1" || !tab) return;
+    if (tab === "assistant" || tab === "needs-you") { router.push(withFrom(tab)); return; }
+    // A pinned "beside" opens the same relation for this page (its plan, its pair), when it has one.
+    const want = tab.startsWith("beside:") ? tab.slice(7) : null;
+    const known = new Set(p.outline ? [...p.outline.course, ...p.outline.units.flatMap((u) => u.items), ...p.outline.private].map((i) => i.path) : []);
+    const rel = want ? relatedDocs(docPath, (x) => known.has(x)).find((r) => r.relation === want) : null;
+    if (rel) router.push(besideHref(rel.path));
   }, [docPath]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page's name as shown here, for the assistant's scope ("The Periodic Table · Slides").
   useEffect(() => {
     if (!docPath || !here) return;
     try { sessionStorage.setItem(`alembic.here.${p.packageId}`, JSON.stringify({ path: docPath, label: here.unit ? `${here.unit} · ${here.label}` : here.label })); } catch { /* storage off */ }
   }, [docPath, here, p.packageId]);
+  // Focus (⌘. or the bar's Focus button): every bar steps aside; ⌘. or the corner button brings them back. Esc stays
+  // the editor's.
+  const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    const onDot = (e: KeyboardEvent) => {
+      if (e.key !== "." || e.shiftKey || e.altKey || !(/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey)) return;
+      e.preventDefault(); e.stopPropagation();
+      setFocus((f) => !f);
+    };
+    window.addEventListener("keydown", onDot, true);
+    return () => window.removeEventListener("keydown", onDot, true);
+  }, []);
+  // On a phone the bar has no room for "beside" or Focus: the More menu offers them.
+  const knownPaths = useMemo(() => new Set(p.outline ? [...p.outline.course, ...p.outline.units.flatMap((u) => u.items), ...p.outline.private].map((i) => i.path) : []), [p.outline]);
+  const phoneExtras = docPath && !inHistory ? (
+    <>
+      {relatedDocs(docPath, (x) => knownPaths.has(x)).map((r) => (
+        <Link key={r.path} prefetch={false} href={`${base}/beside?from=${encodeURIComponent(docPath)}&show=${encodeURIComponent(r.path)}`} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated">
+          {r.label} beside
+        </Link>
+      ))}
+      <button type="button" data-close onClick={() => setFocus(true)} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Focus: only the page</button>
+    </>
+  ) : null;
   // Recent: each page opened, on this device.
   useEffect(() => { if (docPath && !inHistory) rememberRecent(p.packageId, docPath); }, [docPath, inHistory, p.packageId]);
 
@@ -158,7 +194,12 @@ export function StudioShell(p: {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-testid="studio">
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-testid="studio" data-focus={focus ? "on" : undefined}>
+      {focus ? (
+        <button type="button" onClick={() => setFocus(false)} className="fixed bottom-3 right-3 z-50 flex items-center gap-1.5 rounded-md border border-edge bg-surface px-2 py-1 text-xs text-muted opacity-60 shadow-sm transition-opacity hover:opacity-100 focus-visible:opacity-100" title={`Show the bars again (${modKey}.)`} data-testid="studio-unfocus">
+          <Minimize2 aria-hidden className="size-3.5" />Show bars
+        </button>
+      ) : null}
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge bg-surface px-2 text-sm sm:gap-3 sm:px-3">
         <Link href="/workspace" className="hidden shrink-0 items-center rounded-md p-1 hover:bg-elevated sm:flex" title="All your courses">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -195,7 +236,12 @@ export function StudioShell(p: {
           <span className="hidden md:inline">Assistant</span>
         </Link>
         <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
-        <MoreMenu base={base} handle={p.handle} theme={p.theme} onGoto={openGoto} />
+        {docPath ? (
+          <button type="button" onClick={() => setFocus(true)} className="btn btn-ghost btn-sm hidden shrink-0 lg:inline-flex" title={`Focus: only the page (${modKey}.)`} data-testid="studio-focus">
+            <Maximize2 aria-hidden className="size-4" /><span className="sr-only">Focus</span>
+          </button>
+        ) : null}
+        <MoreMenu base={base} handle={p.handle} theme={p.theme} onGoto={openGoto} phoneExtras={phoneExtras} />
       </header>
 
       <div className="relative flex min-h-0 flex-1">
@@ -344,7 +390,7 @@ function UnitProgress({ items }: { items: OutlineItem[] }) {
   return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} pages completed`}>{done}/{pages.length}</span>;
 }
 
-function MoreMenu({ base, handle, theme, onGoto }: { base: string; handle: string | null; theme: "light" | "dark"; onGoto: () => void }) {
+function MoreMenu({ base, handle, theme, onGoto, phoneExtras }: { base: string; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
   return (
     <details className="relative shrink-0" data-popover data-testid="studio-more">
       <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
@@ -353,6 +399,7 @@ function MoreMenu({ base, handle, theme, onGoto }: { base: string; handle: strin
       <div className="panel absolute right-0 z-50 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
         <span className="flex flex-col sm:hidden">
           <button type="button" data-close onClick={onGoto} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Go to…</button>
+          {phoneExtras}
           <MenuLink href={`${base}/publish`}>Publish…</MenuLink>
         </span>
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
