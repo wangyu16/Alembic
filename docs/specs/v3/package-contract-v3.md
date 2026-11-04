@@ -133,13 +133,14 @@ files live in the working repo and project to the public repo).
   "sharedWithCourse": false,
   "rightsNote": "…",
   "sha256": "<hex, file kinds only>", "size": 0,
-  "storageKey": "<opaque key, file kinds only>",
   "removedAt": null
 }
 ```
 
 The id is opaque (no title in it). Validated by a zod schema; unknown fields
-rejected.
+rejected. **The storage key is never written to the mirror** (B4, 2026-11-04):
+members and the assistant can read `private/`, so the key lives only in the
+database row (the schema keeps the field optional for older mirrors).
 
 **Authority:** the database row `sources(id, package_id, uploader_id,
 storage_key, sha256, size, ai_allowed, shared_with_course, …)` is the only

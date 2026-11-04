@@ -42,6 +42,15 @@ describe("A2.1 the matrix", () => {
     expect(can("agent", "source.use-ai", { aiAllowed: true })).toBe(true);
   });
 
+  it("removing a source: its uploader, or the owner; never the assistant", () => {
+    expect(can("co-author", "source.remove", { actorId: "a", uploaderId: "a" })).toBe(true);
+    expect(can("co-author", "source.remove", { actorId: "b", uploaderId: "a", sharedWithCourse: true })).toBe(false);
+    expect(can("deputy", "source.remove", { actorId: "d", uploaderId: "a" })).toBe(false);
+    expect(can("deputy", "source.remove", { uploaderId: "a" })).toBe(false);
+    expect(can("owner", "source.remove", { actorId: "o", uploaderId: "a" })).toBe(true);
+    expect(can("agent", "source.remove", { actorId: "a", uploaderId: "a" })).toBe(false);
+  });
+
   it("co-author conditionals: addressed items, materials-only outside edits, GitHub only when added", () => {
     expect(can("co-author", "both-changed.decide", { actorId: "a", addressedTo: ["b"] })).toBe(false);
     expect(can("co-author", "both-changed.decide", { actorId: "a", addressedTo: ["a"] })).toBe(true);

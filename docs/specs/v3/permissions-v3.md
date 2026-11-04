@@ -65,6 +65,7 @@ and dot-folders get explicit actions:
 | `.github/…` | never through Alembic (server-generated only; not projectable, contract §2) | — |
 | `.alembic/…` | server-generated only | — |
 | `private/sources/…` | server-written mirror of `sources` rows (contract §5) | — |
+| a source (the `sources` row and its file in the source store) | `source.upload` to add; `source.see-file` to open (its uploader, or anyone once shared with the course); **`source.remove`** to remove (amended 2026-11-04, B4) | add: owner, deputy, co-author; remove: the owner any, others their own; the agent never |
 | `private/coursewerk/…` | the harness only (FC-16) | — |
 | `private/instructor/…` | `edit.private` to create and edit; **`delete.private`** to delete or move out (amended 2026-10-29, package-contract-v3 §11.6) | edit: owner, deputy, co-author, agent; delete: owner, deputy |
 | `private/README.md` | server-only note (package-contract-v3 §12.1) | — |

@@ -30,6 +30,7 @@ export const ACTIONS = [
   "source.see-file",
   "source.use-ai",
   "source.see-pointer",
+  "source.remove", // the uploader, or the owner (B4)
   "agent.answer",
   "correction.keep-undo",
   "both-changed.decide",
@@ -73,6 +74,7 @@ const N = false;
 
 const isUploaderOrShared = (c: AccessContext) =>
   (c.actorId !== undefined && c.actorId === c.uploaderId) || c.sharedWithCourse === true;
+const isUploader = (c: AccessContext) => c.actorId !== undefined && c.actorId === c.uploaderId;
 const isAddressed = (c: AccessContext) => c.actorId !== undefined && (c.addressedTo ?? []).includes(c.actorId);
 const isMaterialsPath = (c: AccessContext) => c.path !== undefined && editActionForPath(c.path) === "edit.materials";
 
@@ -96,6 +98,7 @@ export const ACCESS_MATRIX: Readonly<Record<Action, Readonly<Record<Role, Rule>>
   "source.see-file":           { owner: isUploaderOrShared, deputy: isUploaderOrShared, "co-author": isUploaderOrShared, agent: N, operator: N, none: N },
   "source.use-ai":             { owner: N, deputy: N, "co-author": N, agent: (c) => c.aiAllowed === true, operator: N, none: N },
   "source.see-pointer":        { owner: Y, deputy: Y, "co-author": Y, agent: Y, operator: N, none: N },
+  "source.remove":             { owner: Y, deputy: isUploader, "co-author": isUploader, agent: N, operator: N, none: N },
   "agent.answer":              { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
   "correction.keep-undo":      { owner: Y, deputy: Y, "co-author": Y, agent: N, operator: N, none: N },
   "both-changed.decide":       { owner: Y, deputy: Y, "co-author": isAddressed, agent: N, operator: N, none: N },

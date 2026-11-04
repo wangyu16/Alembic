@@ -2,7 +2,7 @@
  * The course studio (workspace UI v3, docs/specs/v3/workspace-ui-v3.md): the pages of a v3 course that live inside
  * the full-screen shell instead of under the site header. Pure.
  */
-export const STUDIO_SEGMENTS = ["course", "doc", "publish", "needs-you", "history", "people", "assistant", "beside", "open", "assets"] as const;
+export const STUDIO_SEGMENTS = ["course", "doc", "publish", "needs-you", "history", "people", "assistant", "beside", "open", "assets", "sources"] as const;
 
 const STUDIO_PATH = new RegExp(`^/workspace/[^/]+/(${STUDIO_SEGMENTS.join("|")})(/|$)`);
 

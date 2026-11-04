@@ -8,12 +8,25 @@
 export interface SourceStore {
   /** A pre-signed upload URL for `key` (browser → store directly), valid for `seconds`. */
   presignPut(key: string, opts: { contentType: string; sizeBytes: number; seconds?: number }): Promise<string>;
-  /** A pre-signed download URL, valid for `seconds` (default 60). */
-  presignGet(key: string, seconds?: number): Promise<string>;
+  /** A pre-signed download URL, valid for `seconds` (default 60); `downloadName` makes it a download with that name. */
+  presignGet(key: string, seconds?: number, opts?: { downloadName?: string }): Promise<string>;
   /** SHA-256 (hex) and size of a stored object, for the server to verify an upload. */
   stat(key: string): Promise<{ sha256: string; sizeBytes: number } | null>;
   /** Really delete (license ended, publisher request). */
   delete(key: string): Promise<void>;
+  /**
+   * Store an object through the server (the server-proxied upload: no browser CORS), hashing it on the way.
+   * A stream needs `sizeBytes`, and must deliver exactly that many bytes: otherwise nothing is kept and
+   * `SourceBodyMismatch` is thrown.
+   */
+  put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, contentType: string, sizeBytes?: number): Promise<{ sha256: string; sizeBytes: number }>;
+}
+
+/** The bytes that arrived weren't the size announced (a cut connection, or more than declared): nothing is kept. */
+export class SourceBodyMismatch extends Error {
+  constructor(readonly expected: number, readonly received: number) {
+    super(received > expected ? `more than the announced ${expected} bytes arrived` : `only ${received} of ${expected} bytes arrived`);
+  }
 }
 
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -59,5 +72,25 @@ export class MemorySourceStore implements SourceStore {
   }
   async delete(key: string) {
     this.objects.delete(key);
+  }
+  async put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, _contentType: string, sizeBytes?: number) {
+    let bytes: Uint8Array;
+    if (body instanceof Uint8Array) bytes = body;
+    else {
+      if (sizeBytes === undefined) throw new Error("a stream needs its size");
+      const parts: Uint8Array[] = [];
+      let n = 0;
+      for await (const c of body) {
+        n += c.length;
+        if (n > sizeBytes) throw new SourceBodyMismatch(sizeBytes, n);
+        parts.push(c);
+      }
+      bytes = new Uint8Array(n);
+      let at = 0;
+      for (const c of parts) { bytes.set(c, at); at += c.length; }
+    }
+    if (sizeBytes !== undefined && bytes.length !== sizeBytes) throw new SourceBodyMismatch(sizeBytes, bytes.length);
+    this.objects.set(key, bytes);
+    return (await this.stat(key))!;
   }
 }

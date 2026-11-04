@@ -599,6 +599,21 @@ describe("files that aren't text, deletes and moves (contract v3 §11)", () => {
   });
 });
 
+describe("source pointers (module B4)", () => {
+  it("the server's mirror of a source lands as given and replaces the earlier one; a person's write there is refused", async () => {
+    const { repo, q } = setup();
+    const path = "private/sources/src_abcdefghijklmnopqrstuvwxyz.json";
+    const v1 = JSON.stringify({ schema: "alembic.source/1", sharedWithCourse: false }) + "\n";
+    const v2 = JSON.stringify({ schema: "alembic.source/1", sharedWithCourse: true }) + "\n";
+    q.add({ id: "m1", packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, files: [{ path, baseVersion: null, text: v1 }] } });
+    q.add({ id: "m2", packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, files: [{ path, baseVersion: null, text: v2 }] } });
+    q.add(sync("forge", "owner", path, v2, JSON.stringify({ forged: true }), false));
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("m1"), q.status("m2"), q.status("forge")]).toEqual(["done", "done", "refused"]);
+    expect(repo.file(path)).toBe(v2);
+  });
+});
+
 describe("restores (history-v3 §3)", () => {
   const SHA = (n: number) => String(n).repeat(40).slice(0, 40);
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);

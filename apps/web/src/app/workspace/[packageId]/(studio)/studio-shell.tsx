@@ -118,7 +118,7 @@ export function StudioShell(p: {
   // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
   const router = useRouter();
   const panelOpen = /\/(assistant|needs-you|beside)$/.test(pathname) && Boolean(from || at);
-  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history|assets)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
+  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history|assets|sources)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
   const withFrom = (seg: string) => `${base}/${seg}${docPath ? `?from=${encodeURIComponent(docPath)}` : here_ ? `?at=${here_}` : ""}`;
   useEffect(() => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -274,7 +274,7 @@ export function StudioShell(p: {
 }
 
 const SECTION_LABEL: Record<string, string> = {
-  course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Assets",
+  course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Assets", sources: "Sources",
 };
 
 function locate(o: StudioOutline, path: string): { unit: string | null; label: string } | null {
@@ -437,6 +437,7 @@ function MoreMenu({ base, handle, theme, onGoto, phoneExtras }: { base: string; 
         </span>
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
         <MenuLink href={`${base}/people`}>People</MenuLink>
+        <MenuLink href={`${base}/sources`}>Sources</MenuLink>
         <div className="my-1 border-t border-edge-soft" />
         <MenuLink href="/workspace">All your courses</MenuLink>
         <MenuLink href="/portal">Discover</MenuLink>
