@@ -7,7 +7,7 @@ import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
 import type { SendResult } from "@/lib/device-save/scheduler";
 
-export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]> }) {
+export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
   const others = usePresence(p.packageId, p.path);
   const assetMap = useMemo(() => new Map(p.assets ?? []), [p.assets]);
@@ -66,6 +66,9 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       isPrivate={p.isPrivate}
       {...(p.nonce ? { nonce: p.nonce } : {})}
       assetUrls={assetMap}
+      bar={p.bar}
+      savedAt={p.savedAt ?? null}
+      {...(p.historyHref ? { historyHref: p.historyHref } : {})}
       readCourseText={(path) => readCourseTextAction(p.packageId, path)}
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
       mintUid={() => mintUidAction()}

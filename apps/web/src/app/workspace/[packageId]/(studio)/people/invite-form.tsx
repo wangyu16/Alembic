@@ -12,9 +12,9 @@ export function InviteForm({ packageId }: { packageId: string }) {
         <input type="hidden" name="packageId" value={packageId} />
         <label className="flex flex-col text-sm">
           GitHub user name
-          <input name="login" required className="mt-1 rounded border px-2 py-1" placeholder="e.g. octocat" autoComplete="off" />
+          <input name="login" required className="input mt-1 w-56 max-w-full" placeholder="e.g. octocat" autoComplete="off" />
         </label>
-        <button type="submit" disabled={pending} className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50">
+        <button type="submit" disabled={pending} className="btn btn-primary">
           {pending ? "Inviting…" : "Invite as co-author"}
         </button>
       </form>
@@ -26,10 +26,10 @@ export function InviteForm({ packageId }: { packageId: string }) {
             {state.ok.emailed ? "We emailed it to them too." : "Send them this link (it is shown only once):"}
           </p>
           <div className="mt-2 flex gap-2">
-            <input readOnly value={state.ok.link} className="w-full rounded border px-2 py-1 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
+            <input readOnly value={state.ok.link} className="input w-full font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
             <button
               type="button"
-              className="rounded border px-2 py-1"
+              className="btn btn-ghost btn-sm"
               onClick={() => { void navigator.clipboard.writeText(state.ok!.link).then(() => setCopied(true)); }}
             >
               {copied ? "Copied" : "Copy"}

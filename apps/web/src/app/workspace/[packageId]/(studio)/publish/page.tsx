@@ -8,9 +8,10 @@ import { v3Enabled } from "@/lib/db";
 import { blobsAt, courseRepo, textAtCommit } from "@/lib/course-v3";
 import { LocalTime } from "@/lib/local-time";
 import { requestPublishAction, setStatusAction } from "./actions";
-import { SubmitButton } from "../../submit-button";
+import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
 import { siteView } from "@/lib/publish-view";
+import { courseOutline } from "@/lib/course-outline";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const published = new Map(((publishedRows ?? []) as Array<{ path: string; blob_sha: string; source_blob: string | null; unit: string }>).map((r) => [r.path, r]));
   const everPublished = new Set([...published.values()].filter((r) => r.unit.startsWith("chapter:")).map((r) => r.unit.slice(8)));
   const slugs = new Set(manifest.units.map((ch) => ch.slug));
-  const partLabel = (path: string) => activeProfile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
+  // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
+  const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()]).course.map((x) => [x.path, x.label]));
+  const partLabel = (path: string) => courseNames.get(path) ?? activeProfile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
   type Row = { path: string; label: string; status: FileStatus; fate: Fate };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
@@ -121,14 +124,14 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             <details>
               <summary className="cursor-pointer text-sm text-muted">✓ all {rows.length} pages on the website</summary>
               <ul className="mt-1 flex flex-wrap gap-1.5">
-                {rows.map((r) => <li key={r.path}><Link prefetch={false} href={docHref(packageId, r.path)} className="part">{r.label}</Link></li>)}
+                {rows.map((r) => <li key={r.path}><a href={docHref(packageId, r.path)} className="part">{r.label}</a></li>)}
               </ul>
             </details>
           ) : rows.length ? (
             <ul className="flex flex-col gap-1">
               {rows.map((r) => (
                 <li key={r.path} className="flex flex-wrap items-center gap-2">
-                  <Link prefetch={false} href={docHref(packageId, r.path)} className="part">{r.status === "completed" ? "✓ " : ""}{r.label}</Link>
+                  <a href={docHref(packageId, r.path)} className="part">{r.status === "completed" ? "✓ " : ""}{r.label}</a>
                   <span className={`badge ${FATE[r.fate].tone}`}>{FATE[r.fate].label}</span>
                 </li>
               ))}
@@ -147,7 +150,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <RefreshWhile active={busy || siteBuilding || saving > 0} everyMs={busy || saving ? 4000 : 15_000} />
-      <p className="text-sm"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+      <p className="studio-hide text-sm"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       <h1 className="page-title mt-2">Publish</h1>
       <p className="mt-2 max-w-3xl text-sm text-muted">
         Publish puts every page marked <strong>completed</strong> on the course&apos;s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
@@ -205,13 +208,13 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           ) : null}
         </div>
 
-        <table className="data-table mt-4">
+        <div className="mt-4"><table className="data-table stack-sm">
           <thead><tr className="text-left"><th className="py-1">Chapter</th><th>Pages</th><th /></tr></thead>
           <tbody>
             {coursePages.length ? chapterRow("course", "The course", coursePages) : null}
             {manifest.units.map((ch) => chapterRow(ch.slug, ch.title, byChapter.get(ch.slug) ?? []))}
           </tbody>
-        </table>
+        </table></div>
         <p className="mt-3 text-xs text-muted">Mark a single page draft or completed, or take it off the website, from the page itself.</p>
       </form>
     </main>

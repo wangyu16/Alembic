@@ -23,7 +23,7 @@ export const NEEDS_YOU_RANK: Record<NeedsYouKind, number> = {
 
 export const NEEDS_YOU_LABEL: Record<NeedsYouKind, string> = {
   approve: "Approve",
-  question: "Question from the agent",
+  question: "Question from the assistant",
   "to-confirm": "Please confirm",
   problem: "Problem to fix",
   review: "Ready for your review",

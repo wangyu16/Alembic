@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { canWritePath, fileKind, normalizePath, type Role } from "@alembic/package-contract";
 import { diffLines } from "@alembic/package-ops";
@@ -47,9 +46,9 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
 
   return (
     <main className="mx-auto max-w-4xl p-6">
-      <p className="text-sm"><Link prefetch={false} className="underline" href={docHref}>← Back to the document</Link></p>
+      <p className="text-sm"><a className="underline" href={docHref}>← Back to the document</a></p>
       <h1 className="page-title mt-2">History</h1>
-      <p className="mt-1 text-sm text-muted">{path} — the last {h.entries.length} versions, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
+      <p className="mt-1 text-sm text-muted">{pageTitle(current, path)}: the last {h.entries.length} versions, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
       {m ? <p className="mt-3 notice" role="status">{m}</p> : null}
       {diff ? (
         <section className="panel mt-4 p-4" data-testid="diff">
@@ -66,24 +65,27 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
       <form className="mt-4" method="get">
         {/* The form's default button (Enter in a field) is Compare, never a Restore (audit r1). */}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
+        {/* Comparing two versions is a larger-screen task; on a phone the list keeps When, Who, What and Restore. */}
+        <div className="overflow-x-auto">
         <table className="w-full text-sm" data-testid="history">
-          <thead><tr className="text-left"><th className="py-1">When</th><th>Who</th><th>What</th>{isText ? <th>Compare</th> : null}<th /></tr></thead>
+          <thead><tr className="text-left"><th className="py-1">When</th><th>Who</th><th>What</th>{isText ? <th className="hidden sm:table-cell">Compare</th> : null}<th /></tr></thead>
           <tbody className="divide-y">
             {h.entries.map((e, k) => (
-              <tr key={e.sha} className="align-top">
+              <tr key={e.sha} className="align-middle">
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
-                <td className="py-2 pr-2">{e.summary}{e.kept ? <span className="ml-2 badge badge-warn ml-2">kept version</span> : null}{e.published ? <span className="ml-2 badge badge-ok ml-2">on the website</span> : null}</td>
-                {isText ? <td className="py-2 pr-2 whitespace-nowrap"><label><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label> <label><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
-                <td className="py-2">{k > 0 && mayRestore ? <button className="underline" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="text-xs text-muted">current</span> : null}</td>
+                <td className="py-2 pr-2">{plainSummary(e.summary)}{e.kept ? <span className="ml-2 badge badge-warn ml-2">kept version</span> : null}{e.published ? <span className="ml-2 badge badge-ok ml-2">on the website</span> : null}</td>
+                {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
+                <td className="py-2">{k > 0 && mayRestore ? <button className="btn btn-ghost btn-sm" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
         {isText ? (
-          <p className="mt-3 text-sm">
+          <p className="mt-3 hidden text-sm sm:block">
             <label className="mr-3"><input type="radio" name="b" value="current" defaultChecked={cb === "current"} /> compare with the current text</label>
-            <button className="rounded border px-2 py-0.5">Compare</button>
+            <button className="btn btn-ghost btn-sm">Compare</button>
           </p>
         ) : null}
       </form>
@@ -101,3 +103,14 @@ export default async function HistoryPage(props: Parameters<typeof HistoryInner>
     return <GithubBusy until={busy.until} back={"/workspace"} />;
   }
 }
+
+/** The page's own name for people: its title (FC-18 header or first heading), else its file name in words. */
+function pageTitle(text: string | null, path: string): string {
+  const t = text ? (/^\{\{nyml[\s\S]*?\ntitle:\s*(.+)\r?\n[\s\S]*?\}\}/.exec(text)?.[1] ?? /^#\s+(.+)$/m.exec(text)?.[1]) : undefined;
+  if (t) return t.replace(/^["']|["']$/g, "").trim();
+  const f = path.split("/").pop() ?? path;
+  return f.replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ");
+}
+
+/** A saved version reads "Saved", not "Saved gases.md": the page is already named above. */
+const plainSummary = (s: string) => s.replace(/^(Saved|Restored|Updated)\s+\S+\.md\b/, "$1");

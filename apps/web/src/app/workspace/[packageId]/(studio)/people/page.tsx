@@ -28,14 +28,14 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
 
   return (
     <main className="mx-auto max-w-2xl p-6">
-      <p className="text-sm"><Link href={`/workspace/${packageId}`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+      <p className="studio-hide text-sm"><Link href={`/workspace/${packageId}`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       <h1 className="page-title mt-2">People</h1>
-      <p className="mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/needs-you`}>Needs you</Link></p>
+      <p className="studio-hide mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/needs-you`}>Needs you</Link></p>
       <ul className="mt-4 divide-y rounded border">
         {list.map((m) => {
           const deputy = m.deputy_until && new Date(m.deputy_until) > new Date();
           return (
-            <li key={m.user_id} className="flex items-center justify-between p-3">
+            <li key={m.user_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3">
               <span>
                 <span className="font-medium">{m.display_name || m.github_username || "Someone"}</span>
                 {m.github_username ? <span className="ml-2 text-sm text-muted">@{m.github_username}</span> : null}
@@ -50,27 +50,27 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
                     <form action={endDeputyAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="userId" value={m.user_id} />
-                      <button type="submit" className="text-sm underline">End deputy</button>
+                      <button type="submit" className="btn btn-ghost btn-sm">End deputy</button>
                     </form>
                   ) : (
-                    <form action={nameDeputyAction} className="flex items-center gap-1 text-sm">
+                    <form action={nameDeputyAction} className="flex flex-wrap items-center gap-2 text-sm">
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="userId" value={m.user_id} />
-                      <label className="sr-only" htmlFor={`until-${m.user_id}`}>Deputy until</label>
-                      <input id={`until-${m.user_id}`} type="date" name="until" required min={today} max={sixMonths} className="rounded border px-1" />
-                      <button type="submit" className="underline" title="While you're away, a deputy can approve and publish in your place.">Make deputy</button>
+                      <label className="text-muted" htmlFor={`until-${m.user_id}`}>Deputy until</label>
+                      <input id={`until-${m.user_id}`} type="date" name="until" required min={today} max={sixMonths} className="input py-1" />
+                      <button type="submit" className="btn btn-ghost btn-sm" title="While you're away, a deputy can approve and publish in your place.">Make deputy</button>
                     </form>
                   )}
                   <form action={removeMemberAction}>
                     <input type="hidden" name="packageId" value={packageId} />
                     <input type="hidden" name="userId" value={m.user_id} />
-                    <button type="submit" className="text-sm text-danger underline">Remove</button>
+                    <button type="submit" className="btn btn-ghost btn-sm text-danger">Remove</button>
                   </form>
                 </span>
               ) : !isOwner && m.user_id === user.id ? (
                 <form action={leaveCourseAction}>
                   <input type="hidden" name="packageId" value={packageId} />
-                  <button type="submit" className="text-sm underline">Leave this course</button>
+                  <button type="submit" className="btn btn-ghost btn-sm">Leave this course</button>
                 </form>
               ) : null}
             </li>
@@ -88,12 +88,12 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
               <h3 className="mt-6 font-medium">Waiting to be accepted</h3>
               <ul className="mt-2 divide-y rounded border">
                 {open.map((i) => (
-                  <li key={i.id} className="flex items-center justify-between p-3 text-sm">
+                  <li key={i.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3 text-sm">
                     <span>@{i.invitee_login} · until {new Date(i.expires_at).toLocaleDateString()}</span>
                     <form action={revokeInvitationAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="id" value={i.id} />
-                      <button type="submit" className="text-danger underline">Cancel</button>
+                      <button type="submit" className="btn btn-ghost btn-sm text-danger">Cancel</button>
                     </form>
                   </li>
                 ))}

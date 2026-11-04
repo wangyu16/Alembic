@@ -40,9 +40,9 @@ export default async function NeedsYouPage({ params }: { params: Promise<{ packa
 
   return (
     <main className="mx-auto max-w-2xl p-6">
-      <p className="text-sm"><Link href="/workspace">← Your courses</Link></p>
+      <p className="studio-hide text-sm"><Link href="/workspace">← Your courses</Link></p>
       <h1 className="page-title mt-2">Needs you</h1>
-      <p className="mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/people`}>People</Link></p>
+      <p className="studio-hide mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/people`}>People</Link></p>
       {items.length === 0 ? <p className="mt-4">Nothing needs you right now.</p> : null}
       {[...groups].map(([chapter, list]) => (
         <section key={chapter} className="mt-6">
@@ -68,7 +68,7 @@ export default async function NeedsYouPage({ params }: { params: Promise<{ packa
                       {i.kind === "question" ? (
                         <>
                           <label className="sr-only" htmlFor={`a-${i.id}`}>Your answer</label>
-                          <input id={`a-${i.id}`} name="text" required className="min-w-0 flex-1 rounded border px-2 py-1" placeholder="Your answer" />
+                          <input id={`a-${i.id}`} name="text" required className="input min-w-0 flex-1" placeholder="Your answer" />
                           <button className="btn btn-primary btn-sm">Answer</button>
                         </>
                       ) : i.kind === "to-confirm" ? (

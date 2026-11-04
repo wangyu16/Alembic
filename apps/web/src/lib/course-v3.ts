@@ -17,6 +17,32 @@ export async function courseRepo(packageId: string): Promise<{ repo: WorkingRepo
   return { repo: workingRepo(c.client, { owner: c.owner, repo: name }), owner: c.owner, name, client: c.client };
 }
 
+/**
+ * The course's head for a page that is read right after a change: GitHub's answer for a branch can lag a just-made
+ * commit by a second or two, so a reload would show the version before the change (round 2 of the studio
+ * verification). The worker records each head it commits; when its latest (from the last two minutes) is newer than
+ * what GitHub reports, that commit is read instead: a commit is immutable, so reading at it is always consistent.
+ */
+export async function freshHead(packageId: string, c: { repo: WorkingRepoAdapter; owner: string; name: string; client: GitHubClient }): Promise<string> {
+  const reported = await c.repo.head();
+  const sql = directDb();
+  if (!sql) return reported;
+  const { rows } = await sql.query<{ head: string | null; base: string | null; just: boolean }>(
+    `select result->>'head' as head, result->>'base' as base, (finished_at > now() - interval '10 seconds') as just from public.write_queue
+      where package_id = $1 and status = 'done' and result ? 'head' and finished_at > now() - interval '2 minutes'
+      order by finished_at desc limit 20`, [packageId]);
+  const ours = rows[0]?.head;
+  if (!ours || ours === reported || !/^[0-9a-f]{40}$/.test(ours)) return reported;
+  // Ours is newer when GitHub's answer is a head our own recent commits replaced or passed through (our records, no
+  // GitHub call: right after a commit GitHub may not even know it yet). Otherwise ask GitHub; someone may have
+  // committed after ours, and then GitHub wins.
+  if (rows.some((r, k) => r.base === reported || (k > 0 && r.head === reported))) return ours;
+  if (await c.client.isAncestor({ owner: c.owner, repo: c.name }, reported, ours).catch(() => false)) return ours;
+  // GitHub could not place its answer against a commit we made seconds ago: it most likely does not know that commit
+  // yet. A change on GitHub in those same seconds is far less likely, and the next load shows it.
+  return rows[0]!.just ? ours : reported;
+}
+
 /** Remember which commit holds a version of a document (the committer's merge base). */
 export async function recordDocVersion(packageId: string, path: string, text: string, commitSha: string): Promise<string> {
   const v = textVersion(text);

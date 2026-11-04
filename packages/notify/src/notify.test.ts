@@ -33,7 +33,7 @@ describe("buildDigest", () => {
     ];
     const e = buildDigest(base([{ title: "Chem", url: "https://c", items }]));
     expect(e.subject).toBe("15 things need you this week");
-    expect(e.text.indexOf("Approve: Chapter 5 plan")).toBeLessThan(e.text.indexOf("Question from the agent"));
+    expect(e.text.indexOf("Approve: Chapter 5 plan")).toBeLessThan(e.text.indexOf("Question from the assistant"));
     expect((e.text.match(/^\s+- /gm) ?? []).length).toBe(DIGEST_CAP);
     expect(e.text).toContain("5 more are waiting");
     expect(e.html).toContain("Which &lt;unit&gt;?");

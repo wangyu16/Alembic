@@ -1,5 +1,6 @@
 "use client";
 
+import { plainMath } from "@/lib/plain-math";
 import { useState, useTransition } from "react";
 import { giveSectionIdAction, shareElementAction, stopSharingAction } from "./share-actions";
 
@@ -43,15 +44,15 @@ export function SharePanel({ packageId, page, rows: initial, canEdit, unnamed = 
     if (out.ok) set(r, null); else setNote(out.message ?? "Not changed.");
   });
   return (
-    <details className="relative" data-testid="share-panel">
-      <summary className="btn btn-ghost btn-sm cursor-pointer list-none">Share…</summary>
-      <div className="panel absolute right-0 z-20 mt-1 w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 text-sm shadow-lg">
+    <details className="relative hidden shrink-0 sm:block" data-popover data-testid="share-panel">
+      <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden">Share…</summary>
+      <div className="panel absolute right-0 z-40 mt-1 max-h-[70vh] overflow-auto w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 text-sm shadow-lg">
         <p className="text-muted">Share a figure or a section on its own, with a permanent address that credits this course.</p>
         <ul className="mt-2 space-y-1.5">
           {rows.map((r) => (
             <li key={key(r)} className="flex items-center gap-2">
               <span className="badge">{r.kind === "figure" ? "Figure" : "Section"}</span>
-              <span className="min-w-0 flex-1 truncate" title={r.title}>{r.title}</span>
+              <span className="min-w-0 flex-1 truncate" title={plainMath(r.title)}>{plainMath(r.title)}</span>
               {r.id ? (
                 <>
                   <a className="underline" href={`/e/${r.id}`} target="_blank" rel="noreferrer">link</a>
@@ -72,7 +73,7 @@ export function SharePanel({ packageId, page, rows: initial, canEdit, unnamed = 
               {unnamed.map((h) => (
                 <li key={h.line} className="flex items-center gap-2">
                   <span className="badge">Section</span>
-                  <span className="min-w-0 flex-1 truncate" title={h.title}>{h.title}</span>
+                  <span className="min-w-0 flex-1 truncate" title={plainMath(h.title)}>{plainMath(h.title)}</span>
                   {named.has(h.line) ? <span className="text-xs text-muted">shareable after the next Publish</span>
                     : <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => giveId(h)}>Give it an address</button>}
                 </li>

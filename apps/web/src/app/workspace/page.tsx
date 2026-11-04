@@ -98,8 +98,8 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           Hi {name} — your course packages live here.
         </p>
         <nav className="flex gap-4 text-sm" aria-label="Your account">
-          <Link href="/workspace/credit" className="underline">AI credit</Link>
-          <Link href="/workspace/settings" className="underline">Settings</Link>
+          <Link href="/workspace/credit" className="inline-block py-1 underline">AI credit</Link>
+          <Link href="/workspace/settings" className="inline-block py-1 underline">Settings</Link>
         </nav>
       </header>
 
@@ -116,8 +116,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           ) : null}
           <form action={createCourseV3Action} className="mt-4 flex flex-col gap-3">
             <div className="flex flex-col gap-3 sm:flex-row">
-              <input name="title" required placeholder="Course title" className="input flex-1" />
-              <select name="license" defaultValue={courseLicences().default} className="input" aria-label="Licence">
+              <input name="title" required placeholder="Course title" className="input min-w-0 flex-1" />
+              {/* A select is as wide as its longest choice: held to its share of the row, never past the form. */}
+              <select name="license" defaultValue={courseLicences().default} className="input w-full min-w-0 sm:w-80 sm:flex-none" aria-label="Licence">
                 {courseLicences().choices.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
               </select>
             </div>
@@ -163,7 +164,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           <select
             name="license"
             defaultValue="CC-BY-4.0"
-            title="License — an open license to share, or Private (all rights reserved) to keep it to yourself"
+            title="Licence — an open licence to share, or Private (all rights reserved) to keep it to yourself"
             className="field min-w-0"
           >
             {LICENSES.map((license) => (
@@ -204,7 +205,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                     created {new Date(pkg.created_at).toLocaleDateString()}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Link href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/course` : `/workspace/${pkg.id}/edit`} className="btn btn-ghost btn-sm">
                     {(pkg as { schema?: unknown }).schema === 3 ? "Open course" : "Open editor"}
                   </Link>

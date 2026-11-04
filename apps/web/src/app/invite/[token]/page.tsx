@@ -27,7 +27,7 @@ export default async function InvitePage({
       <>
         <h1 className="text-xl font-semibold">You&apos;re invited to work on a course</h1>
         <p className="mt-2">Sign in with the GitHub account the invitation was made for, then come back to this page.</p>
-        <p className="mt-4"><Link href={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`} className="rounded bg-black px-3 py-1.5 text-white">Sign in with GitHub</Link></p>
+        <p className="mt-4"><Link href={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`} className="btn btn-primary">Sign in with GitHub</Link></p>
       </>,
     );
   }
@@ -43,7 +43,7 @@ export default async function InvitePage({
       )}
       <form action={acceptInvitationAction} className="mt-4">
         <input type="hidden" name="token" value={token} />
-        <button type="submit" className="rounded bg-black px-3 py-1.5 text-white">Join the course</button>
+        <button type="submit" className="btn btn-primary">Join the course</button>
       </form>
     </>,
   );

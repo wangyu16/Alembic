@@ -1,4 +1,5 @@
 import type { CourseOp } from "@alembic/package-ops";
+import { pageName } from "@/lib/page-name";
 import { answerDigestAction, decideProposalAction } from "./actions";
 
 type Q = { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string };
@@ -26,7 +27,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
           {q.refs?.length ? (
             <p className="text-sm">
               {q.refs.map((r, i) => (
-                <span key={r}>{i ? " · " : ""}<a className="underline" href={`/workspace/${packageId}/doc/${r.split("/").map(encodeURIComponent).join("/")}`}>{r.split("/").pop()}</a></span>
+                <span key={r}>{i ? " · " : ""}<a className="underline" href={`/workspace/${packageId}/doc/${r.split("/").map(encodeURIComponent).join("/")}`}>{pageName(r)}</a></span>
               ))}
             </p>
           ) : null}

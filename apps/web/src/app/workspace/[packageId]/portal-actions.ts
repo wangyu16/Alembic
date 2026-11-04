@@ -54,7 +54,7 @@ export async function registerPackageAction(
     return {
       ok: false,
       error:
-        "Only openly-licensed packages can be listed on Discover. Set an open license " +
+        "Only openly-licensed packages can be listed on Discover. Set an open licence " +
         "(CC BY, BY-SA, BY-NC, BY-NC-SA, or CC0) first — an all-rights-reserved package stays " +
         "private and usable for your own class.",
     };

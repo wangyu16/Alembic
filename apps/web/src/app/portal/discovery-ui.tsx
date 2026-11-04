@@ -43,7 +43,7 @@ const FILTER_LABELS: Record<string, string> = {
 const ANY_LABELS: Record<string, string> = {
   discipline: "Any subject",
   level: "Any level",
-  license: "Any license",
+  license: "Any licence",
   a11y: "Any accessibility",
   kind: "Any kind",
   type: "Any type",

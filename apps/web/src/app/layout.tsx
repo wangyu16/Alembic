@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
+import { HideInStudio } from "@/components/hide-in-studio";
+import { v3Enabled } from "@/lib/db";
 import { getRenderTheme } from "@/lib/theme";
 
 const geistSans = Geist({
@@ -43,7 +45,9 @@ export default async function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <SiteHeader />
+        <HideInStudio enabled={v3Enabled()}>
+          <SiteHeader />
+        </HideInStudio>
         {children}
       </body>
     </html>

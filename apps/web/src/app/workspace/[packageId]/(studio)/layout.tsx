@@ -1,20 +1,18 @@
-import { headers } from "next/headers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
-import { isStudioPath } from "@/lib/studio";
 import { loadStudioOutline, type StudioOutline } from "@/lib/studio-outline";
 import { getRenderTheme } from "@/lib/theme";
 import { githubBusy } from "@/lib/github-busy";
 import { StudioShell } from "./studio-shell";
 
 /**
- * A v3 course's studio (workspace UI v3): its pages live inside one full-screen shell (a compact bar, the outline
- * rail, the page area). Other pages under a course (the old model's) pass straight through. The layout persists
+ * A v3 course's studio (workspace UI v3): the pages of this route group live inside one full-screen shell (a compact
+ * bar, the outline rail, the page area). Pages outside the group (the old model's) never get it. The layout persists
  * while the person moves between the course's pages, so the outline is read once per visit.
  */
 export default async function CourseLayout({ children, params }: { children: React.ReactNode; params: Promise<{ packageId: string }> }) {
   const { packageId } = await params;
-  if (!v3Enabled() || !isStudioPath((await headers()).get("x-pathname"))) return children;
+  if (!v3Enabled()) return children;
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   // Signed out or not a member: the page itself sends the person on (sign in, or back to the workspace).

@@ -553,7 +553,7 @@ function FileRow({
           className="btn btn-ghost btn-xs"
           aria-expanded={panelOpen}
           onClick={() => setPanelOpen((v) => !v)}
-          title="Description, tags, license, and sharing"
+          title="Description, tags, licence, and sharing"
         >
           Metadata
         </button>
@@ -722,7 +722,7 @@ function MetadataPanel({
           <span className="mt-1 block text-faint">Comma-separated.</span>
         </label>
         <label className="text-xs">
-          <span className="mb-1 block text-muted">License</span>
+          <span className="mb-1 block text-muted">Licence</span>
           <input
             value={license}
             onChange={(e) => {

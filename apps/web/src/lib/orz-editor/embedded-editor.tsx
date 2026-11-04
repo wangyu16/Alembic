@@ -10,6 +10,9 @@
  *   edit, keeping the cursor and the undo history, with a brief highlight.
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
 import { IndexedDbDraftStore, arrivalToCheck, draftKey, landingToCheck, requestPersistentStorage, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
@@ -23,6 +26,12 @@ import { relativePath } from "@/lib/relative-path";
 const PRESENT_MAX_BYTES = 4_000_000;
 
 export interface EmbeddedEditorProps {
+  /** The page's own controls (status, sharing). In the course studio they go up into its bar with the page menu. */
+  bar?: React.ReactNode;
+  /** The document's History, listed in the page menu. */
+  historyHref?: string;
+  /** When the open version reached the course (ms), so the Page menu can say when it was saved from the start. */
+  savedAt?: number | null;
   kind: OrzKind;
   packageId: string;
   docPath: string;
@@ -52,7 +61,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<OrzEditor | null>(null);
   const scheduler = useRef<SyncScheduler | null>(null);
-  const [status, setStatus] = useState<SyncStatus>({ kind: "synced", at: null });
+  const [status, setStatus] = useState<SyncStatus>({ kind: "synced", at: p.savedAt ?? null });
   const [ready, setReady] = useState(false); // the editor is open (before that, say so, not "saved")
   const statusRef = useRef<SyncStatus["kind"]>("synced");
   const [failed, setFailed] = useState<string | null>(null);
@@ -65,6 +74,21 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const early = useRef<{ text: string; version: string } | null>(null); // another person's version that came before the editor opened (audit r5 MEDIUM-2)
   const props = useRef(p);
   props.current = p;
+  // Inside the course studio, the page's controls live in its bar (workspace UI v3: no extra rows over the page).
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setSlot(document.getElementById("studio-page-bar")); }, []);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const on = () => {
+      setOffline(!navigator.onLine);
+      // Back online: send what waits at once, not at the next retry (round 2: the warning stayed up ~20 s).
+      if (navigator.onLine && statusRef.current !== "synced") void scheduler.current?.syncNow();
+    };
+    on();
+    window.addEventListener("online", on);
+    window.addEventListener("offline", on);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", on); };
+  }, []);
 
   const handle = useRef<EmbeddedEditorHandle | null>(null);
   useImperativeHandle(ref, () => (handle.current = {
@@ -124,7 +148,19 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         const noted = store.update(key, (cur) => (cur && cur.text === d.text && cur.sentId !== syncId ? { ...cur, sentId: syncId } : undefined)).catch(() => {});
         const sent = props.current.sync({ packageId: c.packageId, path: c.docPath, text: d.text, baseVersion: d.baseVersion, syncId });
         await noted;
-        return sent;
+        const r = await sent;
+        // Accepted is not yet saved: the worker puts it into the course a few seconds later. "Saved to the course"
+        // (and letting the device copy go) waits until it is there, so a reload never shows the text before it
+        // (studio round 4). A slow worker never holds the person: after a while it counts as sent, as before.
+        const ask = props.current.syncStatus;
+        if (r.ok && ask) {
+          for (let waited = 0; waited < 60_000; waited += 1000) {
+            await new Promise((done) => setTimeout(done, waited === 0 ? 600 : 1000));
+            const at = await ask(syncId).catch(() => "pending" as const);
+            if (at !== "pending") break;
+          }
+        }
+        return r;
       },
       onStatus: (x) => { statusRef.current = x.kind; if (!disposed) setStatus(x); },
       onSynced: (d) => {
@@ -293,14 +329,39 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
-  const label = statusLabel(status, (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  const label = statusLabel(status, (ms) => {
+    const d = new Date(ms);
+    const today = d.toDateString() === new Date().toDateString();
+    return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  });
+  // Saving is quiet while all is well: a change waits a little on this device and then goes to the course, and the
+  // Page menu says when. The bar speaks up only when it matters: saving now, offline (at once, not at the next try),
+  // or refused.
+  const pendingHere = status.kind !== "synced";
+  const short = !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
+    : pendingHere && (offline || status.kind === "retrying") ? "Offline: kept on this device"
+    : status.kind === "syncing" ? "Saving…" : null;
+  const controls = (
+    <>
+      {p.bar}
+      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : short === "Offline: kept on this device" ? "text-warn" : "text-muted"}`} title={label} data-testid="sync-attention">{short}</span> : null}
+      {short ? <span aria-hidden title={label} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : short === "Offline: kept on this device" ? "bg-warn" : "bg-muted"}`} /> : null}
+      <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
+      <details className="relative shrink-0" data-popover data-testid="page-menu">
+        <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>
+        <div className="panel absolute right-0 z-40 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+          <p className="px-2 py-1.5 text-xs text-muted">{ready ? label : "Opening…"}</p>
+          {p.historyHref ? <Link prefetch={false} href={p.historyHref} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="history-link">History</Link> : null}
+          {p.kind === "slides" ? <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" disabled={!ready} data-close data-testid="present" onClick={() => void present()}>Present</button> : null}
+          <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated disabled:text-muted" disabled={!ready} data-close data-testid="download" onClick={() => void download()}>{ready ? "Download" : "Download (opening the page…)"}</button>
+        </div>
+      </details>
+    </>
+  );
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-end gap-3 border-b px-3 py-1 text-sm" aria-live="polite">
-        <span data-testid="sync-status">{ready ? label : "Opening…"}</span>
-        {p.kind === "slides" ? <button type="button" className="underline" data-testid="present" onClick={() => void present()}>Present</button> : null}
-        <button type="button" className="underline" data-testid="download" onClick={() => void download()}>Download</button>
-      </div>
+      {slot ? createPortal(controls, slot) : <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-sm">{controls}</div>}
       {failed ? <p className="p-4 text-danger" role="alert">{failed}</p> : null}
       {conflict ? (
         <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1" role="status">

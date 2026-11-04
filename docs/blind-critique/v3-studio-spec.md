@@ -1,0 +1,80 @@
+# Acceptance spec: the course studio (workspace v3, frozen 2026-11-03)
+
+What an educator should get when they work inside one course: the page owns the screen, and everything else comes
+to it when called. Judged only through the running product, on the testing site. Amend only through the log at the
+end, never quietly. The design brief this follows is `docs/specs/v3/workspace-ui-v3.md` (for the referee, not for
+verifiers).
+
+The course: "General Chemistry" on https://alembic-test.orz.how, 19 chapters, each with a concept map, a study
+guide, slides, an assessment guide and practice questions. People: the **owner** (edits, publishes, takes pages off
+the website), a **co-author** (edits; may not publish or take pages off the website).
+
+## Block S: inside a course
+
+- **S1** One bar. From "your courses", opening the course by a click shows exactly one top bar: one logo, one
+  place to sign out. The same holds when the course is opened by typing its address, after a reload, and after
+  using the browser's Back and Forward buttons.
+- **S2** Leaving. Going from inside the course to "All your courses", Discover or the Guide by a click shows the
+  site's normal header again, and no course bar.
+- **S3** What is always there. The bar shows where you are (course › chapter › page), Needs you with its count,
+  Assistant, Publish… and a More menu. On a document it also shows the page's status, Share… and a Page menu. On a
+  document, nothing sits between this bar and the editor's own toolbar (no extra rows).
+- **S4** Where you are. The course name in the bar leads to the course overview. Chapter and page names are
+  readable words, not file names.
+- **S5** The outline. A button at the left edge opens the course's outline over the page: the whole-course
+  documents, the chapters (each opening to its documents, each marked completed or draft), This semester when the
+  course has one, Assets with a count, and Private. Choosing a document opens it and the outline gets out of the
+  way. The page you are on is highlighted and its chapter is open.
+- **S6** Keeping the outline. On a wide screen the outline can be pinned beside the page and is still pinned after
+  a reload. Esc closes an unpinned outline when you are not typing; Esc while typing in the editor neither closes
+  it nor disturbs the editor.
+- **S7** Menus behave like menus. The More menu, the Page menu, the status menu and Share… each open with a click
+  and close when you click anywhere else (also into the editor), press Esc, choose an item, or go to another page.
+  Opening one closes any other. Two are never open at once.
+- **S8** Status. The page's status (Draft, Completed, Off the website) is always in sight. The owner can mark the
+  page completed, set it back to draft, take it off the website and bring it back, from the status itself; the
+  change shows at once and is still there after a reload. A co-author can mark completed and back to draft, but is
+  not offered taking it off the website.
+- **S9** Saving. While all is well no saving line takes up room; the Page menu says when the page was last saved to
+  the course. When a change is on its way, or cannot reach the course (offline), the bar says so where it can be
+  seen; back online, it is saved without the person doing anything. The change is still there after a reload.
+- **S10** The Page menu offers History (which opens the page's history and leads back to the page), Download (a
+  file that opens on its own in a browser) and, for slides, Present.
+- **S11** Nothing got lost. From a document, each of these is reachable in at most two clicks: the course overview,
+  Publish, Needs you, the Assistant, People, History, Share, Download, all your courses, Discover, the Guide, the
+  theme, and signing out.
+- **S12** No repeats. Inside the course, no page repeats what the bar already offers: no second "back to the
+  course" link and no second set of Assistant / Needs you / Publish buttons.
+- **S13** Phone (390 px wide). The bar fits: nothing is cut off at the edge. The More menu is reachable and offers
+  Publish…. The page's status can be seen and changed. The outline opens and is usable. Reading a page and a small
+  text edit work. (Sharing sections from a phone is not required.)
+- **S14** Light and dark. The theme can be switched from inside the course, and the bar and its menus are readable
+  in both.
+- **S15** Every course page in the bar. The course overview, Publish, Needs you, People, the Assistant and a
+  document's History all open inside the course with its bar, without errors, blank areas, or technical words
+  (branch, commit, repo, merge, SHA).
+- **S16** Keyboard. Every control in the bar can be reached with Tab and used with Enter or Space, with a visible
+  focus ring.
+
+Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
+to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
+course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).
+
+## Amendment log
+
+- **2026-11-03, S9 (owner's direction, after round 1).** The owner asked for saving to be a secondary item, not a row.
+  A change normally waits about half a minute on the device before it goes to the course; round 1 showed that
+  announcing that routine wait ("Not in the course yet") reads as a problem on every edit. S9 now reads: *While all
+  is well no saving line takes up room; the Page menu says when the page was last saved to the course. The bar
+  speaks up the moment it matters: while saving to the course, as soon as the device is offline with a change not
+  yet in the course, and when a save is refused. Back online, it is saved without the person doing anything. The
+  change is still there after a reload.*
+- **2026-11-03, S8.** "Bring it back" is offered as two choices, *Bring back as completed* and *Bring back as a
+  draft*, since a page's status before it was taken off is not kept.
+- **2026-11-03, S3 and S8 (after round 2).** Share… appears when the page has something that can be shared on its
+  own (a published section or figure, or a section that can be given an address); a page with nothing to share
+  does not offer an empty panel. The status appears on the course's *pages* (the documents that go to the
+  website); a course file that is not a page (for example Attribution) has no Draft/Completed status.
+- **2026-11-03, S1 and S3 on a phone (after round 2).** At phone width the logo and the course name step aside so
+  the page's name fits: S1's "one logo" is "at most one logo"; the course stays one tap away (the outline and the
+  More menu). On a phone the status shows as a coloured dot, its word in the status menu.

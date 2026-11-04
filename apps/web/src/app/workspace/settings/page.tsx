@@ -38,7 +38,7 @@ export default async function SettingsPage() {
               </span>
             </label>
           ))}
-          <button type="submit" className="mt-2 rounded bg-black px-3 py-1.5 text-white">Save</button>
+          <button type="submit" className="btn btn-primary mt-2">Save</button>
         </form>
       </section>
     </main>

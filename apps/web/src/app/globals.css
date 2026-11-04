@@ -275,3 +275,22 @@ html[data-theme="light"] { color-scheme: light; }
   from { transform: translateX(-12px); opacity: 0.6; }
   to { transform: none; opacity: 1; }
 }
+
+/* Inside the course studio its bar already says where you are and leads everywhere: a page's own back link and
+   section buttons (kept for courses outside the studio) step aside. */
+[data-testid="studio"] .studio-hide { display: none; }
+
+/* On a phone the studio's drop-downs open as a sheet under its bar, never clipped at the screen's edges. */
+@media (max-width: 639px) {
+  [data-testid="studio"] details[data-popover] > :not(summary) {
+    position: fixed; left: 0.5rem; right: 0.5rem; top: 2.875rem; width: auto; max-width: none; max-height: 75vh; overflow: auto;
+  }
+}
+
+/* A table that becomes a list of cards on a phone (Publish's chapters): every button stays on screen. */
+@media (max-width: 639px) {
+  table.stack-sm, table.stack-sm tbody, table.stack-sm tr, table.stack-sm td { display: block; width: 100%; }
+  table.stack-sm thead { display: none; }
+  table.stack-sm tr { padding: 0.5rem 0; }
+  table.stack-sm td { padding: 0.125rem 0; }
+}

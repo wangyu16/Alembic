@@ -10,7 +10,7 @@ import { courseOutline } from "@/lib/course-outline";
 import { unitPlaceholder } from "@/lib/site-type-words";
 import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { CHAPTER_PARTS } from "@alembic/package-ops";
-import { SubmitButton } from "../../submit-button";
+import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
@@ -74,22 +74,23 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const currentTerm = site.terms.find((t) => t.slug === site.current) ?? null;
   const missingStarters = TERM_STARTERS.filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  // Plain links: a document page loads on its own, with its own script policy.
   const href = (p: string) => `/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`;
   const list = (items: Array<{ label: string; path: string }>) => (
     <ul className="mt-3 flex flex-wrap gap-1.5 text-sm">
-      {items.map((x) => <li key={x.path}><Link prefetch={false} className="part" href={href(x.path)}>{x.label}</Link></li>)}
+      {items.map((x) => <li key={x.path}><a className="part" href={href(x.path)}>{x.label}</a></li>)}
     </ul>
   );
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-      <p className="text-sm text-muted"><Link href="/workspace">← Your courses</Link></p>
+      <p className="studio-hide text-sm text-muted"><Link href="/workspace">← Your courses</Link></p>
       <div className="mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h1 className="page-title">{(course?.title as string | undefined) ?? "Course"}</h1>
           <p className="mt-1 text-sm text-muted" data-testid="role">{ROLE_LINE[role as string] ?? ""}</p>
         </div>
-        <nav className="flex flex-wrap gap-2 text-sm" aria-label="This course">
+        <nav className="studio-hide flex flex-wrap gap-2 text-sm" aria-label="This course">
           <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/assistant`} data-testid="assistant-link">Assistant</Link>
           <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/needs-you`}>Needs you</Link>
           <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/people`}>People</Link>
@@ -107,13 +108,13 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               {(() => {
                 const pages = [...ch.parts, ...ch.more].filter((x) => isPage(x.path));
                 const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
-                return pages.length ? <span className={`text-xs ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count">{done === pages.length ? "all completed" : `${done} of ${pages.length} completed`}</span> : null;
+                return pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count">{done === pages.length ? "all completed" : `${done} of ${pages.length} completed`}</span> : null;
               })()}
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 pl-8 lg:justify-end lg:pl-0">
             {[...ch.parts, ...ch.more].map((x) => {
               const st = statusOf(status, x.path);
-              return <Link key={x.path} prefetch={false} className="part" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>{st === "completed" ? "✓ " : ""}{x.label}</Link>;
+              return <a key={x.path} className="part" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>{st === "completed" ? "✓ " : ""}{x.label}</a>;
             })}
             {ch.missing.length ? (
               <div className="contents" data-testid="missing">
@@ -155,7 +156,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         <section className="panel p-4 lg:col-span-2" data-testid="this-semester">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-medium">This semester{currentTerm ? `: ${currentTerm.title}` : ""}</h2>
-            {docs.includes(HOME_PAGE) ? <Link prefetch={false} className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</Link> : null}
+            {docs.includes(HOME_PAGE) ? <a className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</a> : null}
             {mayAddChapters && site.terms.length > 1 ? (
               <form action={setCurrentTermAction.bind(null, packageId)} className="ml-auto flex items-center gap-2 text-sm">
                 <select name="term" defaultValue={site.current ?? ""} className="input py-1">{site.terms.map((t) => <option key={t.slug} value={t.slug}>{t.title}</option>)}</select>
@@ -165,7 +166,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </div>
           <p className="mt-1 text-sm text-muted">Anything for this term only: add any page here. Only the current term&apos;s pages are on the website.</p>
           <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
-            {termDocs.map((d) => <Link key={d} prefetch={false} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</Link>)}
+            {termDocs.map((d) => <a key={d} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</a>)}
             {currentTerm ? missingStarters.map((x) => (
               <form key={x.id} action={startTermPageAction.bind(null, packageId, "term", x.id, null)}>
                 <SubmitButton className="part part-missing" pending={`Starting ${x.label}…`}>{`Start ${x.label.toLowerCase()}`}</SubmitButton>
@@ -192,7 +193,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
             <h3 className="font-medium">Exams <span className="text-xs font-normal text-muted">(instructor only, never published)</span></h3>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {examDocs.map((d) => <Link key={d} prefetch={false} className="part" href={href(d)}>{pageName(d)}</Link>)}
+              {examDocs.map((d) => <a key={d} className="part" href={href(d)}>{pageName(d)}</a>)}
               <form action={startTermPageAction.bind(null, packageId, "exams", null)} className="flex gap-2">
                 <input name="name" required maxLength={100} placeholder="Midterm 1" className="input py-1" />
                 <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add exam page</SubmitButton>
@@ -219,8 +220,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       <details className="panel p-4" data-testid="snapshots">
         <summary className="cursor-pointer font-medium">Snapshots ({snaps.length})</summary>
         <p className="mt-2 text-sm text-muted">Name the course as it is now (for example &ldquo;Fall 2026&rdquo;), and later see what changed since.</p>
-        <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex gap-2">
-          <input name="name" required maxLength={120} placeholder="Fall 2026" className="input flex-1" />
+        <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex flex-wrap gap-2">
+          <input name="name" required maxLength={120} placeholder="Fall 2026" className="input min-w-0 flex-1 basis-40" />
           <SubmitButton className="btn btn-ghost" pending="Saving…">Save a snapshot</SubmitButton>
         </form>
         {snaps.length ? (

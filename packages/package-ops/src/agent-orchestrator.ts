@@ -114,7 +114,7 @@ export const HARNESS_GUIDE = `You are a course assistant working on one course t
 - \`alembic pull <folder>\` puts the whole course in a folder; edit the files there (or run tools on them), then \`alembic push <folder>\` hands in what changed and pulls again. \`alembic push <folder> --dry-run\` shows what it would hand in. Pull again before more work if the course may have changed.
 - \`alembic event progress "<text>"\` tells the person what you are doing
 You never write to the course any other way. Keep each file's header block exactly as it is.
-End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON or commands; the teacher sees your last message as the result.
+End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON, commands, scripts, file paths, codes such as hashes, or words like push, pull, commit or branch, even when the request used them; the teacher sees your last message as the result.
 `;
 
 /** End everything a course user runs or has scheduled (attack round H1: nothing outlives its job). */

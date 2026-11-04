@@ -1,11 +1,12 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
-import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { canWritePath, isPage, normalizePath, statusOf, type StatusMap } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { pendingStatus } from "@/lib/pending-status";
+import { directDb } from "@/lib/db";
 import { v3Enabled } from "@/lib/db";
-import { courseRepo, recordDocVersion } from "@/lib/course-v3";
+import { courseRepo, freshHead, recordDocVersion } from "@/lib/course-v3";
 import { assetSecret, assetUrlMap } from "@/lib/course-assets";
 import { can, type Role } from "@alembic/package-contract";
 import { kindOfPath } from "@/lib/orz-editor/kit";
@@ -36,10 +37,17 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   if (!c) return <main className="p-6">This course's repository can't be reached right now.</main>;
   // Versions recorded after this moment are caught up by the editor once it listens (audit r5 MEDIUM-2; 2 s for clock skew).
   const renderedAt = new Date(Date.now() - 2000).toISOString();
-  const head = await c.repo.head();
+  const head = await freshHead(packageId, c);
   const text = await c.repo.readFile(head, path);
   if (text === null) redirect(`/workspace/${packageId}/course`);
   const version = await recordDocVersion(packageId, path, text, head);
+  // When this page was last saved to the course from the workspace (the newest sync of it that landed); a change made
+  // elsewhere (on GitHub) has no time here, and the Page menu then just says it is saved.
+  const savedRow = (await directDb()?.query<{ at: string }>(
+    `select finished_at as at from public.write_queue
+      where package_id = $1 and kind = 'sync' and status = 'done' and payload->'files' @> jsonb_build_array(jsonb_build_object('path', $2::text))
+      order by finished_at desc limit 1`, [packageId, path]).catch(() => null))?.rows[0];
+  const savedAt = savedRow?.at ? Date.parse(String(savedRow.at)) : null;
   // The course's images, for the editor's preview (one tree listing; RC.9).
   const tree = await c.client.listTreeEntries({ owner: c.owner, repo: c.name }, head).catch((e) => {
     if (githubBusy(e)) throw e;
@@ -53,6 +61,10 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     statusMap = m.status;
     editReturnsToDraft = m.options?.editReturnsToDraft === true;
   } catch { statusMap = undefined; }
+  // A status change the worker has not applied yet is what the page shows (a reload never seems to undo it).
+  const { data: waiting } = await supabase.from("write_queue").select("idem_key").eq("package_id", packageId).eq("kind", "courseop")
+    .in("status", ["queued", "processing", "retry"]).like("idem_key", "%status:%").order("seq", { ascending: true }).limit(50);
+  const pageStatus = pendingStatus(((waiting ?? []) as Array<{ idem_key: string }>).map((w) => w.idem_key), path) ?? statusOf(statusMap, path);
   const { data: pubRow } = await supabase.from("published_files").select("path").eq("package_id", packageId).eq("path", path).maybeSingle();
   // What of this page can be shared on its own (element-sharing-v3): its figures and its sections with a block id.
   const shareables = isPage(path) ? shareablesOf(path, text) : [];
@@ -76,19 +88,20 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
 
   return (
     <main className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2 text-sm">
-        {/* Where this page is shows in the studio's bar; this bar is the page's own: status, History, sharing. */}
-        <Link prefetch={false} href={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`} className="underline" data-testid="history-link">History</Link>
-        <span className="sr-only">{docTitle(text) ?? path}</span>
-        {isPage(path) ? (
-          <StatusControl packageId={packageId} path={path} status={statusOf(statusMap, path)} published={!!pubRow}
-            canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft} />
-        ) : null}
-        <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />
-      </div>
       {message ? <p className="notice mx-3 mt-2 text-sm" role="status" data-testid="doc-message">{message}</p> : null}
       <div className="min-h-0 flex-1">
-        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined} />
+        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
+          savedAt={savedAt}
+          historyHref={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`}
+          bar={<>
+            {/* The page's own controls: in the studio they sit in its bar, after where the page is. */}
+            <h1 className="sr-only">{docTitle(text) ?? path}</h1>
+            {isPage(path) ? (
+              <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
+                canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft} />
+            ) : null}
+            <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />
+          </>} />
       </div>
     </main>
   );

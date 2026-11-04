@@ -6,8 +6,8 @@ import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAc
 
 export const dynamic = "force-dynamic";
 
-const input = "rounded border px-2 py-1";
-const btn = "rounded bg-black px-3 py-1 text-white";
+const input = "input";
+const btn = "btn btn-primary btn-sm";
 
 export default async function AdminCreditPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   const { msg: code } = await searchParams;

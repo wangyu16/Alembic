@@ -44,11 +44,11 @@ export default async function OneClickPage({
   return shell(
     <>
       <h1 className="text-xl font-semibold">{typeof title === "string" ? title : "Please confirm"}</h1>
-      {item.chapter ? <p className="mt-1 text-sm text-gray-600">{item.chapter as string}</p> : null}
+      {item.chapter ? <p className="mt-1 text-sm text-muted">{item.chapter as string}</p> : null}
       {error ? <p className="mt-3 text-red-700">That didn&apos;t work. You may not be able to decide this one; open the course to see why.</p> : null}
       <form action={answerOneClickAction} className="mt-4 flex gap-3">
         <input type="hidden" name="token" value={token} />
-        <button type="submit" className="rounded bg-black px-3 py-1.5 text-white">{ACTIONS[r.claim.action]!.button}</button>
+        <button type="submit" className="btn btn-primary">{ACTIONS[r.claim.action]!.button}</button>
         <Link href={`/workspace/${encodeURIComponent(item.package_id as string)}`} className="px-3 py-1.5 underline">Open the course instead</Link>
       </form>
     </>,

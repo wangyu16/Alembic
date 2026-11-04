@@ -1,10 +1,11 @@
+import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
-import { SubmitButton } from "../../submit-button";
+import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { startAssistantAction, stopAssistantAction } from "./actions";
 import { JOB_SIZES, MAX_TASK } from "./sizes";
@@ -50,7 +51,7 @@ export default async function AssistantPage({ params, searchParams }: { params: 
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
-      <p className="text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+      <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       <h1 className="page-title mt-2">Assistant</h1>
       <p className="mt-1 text-sm text-muted">Ask for work on this course. Everything it changes is saved like anyone&apos;s edit: you see it in History, and nothing is published until someone publishes.</p>
       <RefreshWhile active={Boolean(live)} everyMs={4000} />
@@ -112,7 +113,7 @@ export default async function AssistantPage({ params, searchParams }: { params: 
                   <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {j.settled_at ? `${Number(j.spent_credits).toFixed(1)} credits` : "credit being settled (a few minutes)"}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
                 </div>
                 <p className="mt-1 line-clamp-2 text-muted">{j.task}</p>
-                {j.summary ? <p className="mt-2 whitespace-pre-wrap">{j.summary}</p> : null}
+                {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
               </li>
             ))}
           </ul>
