@@ -56,6 +56,23 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
 - **S16** Keyboard. Every control in the bar can be reached with Tab and used with Enter or Space, with a visible
   focus ring.
 
+## Block G: finding a page (step 2, added 2026-11-03 before it was verified)
+
+- **G1** Go to… opens from the bar (its button shows the shortcut), with ⌘K (Ctrl+K on Windows) from anywhere in the
+  course — also while typing in the editor — from the outline, and on a phone from the More menu. It opens over the
+  page with the cursor in its search field; Esc or a click outside closes it and leaves the page as it was.
+- **G2** Typing part of a page's name ("gases study") lists that page first, with where it sits (its chapter).
+  Typing words from a section heading (for example "partial pressure") lists that section, with its page and
+  chapter. Words can be typed in any order; capitals do not matter.
+- **G3** The arrow keys move through the list and Enter opens the chosen page; a click opens it too. The page
+  opens fully, with its bar and status.
+- **G4** Recent: with nothing typed, Go to… lists the pages opened last in this course, newest first (at most 8),
+  and still does after a reload. A page never opened shows a short note instead.
+- **G5** The first search of a visit may take a few seconds while the sections are read, and says so; the page names
+  are findable at once. Later searches are immediate.
+- **G6** In the outline, each chapter shows its progress (pages completed of its pages).
+- **G7** Nothing in Go to… shows file names or technical words; on a phone it fits the screen.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).

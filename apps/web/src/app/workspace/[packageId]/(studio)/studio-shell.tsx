@@ -7,7 +7,8 @@ import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, ChevronRight, Lock, MoreHorizontal, PanelLeft, Pin, PinOff, Sparkles, X } from "lucide-react";
+import { Bell, ChevronRight, Lock, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
+import { GotoPalette, loadGotoIndex, rememberRecent } from "./goto-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
 import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
@@ -78,10 +79,40 @@ export function StudioShell(p: {
     };
   }, []);
 
+  // Go to… (⌘K, Ctrl+K elsewhere): from anywhere in the course, also while typing in the editor. The editor's own
+  // shortcuts use ⌘⇧K, never ⌘K (brief §11).
+  const [goto, setGoto] = useState(false);
+  const [modKey, setModKey] = useState("⌘");
+  useEffect(() => { if (!/Mac|iPhone|iPad/.test(navigator.platform)) setModKey("Ctrl "); }, []);
+  const openGoto = useCallback(() => { closePopovers(); setOpen(false); setGoto(true); }, []);
+  useEffect(() => {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const onK = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "k" || e.shiftKey || e.altKey || !(mac ? e.metaKey : e.ctrlKey)) return;
+      e.preventDefault(); e.stopPropagation();
+      setGoto((g) => { if (!g) { closePopovers(); setOpen(false); } return !g; });
+    };
+    const seen = new WeakSet<Window>();
+    // The editor's preview is a frame: listen there too when it is of this site.
+    const frames = () => document.querySelectorAll("iframe").forEach((f) => {
+      try { const w = f.contentWindow; if (w && !seen.has(w) && w.document) { w.addEventListener("keydown", onK, true); seen.add(w); } } catch { /* another site's frame */ }
+    });
+    window.addEventListener("keydown", onK, true);
+    const mo = new MutationObserver(frames);
+    mo.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("load", frames, true);
+    frames();
+    return () => { window.removeEventListener("keydown", onK, true); document.removeEventListener("load", frames, true); mo.disconnect(); };
+  }, []);
+  // Go to…'s sections are fetched quietly once the page has settled, so the first search rarely waits.
+  useEffect(() => { const t = setTimeout(() => { void loadGotoIndex(p.packageId); }, 4000); return () => clearTimeout(t); }, [p.packageId]);
+  // Recent: each page opened, on this device.
+  useEffect(() => { if (docPath && !inHistory) rememberRecent(p.packageId, docPath); }, [docPath, inHistory, p.packageId]);
+
   const outline = (
     <OutlinePanel
       ref={panel} outline={p.outline} base={base} current={docPath} pinned={pinned}
-      onPin={() => pin(!pinned)} onClose={() => (pinned ? pin(false) : setOpen(false))}
+      onPin={() => pin(!pinned)} onClose={() => (pinned ? pin(false) : setOpen(false))} onGoto={openGoto}
     />
   );
 
@@ -107,19 +138,23 @@ export function StudioShell(p: {
             <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">{section}</span></>
           ) : null}
         </nav>
+        <button type="button" onClick={openGoto} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 sm:inline-flex" title={`Go to a page or a section (${modKey}K)`} data-testid="studio-goto">
+          <Search aria-hidden className="size-4" /><span className="hidden lg:inline">Go to…</span>
+          <kbd className="hidden rounded border border-edge px-1 text-[10px] leading-4 text-muted lg:inline">{modKey}K</kbd>
+        </button>
         {/* A page's own controls (a document: status, Share…, its page menu) come up here, so nothing sits between this bar and the page. */}
         <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
-        <Link href={`${base}/needs-you`} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
+        <Link href={`${base}/needs-you`} prefetch={false} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
           <Bell aria-hidden className="size-4" />
           <span className="hidden md:inline">Needs you</span>
           {p.needsYou ? <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-[var(--accent-ink)]">{p.needsYou}</span> : null}
         </Link>
-        <Link href={`${base}/assistant`} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-assistant" title="Ask the course assistant">
+        <Link href={`${base}/assistant`} prefetch={false} className="btn btn-ghost btn-sm shrink-0 gap-1.5" data-testid="studio-assistant" title="Ask the course assistant">
           <Sparkles aria-hidden className="size-4" />
           <span className="hidden md:inline">Assistant</span>
         </Link>
         <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
-        <MoreMenu base={base} handle={p.handle} theme={p.theme} />
+        <MoreMenu base={base} handle={p.handle} theme={p.theme} onGoto={openGoto} />
       </header>
 
       <div className="relative flex min-h-0 flex-1">
@@ -141,6 +176,7 @@ export function StudioShell(p: {
           </>
         ) : null}
         <div className="min-w-0 flex-1 overflow-auto" id="studio-page">{p.children}</div>
+        <GotoPalette packageId={p.packageId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
       </div>
     </div>
   );
@@ -156,8 +192,8 @@ function locate(o: StudioOutline, path: string): { unit: string | null; label: s
   return { unit: null, label: path.split("/").pop() ?? path };
 }
 
-const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose }: {
-  ref: React.Ref<HTMLElement>; outline: StudioOutline | null; base: string; current: string | null; pinned: boolean; onPin: () => void; onClose: () => void;
+const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onGoto }: {
+  ref: React.Ref<HTMLElement>; outline: StudioOutline | null; base: string; current: string | null; pinned: boolean; onPin: () => void; onClose: () => void; onGoto: () => void;
 }) => {
   const unitOf = current && outline ? outline.units.find((u) => u.items.some((i) => i.path === current))?.slug ?? null : null;
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(unitOf ? [unitOf] : []));
@@ -167,6 +203,9 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose }: {
     <section ref={ref} id="studio-outline" aria-label="Course outline" className="flex h-full flex-col" data-testid="studio-outline">
       <div className="flex items-center gap-1 border-b border-edge-soft px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted">
         <span className="flex-1">Outline</span>
+        <button type="button" onClick={onGoto} className="rounded p-1 hover:bg-elevated hover:text-ink" title="Go to a page or a section (⌘K)">
+          <Search aria-hidden className="size-3.5" /><span className="sr-only">Go to…</span>
+        </button>
         <button type="button" onClick={onPin} className="rounded p-1 hover:bg-elevated hover:text-ink" title={pinned ? "Unpin the outline" : "Keep the outline open beside the page"}>
           {pinned ? <PinOff aria-hidden className="size-3.5" /> : <Pin aria-hidden className="size-3.5" />}
           <span className="sr-only">{pinned ? "Unpin" : "Pin"}</span>
@@ -190,7 +229,8 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose }: {
                   >
                     <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-muted transition-transform ${expanded.has(u.slug) ? "rotate-90" : ""}`} />
                     <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted">{k + 1}</span>
-                    <span className="truncate">{u.title}</span>
+                    <span className="min-w-0 flex-1 truncate">{u.title}</span>
+                    <UnitProgress items={u.items} />
                   </button>
                   {expanded.has(u.slug) ? <div className="ml-6 border-l border-edge-soft pl-1">{u.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />)}</div> : null}
                 </div>
@@ -201,7 +241,7 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose }: {
               {!outline.semester ? <p className="px-2 py-1 text-muted">Pages for one semester (syllabus, schedule, exams) go here when the course is used as a course website: turn it on in the <Link prefetch={false} href={`${base}/course`} className="underline">course options</Link>.</p>
                 : outline.semester.items.length ? outline.semester.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet.</p>}
             </Group>
-            <Group label="Assets"><p className="px-2 py-1 text-muted">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`} <span className="text-faint">· their own view is coming</span></p></Group>
+            <Group label="Assets"><p className="px-2 py-1 text-muted">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`} <span className="text-faint">· pictures and files the pages use</span></p></Group>
             <Group label="Private">
               {outline.private.length ? outline.private.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet. Instructor-only pages (answer keys, notes) go here and are never published.</p>}
             </Group>
@@ -254,14 +294,25 @@ function closePopovers(inside?: Node | null) {
   document.querySelectorAll<HTMLDetailsElement>("details[data-popover][open]").forEach((d) => { if (!inside || !d.contains(inside)) d.open = false; });
 }
 
-function MoreMenu({ base, handle, theme }: { base: string; handle: string | null; theme: "light" | "dark" }) {
+/** A unit's progress in the outline: its pages completed of all its pages ("4/5"; all done in green). */
+function UnitProgress({ items }: { items: OutlineItem[] }) {
+  const pages = items.filter((i) => i.state !== null);
+  if (!pages.length) return null;
+  const done = pages.filter((i) => i.state === "completed").length;
+  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} pages completed`}>{done}/{pages.length}</span>;
+}
+
+function MoreMenu({ base, handle, theme, onGoto }: { base: string; handle: string | null; theme: "light" | "dark"; onGoto: () => void }) {
   return (
     <details className="relative shrink-0" data-popover data-testid="studio-more">
       <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
         <MoreHorizontal aria-hidden className="size-4" /><span className="sr-only">More</span>
       </summary>
       <div className="panel absolute right-0 z-40 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
-        <span className="flex flex-col sm:hidden"><MenuLink href={`${base}/publish`}>Publish…</MenuLink></span>
+        <span className="flex flex-col sm:hidden">
+          <button type="button" data-close onClick={onGoto} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Go to…</button>
+          <MenuLink href={`${base}/publish`}>Publish…</MenuLink>
+        </span>
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
         <MenuLink href={`${base}/people`}>People</MenuLink>
         <div className="my-1 border-t border-edge-soft" />

@@ -77,6 +77,70 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // Inside the course studio, the page's controls live in its bar (workspace UI v3: no extra rows over the page).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setSlot(document.getElementById("studio-page-bar")); }, []);
+  // Arriving from Go to… at a section ("#goto=<heading>"): once the page is ready, show that heading in the preview
+  // (and the source follows when Sync scroll is on). Best effort until the editors can reveal a place themselves.
+  useEffect(() => {
+    if (!ready) return;
+    const m = /^#goto=(.+)$/.exec(window.location.hash);
+    if (!m) return;
+    let want = "";
+    try { want = decodeURIComponent(m[1]!).toLowerCase(); } catch { return; }
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    const norm = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    let tries = 0;
+    // The editor draws inside its own shadow root (and its preview may be a frame there): look through all of it.
+    const roots = (start: ParentNode): ParentNode[] => {
+      const out: ParentNode[] = [start];
+      for (let k = 0; k < out.length; k++) {
+        for (const el of out[k]!.querySelectorAll("*")) {
+          if (el.shadowRoot) out.push(el.shadowRoot);
+          if (el.tagName === "IFRAME") { try { const d = (el as HTMLIFrameElement).contentDocument; if (d) out.push(d); } catch { /* not this site's */ } }
+        }
+      }
+      return out;
+    };
+    // The preview is a sealed frame (no reading in); the source is reachable: scroll it to the heading's line, and the
+    // preview follows when Sync scroll is on.
+    const lines = (editor.current?.getText() ?? "").split("\n");
+    const at = lines.findIndex((l) => /^#{1,4}\s/.test(l) && norm(l.replace(/^#+\s*/, "")).startsWith(want));
+    if (at < 0) return;
+    const heading = norm(lines[at]!);
+    // The editor draws only the lines near the view, so step towards the heading: read which source line is drawn
+    // at the top, move by the difference, and repeat until the heading's own line is drawn.
+    const firstIndexOf = (text: string, near: number) => {
+      let best = -1;
+      for (let k = 0; k < lines.length; k++) if (lines[k] === text && (best < 0 || Math.abs(k - near) < Math.abs(best - near))) best = k;
+      return best;
+    };
+    let steps = 0;
+    const look = () => {
+      if (!host.current) return;
+      const scroller = roots(host.current).map((r) => r.querySelector(".cm-scroller")).find(Boolean) as HTMLElement | undefined;
+      if (!scroller || !scroller.querySelector(".cm-line")) { if (++tries < 25) setTimeout(look, 400); return; }
+      const drawn = [...scroller.querySelectorAll<HTMLElement>(".cm-line")];
+      const target = drawn.find((x) => norm(x.textContent) === heading);
+      if (target) {
+        scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+        return;
+      }
+      if (++steps > 12) return;
+      const top = scroller.getBoundingClientRect().top;
+      const shown = drawn.filter((x) => x.getBoundingClientRect().bottom > top && (x.textContent ?? "").trim());
+      const ref = shown[0] ?? drawn.find((x) => (x.textContent ?? "").trim());
+      const guess = Math.round((scroller.scrollTop / Math.max(1, scroller.scrollHeight)) * lines.length);
+      const refAt = ref ? firstIndexOf(ref.textContent ?? "", guess) : -1;
+      const lineH = drawn.length ? drawn.reduce((n, x) => n + x.offsetHeight, 0) / drawn.length : 20;
+      scroller.scrollTop += refAt >= 0 ? (at - refAt) * lineH : (at / Math.max(1, lines.length)) * scroller.scrollHeight - scroller.scrollTop;
+      setTimeout(look, 120);
+    };
+    look();
+  }, [ready]);
+  // Go to… closing hands the cursor back to the text it came from (the editor's own focus: its shadow root keeps it).
+  useEffect(() => {
+    const back = () => editor.current?.focus();
+    window.addEventListener("studio:editor-focus", back);
+    return () => window.removeEventListener("studio:editor-focus", back);
+  }, []);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     const on = () => {

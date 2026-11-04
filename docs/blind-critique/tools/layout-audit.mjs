@@ -21,7 +21,7 @@ for (const [w, h, tag] of [[1440, 900, "desk"], [1024, 768, "tablet"], [390, 844
   const ctx = await b.newContext({ storageState: `${process.env.HOME}/.alembic-testing/sessions/${role}.json`, viewport: { width: w, height: h }, ...(tag === "phone" ? { isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   for (const url of urls) {
-    try { await page.goto(url, { waitUntil: "networkidle", timeout: 45000 }); } catch { out.push({ tag, url, issue: "load timeout" }); continue; }
+    try { await page.goto(url, { waitUntil: "load", timeout: 45000 }); await page.waitForTimeout(2500); } catch { out.push({ tag, url, issue: "load timeout" }); continue; }
     await page.waitForTimeout(url.includes("/doc/") ? 3500 : 800);
     const name = url.replace(H, "").replace(/[^a-z0-9]+/gi, "_").slice(0, 60);
     const passes = [["closed", false], ["open", true]];
