@@ -7,9 +7,9 @@ import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, ChevronRight, Lock, Maximize2, Minimize2, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
+import { Bell, BookOpen, ChevronRight, FileText, Lock, Maximize2, Minimize2, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
 import { relatedDocs } from "@/lib/related-docs";
-import { GotoPalette, loadGotoIndex, rememberRecent } from "./goto-palette";
+import { GotoPalette, loadGotoIndex, recentKey, rememberRecent } from "./goto-palette";
 import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
@@ -207,14 +207,14 @@ export function StudioShell(p: {
         </Link>
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-muted">
           {/* On a phone only the page you're on shows; the course is one tap away in the outline. */}
-          <Link href={`${base}/course`} prefetch={false} className={`${here || section ? "hidden sm:block" : ""} truncate font-serif text-[15px] text-ink hover:text-accent`}>{p.title}</Link>
+          <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden 2xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate font-serif text-[15px] text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
           {here ? (
             <>
-              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 md:block" /><span className="hidden truncate md:inline">{here.unit}</span></> : null}
-              <ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" />
+              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 2xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate hover:text-accent md:inline" title={here.unit}>{here.unit}</a></> : null}
+              <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "2xl:block"}`} />
               {inHistory ? (
                 <><a href={docHref(p.packageId, docPath!)} className="hidden truncate hover:text-accent sm:inline">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
-              ) : <span className="truncate text-ink">{here.label}</span>}
+              ) : <span className="shrink-0 whitespace-nowrap text-ink">{here.label}</span>}
             </>
           ) : section ? (
             <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">{section}</span></>
@@ -226,14 +226,14 @@ export function StudioShell(p: {
         </button>
         {/* A page's own controls (a document: status, Share…, its page menu) come up here, so nothing sits between this bar and the page. */}
         <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
-        <Link href={withFrom("needs-you")} prefetch={false} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("needs-you"); }} aria-current={panelOpen && pathname.endsWith("/needs-you") ? "page" : undefined} className="btn btn-ghost btn-sm shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
+        <Link href={withFrom("needs-you")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("needs-you"); }} aria-current={panelOpen && pathname.endsWith("/needs-you") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
           <Bell aria-hidden className="size-4" />
-          <span className="hidden md:inline">Needs you</span>
+          <span className="hidden xl:inline">Needs you</span>
           {p.needsYou ? <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-[var(--accent-ink)]">{p.needsYou}</span> : null}
         </Link>
-        <Link href={withFrom("assistant")} prefetch={false} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("assistant"); }} aria-current={panelOpen && pathname.endsWith("/assistant") ? "page" : undefined} className="btn btn-ghost btn-sm shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent" data-testid="studio-assistant" title="Ask the course assistant (⌘J)">
+        <Link href={withFrom("assistant")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("assistant"); }} aria-current={panelOpen && pathname.endsWith("/assistant") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-assistant" title="Ask the course assistant (⌘J)">
           <Sparkles aria-hidden className="size-4" />
-          <span className="hidden md:inline">Assistant</span>
+          <span className="hidden xl:inline">Assistant</span>
         </Link>
         <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
         {docPath ? (
@@ -262,7 +262,10 @@ export function StudioShell(p: {
             <div className="absolute inset-y-0 left-11 z-30 w-72 max-w-[calc(100vw-3.5rem)] border-r border-edge bg-surface shadow-[4px_0_24px_-8px_rgb(0_0_0/0.35)] motion-safe:animate-[studio-slide_180ms_cubic-bezier(0.16,1,0.3,1)]">{outline}</div>
           </>
         ) : null}
-        <div className="min-w-0 flex-1 overflow-auto" id="studio-page">{p.children}</div>
+        <div className="min-w-0 flex-1 overflow-auto pb-14 sm:pb-0" id="studio-page">{p.children}</div>
+        {/* The phone's tabs (workspace UI v3 §9): the course, the page, the assistant, Needs you. */}
+        <PhoneTabs base={base} pathname={pathname} docPath={docPath} panelOpen={panelOpen} needsYou={p.needsYou} packageId={p.packageId}
+          onPanel={(tab) => { if (panelOpen) { router.replace(withFrom(tab)); return; } setOpening(tab); router.push(withFrom(tab)); }} />
         {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder><p className="px-4 py-4 text-sm text-muted">Opening…</p></StudioPanel> : null}
         <GotoPalette packageId={p.packageId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
       </div>
@@ -302,7 +305,7 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onG
           <X aria-hidden className="size-3.5" /><span className="sr-only">Close</span>
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 text-sm">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-16 text-sm sm:pb-2">
         {!outline ? (
           <p className="px-2 py-3 text-muted">The outline can't be read right now. Your page is still here; try again in a minute.</p>
         ) : (
@@ -326,7 +329,7 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onG
             </Group>
             {/* Always the five places (brief §4); an empty one says how it fills. */}
             <Group label={outline.semester?.title ? `This semester · ${outline.semester.title}` : "This semester"}>
-              {!outline.semester ? <p className="px-2 py-1 text-muted">Pages for one semester (syllabus, schedule, exams) go here when the course is used as a course website: turn it on in the <Link prefetch={false} href={`${base}/course`} className="underline">course options</Link>.</p>
+              {!outline.semester ? <p className="px-2 py-1 text-muted">Pages for one semester (syllabus, schedule, exams) go here when semester pages are on: turn them on in the <Link prefetch={false} href={`${base}/course`} className="underline">course options</Link>.</p>
                 : outline.semester.items.length ? outline.semester.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet.</p>}
             </Group>
             <Group label="Assets"><p className="px-2 py-1 text-muted">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`} <span className="text-faint">· pictures and files the pages use</span></p></Group>
@@ -380,6 +383,30 @@ function StateDot({ state }: { state: OutlineItem["state"] }) {
 /** Close every open drop-down except the one holding `inside`. */
 function closePopovers(inside?: Node | null) {
   document.querySelectorAll<HTMLDetailsElement>("details[data-popover][open]").forEach((d) => { if (!inside || !d.contains(inside)) d.open = false; });
+}
+
+function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, onPanel }: {
+  base: string; pathname: string; docPath: string | null; panelOpen: boolean; needsYou: number; packageId: string; onPanel: (tab: "assistant" | "needs-you") => void;
+}) {
+  const [lastPage, setLastPage] = useState<string | null>(null);
+  useEffect(() => { try { setLastPage((JSON.parse(localStorage.getItem(recentKey(packageId)) ?? "[]") as string[])[0] ?? null); } catch { setLastPage(null); } }, [packageId, pathname]);
+  const page = docPath ?? lastPage;
+  const on = (k: "course" | "page" | "assistant" | "needs-you") =>
+    k === "assistant" ? panelOpen && pathname.endsWith("/assistant") : k === "needs-you" ? panelOpen && pathname.endsWith("/needs-you")
+    : k === "course" ? pathname.endsWith("/course") && !panelOpen : Boolean(docPath) && !panelOpen;
+  const cls = (k: Parameters<typeof on>[0]) => `flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px] ${on(k) ? "text-accent" : "text-muted"}`;
+  return (
+    <nav aria-label="Course tabs" className="fixed inset-x-0 bottom-0 z-50 flex border-t border-edge bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden" data-testid="phone-tabs">
+      <a href={`${base}/course`} className={cls("course")} aria-current={on("course") ? "page" : undefined}><BookOpen aria-hidden className="size-5" />Course</a>
+      {page ? <a href={docHref(packageId, page)} className={cls("page")} aria-current={on("page") ? "page" : undefined}><FileText aria-hidden className="size-5" />Page</a>
+        : <span className={`${cls("page")} opacity-40`}><FileText aria-hidden className="size-5" />Page</span>}
+      <button type="button" onClick={() => onPanel("assistant")} className={cls("assistant")} aria-pressed={on("assistant")}><Sparkles aria-hidden className="size-5" />Assistant</button>
+      <button type="button" onClick={() => onPanel("needs-you")} className={`${cls("needs-you")} relative`} aria-pressed={on("needs-you")}>
+        <Bell aria-hidden className="size-5" />Needs you
+        {needsYou ? <span className="absolute right-[calc(50%-1.25rem)] top-0.5 rounded-full bg-accent px-1 text-[10px] font-semibold leading-4 text-[var(--accent-ink)]">{needsYou}</span> : null}
+      </button>
+    </nav>
+  );
 }
 
 /** A unit's progress in the outline: its pages completed of all its pages ("4/5"; all done in green). */

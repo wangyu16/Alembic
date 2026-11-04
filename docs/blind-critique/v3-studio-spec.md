@@ -110,6 +110,22 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
   leave Focus (Esc belongs to the editor).
 - **V5** None of this shows file names or technical words, and on a phone nothing is cut off.
 
+## Block O: the course at a glance, resuming, the phone (step 5, added 2026-11-04 before it was verified)
+
+- **O1** The course Overview is a map of the course: a card per chapter with its progress (pages completed of its
+  pages) and its documents (each marked completed or draft, each opening the page), plus at the top the whole
+  course's progress, the website's state (on the web with its address, being updated, not published yet; when it
+  was last published) and a way to ask the assistant about the whole course. Everything the overview offered
+  before (adding chapters, starting a chapter's missing documents, This semester and exams, course options,
+  snapshots, course-wide and instructor-only files) is still there.
+- **O2** "Ask about the whole course" opens the assistant beside the overview, working on the whole course.
+- **O3** Opening a course from "your courses" goes on where it was left on this device: the page opened last. A
+  course never opened here opens its overview. The course name in the bar still leads to the overview.
+- **O4** On a phone, tabs along the bottom: Course (the overview), Page (the page you are on, or the last one),
+  Assistant and Needs you (with its count). The tabs never cover what you need to reach (the page's end, the
+  panel's buttons), and the bar at the top still fits.
+- **O5** No file names or technical words; nothing cut off on a phone or a laptop.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).

@@ -303,3 +303,5 @@ html[data-theme="light"] { color-scheme: light; }
 [data-testid="studio"][data-focus="on"] > header,
 [data-testid="studio"][data-focus="on"] nav[aria-label="Course"],
 [data-testid="studio"][data-focus="on"] [data-testid="studio-panel"] { display: none; }
+/* In Focus the phone's tabs step aside too (the page alone; "Show bars" brings them back). */
+[data-testid="studio"][data-focus="on"] [data-testid="phone-tabs"] { display: none; }

@@ -206,7 +206,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/course` : `/workspace/${pkg.id}/edit`} className="btn btn-ghost btn-sm">
+                  <Link prefetch={false} href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/open` : `/workspace/${pkg.id}/edit`} className="btn btn-ghost btn-sm">
                     {(pkg as { schema?: unknown }).schema === 3 ? "Open course" : "Open editor"}
                   </Link>
                   <Link href={`/workspace/${pkg.id}/needs-you`} className="btn btn-ghost btn-sm">

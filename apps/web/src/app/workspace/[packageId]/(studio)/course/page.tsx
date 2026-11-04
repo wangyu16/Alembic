@@ -12,6 +12,7 @@ import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isPage, is
 import { CHAPTER_PARTS } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
+import { siteView } from "@/lib/publish-view";
 import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
 import { LocalTime } from "@/lib/local-time";
@@ -63,6 +64,12 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     if (githubBusy(e)) throw e; // the busy page, not a course with no chapters (RC.12)
     /* an unreadable manifest: everything shows under course files */
   }
+  const [{ data: runRows }, { data: reqRows }] = await Promise.all([
+    supabase.from("publish_runs").select("status, results").eq("package_id", packageId).in("status", ["committed", "site-built", "site-failed"]).order("committed_at", { ascending: false }).limit(1),
+    supabase.from("publish_requests").select("finished_at").eq("package_id", packageId).eq("status", "done").order("created_at", { ascending: false }).limit(1),
+  ]);
+  const siteState = siteView(runRows?.[0] as { status: string; results: unknown } | undefined);
+  const lastPublished = (reqRows?.[0] as { finished_at: string | null } | undefined)?.finished_at ?? null;
   const mayAddChapters = can(role as Role, "edit.course-files");
   const partOf = new Map(CHAPTER_PARTS.map((x) => [x.label, x.part]));
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
@@ -99,41 +106,84 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       </div>
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
-      <ol className="panel mt-6 divide-y divide-edge-soft" data-testid="chapters">
-        {o.chapters.map((ch, k) => (
-          <li key={ch.slug} className="grid gap-2 px-4 py-3 lg:grid-cols-[minmax(14rem,1fr)_auto] lg:items-center">
-            <h2 className="flex min-w-0 items-baseline gap-2 font-medium text-ink">
-              <span className="w-6 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
-              <span className="min-w-0">{ch.title}</span>
-              {(() => {
-                const pages = [...ch.parts, ...ch.more].filter((x) => isPage(x.path));
-                const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
-                return pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count">{done === pages.length ? "all completed" : `${done} of ${pages.length} completed`}</span> : null;
-              })()}
-            </h2>
-            <div className="flex flex-wrap items-center gap-1.5 pl-8 lg:justify-end lg:pl-0">
-            {[...ch.parts, ...ch.more].map((x) => {
-              const st = statusOf(status, x.path);
-              return <a key={x.path} className="part" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>{st === "completed" ? "✓ " : ""}{x.label}</a>;
-            })}
-            {ch.missing.length ? (
-              <div className="contents" data-testid="missing">
-                <span className="sr-only">Not started:</span>
-                {ch.missing.map((label) => (
-                  <form key={label} action={startPartsAction.bind(null, packageId, ch.slug, partOf.get(label)!)}>
-                    <SubmitButton className="part part-missing" pending={`Starting ${label}…`}>{`Start ${label.toLowerCase()}`}</SubmitButton>
-                  </form>
-                ))}
-                {ch.missing.length > 1 ? (
-                  <form action={startPartsAction.bind(null, packageId, ch.slug, "all")}>
-                    <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">Start all {ch.missing.length}</SubmitButton>
-                  </form>
-                ) : null}
-              </div>
-            ) : null}
+      {/* The course at a glance (workspace UI v3 §8): progress, the website, and whole-course work with the assistant. */}
+      {(() => {
+        const all = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));
+        const done = all.filter((x) => statusOf(status, x.path) === "completed").length;
+        const pct = all.length ? Math.round((done / all.length) * 100) : 0;
+        return (
+          <section className="mt-6 grid gap-3 sm:grid-cols-3" data-testid="overview-summary">
+            <div className="panel p-4">
+              <p className="text-xs uppercase tracking-wide text-muted">Pages completed</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{done}<span className="text-base font-normal text-muted"> of {all.length}</span></p>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
             </div>
-          </li>
-        ))}
+            <div className="panel p-4">
+              <p className="text-xs uppercase tracking-wide text-muted">Website</p>
+              {siteState.kind === "live" ? <p className="mt-1 text-sm text-ink">On the web: <a className="underline" href={siteState.url} target="_blank" rel="noreferrer">open the website</a></p>
+                : siteState.kind === "building" ? <p className="mt-1 text-sm text-ink">Being updated…</p>
+                : siteState.kind === "failed" ? <p className="mt-1 text-sm text-warn">The last update didn&apos;t finish.</p>
+                : <p className="mt-1 text-sm text-muted">Not published yet.</p>}
+              {lastPublished ? <p className="mt-1 text-xs text-muted">Last published <LocalTime at={lastPublished} /></p> : null}
+              <a className="btn btn-ghost btn-sm mt-2" href={`/workspace/${packageId}/publish`}>Publish…</a>
+            </div>
+            <div className="panel p-4">
+              <p className="text-xs uppercase tracking-wide text-muted">Assistant</p>
+              <p className="mt-1 text-sm text-muted">Work across chapters: check, align, fill gaps.</p>
+              <Link prefetch={false} className="btn btn-ghost btn-sm mt-2" href={`/workspace/${packageId}/assistant?at=course`} data-testid="ask-whole-course">Ask about the whole course</Link>
+            </div>
+          </section>
+        );
+      })()}
+      <p className="mt-4 flex items-center gap-4 text-xs text-muted" aria-hidden>
+        <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-ok" />completed</span>
+        <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full border border-muted" />draft</span>
+      </p>
+      <ol className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="chapters">
+        {o.chapters.map((ch, k) => {
+          const items = [...ch.parts, ...ch.more];
+          const pages = items.filter((x) => isPage(x.path));
+          const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
+          return (
+            <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
+              <div className="flex items-baseline gap-2">
+                <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
+                <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} pages completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
+              </div>
+              {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
+              <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
+                {items.map((x) => {
+                  const st = statusOf(status, x.path);
+                  return (
+                    <li key={x.path}>
+                      <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
+                        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
+                        <span className="min-w-0 flex-1 truncate">{x.label}</span>
+                        <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+              {ch.missing.length ? (
+                <div className="ml-7 mt-2 flex flex-wrap gap-1.5" data-testid="missing">
+                  <span className="sr-only">Not started:</span>
+                  {ch.missing.map((label) => (
+                    <form key={label} action={startPartsAction.bind(null, packageId, ch.slug, partOf.get(label)!)}>
+                      <SubmitButton className="part part-missing" pending={`Starting ${label}…`}>{`Start ${label.toLowerCase()}`}</SubmitButton>
+                    </form>
+                  ))}
+                  {ch.missing.length > 1 ? (
+                    <form action={startPartsAction.bind(null, packageId, ch.slug, "all")}>
+                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">Start all {ch.missing.length}</SubmitButton>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
       {o.chapters.length === 0 && docs.length === 0 ? <p className="mt-6 text-muted">No documents yet.</p> : null}
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -212,8 +262,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
             <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{editReturnsToDraft ? "Turn off" : "Make an edit return a completed page to draft"}</SubmitButton>
           </form>
           <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-4 border-t border-edge-soft pt-3 text-sm">
-            <p>{site.on ? "Course website is on: a home page, this semester's pages and a private Exams folder." : "Use this course as a course website: a home page you arrange, a place for this semester's pages (syllabus, schedule, announcements …) and a private Exams folder."}</p>
-            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{site.on ? "Turn off the course website" : "Turn on the course website"}</SubmitButton>
+            <p>{site.on ? "Semester pages are on: a home page, this semester's pages and a private Exams folder." : "Semester pages: a home page you arrange, a place for this semester's pages (syllabus, schedule, announcements …) and a private Exams folder, alongside the chapters on the website."}</p>
+            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{site.on ? "Turn off semester pages" : "Turn on semester pages"}</SubmitButton>
           </form>
         </details>
       ) : null}

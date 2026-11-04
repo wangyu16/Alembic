@@ -21,7 +21,10 @@ export interface Outline {
 
 const nice = (path: string) => {
   const name = path.split("/").pop() ?? path;
-  return name.replace(/\.(slides|paged)\.md$/i, " ($1)").replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  const words = name.replace(/\.(slides|paged)\.md$/i, " ($1)").replace(/\.md$/i, "").replace(/[-_]+/g, " ");
+  // A file named in capitals (ATTRIBUTION.md) reads as a normal name.
+  const calm = /^[A-Z0-9 ]{4,}$/.test(words) ? words.charAt(0) + words.slice(1).toLowerCase() : words;
+  return calm.replace(/^\w/, (c) => c.toUpperCase());
 };
 
 export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: string }>, docs: readonly string[]): Outline {
