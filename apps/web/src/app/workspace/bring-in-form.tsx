@@ -32,13 +32,14 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
   const [title, setTitle] = useState("");
   const [state, setState] = useState<State>({ at: "idle" });
   const xhr = useRef<XMLHttpRequest | null>(null);
+  const fileInput = useRef<HTMLInputElement | null>(null);
   const busy = state.at === "uploading" || state.at === "checking" || state.at === "creating";
   const tooLarge = !!file && file.size > maxBytes;
 
   const pick = (f: File | null) => {
     setFile(f);
     setState(f && f.size > maxBytes
-      ? { at: "failed", message: `That zip is ${Math.ceil(f.size / (1024 * 1024))} MB; at most ${maxLabel} can be brought in at once. Leave out large videos or sources and zip it again.`, problems: [] }
+      ? { at: "failed", message: `That zip is ${(f.size / (1024 * 1024)).toFixed(1)} MB; at most ${maxLabel} can be brought in at once. Leave out large videos or sources and zip it again.`, problems: [] }
       : { at: "idle" });
   };
 
@@ -63,7 +64,8 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
         else if (line.ok) {
           finished = true;
           // The course list below gains the new course at once (it would otherwise show it only after a reload).
-          if (line.leftOut.length) { setState({ at: "made", packageId: line.packageId, title: line.title, leftOut: line.leftOut }); router.refresh(); }
+          // Done: the form empties, so a second click can't make the same course twice (blind round E2).
+          if (line.leftOut.length) { setState({ at: "made", packageId: line.packageId, title: line.title, leftOut: line.leftOut }); setFile(null); setTitle(""); if (fileInput.current) fileInput.current.value = ""; router.refresh(); }
           else router.push(`/workspace/${line.packageId}/course`);
         } else {
           finished = true;
@@ -97,7 +99,7 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
       <div className="flex flex-col gap-3 sm:flex-row">
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
           Zipped course folder
-          <input type="file" accept=".zip,application/zip" required disabled={busy} onChange={(e) => pick(e.target.files?.[0] ?? null)} className="input" data-testid="bring-in-file" />
+          <input ref={fileInput} type="file" accept=".zip,application/zip" required disabled={busy} onChange={(e) => pick(e.target.files?.[0] ?? null)} className="input" data-testid="bring-in-file" />
         </label>
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
           Course title <span className="text-muted">(optional: the folder&apos;s own title otherwise)</span>

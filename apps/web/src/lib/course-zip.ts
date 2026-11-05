@@ -137,9 +137,9 @@ export function readCourseZip(zip: Uint8Array): CourseZip {
 
   const raw = new Map<string, Uint8Array>();
   for (const e of entries) {
-    if (e.local + 30 > zip.length || v.getUint32(e.local, true) !== SIG_LOC) { problems.push(`“${e.name}” can't be read from the zip (it is damaged).`); continue; }
+    if (e.local + 30 > zip.length || v.getUint32(e.local, true) !== SIG_LOC) { problems.push(`“${e.name}” can't be read from the zip (it is damaged). Zip the course folder again.`); continue; }
     const start = e.local + 30 + v.getUint16(e.local + 26, true) + v.getUint16(e.local + 28, true);
-    if (start + e.packed > zip.length) { problems.push(`“${e.name}” is cut short in the zip (it is damaged).`); continue; }
+    if (start + e.packed > zip.length) { problems.push(`“${e.name}” is cut short in the zip (it is damaged). Zip the course folder again.`); continue; }
     const data = zip.subarray(start, start + e.packed);
     let out: Uint8Array;
     if (e.method === 0) out = data;
@@ -148,11 +148,11 @@ export function readCourseZip(zip: Uint8Array): CourseZip {
         // Never more than the archive declared: a lying entry fails here instead of filling the memory.
         out = new Uint8Array(inflateRawSync(data, { maxOutputLength: Math.max(e.size, 1) }));
       } catch {
-        problems.push(`“${e.name}” can't be unpacked (it is damaged, or larger than the zip says).`);
+        problems.push(`“${e.name}” can't be unpacked (it is damaged, or larger than the zip says). Zip the course folder again.`);
         continue;
       }
     }
-    if (out.length !== e.size || crc32(out) !== e.crc) { problems.push(`“${e.name}” doesn't unpack to what the zip says (it is damaged).`); continue; }
+    if (out.length !== e.size || crc32(out) !== e.crc) { problems.push(`“${e.name}” doesn't unpack to what the zip says (it is damaged). Zip the course folder again.`); continue; }
     raw.set(e.name, out);
   }
   if (problems.length) return { ok: false, problems };

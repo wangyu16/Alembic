@@ -206,9 +206,10 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                 <div className="min-w-0 flex-1 basis-48">
                   <div className="truncate font-medium text-ink">{pkg.title}</div>
                   <div className="text-xs text-faint">
+                    {/* A v3 course says nothing about where it is kept: whether it is published is on its overview. */}
                     {pkg.storage === "sandbox"
-                      ? "Trial — saved only in Alembic, not yet on your GitHub"
-                      : "Published via GitHub"} ·
+                      ? "Trial — saved only in Alembic, not yet on your GitHub · "
+                      : (pkg as { schema?: unknown }).schema === 3 ? "" : "Published via GitHub · "}
                     created {new Date(pkg.created_at).toLocaleDateString()}
                   </div>
                 </div>

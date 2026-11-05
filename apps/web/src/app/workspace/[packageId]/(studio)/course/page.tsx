@@ -17,6 +17,7 @@ import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTer
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
+import { pageName as readyName } from "@/lib/page-name";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { withWaitingStatus } from "@/lib/pending-status-map";
 
@@ -81,7 +82,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const { data: offerRow } = await supabase.from("needs_you").select("id, payload").eq("package_id", packageId).eq("kind", "suggestion").eq("origin", "platform")
     .eq("dedupe_key", "bring-in:ready").in("state", ["waiting", "shown"]).limit(1).maybeSingle();
   const offerPaths = (offerRow?.payload as { paths?: unknown } | null)?.paths;
-  const readyOffer = offerRow && Array.isArray(offerPaths) && offerPaths.length ? { id: offerRow.id as string, count: offerPaths.length } : null;
+  const readyOffer = offerRow && Array.isArray(offerPaths) && offerPaths.length
+    ? { id: offerRow.id as string, count: offerPaths.length, names: (offerPaths as unknown[]).filter((p): p is string => typeof p === "string").slice(0, 6).map((p) => readyName(p)) }
+    : null;
   const partOf = new Map(CHAPTER_PARTS.map((x) => [x.label, x.part]));
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
@@ -122,7 +125,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         <form action={answerItemAction} className="notice mt-4 flex flex-wrap items-center gap-3" data-testid="bring-in-ready">
           <input type="hidden" name="packageId" value={packageId} />
           <input type="hidden" name="id" value={readyOffer.id} />
-          <span>{readyOffer.count} {readyOffer.count === 1 ? "page was" : "pages were"} marked ready on the computer: mark {readyOffer.count === 1 ? "it" : "them"} completed?</span>
+          <span>{readyOffer.count} {readyOffer.count === 1 ? "page was" : "pages were"} marked ready on the computer ({readyOffer.names.join(", ")}{readyOffer.count > readyOffer.names.length ? ", …" : ""}): mark {readyOffer.count === 1 ? "it" : "them"} completed?</span>
           <SubmitButton className="btn btn-primary btn-sm" pending="Marking…" formAction={markBroughtInReadyAction.bind(null, packageId, readyOffer.id)}>Mark {readyOffer.count === 1 ? "it" : "them"} completed</SubmitButton>
           <button className="underline text-sm" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
         </form>
