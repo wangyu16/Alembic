@@ -173,6 +173,19 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
   them completed / Not now), and after Mark them completed they count as completed on the overview.
 - **E6** Signed out, the bring-in does nothing but ask to sign in; the page fits a phone; no technical words appear.
 
+## Block U: course type updates and ready-made tasks (D5/D6, added 2026-11-05 before it was verified)
+
+- **U1** When the owner (or deputy) opens a course last brought up to date by an older release of its course type's
+  tools (or one brought in from a computer), Needs you shows one *Update available* item: what the update does in a
+  sentence, what it usually costs, and one button, *Start the update*, beside *Not now*.
+- **U2** *Not now* removes the item, and it does not come back after a reload or on opening the course again.
+- **U3** *Start the update* starts the assistant on it, showing the job as getting ready or working, with the cost
+  set aside as for any request; the person can stop it before it starts, and nothing in the course changes.
+- **U4** A co-author does not see the update offer as theirs to decide, and can't start it.
+- **U5** The assistant panel lists the course type's ready-made tasks (folded under the request form), each with its
+  title, a sentence, and its usual cost; a person sees only the tasks they may start.
+- **U6** A course newly made in Alembic shows no update offer. No technical words appear; it fits a phone.
+
 ## Amendment log
 
 - **2026-11-03, S9 (owner's direction, after round 1).** The owner asked for saving to be a secondary item, not a row.
