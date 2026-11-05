@@ -345,7 +345,9 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
   if (listing.truncated) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
   const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null);
   if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
-  const read = treeReader(course.client, coords);
+  // As one archive up to the pull's own limit: past the reader's default (80 MB) it read file by file, which outlasted
+  // the job's proxy (502) once General Chemistry's records grew to 84 MB (2026-11-05).
+  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES });
   const files: PullFile[] = [];
   for (const e of wanted) {
     const bytes = await read(head, e.path);
