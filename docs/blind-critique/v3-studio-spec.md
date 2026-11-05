@@ -140,6 +140,20 @@ the website), a **co-author** (edits; may not publish or take pages off the webs
 - **X4** A co-author can describe assets too; nothing in the view shows file paths beyond the file's own name, or
   technical words. Esc or ✕ closes an asset; the view fits a phone.
 
+## Block R: sources (B4, added 2026-11-05 before it was verified)
+
+- **R1** From inside a course (the More menu), the Sources page lists the course's sources: files, links and books,
+  each with who added it and whether it is shared with the course and whether the assistant may read it.
+- **R2** A person adds a file (shown as added without leaving the page), a link (only web addresses), or a
+  description of a book. A file larger than the stated limit is refused before it uploads, in plain words.
+- **R3** Opening a file gives the file itself (it downloads or opens), and an opened link stops working after a short
+  while (about a minute); a member who is not the uploader can't open a file that isn't shared with the course, and
+  someone who isn't a member of the course gets nothing.
+- **R4** Only the person who added a source can share it with the course (after confirming its licence allows it) or
+  let the assistant read it; the owner can remove any source, others only their own; a removed file can't be opened
+  any more.
+- **R5** No file addresses, storage names or technical words appear; the page fits a phone.
+
 Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **A3** (a change is kept, then saved
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).
