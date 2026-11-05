@@ -84,6 +84,7 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
           [packageId, f.path, sha256(text), head]);
       }
       await raiseBothChanged(cfg, packageId, row, i.result, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
+      await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
     },
     async baseText(p, path, version) {
       const { rows: v } = await cfg.sql.query<{ commit_sha: string }>(
@@ -107,6 +108,27 @@ export async function committerPass(cfg: CommitterConfig): Promise<number> {
     }
   }
   return n;
+}
+
+/**
+ * A file this change removed (or moved away) takes its open "two changes met" items with it: there is nothing left to
+ * choose between (needs_you_obsolete, migration 0040). Found on testing: a picture removed after a failed first try
+ * left "Two changes to test2.png met" waiting.
+ */
+export function goneByChange(row: Pick<QueueRow, "payload">, result: unknown): string[] {
+  const outcomes = new Map(((result ?? {}) as { files?: FileOutcome[] }).files?.map((f) => [f.path, f.outcome]) ?? []);
+  const gone = new Set<string>();
+  for (const f of row.payload.files) {
+    if (f.movedFrom && outcomes.get(f.path) === "landed") gone.add(f.movedFrom);
+    else if (f.text === null && !f.blob && !f.movedFrom && outcomes.get(f.path) === "landed") gone.add(f.path);
+  }
+  return [...gone];
+}
+
+async function retireForGone(cfg: CommitterConfig, packageId: string, row: QueueRow, result: unknown): Promise<void> {
+  for (const path of goneByChange(row, result)) {
+    await cfg.sql.query(`select public.needs_you_obsolete($1, $2, $3::text[])`, [packageId, path, ["both-changed"]]);
+  }
 }
 
 /**
