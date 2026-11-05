@@ -94,3 +94,17 @@ describe("the public tree by file status (K1.23)", () => {
     expect(() => assembleByFile({ working: new Map([...working, ["private/instructor/key.md", at("none", "ANSWERS")]]), published: new Map(), status, manifest: manifest(["atoms"]) })).toThrow();
   });
 });
+
+describe("documents the course type keeps off the website (contract draft 13)", () => {
+  it("never publishes a completed plan, and takes a plan published before off", () => {
+    const f = (sha: string) => ({ blobSha: sha, text: null, sourceBlob: null, unit: "chapter:gases" });
+    const out = assembleByFile({
+      manifest: manifest(["gases"]),
+      status: { "concepts/gases.md": "completed", "study-guide/gases.md": "completed", "assessment-support/gases.md": "completed" },
+      working: new Map([["concepts/gases.md", f("a")], ["study-guide/gases.md", f("b")], ["assessment-support/gases.md", f("c")]]) as never,
+      published: new Map([["assessment-support/gases.md", f("c0")], ["concepts/course.md", { ...f("d0"), unit: "course" }]]) as never,
+    } as never);
+    expect([...out.files.keys()].filter((p) => p !== "alembic.json").sort()).toEqual(["study-guide/gases.md"]);
+  });
+});
+

@@ -8,6 +8,7 @@
  */
 
 import {
+  isOnWebsite,
   assertPublishWritable,
   DEFAULT_SITE_TYPE,
   siteType,
@@ -138,6 +139,9 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   for (const [path, f] of i.working) {
     const s = statusOf(i.status, path);
     if (s === "withdrawn") continue;
+    // A document the course type keeps off the website (contract draft 13): never published; a copy published
+    // before leaves with this Publish.
+    if (!isOnWebsite(path)) continue;
     if (s === "completed" || s === "public") { files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit }); continue; }
     // A draft page: its last published version stays, if it has one.
     const before = i.published.get(path);
@@ -150,7 +154,7 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
     if (text) for (const target of relativeLinks(path, text)) keptLinks.add(target);
   }
   for (const [path, f] of i.published) {
-    if (files.has(path) || i.working.has(path) || isPage(path)) continue;
+    if (files.has(path) || i.working.has(path) || isPage(path) || !isOnWebsite(path)) continue;
     if (statusOf(i.status, path) === "withdrawn" || !keptLinks.has(path)) continue;
     files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit });
   }

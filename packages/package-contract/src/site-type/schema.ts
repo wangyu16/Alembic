@@ -33,6 +33,8 @@ const DocumentDef = z.object({
   group: Id,
   edits: Edits.optional(),
   who: Who.optional(),
+  // false: the course keeps it (not secret) but Publish never puts it on the website (contract draft 13).
+  website: z.boolean().optional(),
 }).strict();
 
 const UnitFolderDef = z.object({
@@ -160,6 +162,7 @@ export function siteTypeProblems(def: SiteType): string[] {
 
   // References name something declared.
   for (const r of def.relations ?? []) for (const id of [r.from, r.to]) if (!docIds.has(id)) out.push(`relation names unknown document "${id}"`);
+  for (const d of def.documents) if (d.website === false && ((def.website?.unitLinks ?? []).includes(d.id) || (def.website?.front ?? []).some((e) => (e as { doc?: string }).doc === d.id))) out.push(`document "${d.id}" is kept off the website, so the website can't link it`);
   for (const id of def.website?.unitLinks ?? []) {
     const d = def.documents.find((x) => x.id === id);
     if (!d || d.scope !== "unit") out.push(`unitLinks names "${id}", not a unit document`);

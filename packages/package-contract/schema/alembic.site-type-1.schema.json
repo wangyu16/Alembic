@@ -122,6 +122,9 @@
               "lead",
               "fixed"
             ]
+          },
+          "website": {
+            "type": "boolean"
           }
         },
         "required": [

@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activeProfile, can, fileKind, isPage, statusOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { activeProfile, can, fileKind, isOnWebsite, isPage, statusOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
 import { unitOf } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
@@ -20,13 +20,15 @@ type Outcome =
   | { status: "stopped" | "failed"; reason: string; drift?: string[] };
 
 /** What Publish does with one page (family SITE-TYPE-CONTRACT §7), in the person's words. */
-type Fate = "goes-up" | "live" | "waits" | "off" | "comes-off";
+type Fate = "goes-up" | "live" | "waits" | "off" | "comes-off" | "kept";
 const FATE: Record<Fate, { label: string; tone: string }> = {
   "goes-up": { label: "goes up", tone: "badge-accent" },
   live: { label: "on the website", tone: "badge-ok" },
   waits: { label: "draft: the website keeps the published version", tone: "badge-warn" },
   off: { label: "draft: not on the website", tone: "" },
   "comes-off": { label: "comes off the website", tone: "badge-warn" },
+  // The course type keeps this kind of page off the website (a plan: not secret, just not published).
+  kept: { label: "not for the website", tone: "" },
 };
 function fateOf(status: FileStatus, published: boolean, changed: boolean): Fate {
   if (status === "withdrawn") return published ? "comes-off" : "off";
@@ -89,7 +91,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
     const status = statusOf(manifest.status, path);
     const pub = published.get(path);
     // Compared with the source it was published from (the public copy of an SVG or a cleaned page differs from it).
-    const fate = fateOf(status, pub !== undefined, pub !== undefined && (pub.source_blob ?? pub.blob_sha) !== sha);
+    const fate: Fate = !isOnWebsite(path) ? (pub !== undefined ? "comes-off" : "kept") : fateOf(status, pub !== undefined, pub !== undefined && (pub.source_blob ?? pub.blob_sha) !== sha);
     if (!isPage(path)) { if (fate === "goes-up" || fate === "comes-off") otherChanges++; continue; }
     const row = { path, label: partLabel(path), status, fate };
     if (u.kind === "chapter") byChapter.set(u.slug, [...(byChapter.get(u.slug) ?? []), row]);
@@ -119,10 +121,10 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       <tr key={key} className="align-top" data-testid={`chapter-${key}`}>
         <td className="py-2 pr-3 font-medium">{title}</td>
         <td className="py-2">
-          {rows.length && rows.every((r) => r.fate === "live") ? (
+          {rows.length && rows.every((r) => r.fate === "live" || r.fate === "kept") ? (
             // Nothing will change here: one quiet line; the pages are a click away.
             <details>
-              <summary className="cursor-pointer text-sm text-muted">✓ all {rows.length} pages on the website</summary>
+              <summary className="cursor-pointer text-sm text-muted">✓ all {rows.filter((r) => r.fate === "live").length} website pages on the website</summary>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {rows.map((r) => <li key={r.path}><a href={docHref(packageId, r.path)} className="part">{r.label}</a></li>)}
               </ul>

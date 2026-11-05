@@ -25,7 +25,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "required": true,
           "starter": "starters/concept-map.md",
           "group": "plan",
-          "edits": "keep-both"
+          "edits": "keep-both",
+          "website": false
         },
         {
           "id": "study-guide",
@@ -56,7 +57,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "required": true,
           "starter": "starters/assessment-guide.md",
           "group": "plan",
-          "edits": "keep-both"
+          "edits": "keep-both",
+          "website": false
         },
         {
           "id": "practice",
@@ -76,7 +78,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "format": "md",
           "group": "course",
           "edits": "keep-both",
-          "starter": "starters/course-map.md"
+          "starter": "starters/course-map.md",
+          "website": false
         },
         {
           "id": "readme",
@@ -270,18 +273,12 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           {
             "show": "link",
             "doc": "readme"
-          },
-          {
-            "show": "link",
-            "doc": "course-map"
           }
         ],
         "unitLinks": [
           "study-guide",
           "slides",
-          "practice",
-          "concept-map",
-          "assessment-guide"
+          "practice"
         ]
       }
     },
@@ -305,11 +302,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.1",
-      "commit": "c1ca62449187011f89a42fb89983d44496ab272e",
+      "tag": "v1.0.2",
+      "commit": "87a3ba0dd857fdaf4836a39f077f2f7b29d7885d",
       "version": "1.0.0-dev.1",
-      "copiedAt": "2026-11-04T17:23:18.257Z",
-      "checksum": "3fcd4d663ac17d5e1d87cfcc9c5162d597cfd93dc5d8644e18ccc28f9fc7e87f"
+      "copiedAt": "2026-11-05T02:18:47.396Z",
+      "checksum": "5579acc87a084f15b78b2b28339cf59b0f62621727ce3e7500d865ec1f492abc"
     }
   }
 };

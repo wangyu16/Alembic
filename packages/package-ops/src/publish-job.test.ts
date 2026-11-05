@@ -13,7 +13,7 @@ import { READ_CONCURRENCY, runPublish, type PublishedRecord, type WorkingSide } 
 type Status = Record<string, "completed" | "withdrawn">;
 /** The working manifest with a `status` map. */
 const manifest = (chs: Array<{ slug: string }>, status: Status = {}) => JSON.stringify({ ...JSON.parse(manifestJson(chs)), status });
-const pagesOf = (slug: string) => [`concepts/${slug}.md`, `assessment-support/${slug}.md`, `study-guide/${slug}.md`];
+const pagesOf = (slug: string) => [`practice/${slug}.md`, `assessment-support/${slug}.md`, `study-guide/${slug}.md`];
 const completed = (paths: string[]): Status => Object.fromEntries(paths.map((p) => [p, "completed" as const]));
 const ALL = completed([...pagesOf("atoms"), ...pagesOf("gases"), "README.md"]);
 /** Every page completed except these (set back to draft). */
@@ -22,8 +22,8 @@ const allBut = (...draft: string[]): Status => Object.fromEntries(Object.entries
 const CH = [{ slug: "atoms" }, { slug: "gases" }];
 const M = manifest(CH, ALL);
 const W: Record<string, string> = {
-  "concepts/atoms.md": "atoms plan", "assessment-support/atoms.md": "atoms assess", "study-guide/atoms.md": "# Atoms",
-  "concepts/gases.md": "gases plan", "assessment-support/gases.md": "gases assess", "study-guide/gases.md": "# Gases",
+  "practice/atoms.md": "atoms plan", "assessment-support/atoms.md": "atoms assess", "study-guide/atoms.md": "# Atoms",
+  "practice/gases.md": "gases plan", "assessment-support/gases.md": "gases assess", "study-guide/gases.md": "# Gases",
   "private/instructor/key.md": "ANSWERS", "README.md": "readme", "alembic.json": M,
 };
 const id = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`;
@@ -286,11 +286,11 @@ describe("runPublish", () => {
   it("a later run removes chapters that left the manifest and keeps draft pages' old bytes", async () => {
     const pub = new FakePublic(); const st = new FakeStore();
     await runPublish(input(), working(W), pub, st);
-    const W2 = { ...W, "study-guide/atoms.md": "# Atoms v2", "concepts/atoms.md": "atoms plan v2", "alembic.json": manifest([{ slug: "atoms" }], allBut("study-guide/atoms.md")) };
+    const W2 = { ...W, "study-guide/atoms.md": "# Atoms v2", "practice/atoms.md": "atoms plan v2", "alembic.json": manifest([{ slug: "atoms" }], allBut("study-guide/atoms.md")) };
     const out = await runPublish(input({ runId: id(5) }), working(W2), pub, st);
     expect(out).toMatchObject({ status: "committed", published: ["atoms"], kept: ["study-guide/atoms.md"] });
     expect(pub.file("study-guide/atoms.md")).toBe("# Atoms");
-    expect(pub.file("concepts/atoms.md")).toBe("atoms plan v2");
+    expect(pub.file("practice/atoms.md")).toBe("atoms plan v2");
     expect(pub.file("study-guide/gases.md")).toBeUndefined();
   });
 
@@ -315,7 +315,7 @@ describe("[K1.23] Publish by file status", () => {
     expect(pub.file("study-guide/gases.md")).toBeUndefined();
     expect(pub.file("assets/atoms/good.svg")).toBe(cleanSvg("<svg/>"));
     expect(pub.file("study-guide/atoms.md")).toBe("# Atoms");
-    expect(pub.file("concepts/gases.md")).toBe("gases plan");
+    expect(pub.file("practice/gases.md")).toBe("gases plan");
   });
 
   it("[K1.23] drift is brought in and published in the same run (the outcome has broughtIn); files under an unknown chapter are brought in but stay unplaced and unpublished", async () => {
@@ -356,7 +356,7 @@ describe("[K1.23] Publish by file status", () => {
     expect(out).toMatchObject({ status: "committed", kept: [] });
     expect(pub.file("study-guide/gases.md")).toBeUndefined();
     expect(pub.file("assets/fig.png")).toBeUndefined();
-    expect(pub.file("concepts/gases.md")).toBe("gases plan");
+    expect(pub.file("practice/gases.md")).toBe("gases plan");
   });
 
   it("[K1.23] a draft page published before keeps its old bytes and is listed in kept; a draft never published stays off", async () => {
@@ -388,7 +388,7 @@ describe("G3 round 1 (regression)", () => {
     const atW = { ...W, "alembic.json": manifest(CH, allBut("study-guide/gases.md")) };
     await runPublish(input(), working(atW), pub, st);
     expect(pub.file("study-guide/gases.md")).toBeUndefined();
-    expect(pub.file("concepts/gases.md")).toBe("gases plan");
+    expect(pub.file("practice/gases.md")).toBe("gases plan");
   });
 
   it("H1 an unreadable manifest stops the run (fail closed)", async () => {
@@ -403,7 +403,7 @@ describe("G3 round 1 (regression)", () => {
     await runPublish(input(), working(W), pub, st);
     expect(intended.length).toBeGreaterThan(0);
     expect(intended.filter((r) => !r.blobSha)).toEqual([]);
-    const W2 = { ...W, "study-guide/atoms.md": "# Atoms v2", "concepts/atoms.md": "atoms plan v2", "alembic.json": manifest(CH, allBut("study-guide/atoms.md")) };
+    const W2 = { ...W, "study-guide/atoms.md": "# Atoms v2", "practice/atoms.md": "atoms plan v2", "alembic.json": manifest(CH, allBut("study-guide/atoms.md")) };
     await runPublish(input({ runId: id(2) }), working(W2), pub, st);
     expect(intended.filter((r) => !r.blobSha)).toEqual([]);
     expect(pub.file("study-guide/atoms.md")).toBe("# Atoms");
