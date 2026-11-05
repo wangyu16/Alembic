@@ -222,7 +222,8 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                   <Link href={`/workspace/${pkg.id}/people`} className="btn btn-ghost btn-sm">
                     People
                   </Link>
-                  {pkg.storage === "github" && (
+                  {/* The older model's snapshots; a v3 course keeps its own inside the course (its overview and History). */}
+                  {pkg.storage === "github" && (pkg as { schema?: unknown }).schema !== 3 && (
                     <PackageSnapshots packageId={pkg.id} />
                   )}
                   <PackageActions

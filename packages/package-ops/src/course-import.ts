@@ -142,7 +142,7 @@ export function planCourseImport(i: ImportInput): ImportResult {
     let path: string;
     try { path = normalizePath(rawPath); } catch { leftOut.push({ path: rawPath, why: "a name Alembic can't accept" }); continue; }
     if (HIDDEN(path) || ALEMBIC_OWN(path)) { leftOut.push({ path, why: "Alembic's own files are never taken from a package" }); continue; }
-    try { spaceForPathV3(path); assertPathAllowedInWorkingRepo(path); } catch { leftOut.push({ path, why: "outside the places this kind of course has" }); continue; }
+    try { spaceForPathV3(path); assertPathAllowedInWorkingRepo(path); } catch { leftOut.push({ path, why: "not in any of this course's folders, so it has no place in the course" }); continue; }
     const part = unitPartForPath(path);
     if (part && !slugs.has(part.slug) && !activeProfile.reservedUnitSlugs.includes(part.slug)) { leftOut.push({ path, why: `belongs to a chapter "${part.slug}" the course doesn't list` }); continue; }
     const limit = i.largeRecords && isRecordsPath(path) ? LARGE_RECORD_BYTES : MAX_UPLOAD_BYTES;

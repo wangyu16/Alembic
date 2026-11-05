@@ -38,7 +38,7 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
   const pick = (f: File | null) => {
     setFile(f);
     setState(f && f.size > maxBytes
-      ? { at: "failed", message: `That zip is ${Math.ceil(f.size / (1024 * 1024))} MB; at most ${maxLabel} can be brought in at once (the server refuses anything larger). Leave out large videos or sources and zip it again.`, problems: [] }
+      ? { at: "failed", message: `That zip is ${Math.ceil(f.size / (1024 * 1024))} MB; at most ${maxLabel} can be brought in at once. Leave out large videos or sources and zip it again.`, problems: [] }
       : { at: "idle" });
   };
 
@@ -62,7 +62,8 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
         if ("stage" in line) setState({ at: line.stage });
         else if (line.ok) {
           finished = true;
-          if (line.leftOut.length) setState({ at: "made", packageId: line.packageId, title: line.title, leftOut: line.leftOut });
+          // The course list below gains the new course at once (it would otherwise show it only after a reload).
+          if (line.leftOut.length) { setState({ at: "made", packageId: line.packageId, title: line.title, leftOut: line.leftOut }); router.refresh(); }
           else router.push(`/workspace/${line.packageId}/course`);
         } else {
           finished = true;
@@ -91,7 +92,7 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
     <form onSubmit={send} className="mt-3 flex flex-col gap-3" data-testid="bring-in-form">
       <p className="text-sm text-muted">
         Made a course on your computer? Zip the course folder and bring it in as a new course: every file is checked,
-        and every page starts as a draft. At most {maxLabel}.
+        and every page starts as a draft. At most {maxLabel} in all; a single file over 4 MB is left out.
       </p>
       <div className="flex flex-col gap-3 sm:flex-row">
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">

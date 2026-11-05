@@ -17,6 +17,8 @@ import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTer
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
+import { courseRepo, freshHead } from "@/lib/course-v3";
+import { withWaitingStatus } from "@/lib/pending-status-map";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +49,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // Changes on their way into the course (chapters being added, parts being started): the page refreshes until they land.
   // Read BEFORE the head: a change that finished in between is then already in the head (live race, foundations 1b).
   const { data: open } = await supabase.from("write_queue").select("id").eq("package_id", packageId).in("status", ["queued", "processing", "retry"]).limit(1);
-  const head = (await c.client.getBranchHead(coords)).commitSha;
+  // Right after a change lands GitHub may still report the head before it: read the worker's newer one (freshHead).
+  const cr = await courseRepo(packageId);
+  const head = cr ? await freshHead(packageId, cr) : (await c.client.getBranchHead(coords)).commitSha;
   const { paths } = await c.client.listTree(coords, head);
   const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p)); // e.g. the template's private/README.md (contract v3 §12.1)
   let chapters: Array<{ slug: string; title: string; mode?: string }> = [];
@@ -57,7 +61,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   try {
     const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { units?: typeof chapters; chapters?: typeof chapters; status?: StatusMap };
     chapters = m.units ?? m.chapters ?? []; // `chapters` in settings written before 2026-11-02
-    status = m.status;
+    // Status changes still on their way in show as they will be (a click on Mark them completed shows at once).
+    status = await withWaitingStatus(packageId, m.status);
     editReturnsToDraft = (m as { options?: { editReturnsToDraft?: boolean } }).options?.editReturnsToDraft === true;
     const mm = m as { addons?: string[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string };
     site = { on: mm.addons?.includes(COURSE_WEBSITE) === true, terms: mm.terms ?? [], current: mm.currentTerm ?? null };

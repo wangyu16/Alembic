@@ -128,8 +128,12 @@ export function readCourseZip(zip: Uint8Array): CourseZip {
     total += size;
     entries.push({ name: named.path, method, packed, size, crc, local });
   }
-  if (total > BRING_IN_MAX_UNPACKED) problems.push(`The course is ${mb(total)} unpacked; at most ${mb(BRING_IN_MAX_UNPACKED)} can be brought in.`);
-  if (problems.length) return { ok: false, problems };
+  if (total > BRING_IN_MAX_UNPACKED) {
+    problems.push(`The course is ${mb(total)} unpacked; at most ${mb(BRING_IN_MAX_UNPACKED)} can be brought in.`);
+    return { ok: false, problems };
+  }
+  // The other files are still unpacked (each within its own limits), so a damaged one is listed with the rest: every
+  // problem at once, never one per try.
 
   const raw = new Map<string, Uint8Array>();
   for (const e of entries) {

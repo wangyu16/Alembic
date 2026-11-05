@@ -85,4 +85,14 @@ describe("readCourseZip (bring in from my computer)", () => {
     expect(problemsOf(enc("PK not really a zip"))[0]).toMatch(/isn't a zip archive/);
     expect(problemsOf(zipSync({ "empty/": new Uint8Array(0) } as Zippable))[0]).toMatch(/no files in it/);
   });
+
+  it("lists a damaged file together with the other problems (found by the blind round: one per try before)", () => {
+    const z = patch(zipSync({ "a.md": enc("hello"), "b.md": enc("world") }), (n, v, at) => {
+      if (n === "a.md") v.setUint16(at + 8, 1, true); // password-protected
+      if (n === "b.md") v.setUint32(at + 16, 1, true); // damaged (checksum)
+    });
+    const problems = problemsOf(z);
+    expect(problems.some((p) => /a\.md.*password-protected/.test(p))).toBe(true);
+    expect(problems.some((p) => /b\.md.*doesn't unpack to what the zip says/.test(p))).toBe(true);
+  });
 });
