@@ -158,6 +158,21 @@ Carried over from `v3-workspace-spec.md` (Block A), judged inside the studio: **
 to the course, and survives a reload), **A7** (the browser's Back button returns to the previous page; the bar's
 course name returns to the course), **A8** (download), **A9** (no technical errors, blank areas or developer terms).
 
+## Block E: bringing in a course from a computer (Door E, added 2026-11-05 before it was verified)
+
+- **E1** From the list of courses, the New course box offers a second way in: bringing in a course kept on a computer
+  as one zipped folder. The person sees the most it may be before choosing a file.
+- **E2** While it comes in, the page says honestly what is happening (sending, checking, making the course), and a
+  zip larger than the stated limit is refused before it is sent, in plain words.
+- **E3** A zip that is not a course, or that holds anything unsafe (a name leading outside its folder, a link, a
+  damaged or protected file), is refused with every problem listed at once in plain words, and no course is made.
+- **E4** A good course arrives as a new course of the person's own: its chapters in order with their titles, its
+  pages and pictures, opening on the course's overview. Files the course can't hold are listed as left out, not
+  silently dropped. The course's history begins with an entry saying it was brought in from the person's computer.
+- **E5** Pages the computer had marked ready are not marked completed by themselves: the owner is asked once (Mark
+  them completed / Not now), and after Mark them completed they count as completed on the overview.
+- **E6** Signed out, the bring-in does nothing but ask to sign in; the page fits a phone; no technical words appear.
+
 ## Amendment log
 
 - **2026-11-03, S9 (owner's direction, after round 1).** The owner asked for saving to be a secondary item, not a row.
