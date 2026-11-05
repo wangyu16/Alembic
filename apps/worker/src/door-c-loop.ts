@@ -90,7 +90,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
   const { entries, truncated: afterTruncated } = await client.listTreeEntries(coords, ev.after_sha);
   const modeOf = new Map(entries.map((e) => [e.path, e.type === "commit" ? "160000" : e.mode]));
   const verdict = classifyOutside(changed.map((c) => ({ path: c.path, mode: c.status === "removed" ? null : (modeOf.get(c.path) ?? "100644") })));
-  const who = ev.pusher_login ?? "someone";
+  const who = pusherName(ev.pusher_login);
 
   let regenerate: { license: string; owner: string } | null = null;
   let dropStatus: { paths: string[]; owner: string } | null = null;
@@ -237,13 +237,19 @@ export async function changedBetween(
 export const EDITED_ITEMS_MAX = 20;
 
 /** The "Edited elsewhere" items for a push's ordinary edits. */
+/** Who changed the course, as a person reads it: an automated account ("…[bot]") is not a name. */
+export function pusherName(login: string | null | undefined): string {
+  if (!login) return "someone";
+  return /\[bot\]$/.test(login) ? "an automated tool" : login;
+}
+
 export function editedItems(edits: readonly string[], statusOf: ReadonlyMap<string, string>, who: string, after: string):
   Array<{ dedupe: string; target: string | null; payload: Record<string, unknown> }> {
   const verb = (p: string) => (statusOf.get(p) === "removed" ? "deleted" : statusOf.get(p) === "added" ? "added" : "changed");
   if (edits.length <= EDITED_ITEMS_MAX) {
     return edits.map((path) => ({
       dedupe: `edited:${path}:${after}`, target: path,
-      payload: { title: `${path} was ${verb(path)} on GitHub by ${who}`, materials: editActionForPath(path) === "edit.materials" },
+      payload: { title: `${path === "alembic.json" ? "The course settings" : path} ${path === "alembic.json" ? "were" : "was"} ${verb(path)} on GitHub by ${who}`, materials: editActionForPath(path) === "edit.materials" },
     }));
   }
   const shown = edits.slice(0, EDITED_ITEMS_MAX).map((p) => `${p} (${verb(p)})`).join("; ");
@@ -281,7 +287,7 @@ async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client
       order by finished_at desc nulls last, seq desc limit 1`, [packageId]);
   const lastHead = last[0]?.head;
   if (!lastHead || lastHead === after) return false;
-  const who = ev.pusher_login ?? "someone";
+  const who = pusherName(ev.pusher_login);
   const report = (title: string, detail: string) => raise(sql, packageId, `force:${after}`, { title, detail, pusher: who, materials: false }, null, true);
   try {
     await client.compareCommits(coords, lastHead, after);

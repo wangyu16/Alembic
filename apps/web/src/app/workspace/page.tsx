@@ -11,6 +11,8 @@ import { courseLicences, startDocumentsText, unitPlaceholder } from "@/lib/site-
 import { reconcileArchivedPackages } from "./lifecycle-actions";
 import { PackageActions } from "./_components/package-actions";
 import { PackageSnapshots } from "./_components/package-snapshots";
+import { OpenCourseLink } from "./_components/open-course-link";
+import { LocalDate } from "@/lib/local-time";
 import { ArchivedPackages } from "./_components/archived-packages";
 
 // Per-user page: never prerendered (and must not require env at build time).
@@ -210,13 +212,13 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                     {pkg.storage === "sandbox"
                       ? "Trial — saved only in Alembic, not yet on your GitHub · "
                       : (pkg as { schema?: unknown }).schema === 3 ? "" : "Published via GitHub · "}
-                    created {new Date(pkg.created_at).toLocaleDateString()}
+                    created <LocalDate at={pkg.created_at} />
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link prefetch={false} href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/open` : `/workspace/${pkg.id}/edit`} className="btn btn-ghost btn-sm">
+                  <OpenCourseLink href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/open` : `/workspace/${pkg.id}/edit`}>
                     {(pkg as { schema?: unknown }).schema === 3 ? "Open course" : "Open editor"}
-                  </Link>
+                  </OpenCourseLink>
                   <Link href={`/workspace/${pkg.id}/needs-you`} className="btn btn-ghost btn-sm">
                     Needs you
                   </Link>
