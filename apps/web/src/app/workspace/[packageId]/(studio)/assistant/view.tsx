@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { assistantReleaseFor, can, DEFAULT_SITE_TYPE, readyTaskTitle, tasksFor, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { v3Enabled } from "@/lib/db";
+import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -63,13 +63,18 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const stale = (offerRows ?? []).length > 0;
   const shortcuts = tasksFor(role as Role).filter((t) => !t.offer || stale);
   // A job waits its turn when the assistant is busy with another course's work (round U, 5).
-  const waiting = live?.status === "starting" && Date.now() - new Date(live.started_at).getTime() > 30_000;
+  // Waiting = the assistant is busy with another course's job right now (one runs at a time).
+  let waiting = false;
+  if (live?.status === "starting") {
+    const sql = directDb();
+    if (sql) waiting = Number((await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where status = 'running' and package_id <> $1`, [packageId])).rows[0]?.n ?? 0) > 0;
+  }
 
   return (
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
       <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
-      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone&apos;s edit: you see it in History, and nothing is published until someone publishes.</p>
+      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone&apos;s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
       <RefreshWhile active={Boolean(live)} everyMs={4000} />
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
 

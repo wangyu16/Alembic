@@ -99,7 +99,7 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
                           <button className="underline" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
                         </>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
-                        <Link className="underline" href={`/workspace/${packageId}/assistant`}>The update is under way: see the assistant</Link>
+                        <Link className="underline" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
                         <>
                           {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}

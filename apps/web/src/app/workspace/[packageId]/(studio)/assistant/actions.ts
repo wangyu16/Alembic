@@ -97,11 +97,12 @@ export async function stopAssistantAction(formData: FormData): Promise<void> {
   if (!ok) return back(packageId);
   const sql = directDb();
   if (!sql) return back(packageId);
+  const ran = (await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where package_id = $1 and status = 'running'`, [packageId])).rows[0]!.n > 0;
   // A job that never started has nothing to settle (no credit was set aside for it yet): settled at once (round U, 4).
   await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), settled_at = now(), spent_credits = 0, summary = 'Stopped before it started.' where package_id = $1 and status = 'starting' and ai_job_id is null`, [packageId]);
   await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), summary = 'Stopped before it started.' where package_id = $1 and status = 'starting'`, [packageId]);
   // A running job: refused from now on by every endpoint; the orchestrator ends its process and settles its credit.
   await sql.query(`update public.agent_jobs set status = 'cancelled', summary = 'Stopped by a person.' where package_id = $1 and status = 'running'`, [packageId]);
   revalidatePath(`/workspace/${packageId}/assistant`);
-  back(packageId, "Stopped. What it already handed in stays; nothing else will be changed.");
+  back(packageId, ran ? "Stopped. What it already handed in stays; nothing else will be changed." : "Stopped before it started: nothing was changed and nothing was spent.");
 }
