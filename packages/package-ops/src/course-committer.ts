@@ -62,6 +62,8 @@ export interface RowPayload {
   op?: unknown;
   /** `changeset` rows of automatic jobs: the agent's rights never exceed a co-author's (agent-runtime §10.4). */
   rightsCap?: "co-author";
+  /** `changeset` rows: the release of the type package's tools the job ran with, set by the server at hand-in (D5/D6). */
+  harness?: { name: string; version: string };
 }
 
 export interface QueueStore {

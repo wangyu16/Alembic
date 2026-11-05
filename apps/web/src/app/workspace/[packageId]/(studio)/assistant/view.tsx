@@ -1,7 +1,7 @@
 import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { can, type Role } from "@alembic/package-contract";
+import { can, tasksFor, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -9,6 +9,7 @@ import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { stopAssistantAction } from "./actions";
 import { AskForm } from "./ask-form";
+import { TaskShortcuts } from "./task-shortcuts";
 import { pageName } from "@/lib/page-name";
 
 type Job = { id: string; task: string; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
@@ -90,7 +91,10 @@ export async function AssistantView({ packageId, message, panel = false, from = 
           ) : null}
         </section>
       ) : mayAsk ? (
-        <div className="mt-6"><AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} balance={balance} compact={panel} /></div>
+        <div className="mt-6">
+          <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} balance={balance} compact={panel} />
+          <TaskShortcuts packageId={packageId} from={from} tasks={tasksFor(role as Role)} balance={balance} />
+        </div>
       ) : (
         <p className="notice mt-6">Only the course&apos;s editors can ask the assistant.</p>
       )}

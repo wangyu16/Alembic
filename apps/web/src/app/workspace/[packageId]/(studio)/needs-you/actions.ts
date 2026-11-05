@@ -3,7 +3,8 @@
 import type { DigestQuestion } from "@alembic/package-ops";
 import { revalidatePath } from "next/cache";
 import { can, type Role } from "@alembic/package-contract";
-import { parseCourseOp } from "@alembic/package-ops";
+import { MAX_STATUS_PATHS, parseCourseOp } from "@alembic/package-ops";
+import { normalizePath } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { queueCourseOp } from "@/lib/course-op";
 import { directDb } from "@/lib/db";
@@ -129,4 +130,34 @@ export async function decideProposalAction(packageId: string, id: string, approv
     if (!queued) await directDb()?.query(`update public.needs_you set state = 'waiting', answer = null, answered_by = null, answered_at = null where id = $1::uuid and package_id = $2`, [id, packageId]);
   }
   revalidatePath(`/workspace/${packageId}/needs-you`);
+}
+
+/**
+ * "Mark them completed" on a course brought in from a computer (design §7.5a): the pages that computer had marked
+ * completed, offered as a suggestion when the course arrived and only now applied, by the owner (or deputy). The
+ * pages come from the item Alembic raised, never from the form; each is queued as the person's own status change, so
+ * the usual check runs again when it is applied.
+ */
+export async function markBroughtInReadyAction(packageId: string, id: string): Promise<void> {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+  const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  if (!can((role ?? "none") as Role, "edit.course-files")) return;
+  const { data: item } = await supabase.from("needs_you").select("kind, origin, payload").eq("id", id).eq("package_id", packageId).in("state", ["waiting", "shown"]).maybeSingle();
+  const payload = item?.payload as { from?: string; paths?: unknown } | null;
+  if (item?.kind !== "suggestion" || item.origin !== "platform" || payload?.from !== "bring-in" || !Array.isArray(payload.paths)) return;
+  const paths: string[] = [];
+  for (const p of payload.paths) { if (typeof p !== "string") continue; try { paths.push(normalizePath(p)); } catch { /* skipped */ } }
+  // Queue under keys from the item, then answer: two clicks are one change, and a failed queue leaves the item open.
+  try {
+    for (let k = 0; k < paths.length; k += MAX_STATUS_PATHS) {
+      if (!(await queueCourseOp(packageId, user.id, { op: "setStatus", paths: paths.slice(k, k + MAX_STATUS_PATHS), status: "completed" }, "status:completed", `item-${id}-${k}`))) return;
+    }
+  } catch {
+    return; // the same key queued already by another click: that change stands
+  }
+  await supabase.rpc("needs_you_answer", { p_id: id, p_answer: { decision: "completed" } });
+  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}/course`);
 }

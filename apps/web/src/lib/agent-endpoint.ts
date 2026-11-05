@@ -12,7 +12,7 @@ import {
   type PullFile,
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { activeProfile, canWritePath, fileKind, isRecordsPath, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { activeProfile, assistantReleaseFor, canWritePath, DEFAULT_SITE_TYPE, fileKind, harnessFor, isRecordsPath, siteType, taskRequest, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
 import { treeReader } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
@@ -241,7 +241,10 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
     dependsOnRow = d.queue_row_id;
     if (!dependsOnRow && d.status !== "done" && d.status !== "proposed" && d.status !== "pending") return refuse("hand in the change this one depends on first");
   }
-  const payload = { files, ...(ctx.rightsCap ? { rightsCap: ctx.rightsCap } : {}), summary: "Changes by the assistant" };
+  // A job started from the course type's update task brings the course up to the pinned release: once its change
+  // lands, the course records that release (D5/D6). From the server's pin and the job's own request, never what the job says.
+  const harness = await upgradeHarness(sql, claims.job_id);
+  const payload = { files, ...(ctx.rightsCap ? { rightsCap: ctx.rightsCap } : {}), ...(harness ? { harness } : {}), summary: "Changes by the assistant" };
   // A person typing in one of its files: the hand-in waits (§4.1); records-only hand-ins never do (§14.5).
   const contentPaths = files.filter((f) => !isRecordsPath(f.path)).flatMap((f) => (f.movedFrom ? [f.path, f.movedFrom] : [f.path]));
   const afterPending = h.dependsOn !== null && dependsOnRow === null && (await sql.query<{ s: string }>(`select status as s from public.agent_changesets where id = $1`, [h.dependsOn])).rows[0]?.s === "pending";
@@ -258,6 +261,15 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
   await sql.query(`update public.agent_changesets set depends_on = $2 where id = $1`, [h.changesetId, h.dependsOn]);
   await setStatus(sql, h.changesetId, "queued", null, rowId);
   return { status: 202, body: { changesetId: h.changesetId, status: "queued" } };
+}
+
+/** The release to record when this job is the course type's offered task (the update), else null. */
+async function upgradeHarness(sql: SqlClient, jobId: string): Promise<Harness | null> {
+  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const offer = siteType(DEFAULT_SITE_TYPE).definition.tasks?.find((t) => t.offer);
+  if (!release || !offer) return null;
+  const { rows } = await sql.query<{ task: string }>(`select task from public.agent_jobs where id = $1`, [jobId]);
+  return rows[0]?.task === taskRequest(offer) ? harnessFor(release) : null;
 }
 
 /** `GET /api/agent/changesets/:id`: only this job's (R-9); the queue's outcome is copied into the registry. */

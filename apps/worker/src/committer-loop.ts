@@ -8,7 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { GitHubClient, installationTokenSource, workingRepo } from "@alembic/github-bridge";
-import { drainCourse, itemsForLandedChange, SqlQueueStore, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
+import { drainCourse, itemsForLandedChange, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
 import { fileKind, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
 
 export interface CommitterConfig {
@@ -85,6 +85,7 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
       }
       await raiseBothChanged(cfg, packageId, row, i.result, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
       await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
+      await recordHarness(cfg, packageId, row, head, repo).catch((e) => console.error("[committer] recording the release failed", (e as Error).message));
     },
     async baseText(p, path, version) {
       const { rows: v } = await cfg.sql.query<{ commit_sha: string }>(
@@ -129,6 +130,27 @@ async function retireForGone(cfg: CommitterConfig, packageId: string, row: Queue
   for (const path of goneByChange(row, result)) {
     await cfg.sql.query(`select public.needs_you_obsolete($1, $2, $3::text[])`, [packageId, path, ["both-changed"]]);
   }
+}
+
+/**
+ * After an assistant change lands, the course records the release it was made with (D5/D6: the update offer compares
+ * it with the pinned one). A system row, compare-and-swap on the settings: if they changed meanwhile it is refused, and
+ * the next change records it. Only once per release: nothing is queued when the course already says so.
+ */
+export async function recordHarness(cfg: CommitterConfig, packageId: string, row: QueueRow, head: string, repo: { readFile(ref: string, path: string): Promise<string | null> }): Promise<void> {
+  const h = row.kind === "changeset" ? row.payload.harness : undefined;
+  if (!h) return;
+  const current = await repo.readFile(head, "alembic.json");
+  const next = withHarness(current, h);
+  if (next === null || current === null) return;
+  // One at a time: several changes of one job land before the first record does.
+  const { rows } = await cfg.sql.query<{ n: number }>(
+    `select count(*)::int as n from public.write_queue where package_id = $1 and kind = 'system' and idem like 'harness:%' and status in ('queued', 'processing', 'retry')`, [packageId]);
+  if ((rows[0]?.n ?? 0) > 0) return;
+  await new SqlQueueStore(cfg.sql).insert({
+    packageId, kind: "system", idem: `harness:${h.name}:${h.version}:${row.id}`,
+    payload: { files: [{ path: "alembic.json", baseVersion: sha256(current), text: next }], summary: "Recorded the course type's tools release" },
+  });
 }
 
 /**

@@ -1,0 +1,29 @@
+import "server-only";
+/**
+ * The course type's update offer (D5, docs/specs/v3/course-type-upgrades.md): when the pinned release of the type
+ * package's tools differs from the one the course records, and the release declares an offered task, Needs you holds
+ * one "update" item for the owner and deputy. Keyed by the release: answered (started or dismissed) it never comes back
+ * until the next release; once the course records the release, a live one goes away.
+ */
+import { assistantReleaseFor, DEFAULT_SITE_TYPE, siteType, updateOffer, type Harness } from "@alembic/package-contract";
+import { createServiceClient } from "@/lib/supabase/service";
+
+export const UPDATE_TARGET = "alembic.json";
+
+export async function raiseUpdateOffer(packageId: string, recorded: Harness | undefined): Promise<void> {
+  // A course type that offers nothing costs nothing here.
+  if (!siteType(DEFAULT_SITE_TYPE).definition.tasks?.some((t) => t.offer)) return;
+  const admin = createServiceClient();
+  if (!admin) return;
+  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const task = updateOffer(recorded, release);
+  if (!task || !release) {
+    await admin.rpc("needs_you_obsolete", { p_package: packageId, p_target: UPDATE_TARGET, p_kinds: ["update"] });
+    return;
+  }
+  await admin.rpc("needs_you_raise", {
+    p_package: packageId, p_kind: "update", p_origin: "platform", p_dedupe: `update:${release.version}`, p_target: UPDATE_TARGET,
+    p_payload: { from: "course-type", task: task.id, release: release.version, title: task.title, detail: task.summary, size: task.size },
+    p_supersede: false,
+  });
+}

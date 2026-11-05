@@ -2,17 +2,23 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { answerItemAction, restoreChapterFromItemAction } from "./actions";
+import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
 import { restoreVersionAction } from "../history/actions";
 import { parseCourseOp } from "@alembic/package-ops";
 import { DigestItem, ProposalItem } from "./assistant-items";
+import { SubmitButton } from "../../../submit-button";
+import { startTaskAction } from "../assistant/actions";
+import { JOB_SIZES } from "../assistant/sizes";
+
+/** What the course type's update usually costs, by its size (the hold is the ceiling). */
+const updateCost = (size: string | undefined) => { const s = JOB_SIZES.find((x) => x.id === size); return s ? `${s.usually}; at most ${s.hold} credits` : ""; };
 
 /** Kinds only the owner (or deputy) decides — mirrors needs_you_answer. */
 const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "method-version", "reconnect", "ready"]);
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed"]);
 
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false }: { packageId: string; panel?: boolean }) {
@@ -82,6 +88,19 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
                             <button className="btn btn-primary btn-sm" title="Bring the other version back as the newest one" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>Use the other version</button>
                           ) : null}
                           <button className="underline" title="Both versions are kept.">Keep it as it is</button>
+                        </>
+                      ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
+                        <>
+                          <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
+                          <button className="underline" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+                        </>
+                      ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
+                        <>
+                          {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
+                          <input type="hidden" name="task" value={i.payload.task} />
+                          <SubmitButton className="btn btn-primary btn-sm" pending="Starting…" formAction={startTaskAction}>Start the update</SubmitButton>
+                          <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
+                          <button className="underline" title="It comes back with the next release.">Not now</button>
                         </>
                       ) : (
                         <button className="underline" title="It won't come back unless it changes.">Dismiss</button>

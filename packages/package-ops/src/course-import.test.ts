@@ -24,6 +24,16 @@ describe("importing a course package (K1.32)", () => {
     expect(r.plan.manifest.status).toBeUndefined();
     expect(r.plan.suggestedCompleted).toEqual(["study-guide/gases.md"]);
   });
+  it("[§7.5a] without a ready list, the pages the package's own settings mark completed are suggested (never applied)", () => {
+    const files = base();
+    files.set("alembic.json", enc(JSON.stringify({ title: "Chem", chapters: [{ slug: "gases", title: "Gases" }], status: { "study-guide/gases.md": "completed", "README.md": "withdrawn", "gone.md": "completed" } })));
+    const r = planCourseImport({ files, packageId: "pkg-chem-abc123" });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.suggestedCompleted).toEqual(["study-guide/gases.md"]);
+    expect(r.plan.manifest.status).toBeUndefined();
+    expect(planCourseImport({ files, packageId: "pkg-chem-abc123", ready: [] })).toMatchObject({ ok: true, plan: { suggestedCompleted: [] } });
+  });
   it("[K1.32] a checksum that doesn't match, a listed file missing, or an unlisted file refuses the whole package", () => {
     const files = base();
     const s = sums(files);

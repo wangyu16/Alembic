@@ -6,7 +6,7 @@
 import { BUNDLED_TYPE_PACKAGES } from "./bundled.generated";
 import { parseSiteType, type SiteType } from "./schema";
 
-export { ALEMBIC_PATHS, parseSiteType, SITE_TYPE_SCHEMA, SiteTypeSchema, siteTypeProblems, type DocumentDefinition, type SiteType } from "./schema";
+export { ALEMBIC_PATHS, parseSiteType, SITE_TYPE_SCHEMA, SiteTypeSchema, siteTypeProblems, type DocumentDefinition, type SiteType, type TaskDefinition } from "./schema";
 export { docKey, fillStarter, profileFromDefinition } from "./profile-bridge";
 export * from "./addon-course-website";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
@@ -69,3 +69,4 @@ export function editsForPath(path: string): import("./edits").Edits {
 }
 
 export * from "./website";
+export * from "./tasks";

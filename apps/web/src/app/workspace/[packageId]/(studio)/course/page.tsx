@@ -15,6 +15,7 @@ import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
 import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
+import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +72,11 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const siteState = siteView(runRows?.[0] as { status: string; results: unknown } | undefined);
   const lastPublished = (reqRows?.[0] as { finished_at: string | null } | undefined)?.finished_at ?? null;
   const mayAddChapters = can(role as Role, "edit.course-files");
+  // The bring-in suggestion, while it is open (raised by Alembic when the course arrived).
+  const { data: offerRow } = await supabase.from("needs_you").select("id, payload").eq("package_id", packageId).eq("kind", "suggestion").eq("origin", "platform")
+    .eq("dedupe_key", "bring-in:ready").in("state", ["waiting", "shown"]).limit(1).maybeSingle();
+  const offerPaths = (offerRow?.payload as { paths?: unknown } | null)?.paths;
+  const readyOffer = offerRow && Array.isArray(offerPaths) && offerPaths.length ? { id: offerRow.id as string, count: offerPaths.length } : null;
   const partOf = new Map(CHAPTER_PARTS.map((x) => [x.label, x.part]));
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
@@ -106,6 +112,16 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       </div>
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+      {/* A course brought in from a computer (design §7.5a): the pages it had marked completed, offered, never applied. */}
+      {readyOffer && mayAddChapters ? (
+        <form action={answerItemAction} className="notice mt-4 flex flex-wrap items-center gap-3" data-testid="bring-in-ready">
+          <input type="hidden" name="packageId" value={packageId} />
+          <input type="hidden" name="id" value={readyOffer.id} />
+          <span>{readyOffer.count} {readyOffer.count === 1 ? "page was" : "pages were"} marked ready on the computer: mark {readyOffer.count === 1 ? "it" : "them"} completed?</span>
+          <SubmitButton className="btn btn-primary btn-sm" pending="Marking…" formAction={markBroughtInReadyAction.bind(null, packageId, readyOffer.id)}>Mark {readyOffer.count === 1 ? "it" : "them"} completed</SubmitButton>
+          <button className="underline text-sm" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+        </form>
+      ) : null}
       {/* The course at a glance (workspace UI v3 §8): progress, the website, and whole-course work with the assistant. */}
       {(() => {
         const all = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));

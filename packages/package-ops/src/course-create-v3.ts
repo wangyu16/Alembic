@@ -21,18 +21,25 @@ import { addChapters, CHAPTER_PARTS, chapterPartPath, chapterPartText } from "./
 
 export { chapterSlug } from "./chapter-parts";
 
+/** A file of a new course's first version: text, or bytes (pictures and other files brought in). */
+export type FirstFile = { path: string; content: string } | { path: string; bytes: Uint8Array };
+
 export interface CourseRepoDeps {
   generateFromTemplate(i: { templateOwner: string; templateRepo: string; owner: string; name: string; private: boolean; description: string }): Promise<{ owner: string; repo: string }>;
   /** The branch head once the generated repo is ready (GitHub fills it shortly after the call). */
   waitForHead(coords: { owner: string; repo: string }): Promise<string>;
-  commit(coords: { owner: string; repo: string }, i: { expectedHead: string; message: string; files: Array<{ path: string; content: string }> }): Promise<string>;
+  commit(coords: { owner: string; repo: string }, i: { expectedHead: string; message: string; files: FirstFile[] }): Promise<string>;
 }
 
-export interface NewCourse {
-  title: string;
+/** Where a new course's repository is made: the owner's account through their App installation, from the private template. */
+export interface CourseRepoPlace {
   owner: string;            // the GitHub account the App is installed on
   templateOwner: string;
   privateTemplate: string;
+}
+
+export interface NewCourse extends CourseRepoPlace {
+  title: string;
   license: WorkingManifestV3["license"];
   /** Chapter titles in order (blank ones skipped); none gives one, titled as the site type says (`units.first`). */
   chapters?: string[];
@@ -40,6 +47,8 @@ export interface NewCourse {
   startParts?: boolean;
   /** The owner's name, credited in the citation (falls back to the GitHub account). */
   authorName?: string;
+  /** The release of the type package's tools pinned now: a new course is made up to date with it (D5/D6). */
+  harness?: { name: string; version: string };
 }
 
 export function repoNameFor(title: string, packageId: string): string {
@@ -51,7 +60,7 @@ export async function createCourseRepoV3(n: NewCourse, deps: CourseRepoDeps): Pr
   packageId: string; manifest: WorkingManifestV3; repo: { owner: string; name: string }; head: string; files: string[];
 }> {
   const packageId = newPackageId(n.title);
-  const empty = WorkingManifestV3Schema.parse({ schemaVersion: 3, packageId, title: n.title, license: n.license, createdAt: new Date().toISOString(), chapters: [], type: DEFAULT_SITE_TYPE });
+  const empty = WorkingManifestV3Schema.parse({ schemaVersion: 3, packageId, title: n.title, license: n.license, createdAt: new Date().toISOString(), chapters: [], type: DEFAULT_SITE_TYPE, ...(n.harness ? { harness: n.harness } : {}) });
   const titles = (n.chapters ?? []).filter((t) => t.trim());
   const { manifest, added } = addChapters(empty, titles.length ? titles : [siteType(DEFAULT_SITE_TYPE).definition.units?.first ?? "1"]);
   const files = [{ path: "alembic.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];
@@ -65,13 +74,27 @@ export async function createCourseRepoV3(n: NewCourse, deps: CourseRepoDeps): Pr
   const t = siteType(DEFAULT_SITE_TYPE);
   const start = siteStartFiles(t.definition, t.files, { title: n.title, licence: n.license, authors: n.authorName?.trim() || n.owner, year: new Date().getFullYear(), newUid: newDocId });
   for (const [path, content] of start) if (!files.some((f) => f.path === path)) files.push({ path, content });
-  for (const f of files) assertPathAllowedInWorkingRepo(f.path);
 
+  const made = await makeCourseRepo(n, { packageId, title: n.title, message: `Create course “${n.title}”`, files }, deps);
+  return { packageId, manifest, ...made };
+}
+
+/**
+ * The one way a new course's working repo is made, whatever its first version holds (a new course's starting files,
+ * or a course brought in from a computer, §7.5a): every path is checked against the working-repo rule first, then
+ * the repo is generated from the private template and the first version committed in one change.
+ */
+export async function makeCourseRepo(
+  place: CourseRepoPlace,
+  first: { packageId: string; title: string; message: string; files: FirstFile[] },
+  deps: CourseRepoDeps,
+): Promise<{ repo: { owner: string; name: string }; head: string; files: string[] }> {
+  for (const f of first.files) assertPathAllowedInWorkingRepo(f.path);
   const coords = await deps.generateFromTemplate({
-    templateOwner: n.templateOwner, templateRepo: n.privateTemplate, owner: n.owner,
-    name: repoNameFor(n.title, packageId), private: true, description: `Alembic course: ${n.title}`.slice(0, 300),
+    templateOwner: place.templateOwner, templateRepo: place.privateTemplate, owner: place.owner,
+    name: repoNameFor(first.title, first.packageId), private: true, description: `Alembic course: ${first.title}`.slice(0, 300),
   });
   const base = await deps.waitForHead(coords);
-  const head = await deps.commit(coords, { expectedHead: base, message: `Create course “${n.title}”`, files });
-  return { packageId, manifest, repo: { owner: coords.owner, name: coords.repo }, head, files: files.map((f) => f.path) };
+  const head = await deps.commit(coords, { expectedHead: base, message: first.message, files: first.files });
+  return { repo: { owner: coords.owner, name: coords.repo }, head, files: first.files.map((f) => f.path) };
 }

@@ -1,0 +1,77 @@
+import "server-only";
+/**
+ * The workspace's one way to make a new course (both the New course form and Bring in from my computer, §7.5a):
+ * who may, where its repository goes (the person's own GitHub account through their App installation), how its
+ * first version is committed, and how the course is then recorded. The repository itself is made by
+ * makeCourseRepo / createCourseRepoV3 in package-ops.
+ */
+import { INLINE_TEXT_MAX_BYTES, type ChainFile } from "@alembic/github-bridge";
+import type { WorkingManifestV3 } from "@alembic/package-contract";
+import { SqlQueueStore, type CourseRepoDeps, type CourseRepoPlace } from "@alembic/package-ops";
+import { clientForInstallation, githubConfig } from "@/lib/github";
+import { createServiceClient } from "@/lib/supabase/service";
+import { directDb } from "@/lib/db";
+
+export type CourseMaker =
+  | { ok: false; reason: "unconfigured" | "connect" | "failed" }
+  | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps };
+
+/** What's needed to make a course for this person, or why it can't be made yet. */
+export async function courseMaker(userId: string): Promise<CourseMaker> {
+  const cfg = githubConfig();
+  const admin = createServiceClient();
+  if (!cfg || !admin) return { ok: false, reason: "unconfigured" };
+  const { data: profile } = await admin.from("profiles").select("github_installation_id, github_username, display_name").eq("id", userId).maybeSingle();
+  const installationId = profile?.github_installation_id as number | null;
+  const owner = profile?.github_username as string | null;
+  if (!installationId || !owner) return { ok: false, reason: "connect" };
+  let client: Awaited<ReturnType<typeof clientForInstallation>>;
+  try {
+    client = await clientForInstallation(cfg, installationId);
+  } catch (e) {
+    console.error("courseMaker:", (e as Error).message);
+    return { ok: false, reason: "failed" };
+  }
+  const deps: CourseRepoDeps = {
+    generateFromTemplate: (i) => client.generateFromTemplate(i),
+    waitForHead: async (coords) => {
+      // GitHub fills a generated repo shortly after the call returns.
+      for (const ms of [500, 1000, 2000, 3000, 4000, 5000, 0]) {
+        try { return (await client.getBranchHead(coords)).commitSha; } catch (e) { if (ms === 0) throw e; }
+        await new Promise((r) => setTimeout(r, ms));
+      }
+      throw new Error("the new repository did not become ready");
+    },
+    commit: async (coords, i) => {
+      // Pictures and large texts go up as blobs first: a tree request carrying tens of MB inline is refused by GitHub.
+      const files: ChainFile[] = [];
+      for (const f of i.files) {
+        if ("content" in f && Buffer.byteLength(f.content, "utf8") <= INLINE_TEXT_MAX_BYTES) files.push({ path: f.path, content: f.content });
+        else files.push({ path: f.path, blobSha: await client.uploadBlob(coords, "content" in f ? new TextEncoder().encode(f.content) : f.bytes) });
+      }
+      return (await client.commitChain({ coords, branch: "main", expectedHead: i.expectedHead, steps: [{ message: i.message, files }] })).head;
+    },
+  };
+  return { ok: true, place: { owner, templateOwner: cfg.templateOwner, privateTemplate: cfg.privateTemplate }, installationId, authorName: (profile?.display_name as string | null) ?? null, deps };
+}
+
+/**
+ * Record a course whose repository was just made: the course, its installation, and its first commit as Alembic's
+ * own (Door C must never undo it as a change made on GitHub). False when the course couldn't be recorded.
+ */
+export async function recordNewCourse(i: {
+  userId: string; installationId: number; packageId: string; title: string; manifest: WorkingManifestV3;
+  repo: { owner: string; name: string }; head: string; ownMessage: string;
+}): Promise<boolean> {
+  const admin = createServiceClient();
+  if (!admin) return false;
+  const { error } = await admin.from("packages").insert({
+    id: i.packageId, owner_id: i.userId, title: i.title, manifest: i.manifest, storage: "github",
+    private_repo: { owner: i.repo.owner, name: i.repo.name },
+  });
+  if (error) { console.error("recordNewCourse:", error.message); return false; }
+  await admin.from("course_installations").insert({ package_id: i.packageId, installation_id: i.installationId });
+  const sql = directDb();
+  if (sql) await new SqlQueueStore(sql).recordOwnCommit(i.packageId, i.head, i.ownMessage);
+  return true;
+}

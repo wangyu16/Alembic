@@ -615,6 +615,61 @@
         }
       },
       "additionalProperties": false
+    },
+    "tasks": {
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "chapter",
+              "large"
+            ]
+          },
+          "who": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "lead"
+            ]
+          },
+          "offer": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "instruction",
+          "size"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

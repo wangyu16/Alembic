@@ -4,6 +4,8 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
 import { SubmitButton } from "./submit-button";
+import { BringInForm } from "./bring-in-form";
+import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
 import { v3Enabled } from "@/lib/db";
 import { courseLicences, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
 import { reconcileArchivedPackages } from "./lifecycle-actions";
@@ -131,6 +133,11 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
             </label>
             <div><SubmitButton className="btn btn-primary" pending="Creating… (about 15 seconds)">Create course</SubmitButton></div>
           </form>
+          {/* Door E (design §7.5a): the second way in, a course made on a computer. */}
+          <details className="mt-5 border-t border-edge pt-4" data-testid="bring-in">
+            <summary className="cursor-pointer text-sm font-medium text-ink">Bring in a course from my computer</summary>
+            <BringInForm maxBytes={BRING_IN_MAX_BYTES} maxLabel={BRING_IN_MAX_LABEL} />
+          </details>
         </section>
       ) : null}
 

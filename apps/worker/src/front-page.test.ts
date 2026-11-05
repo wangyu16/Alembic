@@ -12,7 +12,8 @@ describe("the website's front page comes from the site type definition (FD-10)",
     expect(text).toContain("## Chapters");
     expect(text.indexOf("[Study guide]")).toBeLessThan(text.indexOf("[Practice questions]"));
     expect(text).toContain("[About this course](<README.md>)");
-    expect(text).toContain("[Course map](<concepts/course.md>)");
+    // The course map is kept off the website (contract draft 13), so the front page doesn't link it.
+    expect(text).not.toContain("concepts/course.md");
     expect(text).toContain("About.");
     // an older published manifest kept the detail at the top level
     expect(courseIndexText({ title: "Chem", description: "Older.", chapters: [] } as never, [])).toContain("Older.");

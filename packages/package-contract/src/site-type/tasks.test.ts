@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { harnessFor, parseSiteType, siteType, taskRequest, tasksFor, updateOffer } from ".";
+
+const release = { version: "coursewerk-9.9.9", sha256: "a".repeat(64), bytes: 10 };
+const withTasks = (tasks: unknown[]) => {
+  const d = JSON.parse(JSON.stringify(siteType("oer-course@1").definition));
+  d.tasks = tasks;
+  return parseSiteType(d);
+};
+const upgrade = { id: "upgrade", title: "Bring this course up to date", summary: "Updates the course to this release.", instruction: "Run the upgrade.", size: "large", who: "lead", offer: true };
+const check = { id: "check", title: "Check a chapter", summary: "Finds problems.", instruction: "Check it.", size: "chapter" };
+
+describe("the course type's tasks (contract draft 14)", () => {
+  it("accepts declared tasks and refuses duplicate ids, two offers, or an offer any editor could start", () => {
+    expect(withTasks([upgrade, check]).ok).toBe(true);
+    const problems = (t: unknown[]) => { const r = withTasks(t); return r.ok ? [] : r.problems; };
+    expect(problems([check, check])).toContain("a task id is used twice");
+    expect(problems([upgrade, { ...upgrade, id: "other" }])).toContain("only one task can be offered");
+    expect(problems([{ ...upgrade, who: undefined }]).join()).toMatch(/only the owner and deputy start it/);
+    expect(problems([{ ...check, size: "huge" }]).length).toBeGreaterThan(0);
+    expect(problems([{ ...check, extra: 1 }]).length).toBeGreaterThan(0);
+  });
+
+  it("lead tasks are the owner's and deputy's; others any editor's", () => {
+    const r = withTasks([upgrade, check]);
+    if (!r.ok) throw new Error(r.problems.join());
+    expect(tasksFor("owner", r.def).map((t) => t.id)).toEqual(["upgrade", "check"]);
+    expect(tasksFor("deputy", r.def).map((t) => t.id)).toEqual(["upgrade", "check"]);
+    expect(tasksFor("co-author", r.def).map((t) => t.id)).toEqual(["check"]);
+  });
+
+  it("offers the update only when the course's recorded release differs from the pinned one", () => {
+    const r = withTasks([upgrade, check]);
+    if (!r.ok) throw new Error(r.problems.join());
+    const now = harnessFor(release, r.def);
+    expect(now).toEqual({ name: "oer-course", version: "coursewerk-9.9.9" });
+    expect(updateOffer(now, release, r.def)).toBeNull();
+    expect(updateOffer({ name: "oer-course", version: "coursewerk-1.0.0" }, release, r.def)?.id).toBe("upgrade");
+    expect(updateOffer({ name: "coursewerk", version: "1.0.0" }, release, r.def)?.id).toBe("upgrade"); // an older manifest's name
+    expect(updateOffer(undefined, release, r.def)?.id).toBe("upgrade");
+    expect(updateOffer(undefined, null, r.def)).toBeNull(); // no release pinned: nothing to offer
+    const none = withTasks([check]);
+    if (!none.ok) throw new Error(none.problems.join());
+    expect(updateOffer(undefined, release, none.def)).toBeNull(); // the release offers nothing
+  });
+
+  it("the job's request names the task, then carries the definition's instruction", () => {
+    expect(taskRequest(upgrade as never)).toBe("Task from the course type: Bring this course up to date.\n\nRun the upgrade.");
+  });
+});

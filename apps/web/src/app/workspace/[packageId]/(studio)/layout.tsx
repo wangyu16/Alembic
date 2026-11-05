@@ -4,6 +4,7 @@ import { loadStudioOutline, type StudioOutline } from "@/lib/studio-outline";
 import { getRenderTheme } from "@/lib/theme";
 import { githubBusy } from "@/lib/github-busy";
 import { StudioShell } from "./studio-shell";
+import { raiseUpdateOffer } from "@/lib/update-offer";
 
 /**
  * A v3 course's studio (workspace UI v3): the pages of this route group live inside one full-screen shell (a compact
@@ -19,6 +20,15 @@ export default async function CourseLayout({ children, panel, params }: { childr
   if (!user) return children;
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) return children;
+  let outline: StudioOutline | null = null;
+  try {
+    outline = await loadStudioOutline(packageId);
+  } catch (e) {
+    if (!githubBusy(e)) console.error("studio outline:", (e as Error).message);
+    // The page still opens; the outline says it can't be read now.
+  }
+  // The course type's update, offered to the owner and deputy when they open the course (D5): raised here, once per release.
+  if (outline && (role === "owner" || role === "deputy")) await raiseUpdateOffer(packageId, outline.harness).catch((e) => console.error("update offer:", (e as Error).message));
   const [{ data: course }, { data: needs }, theme] = await Promise.all([
     supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
     supabase.from("needs_you").select("addressed_to, payload, answer").eq("package_id", packageId).in("state", ["waiting", "shown"]),
@@ -29,13 +39,6 @@ export default async function CourseLayout({ children, panel, params }: { childr
   const needsYou = ((needs ?? []) as Need[])
     .filter((n) => n.addressed_to.length === 0 || n.addressed_to.includes(user.id))
     .reduce((sum, n) => sum + (n.payload?.digest && n.payload.questions?.length ? Math.max(1, n.payload.questions.filter((q) => !(n.answer?.answers && q.id in n.answer.answers)).length) : 1), 0);
-  let outline: StudioOutline | null = null;
-  try {
-    outline = await loadStudioOutline(packageId);
-  } catch (e) {
-    if (!githubBusy(e)) console.error("studio outline:", (e as Error).message);
-    // The page still opens; the outline says it can't be read now.
-  }
   const handle = (user.user_metadata?.["user_name"] as string | undefined) ?? (user.user_metadata?.["full_name"] as string | undefined) ?? null;
   return (
     <StudioShell packageId={packageId} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>

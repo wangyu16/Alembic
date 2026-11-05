@@ -52,6 +52,22 @@ const FrontEntry = z.discriminatedUnion("show", [
   z.object({ show: z.literal("term") }).strict(),
 ]);
 
+/**
+ * A named task the type package's assistant release can do (contract draft 14): the person sees the title and the
+ * summary; the job receives the instruction. `offer`: the one task offered when a course was last worked on by an
+ * older release (an upgrade). Alembic never writes such instructions itself.
+ */
+const TaskDef = z.object({
+  id: Id,
+  title: Label,
+  summary: z.string().min(1).max(200),
+  instruction: z.string().min(1).max(4000),
+  size: z.enum(["small", "chapter", "large"]),
+  /** Who may start it: any editor (the default) or the owner and deputy. */
+  who: z.enum(["editor", "lead"]).optional(),
+  offer: z.boolean().optional(),
+}).strict();
+
 export const SiteTypeSchema = z.object({
   schema: z.literal(SITE_TYPE_SCHEMA),
   type: Id,
@@ -85,10 +101,12 @@ export const SiteTypeSchema = z.object({
     front: z.array(FrontEntry).max(30).optional(),
     unitLinks: z.array(Id).max(30).optional(),
   }).strict().optional(),
+  tasks: z.array(TaskDef).max(20).optional(),
 }).strict();
 
 export type SiteType = z.infer<typeof SiteTypeSchema>;
 export type DocumentDefinition = z.infer<typeof DocumentDef>;
+export type TaskDefinition = z.infer<typeof TaskDef>;
 
 /** Alembic's own paths (§4): in every site, never placed by a definition. */
 export const ALEMBIC_PATHS = ["alembic.json", ".alembic/", ".github/", ".gitignore", "private/sources/"] as const;
@@ -173,6 +191,13 @@ export function siteTypeProblems(def: SiteType): string[] {
     if ((e.show === "link" || e.show === "doc") && def.documents.find((d) => d.id === e.doc)?.scope !== "site") out.push(`front names "${e.doc}", not a site document`);
     if (e.show === "term") out.push('front entry "term" needs an add-on that declares terms');
   }
+
+  // Tasks: distinct ids; at most one offered, and only to the owner and deputy.
+  const taskIds = (def.tasks ?? []).map((t) => t.id);
+  if (new Set(taskIds).size !== taskIds.length) out.push("a task id is used twice");
+  const offered = (def.tasks ?? []).filter((t) => t.offer);
+  if (offered.length > 1) out.push("only one task can be offered");
+  for (const t of offered) if (t.who !== "lead") out.push(`task "${t.id}" is offered, so only the owner and deputy start it: say who "lead"`);
 
   // Licences: files are root files nothing else places, named LICENSE or with an accepted text ending.
   if (def.licences) {

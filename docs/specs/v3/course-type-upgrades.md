@@ -1,6 +1,6 @@
-# Course type versions and upgrades (D5, D6) — proposal
+# Course type versions and upgrades (D5, D6)
 
-Status: **proposal, 2026-11-05**, for the owner. Not built. Replaces nothing yet.
+Status: **approved by the owner 2026-11-05** (owner and deputy start updates, as proposed); built on phase5/workspace-v3, see "As built" below. Contract: family SITE-TYPE-CONTRACT draft 14; ledger D-138.
 
 ## What is true today
 
@@ -32,8 +32,28 @@ Status: **proposal, 2026-11-05**, for the owner. Not built. Replaces nothing yet
 - It reuses jobs, Needs you and the panel; no new screens.
 - It answers "which version is my course on" without a migration system.
 
-## Owner decisions needed
+## Owner decisions (2026-11-05)
 
-- Accept the proposal (then: contract → Alembic → Coursewerk, in that order; Coursewerk's release needs your OK as
-  always).
-- Who may start an update: the owner and deputy (proposed), or any editor.
+- Accepted, in the order contract → Alembic → Coursewerk; Coursewerk's release needs the owner's OK as always.
+- The owner and deputy start updates.
+
+## As built
+
+- **Contract (draft 14):** `tasks` in the definition (`packages/package-contract/src/site-type/schema.ts`), each
+  `{ id, title, summary, instruction, size, who?, offer? }`; at most one `offer`, which says `who: "lead"`. Pure helpers
+  in `site-type/tasks.ts`: `tasksFor(role)`, `harnessFor(release)`, `updateOffer(recorded, release)` ("differs" is the
+  rule: Alembic can't order release names), `taskRequest(task)`.
+- **Recording (correction to step 2 above, found while building):** recording after *any* assistant change would let a
+  typo fix under a new release hide the update. So the course records the release only when the job was started from
+  the offered task: the hand-in (`agent-endpoint.ts`) compares the job's request, which the server composed, with
+  `taskRequest(offer)` and sets `payload.harness` from the server's pin; after that change lands the worker
+  (`committer-loop.ts` `recordHarness`) queues one system row writing `harness` into `alembic.json`, compare-and-swap,
+  one at a time per course (`package-ops` `withHarness`). A course created by Alembic records the release it was made
+  with. A partly failed update leaves the release recorded; the task stays in the assistant panel to run again.
+- **The offer:** the studio layout, for the owner or deputy, raises one Needs-you `update` item keyed
+  `update:<release>` (`lib/update-offer.ts`), so an answered one (started or *Not now*) never returns until the next
+  release; when the course already records the pinned release, a live one is marked obsolete. No migration: the
+  `update` kind and its owner/deputy rule existed (migration 0040).
+- **Buttons:** Needs you shows *Start the update* with the size's usual cost and *Not now*; the assistant panel shows
+  the ready-made tasks the person may start (`assistant/task-shortcuts.tsx`, `startTaskAction`), folded under the
+  request form. Starting the offered task answers the offer.

@@ -38,7 +38,10 @@ export interface ImportInput {
   packageId: string;
   title?: string;
   license?: string;
-  /** Paths the type package says are ready (a suggestion shown to the owner). */
+  /**
+   * Paths the type package says are ready (a suggestion shown to the owner). Not given: the pages the package's own
+   * alembic.json marks completed (a course made or kept on a computer carries its statuses there).
+   */
   ready?: readonly string[];
   /**
    * The type package's records may be up to 16 MB each (owner, 2026-11-01: General Chemistry's 7.4 MB LOG.jsonl, accepted
@@ -161,6 +164,9 @@ export function planCourseImport(i: ImportInput): ImportResult {
     }
   }
   const inPlan = new Set(files.map((f) => f.path));
-  const suggestedCompleted = [...new Set(i.ready ?? [])].filter((p) => inPlan.has(p) && isPage(p)).sort();
+  const givenStatus = (given as { status?: unknown }).status;
+  const readyGiven = i.ready ?? (givenStatus && typeof givenStatus === "object"
+    ? Object.entries(givenStatus as Record<string, unknown>).filter(([, v]) => v === "completed").map(([p]) => p) : []);
+  const suggestedCompleted = [...new Set(readyGiven)].filter((p) => inPlan.has(p) && isPage(p)).sort();
   return { ok: true, plan: { manifest, files, suggestedCompleted, leftOut } };
 }
