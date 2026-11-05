@@ -77,17 +77,15 @@ async function queueJob(packageId: string, userId: string, task: string, hold: n
 export async function startTaskAction(formData: FormData): Promise<void> {
   const packageId = String(formData.get("packageId") ?? "");
   const from = String(formData.get("from") ?? "") || null;
-  const { user, role, ok, supabase } = await editor(packageId);
+  const { user, role, ok } = await editor(packageId);
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
   const task = tasksFor(role).find((t) => t.id === formData.get("task"));
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
   const size = JOB_SIZES.find((s) => s.id === task.size) ?? JOB_SIZES[0];
   const refused = await queueJob(packageId, user.id, taskRequest(task), size.hold);
   if (refused) return back(packageId, refused, from);
-  if (task.offer) {
-    const { data: open } = await supabase.from("needs_you").select("id").eq("package_id", packageId).eq("kind", "update").in("state", ["waiting", "shown"]);
-    for (const n of open ?? []) await supabase.rpc("needs_you_answer", { p_id: n.id, p_answer: { started: task.id } });
-  }
+  // The update's offer stays until the course records the release (it then goes by itself); while the job waits or
+  // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).
   revalidatePath(`/workspace/${packageId}/assistant`);
   back(packageId, undefined, from);
 }
@@ -99,6 +97,8 @@ export async function stopAssistantAction(formData: FormData): Promise<void> {
   if (!ok) return back(packageId);
   const sql = directDb();
   if (!sql) return back(packageId);
+  // A job that never started has nothing to settle (no credit was set aside for it yet): settled at once (round U, 4).
+  await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), settled_at = now(), spent_credits = 0, summary = 'Stopped before it started.' where package_id = $1 and status = 'starting' and ai_job_id is null`, [packageId]);
   await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), summary = 'Stopped before it started.' where package_id = $1 and status = 'starting'`, [packageId]);
   // A running job: refused from now on by every endpoint; the orchestrator ends its process and settles its credit.
   await sql.query(`update public.agent_jobs set status = 'cancelled', summary = 'Stopped by a person.' where package_id = $1 and status = 'running'`, [packageId]);

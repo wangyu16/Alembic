@@ -21,7 +21,7 @@ export function TaskShortcuts({ packageId, from, tasks, balance, open = false }:
               <div className="min-w-0 flex-1">
                 <p className="font-medium">{t.title}</p>
                 <p className="text-muted">{t.summary}</p>
-                <p className="text-xs text-muted">{size.usually}; at most {size.hold}{short ? <span className="text-warn"> · you have {balance.toFixed(0)}</span> : null}</p>
+                <p className="text-xs text-muted">{size.usually}; at most {size.hold}{short ? <span className="text-warn"> · you have {balance.toFixed(0)} free, not enough to start it (credit set aside for work in progress comes back when it ends)</span> : null}</p>
               </div>
               <form action={startTaskAction}>
                 <input type="hidden" name="packageId" value={packageId} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { harnessFor, parseSiteType, siteType, taskRequest, tasksFor, updateOffer } from ".";
+import { harnessFor, parseSiteType, readyTaskTitle, siteType, taskRequest, tasksFor, updateOffer } from ".";
 
 const release = { version: "coursewerk-9.9.9", sha256: "a".repeat(64), bytes: 10 };
 const withTasks = (tasks: unknown[]) => {
@@ -46,5 +46,11 @@ describe("the course type's tasks (contract draft 14)", () => {
 
   it("the job's request names the task, then carries the definition's instruction", () => {
     expect(taskRequest(upgrade as never)).toBe("Task from the course type: Bring this course up to date.\n\nRun the upgrade.");
+  });
+
+  it("a job started from a ready-made task shows its title, never the instruction", () => {
+    expect(readyTaskTitle(taskRequest(upgrade as never))).toBe("Bring this course up to date");
+    expect(readyTaskTitle("Fix the typo in 5.2")).toBeNull();
+    expect(readyTaskTitle("Task from the course type: x")).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { can, tasksFor, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, can, DEFAULT_SITE_TYPE, readyTaskTitle, tasksFor, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -53,6 +53,18 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     : { data: [] as Array<{ job_id: string; status: string }> };
   const landed = (job: string) => (changes ?? []).filter((c) => c.job_id === job && (c.status === "done" || c.status === "queued")).length;
 
+  // The offered task (the update) only while the course isn't up to date with the pinned release (round U, 3).
+  // The studio raises the offer (or marks it obsolete) from the course's own settings each time the course opens: an
+  // offer for the pinned release that isn't obsolete (waiting, or answered with Not now) means the course isn't current.
+  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const { data: offerRows } = release
+    ? await supabase.from("needs_you").select("state").eq("package_id", packageId).eq("kind", "update").eq("dedupe_key", `update:${release.version}`).neq("state", "obsolete").limit(1)
+    : { data: [] as Array<{ state: string }> };
+  const stale = (offerRows ?? []).length > 0;
+  const shortcuts = tasksFor(role as Role).filter((t) => !t.offer || stale);
+  // A job waits its turn when the assistant is busy with another course's work (round U, 5).
+  const waiting = live?.status === "starting" && Date.now() - new Date(live.started_at).getTime() > 30_000;
+
   return (
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
       <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
@@ -74,10 +86,11 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       {live ? (
         <section className="panel mt-6 p-4" data-testid="assistant-live" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-medium">{STATUS[live.status] ?? live.status}</h2>
+            <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}</h2>
             <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
           </div>
           <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live.task)}</p>
+          {waiting ? <p className="mt-1 text-sm text-muted">The assistant is finishing other work first; this starts as soon as it is free. Nothing is spent while it waits.</p> : null}
           {(events ?? []).length ? (
             <ol className="mt-3 space-y-1 text-sm text-muted" data-testid="assistant-progress">
               {[...(events ?? [])].reverse().map((e) => <li key={e.seq}>{String((e.payload as { text?: unknown })?.text ?? "").slice(0, 300) || e.kind}</li>)}
@@ -93,7 +106,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       ) : mayAsk ? (
         <div className="mt-6">
           <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} balance={balance} compact={panel} />
-          <TaskShortcuts packageId={packageId} from={from} tasks={tasksFor(role as Role)} balance={balance} />
+          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} balance={balance} />
         </div>
       ) : (
         <p className="notice mt-6">Only the course&apos;s editors can ask the assistant.</p>
@@ -122,4 +135,5 @@ export async function AssistantView({ packageId, message, panel = false, from = 
 }
 
 /** A request as the person wrote it, with its scope line in words (the page's file stays for the assistant only). */
-const shownTask = (t: string) => t.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1");
+// A ready-made task shows its title (its instruction is the course type's, not the person's words: round U, 1).
+const shownTask = (t: string) => { const title = readyTaskTitle(t); return title ? `${title} (a ready-made task)` : t.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };

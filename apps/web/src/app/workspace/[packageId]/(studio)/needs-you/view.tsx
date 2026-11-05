@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
+import { readyTaskTitle } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
 import { restoreVersionAction } from "../history/actions";
@@ -36,6 +37,9 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
     .select("id, kind, chapter, payload, answer, created_at, addressed_to")
     .eq("package_id", packageId)
     .in("state", ["waiting", "shown"]);
+  // An update already waiting or running: the offer points to it instead of starting another (round U, 2).
+  const { data: activeJobs } = await supabase.from("agent_jobs").select("task").eq("package_id", packageId).in("status", ["starting", "running"]).limit(3);
+  const updateUnderWay = ((activeJobs ?? []) as Array<{ task: string }>).some((j) => readyTaskTitle(j.task) !== null);
   const items = ((data ?? []) as Item[])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
     .sort((a, b) => NEEDS_YOU_RANK[a.kind] - NEEDS_YOU_RANK[b.kind] || a.created_at.localeCompare(b.created_at));
@@ -94,6 +98,8 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
                           <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
                           <button className="underline" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
                         </>
+                      ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
+                        <Link className="underline" href={`/workspace/${packageId}/assistant`}>The update is under way: see the assistant</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
                         <>
                           {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}

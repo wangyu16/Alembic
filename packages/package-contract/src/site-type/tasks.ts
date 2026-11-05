@@ -39,3 +39,8 @@ export function updateOffer(recorded: Harness | undefined, release: AssistantRel
 export function taskRequest(task: TaskDefinition): string {
   return `Task from the course type: ${task.title}.\n\n${task.instruction}`;
 }
+
+/** The ready-made task's title when a job's request is one (as `taskRequest` wrote it), else null: what people see. */
+export function readyTaskTitle(request: string): string | null {
+  return /^Task from the course type: ([^\n]+)\.\n\n/.exec(request)?.[1] ?? null;
+}
