@@ -290,6 +290,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       if ("refused" in special) return { status: "refused", reason: special.refused };
       for (const file of row.payload.files) {
         if (file.blob || file.movedFrom) continue; // decided above
+        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && fileKind(file.path) && fileKind(file.path) !== "text") continue; // a picture's removal: decided above
         const currentText = await repo.readFile(head, file.path);
         // A Door C undo restores exactly the last accepted state; no version rule (system rows only).
         if (row.kind === "system" && row.payload.force === true) {
@@ -549,6 +550,16 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
     } else if (f.text === null && byPeople) {
       const why = await mayDelete(f.path);
       if (why) return { refused: why };
+      // A picture (or any file not kept as text) goes by its blob, never through the text rule: it is removed only
+      // when it is still the version the person saw (`baseBlob`); otherwise nothing changes and they're told.
+      const kind = fileKind(f.path);
+      if (kind && kind !== "text") {
+        const current = tree.get(f.path);
+        if (!current) { out.outcomes.push({ path: f.path, outcome: "landed" }); continue; }
+        if ((f.baseBlob ?? null) !== current.sha) return { refused: `${f.path}: it changed meanwhile; look again before removing it` };
+        out.top.push({ path: f.path, content: null });
+        out.outcomes.push({ path: f.path, outcome: "landed" });
+      }
     }
   }
   return out;

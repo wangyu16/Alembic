@@ -6,7 +6,7 @@ import { enqueueSync, syncQueueKey, SyncRefused } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, freshHead, textVersion } from "@/lib/course-v3";
-import { assetRoots } from "@/lib/assets-index";
+import { assetRoots, assetsIndex } from "@/lib/assets-index";
 import { assetContentType } from "@/lib/course-assets";
 
 /**
@@ -45,5 +45,41 @@ export async function saveAboutAction(packageId: string, assetPath: string, fiel
     return { ok: true, pending: true };
   } catch (e) {
     return { ok: false, message: e instanceof SyncRefused ? "You can't change this asset's description." : "Couldn't save; try again in a moment." };
+  }
+}
+
+/**
+ * Remove an asset no page shows (and its description), through the same write path as any person's change: the
+ * committer applies the delete rules (who may delete where). One that a page still shows is never removed here.
+ */
+export async function removeAssetAction(packageId: string, assetPath: string): Promise<{ ok: boolean; message?: string; pending?: boolean }> {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, message: "Please sign in again." };
+  let path: string;
+  try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That asset can't be found." }; }
+  if (!assetRoots().some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
+  const sql = directDb();
+  if (!sql) return { ok: false, message: "Removing isn't available right now." };
+  const idx = await assetsIndex(packageId);
+  const item = idx?.items.find((i) => i.path === path);
+  if (!item) return { ok: false, message: "That asset is already gone." };
+  if (item.usedBy.length) return { ok: false, message: "A page still shows this asset; take it out of the page first." };
+  // A picture is removed by its blob (the version shown here), never through the text rule.
+  const files: Array<{ path: string; baseVersion: string | null; text: string | null; baseBlob?: string | null }> = [{ path, baseVersion: null, text: null, baseBlob: item.sha }];
+  if (item.aboutVersion) files.push({ path: `${path}.about.json`, baseVersion: item.aboutVersion, text: null });
+  try {
+    const syncId = randomUUID();
+    await enqueueSync(sql, { actorId: user.id, packageId, syncId, files, fromOpenEditor: false });
+    for (let waited = 0; waited < 20_000; waited += 700) {
+      await new Promise((r) => setTimeout(r, 700));
+      const { rows } = await sql.query<{ status: string; last_error: string | null }>(`select status, last_error from public.write_queue where package_id = $1 and idem_key = $2`, [packageId, syncQueueKey(syncId)]);
+      const st = rows[0]?.status;
+      if (st === "done") return { ok: true };
+      if (st === "failed" || st === "refused") return { ok: false, message: rows[0]?.last_error ?? "The course didn't take this change." };
+    }
+    return { ok: true, pending: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof SyncRefused ? "You can't remove this asset." : "Couldn't remove it; try again in a moment." };
   }
 }

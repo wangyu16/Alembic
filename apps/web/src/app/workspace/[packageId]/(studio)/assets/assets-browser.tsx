@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { ImageOff, Lock, Search, X } from "lucide-react";
 import type { About } from "@alembic/package-contract";
 import { docHref } from "@/lib/studio";
-import { saveAboutAction } from "./actions";
+import { removeAssetAction, saveAboutAction } from "./actions";
 
 /**
  * The Assets view (workspace UI v3 §6): every asset in its chapter, what it shows, where it is used; describe one in
@@ -75,7 +75,8 @@ export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageI
       ))}
       {current ? (
         <AssetDetails key={current.path} packageId={packageId} item={current} canEdit={canEdit} onClose={() => setOpen(null)}
-          onSaved={(about) => setItems((all) => all.map((x) => (x.path === current.path ? { ...x, about, unreadable: false } : x)))} />
+          onSaved={(about) => setItems((all) => all.map((x) => (x.path === current.path ? { ...x, about, unreadable: false } : x)))}
+          onRemoved={() => { setItems((all) => all.filter((x) => x.path !== current.path)); setOpen(null); }} />
       ) : null}
     </div>
   );
@@ -91,7 +92,7 @@ const FIELDS: Array<{ k: keyof About; label: string; hint: string; long?: boolea
   { k: "licence", label: "Licence", hint: "Leave empty for the course's licence" },
 ];
 
-function AssetDetails({ packageId, item, canEdit, onClose, onSaved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About) => void }) {
+function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About) => void; onRemoved: () => void }) {
   const [form, setForm] = useState<About>(item.about ?? {});
   const [note, setNote] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -127,7 +128,18 @@ function AssetDetails({ packageId, item, canEdit, onClose, onSaved }: { packageI
             <p className="font-medium text-ink">Where it is used</p>
             {item.usedBy.length ? (
               <ul className="mt-1 space-y-0.5">{item.usedBy.map((u) => <li key={u.path}><a className="underline" href={docHref(packageId, u.path)}>{u.name}</a></li>)}</ul>
-            ) : <p className="mt-1 text-muted">No page shows it.</p>}
+            ) : (
+              <div className="mt-1 text-muted">
+                <p>No page shows it.</p>
+                {canEdit ? (
+                  <button type="button" className="btn btn-ghost btn-sm mt-2 text-danger" disabled={pending} data-testid="asset-remove"
+                    onClick={() => { if (!window.confirm("Remove this asset from the course? Its description goes too. It stays in the course's history.")) return;
+                      start(async () => { setNote(null); try { const r = await removeAssetAction(packageId, item.path); if (r.ok) onRemoved(); else setNote(r.message ?? "Not removed."); } catch { setNote("Couldn't reach Alembic; try again."); } }); }}>
+                    {pending ? "Removing…" : "Remove it from the course"}
+                  </button>
+                ) : null}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-3">

@@ -510,6 +510,20 @@ describe("files that aren't text, deletes and moves (contract v3 §11)", () => {
     expect(keptCommit?.message).toMatch(/^Kept version/);
     expect((q.rows.find((r) => r.id === "b2")!.result as { files: Array<{ outcome: string }> }).files[0]!.outcome).toBe("both-changed");
   });
+  it("a person removes a picture by its blob: only the version they saw, never through the text rule", async () => {
+    const { repo, q } = files();
+    q.add(row("d1", "co", { path: "assets/gases/old.png", baseVersion: null, text: null, baseBlob: SHA(7) }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("d1")).toBe("refused");
+    expect(reason(q, "d1")).toMatch(/changed meanwhile/);
+    expect(repo.file("assets/gases/old.png")).toBe(`blob:${SHA(1)}`);
+    q.add(row("d2", "co", { path: "assets/gases/old.png", baseVersion: null, text: null, baseBlob: SHA(1) }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("d2")).toBe("done");
+    expect(repo.file("assets/gases/old.png")).toBeNull();
+    // Nothing was written back as text along the way.
+    expect(repo.commits.some((c) => { const v = c.files.get("assets/gases/old.png"); return typeof v === "string" && !v.startsWith("blob:"); })).toBe(false);
+  });
   it("[K1.13] a move takes the file from the head and removes the source in one commit; a stale base, a kind change or an occupied target is refused", async () => {
     const { repo, q } = files();
     q.add(row("m1", "co", { path: "assets/gases/moved.png", baseVersion: null, text: null, movedFrom: "assets/gases/old.png", baseBlob: SHA(1) }));
