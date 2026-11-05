@@ -598,7 +598,8 @@ describe("Improvement 2 the API role can write no column that feeds ranking, lis
     // Owner-asserted by design (the course's own text and consent decisions),
     // the owner's private workspace, or log rows; none is a ranking,
     // listability, recency or byte-source signal another educator relies on.
-    const HARMLESS_TABLES = new Set(["ai_invocations", "package_changes", "rate_limit_counters"]);
+    // push_subscriptions: a person's own notification devices (0078, RLS own rows; read by no ranking).
+    const HARMLESS_TABLES = new Set(["ai_invocations", "package_changes", "rate_limit_counters", "push_subscriptions"]);
     const HARMLESS_COLUMNS = new Set([
       "packages.id", "packages.owner_id", "packages.title", "packages.manifest", "packages.review_all",
       "packages.last_synced_sha", "packages.updated_at",

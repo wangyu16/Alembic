@@ -134,6 +134,14 @@ export function StudioShell(p: {
   const [opening, setOpening] = useState<"assistant" | "needs-you" | null>(null);
   useEffect(() => { setOpening(null); }, [pathname]);
   useEffect(() => { if (!opening) return; const t = setTimeout(() => setOpening(null), 10_000); return () => clearTimeout(t); }, [opening]);
+  // A course section page asked for with a panel beside it (a notification's address: /course#panel=needs-you).
+  useEffect(() => {
+    if (docPath || panelOpen || !here_) return;
+    const m = /^#panel=(assistant|needs-you)$/.exec(window.location.hash);
+    if (!m) return;
+    history.replaceState(history.state, "", window.location.pathname + window.location.search);
+    router.push(withFrom(m[1]!));
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // The panel comes back beside a page: asked for by the address (#panel=…, after a reload), or kept pinned while
   // moving between pages.
   useEffect(() => {

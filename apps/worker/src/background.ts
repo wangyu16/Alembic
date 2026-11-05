@@ -9,6 +9,7 @@ import postgres from "postgres";
 import { ResendMailer } from "@alembic/notify";
 import { SCHEDULES, postgrestRpc, startSchedules, type Schedule } from "./schedules";
 import { runDigests } from "./digest-job";
+import { pushSchedule } from "./push-job";
 import { providerFromEnv } from "@alembic/ai-assist";
 import { TRIAGE_EVERY_MS, dailyCapFromEnv, runContactTriage } from "./contact-triage-job";
 import { committerPass } from "./committer-loop";
@@ -33,6 +34,9 @@ if (dbUrl && dbKey) {
     const mailer = new ResendMailer(resendKey, from);
     schedules.push({ name: "needs-you-email", everyMs: 60 * 60_000, run: (rpc) => runDigests(rpc, { mailer, appUrl, actionSecret: process.env["ACTION_LINK_SECRET"]?.trim() || undefined }) });
   }
+  // Web push for Needs you (C8): only with the VAPID keys; every 5 minutes, at most one per course per hour.
+  const push = pushSchedule(process.env);
+  if (push) schedules.push(push);
   // Sorting contact-form messages: only with an AI provider configured; without one they stay unsorted (still
   // shown). (It was registered only in index.ts, which this deployment doesn't run.)
   const ai = providerFromEnv(process.env);

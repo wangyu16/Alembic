@@ -17,4 +17,9 @@ describe("document page CSP", () => {
     expect(p).toContain("connect-src 'self' https://abc.supabase.co wss://abc.supabase.co");
     expect(p).toContain("frame-ancestors 'none'");
   });
+  it("lets this site's notifications helper (/push-sw.js) run; the settings page and the helper itself carry no CSP", () => {
+    expect(docPageCsp(newNonce(), "https://abc.supabase.co").split("; ")).toContain("worker-src 'self' blob:");
+    expect(isDocPage("/workspace/settings")).toBe(false);
+    expect(isDocPage("/push-sw.js")).toBe(false);
+  });
 });

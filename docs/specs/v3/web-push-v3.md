@@ -1,6 +1,6 @@
 # Web push for Needs you (C8, second half) — draft 1
 
-Status: **draft 1, 2026-11-05**, for the owner. Not built. The weekly Needs-you email exists (`@alembic/notify`,
+Status: **approved 2026-11-05** (both proposals: the limits as written; also "the assistant finished"); built on phase5/workspace-v3 (migration 0078, `packages/notify/src/push.ts`, `apps/worker/src/push-job.ts`, `push-sw.js`, the settings switch). The weekly Needs-you email exists (`@alembic/notify`,
 migration 0046); this adds an optional, immediate nudge in the browser or the installed app.
 
 ## What the person sees

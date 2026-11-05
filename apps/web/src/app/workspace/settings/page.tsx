@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { setEmailEveryAction } from "./actions";
+import { PushSwitch } from "./push-switch";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,13 @@ export default async function SettingsPage() {
           ))}
           <button type="submit" className="btn btn-primary mt-2">Save</button>
         </form>
+      </section>
+      <section className="mt-8">
+        <h2 className="text-lg font-medium">Notifications on this device</h2>
+        <p className="mt-1 text-sm text-muted">A short note on this computer or phone when something in one of your courses needs you.</p>
+        <div className="mt-3">
+          <PushSwitch publicKey={process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || null} />
+        </div>
       </section>
     </main>
   );
