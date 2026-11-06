@@ -186,6 +186,21 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
   title, a sentence, and its usual cost; a person sees only the tasks they may start.
 - **U6** A course newly made in Alembic shows no update offer. No technical words appear; it fits a phone.
 
+## Block F: working offline in the installed app (Door F, added 2026-11-06 before it was verified)
+
+- **F1** A course opened recently on this device can be opened again with the network off: its pages are listed and
+  readable, a text page can be edited and previewed, and the page says plainly that it is offline.
+- **F2** Things that need the network (the assistant, Needs you, Publish, Share, History, Sources, People) say
+  "offline" rather than failing or spinning.
+- **F3** An edit made offline is not lost: closing and reopening the page offline shows it; with the network back,
+  opening the course sends it, and it is in the course after a reload (and in History).
+- **F4** The More menu says how many courses are kept on this device and how much room they take, and offers "Keep on
+  this device" for a course; instructor pages are kept only when the person turns that on.
+- **F5** After signing out, the kept courses are no longer listed on the device; another person signing in on the same
+  browser never sees the first person's courses or unsent changes, and an unsent change of the first person is not
+  sent under the second person's name.
+- **F6** Online, everything behaves as before; no technical words appear; the offline page fits a phone.
+
 ## Amendment log
 
 - **2026-11-03, S9 (owner's direction, after round 1).** The owner asked for saving to be a secondary item, not a row.
