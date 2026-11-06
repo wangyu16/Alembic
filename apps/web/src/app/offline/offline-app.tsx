@@ -8,15 +8,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Lock, MoreHorizontal, PanelLeft } from "lucide-react";
 import { newDocId } from "@alembic/package-contract";
 import { EmbeddedEditor } from "@/lib/orz-editor/embedded-editor";
-import { kindOfPath, loadKit, type OrzKind } from "@/lib/orz-editor/kit";
+import { kindOfPath } from "@/lib/orz-editor/kit";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { IndexedDbSnapshotStore } from "@/lib/offline/snapshot-store";
 import { CachePictureStore } from "@/lib/offline/pictures";
-import { confirmPerson, noteKeptLanded, sendOwnChanges, signingOut } from "@/lib/offline/browser";
+import { confirmPerson, noteKeptLanded, offlineKeeper, sendOwnChanges, signingOut } from "@/lib/offline/browser";
+import { formatBytes } from "@/lib/offline/policy";
 import { keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
 import type { CourseSnapshot } from "@/lib/offline/policy";
 import type { OutlineItem } from "@/lib/studio-outline";
-import { browserSupabase } from "@/lib/supabase/browser";
+import { storedSessionUser } from "@/lib/offline/stored-session";
 import { syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
 /** What needs a connection (offline-v3.md): each says "offline" here. */
@@ -32,15 +33,10 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [online, setOnline] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [room, setRoom] = useState<{ courses: number; used: number; allowance: number } | null>(null);
+  useEffect(() => { void offlineKeeper()?.summary(null).then(setRoom).catch(() => setRoom(null)); }, [opened]);
 
   useEffect(() => { setAt(readAt()); }, []);
-  // Kept while online (a hidden frame of the studio): open the three editors once, so the helper keeps their files.
-  useEffect(() => {
-    if (!at?.warm) return;
-    void Promise.allSettled((["md", "slides", "paged"] as OrzKind[]).map((k) => loadKit(k))).then(() => {
-      window.parent?.postMessage({ type: "alembic-offline-warmed" }, window.location.origin);
-    });
-  }, [at?.warm]);
 
   const load = useCallback(async (where: { c: string | null; p: string | null }) => {
     const store = new IndexedDbSnapshotStore();
@@ -126,7 +122,9 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
             <MoreHorizontal aria-hidden className="size-4" /><span className="sr-only">More</span>
           </summary>
-          <div className="panel absolute right-0 z-50 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+          <div className="panel absolute right-0 z-50 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+            {/* What is kept and the room it takes, offline too (blind check F4). */}
+            {room ? <p className="border-b border-edge-soft px-2 pb-1.5 pt-1 text-xs text-muted" data-testid="offline-room-line">On this device: {room.courses === 1 ? "1 course" : `${room.courses} courses`}, {formatBytes(room.used)} of {formatBytes(room.allowance)}</p> : null}
             {NEEDS_CONNECTION.map((label) => (
               <span key={label} className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>
             ))}
@@ -237,13 +235,13 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** Who the browser says is signed in; offline it may not be able to say (undefined), and the kept course's person edits. */
+/**
+ * Who the browser says is signed in, from the stored sign-in only: never the network (blind check F1). Offline with
+ * no stored sign-in it can't tell (undefined), and the kept course's person edits.
+ */
 async function offlineSessionUser(): Promise<string | null | undefined> {
-  try {
-    const { data, error } = await browserSupabase().auth.getSession();
-    if (error) return undefined;
-    return data.session?.user.id ?? (navigator.onLine ? null : undefined);
-  } catch { return undefined; }
+  const who = storedSessionUser();
+  return who === null && !navigator.onLine ? undefined : who;
 }
 
 /** One kept page in the same editor as online, with the same saving on this device. */

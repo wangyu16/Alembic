@@ -84,6 +84,7 @@ function Offline({ label }: { label: string }) {
 }
 
 const STRANGER = "Signed in as someone else: reload this page.";
+const NOT_READY = "This page isn't ready to open offline yet. Open it once while online.";
 
 export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorProps>(function EmbeddedEditor(p, ref) {
   const host = useRef<HTMLDivElement>(null);
@@ -312,22 +313,26 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
 
     // Is the browser still signed in as this tab's person? Asked before keeping or sending (at most every 2 s) and when
     // the tab comes back into view. Once not, the editor stays read-only and keeps nothing more (audit round 3).
+    // Never waits long (blind check F1: offline, a sign-in check must not hold the page): an answer that doesn't come
+    // within 1.5 s counts as "can't tell", which changes nothing; only a clear other person (or nobody, online) stops it.
     let checkedAt = 0;
-    let lastOk = true;
-    const stillMine = async (): Promise<boolean> => {
-      if (stranger.current) return false;
+    let checking: Promise<void> | null = null;
+    const askNow = async () => {
       const ask = props.current.sessionUser;
-      if (!ask || !c.userId) return true;
-      if (Date.now() - checkedAt < 2000) return lastOk;
-      const who = await ask().catch(() => undefined);
+      if (!ask || !c.userId || stranger.current) return;
+      const who = await Promise.race([ask().catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1500))]);
       checkedAt = Date.now();
-      lastOk = mayKeepAs(who, c.userId, c.fromDevice === true);
-      if (!lastOk) {
+      if (who !== undefined && !mayKeepAs(who, c.userId, c.fromDevice === true)) {
         stranger.current = true;
         try { editor.current?.setReadOnly(true); } catch { /* the editor refuses: nothing is kept anyway */ }
         if (!disposed) setStrangerShown(true);
       }
-      return lastOk;
+    };
+    const stillMine = async (): Promise<boolean> => {
+      if (stranger.current) return false;
+      if (Date.now() - checkedAt >= 2000 && !checking) checking = askNow().finally(() => { checking = null; });
+      if (checking) await checking;
+      return !stranger.current;
     };
     const onShown = () => { if (document.visibilityState === "visible") { checkedAt = 0; void stillMine(); } };
     document.addEventListener("visibilitychange", onShown);
@@ -341,7 +346,10 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       // Kept as this tab's person only while they are the one signed in (audit round 3).
       if (!(await stillMine())) return;
       s.edit({ text, baseVersion: base.current });
-      return store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
+      await store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
+      // Offline, kept on this device IS what saving means for now: the editor's own bar agrees with the line above it
+      // ("Kept on this device…") instead of "Unsaved changes" (blind check F3).
+      if (!navigator.onLine && editor.current?.getText() === text) editor.current.markSaved();
     };
 
     // While open, this page is this editor's to send: changes kept on this device are not sent from elsewhere meanwhile
@@ -387,6 +395,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           lastSent.current = kept.text;
         }
         const startText = landing && kept ? kept.text : resume.text;
+        // This device sent this very text later than the course's record says (it may not have landed when this page
+        // was made): "Saved to the course at" shows the newer time (blind check F3).
+        if (kept && kept.synced === true && kept.text === startText && kept.savedAt > (c.savedAt ?? 0) && statusRef.current === "synced") {
+          if (!disposed) setStatus({ kind: "synced", at: kept.savedAt });
+        }
         const e = kit.mountEditor(host.current, {
           text: startText,
           mode: "split",
@@ -399,10 +412,13 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             // The editor's Save sends to the course now; it reports Saved only if the course has the text (RC.22).
             saveToDevice: async (text) => {
               await keep(text);
+              // Offline, Save keeps it here and says so calmly (the line above the page): no "Could not save" (F3).
+              if (!navigator.onLine) return;
               await s.syncNow();
               if (s.hasUnsynced) {
                 const st = s.current;
-                throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : st.kind === "retrying" ? "Not in the course yet: it is kept on this device and will be sent when the connection is back." : "Not in the course yet: still sending. It is kept on this device.");
+                if (st.kind === "retrying") return; // the connection dropped: kept here, the line above says so (F3)
+                throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : "Not in the course yet: still sending. It is kept on this device.");
               }
             },
             readCourseText: (path) => props.current.readCourseText(path),
@@ -453,9 +469,12 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         early.current = null;
         if (missed) handle.current?.applyRemote(missed.text, missed.version);
       } catch (err) {
-        if (!disposed) setFailed((err as Error).message || "The editor could not load.");
+        // Offline, a page whose editor files aren't kept yet says so plainly, not with a technical error (F1).
+        if (!disposed) setFailed(!navigator.onLine || c.fromDevice ? NOT_READY : (err as Error).message || "The editor could not load.");
       }
     })();
+    // Offline, an editor that hasn't opened within 20 s won't: say so instead of "Opening…" for ever (F1).
+    const notReady = setTimeout(() => { if (!disposed && !editor.current && !navigator.onLine) setFailed(NOT_READY); }, 20_000);
 
     // Leaving the page counts as leaving the document; closing it with text not yet in the course asks first.
     const onHide = () => { if (document.visibilityState === "hidden") void s.syncNow(); };
@@ -469,6 +488,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener(SEND_NOW_EVENT, sendNow);
       document.removeEventListener("visibilitychange", onShown);
+      clearTimeout(notReady);
       window.removeEventListener("focus", onShown);
       window.removeEventListener("beforeunload", onLeave);
       void s.syncNow().finally(() => { s.dispose(); release(); });
@@ -545,12 +565,12 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // the change is still only here.
   const [keep, setKeep] = useState<PersistAnswer | null>(null);
   useEffect(() => { if (pendingHere && keep === null) void ensurePersistentStorage().then(setKeep); }, [pendingHere, keep]);
-  const short = !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
+  const short = failed ? null : !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
     // On the offline page its bar already says Offline (once): here only what happened to the change.
-    : pendingHere && (offline || status.kind === "retrying") ? `${p.fromDevice ? "Kept" : "Offline: kept"} on this device${keep === "refused" ? " for now" : ""}`
+    : pendingHere && (offline || status.kind === "retrying") ? `${p.fromDevice ? "Kept" : "Offline: kept"} on this device${keep === "refused" ? " for now" : ""}; it goes to the course when you're back online`
     : status.kind === "syncing" ? "Saving…" : null;
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
-  const tip = short?.endsWith("for now") ? `${label} This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
+  const tip = short?.includes("for now") ? `${label} This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
   const controls = (
     <>
       {p.bar}

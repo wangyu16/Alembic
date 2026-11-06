@@ -70,6 +70,42 @@ function staticUrls(html) {
   return [...out].sort();
 }
 
+/** Build files a script names (the chunks it loads on demand, e.g. the editors), as site addresses. */
+function chunkRefs(js) {
+  const out = [];
+  for (const m of js.matchAll(/static\/(?:chunks|media)\/[\w.~%-]+\.(?:js|css|woff2)/g)) out.push("/_next/" + m[0]);
+  return out;
+}
+
+const MAX_FILES = 400;
+
+/**
+ * Every build file the offline page needs: those its HTML names, and, following each script's own references, the
+ * chunks it loads later (the three editors among them). The build's own chunk graph, so nothing is guessed and
+ * nothing waits for a page to have been opened once (blind check F1: a short first visit left the editors out).
+ */
+async function offlineFiles(html) {
+  const files = [];
+  const seen = new Set();
+  const queue = staticUrls(html);
+  while (queue.length) {
+    const batch = queue.splice(0, 6).filter((u) => !seen.has(u));
+    batch.forEach((u) => seen.add(u));
+    const got = await Promise.all(batch.map(async (u) => {
+      const r = await fetch(u, { credentials: "same-origin" });
+      if (!r.ok) throw new Error("missing " + u);
+      const refs = /\.js(\?|$)/.test(u) ? chunkRefs(await r.clone().text()) : [];
+      return { u, r, refs };
+    }));
+    for (const g of got) {
+      files.push([g.u, g.r]);
+      for (const n of g.refs) if (!seen.has(n) && !queue.includes(n)) queue.push(n);
+    }
+    if (seen.size > MAX_FILES) throw new Error("too many files");
+  }
+  return files;
+}
+
 /**
  * Keep (or bring up to date) the offline page, its build files and the editor's pinned script. Returns the build's
  * key, so a page can tell whether the editors' own files still need to be kept (see /offline?warm=1).
@@ -78,20 +114,20 @@ async function keepOfflinePage() {
   const res = await fetch(OFFLINE_URL, { cache: "no-store", credentials: "same-origin", redirect: "follow" });
   if (!res.ok || res.redirected) throw new Error("offline page not available");
   const html = await res.clone().text();
-  const statics = staticUrls(html);
-  const files = await Promise.all(statics.map(async (u) => {
-    const r = await fetch(u, { credentials: "same-origin" });
-    if (!r.ok) throw new Error("missing " + u);
-    return [u, r];
-  }));
+  const build = staticUrls(html).join("\n");
+  const cache = await caches.open(OFFLINE_CACHE);
+  const old = await cache.match(META_URL).then((m) => (m ? m.json() : null)).catch(() => null);
+  // The same build, all kept already: only the page itself is renewed (cheap enough for every studio visit).
+  if (old && old.build === build && old.complete === true) {
+    await cache.put(OFFLINE_URL, res);
+    return build;
+  }
+  const files = await offlineFiles(html);
   const scripts = await Promise.all(EDITOR_SCRIPTS.map(async (s) => {
     const r = await fetch(s.url, { mode: "cors", credentials: "omit", integrity: s.integrity });
     if (!r.ok) throw new Error("missing " + s.url);
     return [s.url, r];
   }));
-  const cache = await caches.open(OFFLINE_CACHE);
-  const build = statics.join("\n");
-  const old = await cache.match(META_URL).then((m) => (m ? m.json() : null)).catch(() => null);
   if (!old || old.build !== build) {
     // A new build: the previous build's files are of no use any more.
     for (const req of await cache.keys()) await cache.delete(req);
@@ -99,7 +135,7 @@ async function keepOfflinePage() {
   await cache.put(OFFLINE_URL, res);
   for (const [u, r] of files) await cache.put(u, r);
   for (const [u, r] of scripts) await cache.put(u, r);
-  await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now() }), { headers: { "content-type": "application/json" } }));
+  await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now(), complete: true, files: files.length }), { headers: { "content-type": "application/json" } }));
   return build;
 }
 
@@ -152,11 +188,15 @@ self.addEventListener("fetch", (event) => {
     }
     const target = offlineAddress(url);
     if (!target) return;
-    // The network first, always; only when it fails does the kept offline page stand in.
-    event.respondWith(fetch(req).catch(async () => {
+    const standIn = async () => {
       const kept = await caches.open(OFFLINE_CACHE).then((c) => c.match(OFFLINE_URL));
       return kept ? Response.redirect(new URL(target, self.location.origin).href, 302) : Response.error();
-    }));
+    };
+    // The browser says it is offline: straight to the offline page (no saved copy of the online page, blind check F2).
+    if (self.navigator && self.navigator.onLine === false) { event.respondWith(standIn()); return; }
+    // The network first, always, never the browser's own saved copy (cache: no-store); only when it fails does the
+    // kept offline page stand in.
+    event.respondWith(fetch(req.url, { method: "GET", credentials: "include", redirect: "manual", cache: "no-store", headers: req.headers }).catch(standIn));
     return;
   }
 

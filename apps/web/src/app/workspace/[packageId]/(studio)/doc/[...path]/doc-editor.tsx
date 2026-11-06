@@ -7,6 +7,7 @@ import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
+import { storedSessionUser } from "@/lib/offline/stored-session";
 
 export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
@@ -87,7 +88,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}
       onLanded={(t) => noteKeptLanded(p.packageId, p.path, t)}
-      sessionUser={async () => (await browserSupabase().auth.getSession()).data.session?.user.id ?? null}
+      sessionUser={async () => storedSessionUser()}
     />
       </div>
     </div>

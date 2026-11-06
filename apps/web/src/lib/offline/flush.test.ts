@@ -95,7 +95,9 @@ describe("back online: changes kept on this device go to the course", () => {
     const { d, sent } = deps(store, { status: async () => "done" });
     const r = await sendKeptChanges("gc", new Set(), d);
     expect(sent).toEqual([]);
-    expect(r.saved).toEqual([{ packageId: "gc", path: "units/a.md" }]);
+    // Sent in an earlier pass: tidied up, never announced again (blind check F3).
+    expect(r.saved).toEqual([]);
+    expect(r.confirmed).toEqual([{ packageId: "gc", path: "units/a.md" }]);
     expect((await store.get(draftKey("gc", "units/a.md")))!.synced).toBe(true);
   });
 

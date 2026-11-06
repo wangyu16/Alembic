@@ -66,6 +66,9 @@ export async function middleware(request: NextRequest) {
   }
   const withCsp = (r: NextResponse) => {
     if (csp) r.headers.set(process.env["ALEMBIC_CSP"] === "enforce" ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", csp);
+    // Workspace pages are never kept by the browser to be shown again offline (blind check F2): offline, the offline
+    // page stands in for them.
+    if (request.nextUrl.pathname.startsWith("/workspace")) r.headers.set("Cache-Control", "private, no-store");
     return r;
   };
   let response = NextResponse.next({ request });

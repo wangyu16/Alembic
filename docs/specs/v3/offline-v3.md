@@ -147,3 +147,20 @@ probe edits faithful; round 1's probe 1 now runs as B (it was vacuous without a 
   lost.
 - The limits above are recorded.
 
+## Blind check F, first run on testing (2026-11-06) — fixes
+
+- **F1 short visit:** the editors' files were kept only by a hidden page opened later. Now the helper keeps
+  everything the offline page needs at install and at every studio visit (from the first), following the build's own
+  chunk graph from the page's scripts (the three editors included). A page that still can't open offline says "This
+  page isn't ready to open offline yet. Open it once while online." instead of a technical error or "Opening…".
+- **F1 aged sign-in:** the editor's "who is signed in" check reads the stored sign-in only (never the network) and
+  never waits more than 1.5 s; "can't tell" changes nothing.
+- **F2 saved copies:** offline, workspace pages showed the browser's saved copy of the online page. Now the helper
+  asks the network with no saved copy (and, when the browser says it is offline, goes straight to `/offline`);
+  workspace responses say `no-store`; and a workspace page that loads while offline hands over to the offline page.
+- **F3 wording:** offline, Save says nothing alarming: the change is kept here, the editor's bar shows Saved, and the
+  line above says "Kept on this device; it goes to the course when you're back online". "Saved to the course at"
+  shows this device's newer save; the result line counts only changes sent in that pass.
+- **F4:** the switch reads "Also keep instructor-only pages (the Private section)", or "This course has no
+  instructor-only pages."; the offline page's More menu shows the "On this device" line.
+

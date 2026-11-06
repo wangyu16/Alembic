@@ -88,6 +88,8 @@ export function OfflineKeeping({ packageId, title, outline, docPath }: { package
     if (!k) return;
     let gone = false;
     const mark = `alembic.offline.refreshed.${packageId}`;
+    // The offline page and its editors are kept from the first studio visit on, before anything else (blind check F1).
+    void keepOfflinePage().catch(() => false);
     void (async () => {
       // Brought up to date at most every two minutes in a tab (moving between courses and back costs nothing).
       let recent = false;
@@ -98,7 +100,6 @@ export function OfflineKeeping({ packageId, title, outline, docPath }: { package
         if (gone) return;
         if (r?.kind === "kept") { try { sessionStorage.setItem(mark, String(Date.now())); } catch { /* storage off */ } }
         announceOffline();
-        if (r?.kind === "kept") void keepOfflinePage().catch(() => {});
       }
       await sendKept();
     })();
@@ -164,7 +165,7 @@ function RoomQuestion({ packageId, offer, used, allowance, onLater }: { packageI
 }
 
 /** The More menu's offline line: what is kept and how much room it takes, Keep on this device, private pages. */
-export function OfflineMenuSection({ packageId }: { packageId: string }) {
+export function OfflineMenuSection({ packageId, hasPrivate }: { packageId: string; hasPrivate: boolean }) {
   const [s, reload] = useSummary(packageId);
   const online = useOnline();
   const [warn, setWarn] = useState<string | null>(null);
@@ -204,12 +205,13 @@ export function OfflineMenuSection({ packageId }: { packageId: string }) {
             Keep on this device
           </label>
           {warn ? <p className="text-warn" role="status">{warn}</p> : null}
-          {here.mayPrivate ? (
-            <label className="flex items-center gap-2 text-sm text-ink" title="Instructor-only pages are kept on this device only if you turn this on.">
-              <input type="checkbox" checked={here.instructor} disabled={busy || (!here.instructor && !online)} onChange={(e) => void instructor(e.target.checked)} data-testid="offline-instructor" />
-              Also keep private pages
+          {/* Named by what it keeps (blind check F4). */}
+          {here.mayPrivate && (hasPrivate || here.instructor) ? (
+            <label className="flex items-start gap-2 text-sm text-ink" title="Instructor-only pages are kept on this device only if you turn this on.">
+              <input type="checkbox" className="mt-1" checked={here.instructor} disabled={busy || (!here.instructor && !online)} onChange={(e) => void instructor(e.target.checked)} data-testid="offline-instructor" />
+              <span>Also keep instructor-only pages (the Private section)</span>
             </label>
-          ) : null}
+          ) : here.mayPrivate ? <p className="text-muted" data-testid="offline-no-private">This course has no instructor-only pages.</p> : null}
         </>
       ) : (
         <p className="text-muted">{online ? "This course isn't kept on this device yet." : "This course isn't kept on this device."}</p>

@@ -27,7 +27,11 @@ export interface FlushDeps {
   now(): number;
 }
 
-export interface FlushResult { saved: Array<{ packageId: string; path: string }>; waiting: Array<{ packageId: string; path: string }>; syncIds: Array<{ packageId: string; syncId: string }>; refused: string[] }
+/**
+ * `saved`: sent in this pass (what the result line counts; blind check F3: never a change sent earlier).
+ * `confirmed`: sent earlier, its arrival confirmed now (only tidied up, not announced).
+ */
+export interface FlushResult { saved: Array<{ packageId: string; path: string }>; confirmed: Array<{ packageId: string; path: string }>; waiting: Array<{ packageId: string; path: string }>; syncIds: Array<{ packageId: string; syncId: string }>; refused: string[] }
 
 /** The person's unsent changes on this device, by course (their own records and those put aside for them). */
 async function ownUnsent(store: DraftStore, me: string, packageId?: string): Promise<Array<{ draft: DeviceDraft; packageId: string; path: string }>> {
@@ -54,7 +58,7 @@ async function ownUnsent(store: DraftStore, me: string, packageId?: string): Pro
 
 /** Send the signed-in person's unsent changes: of one course, or of every course (`packageId` undefined). `skip`: draft keys left alone. */
 export async function sendKeptChanges(packageId: string | undefined, skip: ReadonlySet<string>, d: FlushDeps): Promise<FlushResult> {
-  const r: FlushResult = { saved: [], waiting: [], syncIds: [], refused: [] };
+  const r: FlushResult = { saved: [], confirmed: [], waiting: [], syncIds: [], refused: [] };
   if (!d.userId) return r;
   const me = d.userId;
   for (const { draft: kept, packageId: course, path } of await ownUnsent(d.store, me, packageId)) {
@@ -67,8 +71,7 @@ export async function sendKeptChanges(packageId: string | undefined, skip: Reado
         const at = await d.syncStatus(course, kept.sentId).catch(() => "none" as const);
         if (at !== "none") {
           await d.store.update(key, (cur) => (cur && cur.text === kept.text ? (cur.private || key !== draftKey(course, path) ? null : { ...cur, synced: true }) : undefined));
-          r.saved.push({ packageId: course, path });
-          r.syncIds.push({ packageId: course, syncId: kept.sentId });
+          r.confirmed.push({ packageId: course, path });
           return;
         }
       }

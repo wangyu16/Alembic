@@ -7,6 +7,7 @@ import { v3Enabled } from "@/lib/db";
 import { getRenderTheme } from "@/lib/theme";
 import { headers } from "next/headers";
 import { OFFLINE_SHELL_HEADER } from "@/lib/csp";
+import { OfflineGate } from "@/components/offline-gate";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -49,6 +50,7 @@ export default async function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
+        <OfflineGate />
         {offlineShell ? null : (
           <HideInStudio enabled={v3Enabled()}>
             <SiteHeader />

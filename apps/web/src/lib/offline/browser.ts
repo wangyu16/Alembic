@@ -13,8 +13,6 @@ import { sendKeptChanges, type FlushDeps, type FlushResult } from "./flush";
 
 export const OFFLINE_CHANGED = "alembic:offline-changed";
 const HELPER_URL = "/push-sw.js";
-const KEPT_BUILD = "alembic.offline.build";
-const KEPT_AT = "alembic.offline.keptAt";
 
 let keeper: OfflineKeeper | null = null;
 
@@ -123,42 +121,19 @@ export async function registerHelper(): Promise<ServiceWorkerRegistration | null
 }
 
 /**
- * Keep the offline page and the editors' files with the helper, at most once a day (or after a new release): the
- * helper keeps the page and the files it names; a hidden frame of /offline?warm=1 then opens the three editors so
- * the helper keeps their files too.
+ * Keep the offline page and everything it needs (the editors included) with the helper. Asked at every studio visit,
+ * from the first one on (blind check F1): the helper follows the build's own chunk graph and, when the build hasn't
+ * changed and all is kept, only renews the page itself.
  */
-export async function keepOfflinePage(): Promise<void> {
+export async function keepOfflinePage(): Promise<boolean> {
   const reg = await registerHelper();
   const active = reg?.active;
-  if (!active) return;
-  const last = Number(localStorage.getItem(KEPT_AT) ?? 0);
-  if (Date.now() - last < 86_400_000 && localStorage.getItem(KEPT_BUILD)) return;
+  if (!active) return false;
   const reply = await new Promise<{ ok: boolean; build?: string }>((resolve) => {
     const ch = new MessageChannel();
-    const t = setTimeout(() => resolve({ ok: false }), 60_000);
+    const t = setTimeout(() => resolve({ ok: false }), 120_000);
     ch.port1.onmessage = (e) => { clearTimeout(t); resolve(e.data as { ok: boolean; build?: string }); };
     active.postMessage({ type: "offline-keep" }, [ch.port2]);
   });
-  if (!reply.ok || !reply.build) return;
-  localStorage.setItem(KEPT_AT, String(Date.now()));
-  if (localStorage.getItem(KEPT_BUILD) === hash(reply.build)) return;
-  const done = await new Promise<boolean>((resolve) => {
-    const frame = document.createElement("iframe");
-    frame.src = "/offline?warm=1";
-    frame.setAttribute("aria-hidden", "true");
-    frame.tabIndex = -1;
-    frame.style.cssText = "position:absolute;width:1px;height:1px;border:0;left:-9999px;top:0;visibility:hidden";
-    const finish = (ok: boolean) => { window.removeEventListener("message", onMsg); clearTimeout(t); frame.remove(); resolve(ok); };
-    const onMsg = (e: MessageEvent) => { if (e.origin === location.origin && e.source === frame.contentWindow && (e.data as { type?: string })?.type === "alembic-offline-warmed") finish(true); };
-    const t = setTimeout(() => finish(false), 120_000);
-    window.addEventListener("message", onMsg);
-    document.body.append(frame);
-  });
-  if (done) localStorage.setItem(KEPT_BUILD, hash(reply.build));
-}
-
-function hash(s: string): string {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return `${s.length}:${h >>> 0}`;
+  return reply.ok;
 }

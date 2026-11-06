@@ -30,7 +30,7 @@ function fakeCaches() {
   return { api: { open, delete: async (n: string) => stores.delete(n) }, stores, reads };
 }
 
-function load(o: { fetch?: (req: Request | string, init?: RequestInit) => Promise<Response>; clients?: Record<string, string> } = {}) {
+function load(o: { fetch?: (req: Request | string, init?: RequestInit) => Promise<Response>; clients?: Record<string, string>; onLine?: boolean } = {}) {
   const listeners = new Map<string, (e: unknown) => void>();
   const shown: Array<[string, Record<string, unknown>]> = [];
   const opened: string[] = [];
@@ -39,6 +39,7 @@ function load(o: { fetch?: (req: Request | string, init?: RequestInit) => Promis
   const fetch = vi.fn(o.fetch ?? (async () => { throw new TypeError("Failed to fetch"); }));
   const self = {
     location: { origin: ORIGIN },
+    ...(o.onLine === undefined ? {} : { navigator: { onLine: o.onLine } }),
     addEventListener: (t: string, fn: (e: unknown) => void) => listeners.set(t, fn),
     skipWaiting: () => undefined,
     clients: {
@@ -69,6 +70,8 @@ const online = async (req: Request | string, init?: RequestInit) => {
   const url = typeof req === "string" ? req : req.url;
   if (url === "/offline") return new Response(OFFLINE_HTML, { headers: { "content-type": "text/html", "content-security-policy": "script-src 'nonce-n'" } });
   if (url === CM) { expect(init).toMatchObject({ mode: "cors", integrity: expect.stringMatching(/^sha384-/) }); return new Response("cm"); }
+  // The page's main script loads an editor on demand: its chunk is named inside it.
+  if (url === "/_next/static/chunks/main-abc.js") return new Response(`load("static/chunks/editor-kit.js")`);
   return new Response(`file ${url}`);
 };
 
@@ -131,10 +134,35 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
   it("keeps /offline, the build files its page names, and the editor's pinned script fetched with its integrity", async () => {
     const sw = await withKeptPage();
     const kept = [...sw.caches.stores.get("alembic-offline-v1")!.keys()].sort();
-    expect(kept).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/main-abc.js", "/_next/static/chunks/page-9.js", "/_next/static/css/app-1.css", "/offline", CM].sort());
+    expect(kept).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/editor-kit.js", "/_next/static/chunks/main-abc.js", "/_next/static/chunks/page-9.js", "/_next/static/css/app-1.css", "/offline", CM].sort());
     // The kept page keeps its own security headers (its script policy and nonce).
     const page = await (await sw.caches.api.open("alembic-offline-v1")).match("/offline");
     expect(page!.headers.get("content-security-policy")).toBe("script-src 'nonce-n'");
+  });
+
+  it("[blind F1] keeps the editors' chunks at install, followed from the page's own scripts (no visit to a page needed)", async () => {
+    const sw = await withKeptPage();
+    expect(sw.caches.stores.get("alembic-offline-v1")!.has("/_next/static/chunks/editor-kit.js")).toBe(true);
+    // A later visit with the same build only renews the page: nothing else is fetched again.
+    sw.fetch.mockClear();
+    sw.fire("message", { data: { type: "offline-keep" }, ports: [] });
+    await sw.settle();
+    expect(sw.fetch.mock.calls.map((c) => (typeof c[0] === "string" ? c[0] : (c[0] as Request).url))).toEqual(["/offline"]);
+  });
+
+  it("[blind F2] a workspace page asked for while the browser says it is offline goes straight to /offline; online the network is asked with no saved copy", async () => {
+    const off = load({ fetch: online, onLine: false });
+    off.fire("install", {});
+    await off.settle();
+    off.fetch.mockClear();
+    const r = await off.request(`${ORIGIN}/workspace/gc/needs-you`, { mode: "navigate" });
+    expect(r!.headers.get("location")).toBe(`${ORIGIN}/offline?c=gc`);
+    expect(off.fetch).not.toHaveBeenCalled();
+    const on = await withKeptPage();
+    on.fetch.mockClear();
+    on.fetch.mockImplementation(async () => new Response("live"));
+    await on.request(`${ORIGIN}/workspace/gc/needs-you`, { mode: "navigate" });
+    expect(on.fetch.mock.calls[0]![1]).toMatchObject({ cache: "no-store", credentials: "include", redirect: "manual" });
   });
 
   it("[claim] never answers online: a workspace page, a build file and the editor's script come from the network", async () => {
@@ -207,6 +235,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     await sw.settle();
     expect(replies).toEqual([{ ok: true, build: "/_next/static/chunks/main-NEW.js" }]);
     expect([...sw.caches.stores.get("alembic-offline-v1")!.keys()].sort()).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/main-NEW.js", "/offline", CM].sort());
+    void replies;
   });
 
   it("the editor's pinned script is exactly the one the installed orz editors load (address and integrity)", () => {
@@ -224,5 +253,20 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
       expect(m[1], pkg).toBe(`https://cdn.jsdelivr.net/npm/orz-markdown@${/orz-markdown@([^/]+)\//.exec(m[1]!)![1]}/${path}`);
       expect(m[2], pkg).toBe(integrity);
     }
+  });
+
+  it("[blind F2] the helper and the page agree on where each workspace address goes offline", async () => {
+    const { offlineAddressFor } = await import("@/lib/offline/address");
+    const ctx: Record<string, unknown> = { self: { location: { origin: ORIGIN }, addEventListener: () => {} }, URL, URLSearchParams, Response, Request, caches: {}, fetch: async () => new Response("") };
+    runInNewContext(SOURCE, ctx);
+    const sw = ctx["offlineAddress"] as (u: URL) => string | null;
+    for (const p of ["/workspace", "/workspace/", "/workspace/gc", "/workspace/gc/course", "/workspace/gc/needs-you", "/workspace/gc/publish", "/workspace/gc/people",
+      "/workspace/gc/sources", "/workspace/gc/assistant?from=units%2Fa.md", "/workspace/gc/doc/units/a%20b.md", "/workspace/gc/history/x.md", "/workspace/settings",
+      "/workspace/offline-access", "/workspacex", "/portal", "/guide"]) {
+      const u = new URL(p, ORIGIN);
+      expect(offlineAddressFor(u), p).toBe(sw(u));
+    }
+    expect(offlineAddressFor(new URL("/workspace/gc/needs-you", ORIGIN))).toBe("/offline?c=gc");
+    expect(offlineAddressFor(new URL("/portal", ORIGIN))).toBeNull();
   });
 });

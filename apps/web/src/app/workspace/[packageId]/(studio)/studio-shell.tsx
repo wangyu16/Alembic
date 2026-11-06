@@ -260,7 +260,7 @@ export function StudioShell(p: {
             <Maximize2 aria-hidden className="size-4" /><span className="sr-only">Focus</span>
           </button>
         ) : null}
-        <MoreMenu base={base} packageId={p.packageId} online={online} handle={p.handle} theme={p.theme} onGoto={openGoto} phoneExtras={phoneExtras} />
+        <MoreMenu base={base} packageId={p.packageId} online={online} hasPrivate={knownPaths.size > 0 && [...knownPaths].some((x) => x.startsWith("private/"))} handle={p.handle} theme={p.theme} onGoto={openGoto} phoneExtras={phoneExtras} />
       </header>
 
       <div className="relative flex min-h-0 flex-1">
@@ -443,7 +443,7 @@ function UnitProgress({ items }: { items: OutlineItem[] }) {
   return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} pages completed`}>{done}/{pages.length}</span>;
 }
 
-function MoreMenu({ base, packageId, online, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
+function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; hasPrivate: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
   const off = (label: string) => <span className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>;
   return (
     <details className="relative shrink-0" data-popover data-testid="studio-more">
@@ -464,7 +464,7 @@ function MoreMenu({ base, packageId, online, handle, theme, onGoto, phoneExtras 
         <MenuLink href="/portal">Discover</MenuLink>
         <MenuLink href="/guide">Guide</MenuLink>
         <div className="flex items-center justify-between px-2 py-1.5 text-ink">Theme <ThemeToggle initial={theme} /></div>
-        <OfflineMenuSection packageId={packageId} />
+        <OfflineMenuSection packageId={packageId} hasPrivate={hasPrivate} />
         <SignOutForm className="border-t border-edge-soft pt-1">
           <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Sign out{handle ? ` (${handle})` : ""}</button>
         </SignOutForm>
