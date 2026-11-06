@@ -1,6 +1,6 @@
 # Offline courses in the installed app (Door F, stage 2) — draft 1
 
-Status: **draft 1, 2026-11-06**, for the owner. Not built. Design: family `ALEMBIC-WORKSPACE-DESIGN.md` §7.7 (R22).
+Status: **approved 2026-11-06** (owner: the limits, with room to keep more when the device nears them; instructor files only when turned on per course). Not built yet. Design: family `ALEMBIC-WORKSPACE-DESIGN.md` §7.7 (R22).
 Stage 1 is built (`ad293e2`, `c40e9e0`): a change kept on the device asks the browser to keep it, and says "for now"
 where it won't.
 
@@ -36,8 +36,12 @@ caching them for offline use is fragile. Instead:
 
 ## Limits (proposed)
 
-- At most five automatic courses and **100 MB** in all on a device; a course larger than 40 MB is kept without its
-  pictures (pages still work; a picture shows its description instead).
+- At most five automatic courses and **100 MB** in all on a device by default; a course larger than 40 MB is kept
+  without its pictures (pages still work; a picture shows its description instead).
+- **Room to keep more** (owner 2026-11-06): when what is kept reaches about 80% of the allowance, Alembic asks once,
+  in the More menu's offline line and as a quiet notice: "Keep more courses on this device?", offering a larger
+  allowance sized from what the browser says it can spare (its storage estimate), for example 250 MB or 500 MB. Saying
+  no keeps 100 MB and drops the oldest course as before; the question comes back only after the allowance changes.
 - A snapshot older than 30 days is dropped unless the course is marked Keep on this device.
 
 ## Verification
@@ -47,7 +51,7 @@ and a both-changed case shows the existing compare; nothing private is stored un
 store; the service worker never answers online. Blind block on testing: laptop Chrome with the network switched
 off, and a phone with the home-screen app in airplane mode.
 
-## Owner decisions
+## Owner decisions (2026-11-06)
 
-- The limits above (five courses, 100 MB, 40 MB without pictures, 30 days)?
-- Instructor files kept offline only when turned on per course (proposed), or never?
+- The limits as proposed, with the room-to-keep-more question near the allowance.
+- Instructor files kept offline only when turned on per course.
