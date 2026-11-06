@@ -164,3 +164,19 @@ probe edits faithful; round 1's probe 1 now runs as B (it was vacuous without a 
 - **F4:** the switch reads "Also keep instructor-only pages (the Private section)", or "This course has no
   instructor-only pages."; the offline page's More menu shows the "On this device" line.
 
+## Blind re-check F (testing, e56c022) — polish
+
+- **Readiness:** while a course is first being kept, the More menu's "On this device" says "Getting this course
+  ready to open offline…", then "Ready to open offline". The helper's keep and the course's own keeping start
+  together at the first studio visit; the helper does one keeping at a time.
+- **Any page offline:** a page of the site whose network fails (the home page, the guide, …) goes to the offline
+  page's list of kept courses instead of the browser's error page; nothing of those pages is kept.
+- **Arrival notice:** a section that needs a connection, asked for offline (a bookmark to Needs you, Publish, the
+  assistant, People, Sources, History), lands on the course with one line naming it: "Needs you needs a connection;
+  here is the course as kept on this device."
+- **The editor's own words offline:** its bar and its toast say "Kept on this device" (amber; shorter on phones),
+  never "Saved". The orz editors can't take a status label yet, so their words are adjusted in place while offline
+  (`lib/orz-editor/device-status.ts`); a host status label in FC-19 would replace this.
+- The "may clear it after some days unused" note shows whenever a course is marked Keep in a browser that refused
+  to keep Alembic's storage, not only right after ticking.
+

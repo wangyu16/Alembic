@@ -60,3 +60,9 @@ export function offlineHref(c: string | null, p: string | null): string {
   const s = q.toString();
   return s ? `/offline?${s}` : "/offline";
 }
+
+/** "Needs you needs a connection; here is the course as kept on this device." */
+export function arrivalNotice(section: string | null | undefined, onPage: boolean): string | null {
+  const name = section ? ({ "needs-you": "Needs you", publish: "Publish", assistant: "The assistant", people: "People", sources: "Sources", history: "History" } as Record<string, string>)[section] : undefined;
+  return name ? `${name} needs a connection; here is the ${onPage ? "page" : "course"} as kept on this device.` : null;
+}

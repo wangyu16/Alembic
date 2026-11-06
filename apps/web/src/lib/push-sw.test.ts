@@ -156,7 +156,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     await off.settle();
     off.fetch.mockClear();
     const r = await off.request(`${ORIGIN}/workspace/gc/needs-you`, { mode: "navigate" });
-    expect(r!.headers.get("location")).toBe(`${ORIGIN}/offline?c=gc`);
+    expect(r!.headers.get("location")).toBe(`${ORIGIN}/offline?c=gc&n=needs-you`);
     expect(off.fetch).not.toHaveBeenCalled();
     const on = await withKeptPage();
     on.fetch.mockClear();
@@ -169,7 +169,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     const sw = await withKeptPage();
     sw.caches.reads.length = 0;
     sw.fetch.mockImplementation(async (req) => new Response(`network ${typeof req === "string" ? req : req.url}`));
-    for (const [url, mode] of [[`${ORIGIN}/workspace/gc/doc/a.md`, "navigate"], [`${ORIGIN}/workspace`, "navigate"], [`${ORIGIN}/offline`, "navigate"], [`${ORIGIN}/_next/static/chunks/main-abc.js`, "no-cors"], [CM, "cors"]] as const) {
+    for (const [url, mode] of [[`${ORIGIN}/`, "navigate"], [`${ORIGIN}/guide`, "navigate"], [`${ORIGIN}/workspace/gc/doc/a.md`, "navigate"], [`${ORIGIN}/workspace`, "navigate"], [`${ORIGIN}/offline`, "navigate"], [`${ORIGIN}/_next/static/chunks/main-abc.js`, "no-cors"], [CM, "cors"]] as const) {
       const r = await sw.request(url, { mode });
       expect(await r!.text()).toBe(`network ${url}`);
     }
@@ -182,8 +182,12 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     for (const [from, to] of [
       ["/workspace/gc/doc/units/gases/study%20guide.md", "/offline?c=gc&p=units%2Fgases%2Fstudy+guide.md"],
       ["/workspace/gc/course", "/offline?c=gc"],
-      ["/workspace/gc/assistant?from=units%2Fa.md", "/offline?c=gc&p=units%2Fa.md"],
-      ["/workspace/gc/history/a.md", "/offline?c=gc&p=a.md"],
+      ["/workspace/gc/assistant?from=units%2Fa.md", "/offline?c=gc&p=units%2Fa.md&n=assistant"],
+      ["/workspace/gc/history/a.md", "/offline?c=gc&p=a.md&n=history"],
+      ["/workspace/gc/publish", "/offline?c=gc&n=publish"],
+      // Any other page of the site whose network fails: the list of kept courses (blind re-check F2).
+      ["/", "/offline"],
+      ["/guide/start", "/offline"],
       ["/workspace", "/offline"],
     ]) {
       const r = await sw.request(`${ORIGIN}${from}`, { mode: "navigate" });
@@ -203,7 +207,6 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
 
   it("leaves everything else alone: other pages, other sites, sending (POST), the sync", async () => {
     const sw = await withKeptPage();
-    expect(await sw.request(`${ORIGIN}/portal`, { mode: "navigate" })).toBeNull();
     expect(await sw.request(`${ORIGIN}/auth/signout`, { mode: "navigate", method: "POST" })).toBeNull();
     expect(await sw.request(`${ORIGIN}/workspace/gc/present`, { mode: "navigate", method: "POST" })).toBeNull();
     expect(await sw.request(`${ORIGIN}/workspace/gc/sync`, { method: "POST" })).toBeNull();
@@ -266,7 +269,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
       const u = new URL(p, ORIGIN);
       expect(offlineAddressFor(u), p).toBe(sw(u));
     }
-    expect(offlineAddressFor(new URL("/workspace/gc/needs-you", ORIGIN))).toBe("/offline?c=gc");
+    expect(offlineAddressFor(new URL("/workspace/gc/needs-you", ORIGIN))).toBe("/offline?c=gc&n=needs-you");
     expect(offlineAddressFor(new URL("/portal", ORIGIN))).toBeNull();
   });
 });

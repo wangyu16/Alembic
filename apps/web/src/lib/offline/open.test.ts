@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keptCourses, keptOutline, offlineHref, openKept, pageLabel } from "./open";
+import { arrivalNotice, keptCourses, keptOutline, offlineHref, openKept, pageLabel } from "./open";
 import { EXPIRY_MS, defaultSettings, type CourseSnapshot } from "./policy";
 import type { StudioOutline } from "@/lib/studio-outline";
 
@@ -45,5 +45,12 @@ describe("the offline page opens what is kept", () => {
   it("[ML2] once signing out has begun on this device, nothing is shown, even if clearing didn't finish", () => {
     expect(openKept([snap("gc")], me, NOW, { c: "gc", p: "units/gases/study-guide.md" }, true)).toEqual({ kind: "not-kept", packageId: "gc", courses: [] });
     expect(openKept([snap("gc")], me, NOW, { c: null, p: null }, true)).toEqual({ kind: "list", courses: [] });
+  });
+  it("[blind re-check F2] arriving from a section that needs a connection names it, once", () => {
+    expect(arrivalNotice("needs-you", false)).toBe("Needs you needs a connection; here is the course as kept on this device.");
+    expect(arrivalNotice("history", true)).toBe("History needs a connection; here is the page as kept on this device.");
+    expect(arrivalNotice("assistant", false)).toMatch(/^The assistant needs a connection/);
+    expect(arrivalNotice(null, false)).toBeNull();
+    expect(arrivalNotice("<script>", false)).toBeNull();
   });
 });

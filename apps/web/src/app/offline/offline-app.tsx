@@ -14,7 +14,7 @@ import { IndexedDbSnapshotStore } from "@/lib/offline/snapshot-store";
 import { CachePictureStore } from "@/lib/offline/pictures";
 import { confirmPerson, noteKeptLanded, offlineKeeper, sendOwnChanges, signingOut } from "@/lib/offline/browser";
 import { formatBytes } from "@/lib/offline/policy";
-import { keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
+import { arrivalNotice, keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
 import type { CourseSnapshot } from "@/lib/offline/policy";
 import type { OutlineItem } from "@/lib/studio-outline";
 import { storedSessionUser } from "@/lib/offline/stored-session";
@@ -23,13 +23,13 @@ import { syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...p
 /** What needs a connection (offline-v3.md): each says "offline" here. */
 const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "Replace", "People"];
 
-function readAt(): { c: string | null; p: string | null; warm: boolean } {
+function readAt(): { c: string | null; p: string | null; warm: boolean; n?: string | null } {
   const q = new URLSearchParams(window.location.search);
-  return { c: q.get("c"), p: q.get("p"), warm: q.get("warm") === "1" };
+  return { c: q.get("c"), p: q.get("p"), warm: q.get("warm") === "1", n: q.get("n") };
 }
 
 export function OfflineApp({ nonce }: { nonce?: string }) {
-  const [at, setAt] = useState<{ c: string | null; p: string | null; warm: boolean } | null>(null);
+  const [at, setAt] = useState<{ c: string | null; p: string | null; warm: boolean; n?: string | null } | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [online, setOnline] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -139,6 +139,10 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           </aside>
         ) : null}
         <main className="min-w-0 flex-1 overflow-auto">
+          {/* Arrived from a section that needs a connection (a bookmark, a link): say so, once (blind re-check F2). */}
+          {arrivalNotice(at.n, opened.kind === "course" && opened.page !== null) ? (
+            <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1.5 text-sm" role="status" data-testid="offline-arrival">{arrivalNotice(at.n, opened.kind === "course" && opened.page !== null)}</p>
+          ) : null}
           {opened.kind === "list" || opened.kind === "not-kept" ? (
             <CourseList opened={opened} online={online} onOpen={(c) => go(c, null)} />
           ) : opened.page === null ? (

@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { StudioOutline } from "@/lib/studio-outline";
-import { OFFLINE_CHANGED, announceOffline, confirmPerson, keepOfflinePage, offlineKeeper, sendOwnChanges } from "@/lib/offline/browser";
+import { OFFLINE_CHANGED, announceOffline, confirmPerson, keepOfflinePage, offlineKeeper, offlineReadiness, sendOwnChanges, setPreparing, STORAGE_REFUSED } from "@/lib/offline/browser";
 import type { OfflineSummary } from "@/lib/offline/keeper";
 import { formatBytes } from "@/lib/offline/policy";
 import { resultLine } from "@/lib/offline/flush";
@@ -88,19 +88,22 @@ export function OfflineKeeping({ packageId, title, outline, docPath }: { package
     if (!k) return;
     let gone = false;
     const mark = `alembic.offline.refreshed.${packageId}`;
-    // The offline page and its editors are kept from the first studio visit on, before anything else (blind check F1).
-    void keepOfflinePage().catch(() => false);
+    // The offline page and its editors are kept from the first studio visit on, at the same time as the course itself
+    // (blind check F1; re-check: as early as possible). Until both are done the More menu says "Getting this course
+    // ready to open offline…".
+    setPreparing(packageId, true);
+    const page = keepOfflinePage().catch(() => false);
     void (async () => {
       // Brought up to date at most every two minutes in a tab (moving between courses and back costs nothing).
       let recent = false;
       try { recent = Date.now() - Number(sessionStorage.getItem(mark) ?? 0) < 120_000; } catch { /* storage off */ }
       if (!recent) {
-        await confirmPerson();
-        const r = await k.refresh({ packageId, title, outline }).catch(() => null);
-        if (gone) return;
+        const [, r] = await Promise.all([confirmPerson(), k.refresh({ packageId, title, outline }).catch(() => null)]);
         if (r?.kind === "kept") { try { sessionStorage.setItem(mark, String(Date.now())); } catch { /* storage off */ } }
-        announceOffline();
       }
+      await page;
+      setPreparing(packageId, false);
+      if (gone) return;
       await sendKept();
     })();
     return () => { gone = true; };
@@ -168,16 +171,20 @@ function RoomQuestion({ packageId, offer, used, allowance, onLater }: { packageI
 export function OfflineMenuSection({ packageId, hasPrivate }: { packageId: string; hasPrivate: boolean }) {
   const [s, reload] = useSummary(packageId);
   const online = useOnline();
-  const [warn, setWarn] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState<"preparing" | "ready" | "not-yet" | null>(null);
+  const kept = !!s?.here;
+  useEffect(() => { setRefused(STORAGE_REFUSED()); }, [s]);
+  useEffect(() => { void offlineReadiness(packageId, kept).then(setReady); }, [packageId, kept, s]);
   if (!s) return null;
   const here = s.here;
   const keep = async (on: boolean) => {
     setBusy(true);
     await offlineKeeper()?.setKeep(packageId, on);
-    // The browser is asked to keep it; if it won't, say so now (design §7.7).
-    if (on) setWarn((await ensurePersistentStorage()) === "refused" ? "This browser may clear it after some days unused." : null);
-    else setWarn(null);
+    // The browser is asked to keep it; if it won't, the note shows for as long as the course is marked (re-check).
+    if (on) await ensurePersistentStorage();
+    setRefused(STORAGE_REFUSED());
     announceOffline(); reload(); setBusy(false);
   };
   const instructor = async (on: boolean) => {
@@ -194,6 +201,9 @@ export function OfflineMenuSection({ packageId, hasPrivate }: { packageId: strin
         On this device: {s.courses === 1 ? "1 course" : `${s.courses} courses`}, {formatBytes(s.used)} of {formatBytes(s.allowance)}
         {online ? null : <span className="text-warn"> · Offline</span>}
       </p>
+      {/* Whether this course can open offline yet (blind re-check F1: a very short first visit may keep nothing). */}
+      {ready === "preparing" ? <p className="text-warn" role="status" data-testid="offline-readiness">Getting this course ready to open offline…</p>
+        : ready === "ready" ? <p className="text-ok" data-testid="offline-readiness">Ready to open offline</p> : null}
       {here ? (
         <>
           <p className="text-muted">
@@ -204,7 +214,8 @@ export function OfflineMenuSection({ packageId, hasPrivate }: { packageId: strin
             <input type="checkbox" checked={here.keep} disabled={busy} onChange={(e) => void keep(e.target.checked)} data-testid="offline-keep" />
             Keep on this device
           </label>
-          {warn ? <p className="text-warn" role="status">{warn}</p> : null}
+          {/* Always while marked, never only right after ticking (blind re-check, minor). */}
+          {here.keep && refused ? <p className="text-warn" role="status" data-testid="offline-may-clear">This browser may clear it after some days unused.</p> : null}
           {/* Named by what it keeps (blind check F4). */}
           {here.mayPrivate && (hasPrivate || here.instructor) ? (
             <label className="flex items-start gap-2 text-sm text-ink" title="Instructor-only pages are kept on this device only if you turn this on.">

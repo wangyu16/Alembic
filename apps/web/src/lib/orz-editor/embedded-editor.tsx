@@ -17,6 +17,7 @@ import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
 import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arrivalToCheck, claimDraft, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { draftLockName } from "@/lib/offline/flush";
+import { editorRoots, showKept } from "./device-status";
 import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
@@ -224,6 +225,18 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     window.addEventListener("offline", on);
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", on); };
   }, []);
+
+  // Offline, the editor's own bar and toast say "Kept on this device" (amber), not "Saved" (blind re-check F3).
+  useEffect(() => {
+    const h = host.current;
+    if (!ready || !h) return;
+    const apply = () => showKept(h, offline, () => editor.current?.isDirty() ?? false);
+    apply();
+    if (!offline) return;
+    const mo = new MutationObserver(apply);
+    for (const r of editorRoots(h)) mo.observe(r as Node, { subtree: true, childList: true, characterData: true });
+    return () => mo.disconnect();
+  }, [ready, offline]);
 
   const handle = useRef<EmbeddedEditorHandle | null>(null);
   useImperativeHandle(ref, () => (handle.current = {

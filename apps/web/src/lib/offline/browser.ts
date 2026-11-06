@@ -39,6 +39,30 @@ export function offlineKeeper(): OfflineKeeper | null {
 
 export const announceOffline = () => window.dispatchEvent(new Event(OFFLINE_CHANGED));
 
+/** Courses being made ready to open offline in this tab right now (blind re-check F1). */
+const preparing = new Set<string>();
+export function setPreparing(packageId: string, on: boolean): void {
+  if (on) preparing.add(packageId); else preparing.delete(packageId);
+  announceOffline();
+}
+
+/**
+ * Can this course open offline on this device? "preparing" while it is being kept; "ready" once the course is kept
+ * and the helper holds the offline page with everything it needs; "not-yet" otherwise.
+ */
+export async function offlineReadiness(packageId: string, kept: boolean): Promise<"preparing" | "ready" | "not-yet"> {
+  if (preparing.has(packageId)) return "preparing";
+  if (!kept || typeof caches === "undefined") return "not-yet";
+  try {
+    const meta = await (await caches.open("alembic-offline-v1")).match("/__alembic-offline-meta");
+    const m = meta ? ((await meta.json()) as { complete?: boolean }) : null;
+    return m?.complete === true ? "ready" : "not-yet";
+  } catch { return "not-yet"; }
+}
+
+/** This browser said it may clear what Alembic keeps (lib/persist-storage.ts remembers the answer). */
+export function STORAGE_REFUSED(): boolean { try { return localStorage.getItem("alembic.storage.persist") === "refused"; } catch { return false; } }
+
 /**
  * Signing out has begun on this device (audit round 1 ML2): set at once, before anything that could fail, so the
  * offline page shows no course even if clearing doesn't finish. Lifted when the course next confirms who is signed in.

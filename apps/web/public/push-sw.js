@@ -26,7 +26,7 @@ const EDITOR_URLS = new Set(EDITOR_SCRIPTS.map((s) => s.url));
 self.addEventListener("install", (event) => {
   self.skipWaiting();
   // Best effort: notifications never wait on (or fail because of) the offline page.
-  if (event && typeof event.waitUntil === "function") event.waitUntil(keepOfflinePage().catch(() => undefined));
+  if (event && typeof event.waitUntil === "function") event.waitUntil(keepOnce().catch(() => undefined));
 });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
 
@@ -139,11 +139,18 @@ async function keepOfflinePage() {
   return build;
 }
 
+/** One keeping at a time: the install's and a page's request share it (blind re-check F1: start early, once). */
+let keeping = null;
+function keepOnce() {
+  if (!keeping) keeping = keepOfflinePage().finally(() => { keeping = null; });
+  return keeping;
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type !== "offline-keep") return;
   const reply = (msg) => { const port = event.ports && event.ports[0]; if (port) port.postMessage(msg); };
-  event.waitUntil(keepOfflinePage().then((build) => reply({ ok: true, build }), () => reply({ ok: false })));
+  event.waitUntil(keepOnce().then((build) => reply({ ok: true, build }), () => reply({ ok: false })));
 });
 
 /** A workspace page the offline page stands in for, and where in it: /offline?c=<course>&p=<page>. */
@@ -158,6 +165,9 @@ function offlineAddress(url) {
   const doc = /^(?:doc|history)\/(.+)$/.exec(rest);
   const page = doc ? doc[1].split("/").map(safeDecode).join("/") : url.searchParams.get("from");
   if (course && page) q.set("p", page);
+  // A section that needs a connection: the offline page names it on arrival.
+  const section = /^(needs-you|publish|assistant|people|sources|history)(?:\/|$)/.exec(rest);
+  if (course && section) q.set("n", section[1]);
   const s = q.toString();
   return s ? OFFLINE_URL + "?" + s : OFFLINE_URL;
 }
@@ -187,11 +197,13 @@ self.addEventListener("fetch", (event) => {
       return;
     }
     const target = offlineAddress(url);
-    if (!target) return;
     const standIn = async () => {
       const kept = await caches.open(OFFLINE_CACHE).then((c) => c.match(OFFLINE_URL));
-      return kept ? Response.redirect(new URL(target, self.location.origin).href, 302) : Response.error();
+      return kept ? Response.redirect(new URL(target || OFFLINE_URL, self.location.origin).href, 302) : Response.error();
     };
+    // Any other page of this site (the home page, the guide, …): the network as usual; only if it fails, the offline
+    // page's list of kept courses instead of the browser's own error page. Nothing of these pages is kept here.
+    if (!target) { event.respondWith(fetch(req).catch(standIn)); return; }
     // The browser says it is offline: straight to the offline page (no saved copy of the online page, blind check F2).
     if (self.navigator && self.navigator.onLine === false) { event.respondWith(standIn()); return; }
     // The network first, always, never the browser's own saved copy (cache: no-store); only when it fails does the
