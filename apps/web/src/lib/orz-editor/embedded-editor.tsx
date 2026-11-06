@@ -15,7 +15,7 @@ import { ensurePersistentStorage, type PersistAnswer } from "@/lib/persist-stora
 import Link from "next/link";
 import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
-import { IndexedDbDraftStore, arrivalToCheck, draftKey, landingToCheck, requestPersistentStorage, resumeFrom, type DraftStore } from "@/lib/device-save/store";
+import { IndexedDbDraftStore, arrivalToCheck, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
 import { makeHooks, resolveCoursePath } from "./hooks";
@@ -239,7 +239,6 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const store = c.store ?? new IndexedDbDraftStore();
     const key = draftKey(c.packageId, c.docPath);
     const assets = new Map(c.assetUrls ?? []); // grows as figures are added in this session
-    void requestPersistentStorage();
 
     const s = new SyncScheduler({
       now: () => Date.now(),

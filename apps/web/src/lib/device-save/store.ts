@@ -124,7 +124,4 @@ export class IndexedDbDraftStore implements DraftStore {
   }
 }
 
-/** Ask the browser not to evict this site's storage (Safari evicts after 7 days unused). */
-export async function requestPersistentStorage(): Promise<boolean> {
-  try { return (await navigator.storage?.persist?.()) ?? false; } catch { return false; }
-}
+// Asking the browser to keep this storage (Safari evicts after 7 days unused): lib/persist-storage.ts (Door F stage 1).
