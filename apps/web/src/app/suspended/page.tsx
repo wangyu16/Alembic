@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ClearOffline } from "./clear-offline";
 
 export const metadata = {
   title: "Account suspended · Alembic",
@@ -15,6 +16,7 @@ export const metadata = {
 export default function SuspendedPage() {
   return (
     <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-6 px-6 py-16">
+      <ClearOffline />
       <div className="panel flex flex-col gap-4 p-8">
         <h1 className="font-serif text-3xl tracking-tight text-ink">
           Your account is suspended

@@ -11,6 +11,21 @@
 /** Course document pages: /workspace/<course>/doc/<path>. */
 export const isDocPage = (pathname: string) => /^\/workspace\/[^/]+\/doc\//.test(pathname);
 
+/** Set by the middleware on the offline page's request only: the root layout leaves the site header out. */
+export const OFFLINE_SHELL_HEADER = "x-alembic-offline-shell";
+
+/** The offline page (Door F stage 2): the same editor, so the same policy. */
+export const isOfflinePage = (pathname: string) => pathname === "/offline";
+
+/**
+ * The offline page's policy: a document page's, except that Alembic's own pages may hold it in a hidden frame (to
+ * keep the editors' files while online). It is kept by the service worker with this header, nonce included; the
+ * page carries no course or personal data (the courses are read from the device's database).
+ */
+export function offlinePageCsp(nonce: string, supabaseUrl: string): string {
+  return docPageCsp(nonce, supabaseUrl).replace("frame-ancestors 'none'", "frame-ancestors 'self'");
+}
+
 export function docPageCsp(nonce: string, supabaseUrl: string): string {
   const supabase = new URL(supabaseUrl);
   const realtime = `wss://${supabase.host}`;

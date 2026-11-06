@@ -14,6 +14,8 @@ import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
 import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
+import { SignOutForm } from "@/components/sign-out-form";
+import { OfflineKeeping, OfflineMenuSection, useOnline } from "./offline-line";
 
 const PIN_KEY = "alembic.studio.outlinePinned";
 
@@ -125,7 +127,7 @@ export function StudioShell(p: {
     const onJ = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "j" || e.shiftKey || e.altKey || !(mac ? e.metaKey : e.ctrlKey)) return;
       e.preventDefault(); e.stopPropagation();
-      if (panelOpen) router.back(); else { setOpening("assistant"); router.push(withFrom("assistant")); }
+      if (panelOpen) router.back(); else if (navigator.onLine) { setOpening("assistant"); router.push(withFrom("assistant")); }
     };
     window.addEventListener("keydown", onJ, true);
     return () => window.removeEventListener("keydown", onJ, true);
@@ -191,6 +193,8 @@ export function StudioShell(p: {
       <button type="button" data-close onClick={() => setFocus(true)} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Focus: only the page</button>
     </>
   ) : null;
+  // Without a connection (Door F stage 2) what needs one says "offline" instead of failing.
+  const online = useOnline();
   // Recent: each page opened, on this device.
   useEffect(() => { if (docPath && !inHistory) rememberRecent(p.packageId, docPath); }, [docPath, inHistory, p.packageId]);
 
@@ -234,6 +238,12 @@ export function StudioShell(p: {
         </button>
         {/* A page's own controls (a document: status, Share…, its page menu) come up here, so nothing sits between this bar and the page. */}
         <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
+        {!online ? (
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-warn" data-testid="studio-offline" title="Needs you, the assistant, Publish, Share, History, Sources and People need a connection. Pages you change are kept on this device and go to the course when you're back online.">
+            Offline
+          </span>
+        ) : null}
+        {!online ? null : <>
         <Link href={withFrom("needs-you")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("needs-you"); }} aria-current={panelOpen && pathname.endsWith("/needs-you") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
           <Bell aria-hidden className="size-4" />
           <span className="hidden xl:inline">Needs you</span>
@@ -244,12 +254,13 @@ export function StudioShell(p: {
           <span className="hidden xl:inline">Assistant</span>
         </Link>
         <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
+        </>}
         {docPath ? (
           <button type="button" onClick={() => setFocus(true)} className="btn btn-ghost btn-sm hidden shrink-0 lg:inline-flex" title={`Focus: only the page (${modKey}.)`} data-testid="studio-focus">
             <Maximize2 aria-hidden className="size-4" /><span className="sr-only">Focus</span>
           </button>
         ) : null}
-        <MoreMenu base={base} handle={p.handle} theme={p.theme} onGoto={openGoto} phoneExtras={phoneExtras} />
+        <MoreMenu base={base} packageId={p.packageId} online={online} handle={p.handle} theme={p.theme} onGoto={openGoto} phoneExtras={phoneExtras} />
       </header>
 
       <div className="relative flex min-h-0 flex-1">
@@ -272,10 +283,11 @@ export function StudioShell(p: {
         ) : null}
         <div className="min-w-0 flex-1 overflow-auto pb-14 sm:pb-0" id="studio-page">{p.children}</div>
         {/* The phone's tabs (workspace UI v3 §9): the course, the page, the assistant, Needs you. */}
-        <PhoneTabs base={base} pathname={pathname} docPath={docPath} panelOpen={panelOpen} needsYou={p.needsYou} packageId={p.packageId}
+        <PhoneTabs base={base} pathname={pathname} docPath={docPath} panelOpen={panelOpen} needsYou={p.needsYou} packageId={p.packageId} online={online}
           onPanel={(tab) => { if (panelOpen) { router.replace(withFrom(tab)); return; } setOpening(tab); router.push(withFrom(tab)); }} />
         {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder><p className="px-4 py-4 text-sm text-muted">Opening…</p></StudioPanel> : null}
         <GotoPalette packageId={p.packageId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
+        <OfflineKeeping packageId={p.packageId} title={p.title} outline={p.outline} docPath={inHistory ? null : docPath} />
       </div>
     </div>
   );
@@ -399,8 +411,8 @@ function closePopovers(inside?: Node | null) {
   document.querySelectorAll<HTMLDetailsElement>("details[data-popover][open]").forEach((d) => { if (!inside || !d.contains(inside)) d.open = false; });
 }
 
-function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, onPanel }: {
-  base: string; pathname: string; docPath: string | null; panelOpen: boolean; needsYou: number; packageId: string; onPanel: (tab: "assistant" | "needs-you") => void;
+function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, online, onPanel }: {
+  base: string; pathname: string; docPath: string | null; panelOpen: boolean; needsYou: number; packageId: string; online: boolean; onPanel: (tab: "assistant" | "needs-you") => void;
 }) {
   const [lastPage, setLastPage] = useState<string | null>(null);
   useEffect(() => { try { setLastPage((JSON.parse(localStorage.getItem(recentKey(packageId)) ?? "[]") as string[])[0] ?? null); } catch { setLastPage(null); } }, [packageId, pathname]);
@@ -414,9 +426,9 @@ function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, on
       <a href={`${base}/course`} className={cls("course")} aria-current={on("course") ? "page" : undefined}><BookOpen aria-hidden className="size-5" />Course</a>
       {page ? <a href={docHref(packageId, page)} className={cls("page")} aria-current={on("page") ? "page" : undefined}><FileText aria-hidden className="size-5" />Page</a>
         : <span className={`${cls("page")} opacity-40`}><FileText aria-hidden className="size-5" />Page</span>}
-      <button type="button" onClick={() => onPanel("assistant")} className={cls("assistant")} aria-pressed={on("assistant")}><Sparkles aria-hidden className="size-5" />Assistant</button>
-      <button type="button" onClick={() => onPanel("needs-you")} className={`${cls("needs-you")} relative`} aria-pressed={on("needs-you")}>
-        <Bell aria-hidden className="size-5" />Needs you
+      <button type="button" disabled={!online} onClick={() => onPanel("assistant")} className={`${cls("assistant")} disabled:opacity-50`} aria-pressed={on("assistant")}><Sparkles aria-hidden className="size-5" />{online ? "Assistant" : "Offline"}</button>
+      <button type="button" disabled={!online} onClick={() => onPanel("needs-you")} className={`${cls("needs-you")} relative disabled:opacity-50`} aria-pressed={on("needs-you")}>
+        <Bell aria-hidden className="size-5" />{online ? "Needs you" : "Offline"}
         {needsYou ? <span className="absolute right-[calc(50%-1.25rem)] top-0.5 rounded-full bg-accent px-1 text-[10px] font-semibold leading-4 text-[var(--accent-ink)]">{needsYou}</span> : null}
       </button>
     </nav>
@@ -431,29 +443,31 @@ function UnitProgress({ items }: { items: OutlineItem[] }) {
   return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} pages completed`}>{done}/{pages.length}</span>;
 }
 
-function MoreMenu({ base, handle, theme, onGoto, phoneExtras }: { base: string; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
+function MoreMenu({ base, packageId, online, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
+  const off = (label: string) => <span className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>;
   return (
     <details className="relative shrink-0" data-popover data-testid="studio-more">
       <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
         <MoreHorizontal aria-hidden className="size-4" /><span className="sr-only">More</span>
       </summary>
-      <div className="panel absolute right-0 z-50 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+      <div className="panel absolute right-0 z-50 mt-1 flex max-h-[calc(100dvh-4rem)] w-64 flex-col gap-0.5 overflow-y-auto p-1.5 text-sm shadow-lg">
         <span className="flex flex-col sm:hidden">
           <button type="button" data-close onClick={onGoto} className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Go to…</button>
           {phoneExtras}
-          <MenuLink href={`${base}/publish`}>Publish…</MenuLink>
+          {online ? <MenuLink href={`${base}/publish`}>Publish…</MenuLink> : off("Publish…")}
         </span>
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
-        <MenuLink href={`${base}/people`}>People</MenuLink>
-        <MenuLink href={`${base}/sources`}>Sources</MenuLink>
+        {online ? <MenuLink href={`${base}/people`}>People</MenuLink> : off("People")}
+        {online ? <MenuLink href={`${base}/sources`}>Sources</MenuLink> : off("Sources")}
         <div className="my-1 border-t border-edge-soft" />
         <MenuLink href="/workspace">All your courses</MenuLink>
         <MenuLink href="/portal">Discover</MenuLink>
         <MenuLink href="/guide">Guide</MenuLink>
         <div className="flex items-center justify-between px-2 py-1.5 text-ink">Theme <ThemeToggle initial={theme} /></div>
-        <form action="/auth/signout" method="post" className="border-t border-edge-soft pt-1">
+        <OfflineMenuSection packageId={packageId} />
+        <SignOutForm className="border-t border-edge-soft pt-1">
           <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Sign out{handle ? ` (${handle})` : ""}</button>
-        </form>
+        </SignOutForm>
       </div>
     </details>
   );

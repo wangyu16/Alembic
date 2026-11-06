@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseEnv } from "@/lib/supabase/env";
-import { docPageCsp, isDocPage, newNonce } from "@/lib/csp";
+import { OFFLINE_SHELL_HEADER, docPageCsp, isDocPage, isOfflinePage, newNonce, offlinePageCsp } from "@/lib/csp";
 import {
   PUBLIC_NOT_FOUND_REWRITE,
   isClientNavigation,
@@ -34,7 +34,25 @@ async function publicNotFound(request: NextRequest): Promise<NextResponse | null
   return NextResponse.next();
 }
 
+/**
+ * The offline page (Door F stage 2): its nonce and policy, and no session work. It is kept by the service worker, so
+ * it carries nothing about the person (the root layout leaves the site header out for it).
+ */
+function offlinePage(request: NextRequest): NextResponse {
+  const csp = offlinePageCsp(newNonce(), supabaseEnv().url);
+  request.headers.set("x-nonce", /'nonce-([^']+)'/.exec(csp)![1]!);
+  request.headers.set("content-security-policy", csp);
+  request.headers.set(OFFLINE_SHELL_HEADER, "1");
+  const r = NextResponse.next({ request });
+  r.headers.set(process.env["ALEMBIC_CSP"] === "enforce" ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", csp);
+  r.headers.set("cache-control", "no-store");
+  return r;
+}
+
 export async function middleware(request: NextRequest) {
+  if (isOfflinePage(request.nextUrl.pathname)) return offlinePage(request);
+  // Only the offline page may leave the site header out.
+  request.headers.delete(OFFLINE_SHELL_HEADER);
   const publicAnswer = await publicNotFound(request);
   if (publicAnswer) return publicAnswer;
 
@@ -114,5 +132,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/workspace/:path*", "/auth/:path*", "/p/:packageId", "/portal/element/:docId"],
+  matcher: ["/workspace/:path*", "/auth/:path*", "/p/:packageId", "/portal/element/:docId", "/offline"],
 };

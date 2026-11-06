@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docPageCsp, isDocPage, newNonce } from "./csp";
+import { docPageCsp, isDocPage, isOfflinePage, newNonce, offlinePageCsp } from "./csp";
 
 describe("document page CSP", () => {
   it("applies to course document pages only", () => {
@@ -21,5 +21,15 @@ describe("document page CSP", () => {
     expect(docPageCsp(newNonce(), "https://abc.supabase.co").split("; ")).toContain("worker-src 'self' blob:");
     expect(isDocPage("/workspace/settings")).toBe(false);
     expect(isDocPage("/push-sw.js")).toBe(false);
+  });
+  it("the offline page (Door F stage 2) has the same strict script policy, and only Alembic itself may frame it", () => {
+    expect(isOfflinePage("/offline")).toBe(true);
+    expect(isOfflinePage("/offline/x")).toBe(false);
+    const n = newNonce();
+    const p = offlinePageCsp(n, "https://abc.supabase.co");
+    expect(p).toContain(`script-src 'self' 'nonce-${n}' 'strict-dynamic' https://cdn.jsdelivr.net`);
+    expect(p).toContain("frame-ancestors 'self'");
+    expect(p).not.toContain("frame-ancestors 'none'");
+    expect(p).not.toContain("unsafe-eval");
   });
 });

@@ -1,0 +1,33 @@
+/**
+ * Send a page's text to the course through the sync route (RC.13): the one way a change kept on this device reaches
+ * the course, from the open editor, the offline page (Door F stage 2) and the sending of kept changes on reconnect.
+ * keepalive lets the browser finish it while the person leaves (it allows bodies up to 64 KB); a larger text is sent
+ * normally, which still completes on navigation inside the workspace.
+ */
+import type { SendResult } from "./scheduler";
+
+/** Ask every open editor to send what it holds now (sign-out); each passes its sending to `detail.wait`. */
+export const SEND_NOW_EVENT = "alembic:send-now";
+
+export interface SyncSend { packageId: string; path: string; text: string; baseVersion: string | null; syncId: string; ownerId: string; fromOpenEditor?: boolean }
+
+/**
+ * `ownerId`: whose text this is. The course refuses it when someone else is signed in (Door F stage 2 audit round 2
+ * H1: a tab left open after its person signed out never sends their text as the next person's); the text then stays
+ * on this device, still its owner's. `fromOpenEditor: false`: text kept on the device, not typed now.
+ */
+export async function sendSync(a: SyncSend): Promise<SendResult> {
+  const body = JSON.stringify({ path: a.path, text: a.text, baseVersion: a.baseVersion, syncId: a.syncId, ownerId: a.ownerId, ...(a.fromOpenEditor === false ? { fromOpenEditor: false } : {}) });
+  const url = `/workspace/${encodeURIComponent(a.packageId)}/sync`;
+  const send = (keepalive: boolean) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, keepalive });
+  try {
+    // keepalive allows 64 KB of BYTES (not characters: Greek, arrows and subscripts take more); past it, or if
+    // the browser refuses it, a normal request (RC.17).
+    const small = new TextEncoder().encode(body).length < 60_000;
+    const res = await (small ? send(true).catch(() => send(false)) : send(false));
+    const r = (await res.json().catch(() => null)) as SendResult | null;
+    return r ?? { ok: false, retryable: true, reason: "Couldn't reach Alembic." };
+  } catch {
+    return { ok: false, retryable: true, reason: "Couldn't reach Alembic." };
+  }
+}

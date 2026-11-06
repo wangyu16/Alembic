@@ -15,6 +15,11 @@ export interface DeviceDraft {
   synced?: boolean;
   /** The sync that carried exactly this text, recorded before it was sent: on reopening, the course is asked whether that sync arrived (audit r5 MEDIUM-1). */
   sentId?: string;
+  /**
+   * Whose text this is (Door F stage 2, audit round 1 H1): only its owner ever sees it, resumes it or sends it. Absent
+   * on records from before; those are adopted by the first person to open the page on this device after the change.
+   */
+  userId?: string;
 }
 
 /**
@@ -28,7 +33,19 @@ export function resumeFrom(
   course: { text: string; version: string | null },
   /** The sync that carried the kept text arrived (its reply was lost while the tab was closing, audit r4 H-1 / r5 MEDIUM-1). */
   courseHasKept = false,
+  /** Who is opening the page: another person's text is never shown or sent (audit round 1 H1). */
+  me?: string,
+  /**
+   * Opened from the copy kept on this device (the offline page), not from the course itself. Only then may a saved
+   * text newer than that copy be shown (audit round 1 M4); online the course is read fresh, and a version equal to the
+   * one edited from means someone restored it (audit round 2: showing ours would undo their restore).
+   */
+  fromDevice = false,
 ): { text: string; pending: { text: string; baseVersion: string | null } | null } {
+  if (kept && me !== undefined && kept.userId !== undefined && kept.userId !== me) return { text: course.text, pending: null };
+  // The person's own text, saved to the course, edited from exactly the version kept here: the course has moved on to
+  // it since this copy was kept. Show it; nothing to send.
+  if (fromDevice && kept && kept.synced === true && kept.text !== course.text && kept.baseVersion !== null && kept.baseVersion === course.version) return { text: kept.text, pending: null };
   if (!kept || kept.text === course.text || courseHasKept) return { text: course.text, pending: null };
   // Known unsent (RC.17); or a record from before the flag, only when the course hasn't moved since it
   // was edited (the old rule: such a record may hold text the course already has, audit r3 HIGH-1).
@@ -63,6 +80,86 @@ export interface DraftStore {
 }
 
 export const draftKey = (packageId: string, path: string) => `${packageId}:${path}`;
+
+/**
+ * Where another person's unsent text waits while someone else works on the page on this device (audit round 1 H1):
+ * outside the course's key range, so it is never listed, shown or sent for anyone else; it comes back for its owner.
+ */
+/** The device's person: the first to edit here after owners were recorded (records from before belong to them). */
+export const DEVICE_USER_KEY = "alembic.device.user";
+
+/**
+ * The device's person, set once and never overwritten (audit round 2 MEDIUM 1): records from before owners were
+ * kept are adopted only by them; anyone else's open puts such a record aside FOR them, so it is never lost to them.
+ */
+export function devicePerson(me: string, storage: Pick<Storage, "getItem" | "setItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage, now = Date.now()): string | null {
+  try {
+    const d = storage?.getItem(DEVICE_USER_KEY) ?? null;
+    if (d !== null) return d;
+    storage?.setItem(DEVICE_USER_KEY, me);
+    storage?.setItem(DEVICE_USER_SINCE_KEY, String(now));
+    return storage ? me : null;
+  } catch { return null; }
+}
+
+/** When the device's person was set (audit round 3): an unowned record saved after it comes from a tab still running
+ * the code from before owners (any person's), and belongs to whoever opens the page now. */
+export const DEVICE_USER_SINCE_KEY = "alembic.device.user.since";
+export function devicePersonSince(storage: Pick<Storage, "getItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage): number | null {
+  try { const v = Number(storage?.getItem(DEVICE_USER_SINCE_KEY) ?? NaN); return Number.isFinite(v) ? v : null; } catch { return null; }
+}
+
+/**
+ * May an open editor keep (and send) text as `owner` now? Only while the browser's own sign-in is that person
+ * (audit round 3: B typing in A's tab left open must never be stored as A's). `session`: who the browser says is signed
+ * in; null = nobody. On the offline page (`fromDevice`) the browser may not be able to say (undefined): allowed.
+ */
+export function mayKeepAs(session: string | null | undefined, owner: string | undefined, fromDevice: boolean): boolean {
+  if (!owner) return false;
+  if (session === undefined) return fromDevice;
+  return session === owner;
+}
+
+export const parkedKey = (userId: string, packageId: string, path: string) => `parked:${userId}:${packageId}:${path}`;
+export const parkedPrefix = (userId: string, packageId?: string) => `parked:${userId}:${packageId === undefined ? "" : `${packageId}:`}`;
+
+/**
+ * Ready a page's record on this device for `me` before the editor reads it: another person's unsent (or private) text
+ * is put aside for them; mine, put aside earlier, comes back. A record from before owners were kept is adopted when
+ * `adoptLegacy` (I am the device's person); otherwise it is put aside for `legacyOwner` (the device's person) when
+ * known, so its owner still reaches it, else left unowned where it is (never shown, never sent). Returns my record.
+ */
+export async function claimDraft(store: DraftStore, packageId: string, path: string, me: string, adoptLegacy: boolean, legacyOwner?: string | null, legacySince?: number | null): Promise<DeviceDraft | null> {
+  const key = draftKey(packageId, path);
+  let cur = await store.get(key);
+  if (cur && cur.userId === undefined) {
+    // Saved after the device's person was set: from a tab still running the old code; whoever reloads it opens it now.
+    const fromOldTab = typeof legacySince === "number" && cur.savedAt > legacySince;
+    if (adoptLegacy || fromOldTab) { cur = { ...cur, userId: me }; await store.put(cur); }
+    else if (legacyOwner) { cur = { ...cur, userId: legacyOwner }; await store.put(cur); } // theirs: put aside for them below
+    else {
+      // Owner unknown (no device storage at all): moved out of the way, never shown or sent, never overwritten.
+      await store.put({ ...cur, key: parkedKey("orphan", packageId, path) });
+      await store.delete(key);
+      return null;
+    }
+  }
+  if (cur && cur.userId !== me) {
+    // Someone else's: theirs to keep if it hasn't reached the course (or is private); otherwise it is spent.
+    if (cur.synced !== true || cur.private) await store.put({ ...cur, key: parkedKey(cur.userId!, packageId, path) });
+    await store.delete(key);
+    cur = null;
+  }
+  if (!cur) {
+    const mine = await store.get(parkedKey(me, packageId, path));
+    if (mine) {
+      cur = { ...mine, key };
+      await store.put(cur);
+      await store.delete(mine.key);
+    }
+  }
+  return cur;
+}
 
 export class MemoryDraftStore implements DraftStore {
   private readonly m = new Map<string, DeviceDraft>();

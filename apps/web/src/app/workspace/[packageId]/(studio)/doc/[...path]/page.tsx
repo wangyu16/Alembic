@@ -92,7 +92,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     <main className="flex h-full flex-col">
       {message ? <p className="notice mx-3 mt-2 text-sm" role="status" data-testid="doc-message">{message}</p> : null}
       <div className="min-h-0 flex-1">
-        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
+        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} userId={user.id} commit={head} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
           savedAt={savedAt}
           historyHref={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`}
           bar={<>

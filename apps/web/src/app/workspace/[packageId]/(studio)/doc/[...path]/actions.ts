@@ -47,7 +47,7 @@ export async function mintUidAction(): Promise<string> {
 }
 
 /** The text of one version of a document (members only), for live updates in an open editor. */
-export async function readVersionAction(packageId: string, path: string, commitSha: string, version: string): Promise<string | null> {
+export async function readVersionAction(packageId: string, path: string, commitSha: string, version: string, haveCommit?: string): Promise<string | null> {
   const { supabase, user } = await signedIn();
   if (!user) return null;
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
@@ -55,6 +55,10 @@ export async function readVersionAction(packageId: string, path: string, commitS
   let p: string;
   try { p = normalizePath(path); } catch { return null; }
   const c = await courseRepo(packageId);
+  // A version of an older commit than the one the editor shows is never brought in over it (Door F stage 2 audit
+  // round 1 L1: a row recorded late, e.g. while keeping a course for offline use against a lagging head).
+  if (c && haveCommit && /^[0-9a-f]{40}$/.test(haveCommit) && haveCommit !== commitSha
+    && await c.client.isAncestor({ owner: c.owner, repo: c.name }, commitSha, haveCommit).catch(() => false)) return null;
   const text = c ? await c.repo.readFile(commitSha, p).catch((e) => { if (githubBusy(e)) return null; throw e; }) : null; // RC.12: the update arrives with the next one
   return text !== null && textVersion(text) === version ? text : null;
 }

@@ -1,0 +1,296 @@
+"use client";
+/**
+ * The offline page's content (Door F stage 2): the kept course's outline and pages, the same editor with the same
+ * device saving (so an edit here is an ordinary change kept on this device, sent when the connection is back), and
+ * plain "offline" for what needs a connection.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Lock, MoreHorizontal, PanelLeft } from "lucide-react";
+import { newDocId } from "@alembic/package-contract";
+import { EmbeddedEditor } from "@/lib/orz-editor/embedded-editor";
+import { kindOfPath, loadKit, type OrzKind } from "@/lib/orz-editor/kit";
+import { sendSync } from "@/lib/device-save/send-sync";
+import { IndexedDbSnapshotStore } from "@/lib/offline/snapshot-store";
+import { CachePictureStore } from "@/lib/offline/pictures";
+import { confirmPerson, noteKeptLanded, sendOwnChanges, signingOut } from "@/lib/offline/browser";
+import { keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
+import type { CourseSnapshot } from "@/lib/offline/policy";
+import type { OutlineItem } from "@/lib/studio-outline";
+import { browserSupabase } from "@/lib/supabase/browser";
+import { syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
+
+/** What needs a connection (offline-v3.md): each says "offline" here. */
+const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "Replace", "People"];
+
+function readAt(): { c: string | null; p: string | null; warm: boolean } {
+  const q = new URLSearchParams(window.location.search);
+  return { c: q.get("c"), p: q.get("p"), warm: q.get("warm") === "1" };
+}
+
+export function OfflineApp({ nonce }: { nonce?: string }) {
+  const [at, setAt] = useState<{ c: string | null; p: string | null; warm: boolean } | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [online, setOnline] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+
+  useEffect(() => { setAt(readAt()); }, []);
+  // Kept while online (a hidden frame of the studio): open the three editors once, so the helper keeps their files.
+  useEffect(() => {
+    if (!at?.warm) return;
+    void Promise.allSettled((["md", "slides", "paged"] as OrzKind[]).map((k) => loadKit(k))).then(() => {
+      window.parent?.postMessage({ type: "alembic-offline-warmed" }, window.location.origin);
+    });
+  }, [at?.warm]);
+
+  const load = useCallback(async (where: { c: string | null; p: string | null }) => {
+    const store = new IndexedDbSnapshotStore();
+    try {
+      const [all, settings] = await Promise.all([store.list(), store.settings()]);
+      setOpened(openKept(all, settings, Date.now(), where, signingOut()));
+    } catch {
+      setOpened({ kind: "list", courses: [] });
+    }
+  }, []);
+  useEffect(() => { if (at && !at.warm) void load(at); }, [at, load]);
+
+  // Back online: a course this person can no longer open is cleared now (the next connection), and the page says so.
+  useEffect(() => {
+    const f = () => {
+      setOnline(navigator.onLine);
+      // Back online: confirm who is signed in (clears what they may no longer keep), then send their kept changes in
+      // every course (audit round 1 M3); the page open here sends its own.
+      if (navigator.onLine && at && !at.warm) {
+        void (async () => {
+          const who = await confirmPerson();
+          await load(at);
+          if (!who) return;
+          const open = at.c && at.p ? new Set([`${at.c}:${at.p}`]) : new Set<string>();
+          await sendOwnChanges(who.userId, undefined, open, (pkg, id) => syncStatusAction(pkg, id)).catch(() => null);
+        })();
+      }
+    };
+    f();
+    window.addEventListener("online", f);
+    window.addEventListener("offline", f);
+    return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); };
+  }, [at, load]);
+
+  const go = (c: string | null, p: string | null) => {
+    const next = { c, p, warm: false };
+    window.history.pushState(null, "", offlineHref(c, p));
+    setAt(next);
+    setOutlineOpen(false);
+  };
+  // Menus behave as in the studio: a click elsewhere, Esc or opening another closes an open one.
+  useEffect(() => {
+    const close = (inside?: Node | null) => document.querySelectorAll<HTMLDetailsElement>("details[data-popover][open]").forEach((d) => { if (!inside || !d.contains(inside)) d.open = false; });
+    const down = (e: PointerEvent) => close(e.target as Node);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("pointerdown", down);
+    window.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key); };
+  }, []);
+  useEffect(() => {
+    const pop = () => setAt(readAt());
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
+
+  if (!at || at.warm) return null;
+  if (!opened) return <main className="p-6 text-muted">Opening…</main>;
+
+  const course = opened.kind === "course" ? opened.course : null;
+  const back = course ? (opened.kind === "course" && opened.page ? `/workspace/${encodeURIComponent(course.packageId)}/doc/${opened.page.path.split("/").map(encodeURIComponent).join("/")}` : `/workspace/${encodeURIComponent(course.packageId)}/course`) : "/workspace";
+
+  return (
+    <div className="fixed inset-0 flex flex-col bg-canvas" data-testid="offline-page">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge bg-surface px-2 text-sm sm:gap-3 sm:px-3">
+        {course ? (
+          <button type="button" onClick={() => setOutlineOpen((v) => !v)} aria-pressed={outlineOpen} className="rounded-md p-1.5 text-muted hover:bg-elevated hover:text-ink md:hidden" title="Course outline">
+            <PanelLeft aria-hidden className="size-[18px]" /><span className="sr-only">Course outline</span>
+          </button>
+        ) : null}
+        <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-muted">
+          <button type="button" onClick={() => go(null, null)} className="shrink-0 hover:text-ink">Courses</button>
+          {course ? <><ChevronRight aria-hidden className="size-3.5 shrink-0" /><button type="button" onClick={() => go(course.packageId, null)} className="min-w-0 truncate font-serif text-[15px] text-ink hover:text-accent">{course.title}</button></> : null}
+          {course && opened.kind === "course" && opened.page ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="hidden truncate text-ink sm:inline">{pageLabel(course, opened.page.path)}</span></> : null}
+        </nav>
+        {/* The bar says Offline once, plainly; back online, it offers the course itself. */}
+        {online ? (
+          <a href={back} className="btn btn-primary btn-sm shrink-0" data-testid="offline-back-online">Back online: open the course</a>
+        ) : (
+          <span className="shrink-0 text-xs font-medium text-warn" data-testid="offline-label" title="You're offline. Changes are kept on this device and go to the course when you're back online.">Offline</span>
+        )}
+        <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
+        <details className="relative shrink-0" data-popover data-testid="offline-more">
+          <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="More">
+            <MoreHorizontal aria-hidden className="size-4" /><span className="sr-only">More</span>
+          </summary>
+          <div className="panel absolute right-0 z-50 mt-1 flex w-56 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
+            {NEEDS_CONNECTION.map((label) => (
+              <span key={label} className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>
+            ))}
+          </div>
+        </details>
+      </header>
+
+      <div className="relative flex min-h-0 flex-1">
+        {course ? (
+          <aside className={`${outlineOpen ? "absolute inset-y-0 left-0 z-30 flex shadow-lg" : "hidden"} w-72 max-w-[85vw] shrink-0 flex-col border-r border-edge bg-surface md:static md:flex md:shadow-none`} aria-label="Course outline">
+            <KeptOutline course={course} current={opened.kind === "course" && opened.page ? opened.page.path : null} onOpen={(p) => go(course.packageId, p)} />
+          </aside>
+        ) : null}
+        <main className="min-w-0 flex-1 overflow-auto">
+          {opened.kind === "list" || opened.kind === "not-kept" ? (
+            <CourseList opened={opened} online={online} onOpen={(c) => go(c, null)} />
+          ) : opened.page === null ? (
+            <div className="mx-auto max-w-xl p-6 text-sm">
+              <h1 className="font-serif text-2xl text-ink">{opened.course.title}</h1>
+              <p className="mt-2 text-muted">As it was when you last opened it online, on {new Date(opened.course.savedAt).toLocaleDateString([], { month: "long", day: "numeric" })}. Choose a page from the outline: you can read it, change it and preview it here. Your changes are kept on this device and go to the course when you're back online.</p>
+            </div>
+          ) : opened.page.kept === null || !kindOfPath(opened.page.path) ? (
+            <div className="mx-auto max-w-xl p-6 text-sm text-muted">
+              <p>This page isn't kept on this device{opened.page.path.startsWith("private/") ? " (private pages are kept only when that is turned on for the course, in its More menu)" : ""}. It opens when you're back online.</p>
+            </div>
+          ) : (
+            <KeptPageEditor key={`${opened.course.packageId}:${opened.page.path}`} course={opened.course} path={opened.page.path} nonce={nonce} userId={opened.course.userId} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function CourseList({ opened, online, onOpen }: { opened: Extract<Opened, { kind: "list" | "not-kept" }>; online: boolean; onOpen: (c: string) => void }) {
+  return (
+    <div className="mx-auto max-w-xl p-6 text-sm">
+      <h1 className="font-serif text-2xl text-ink">{online ? "Courses kept on this device" : "You're offline"}</h1>
+      {opened.kind === "not-kept" ? <p className="mt-2 text-muted" role="status">That course isn't kept on this device, so it opens only with a connection.</p> : null}
+      {opened.courses.length ? (
+        <>
+          <p className="mt-2 text-muted">These courses are kept on this device. Open one to read and change its pages; changes go to the course when you're back online.</p>
+          <ul className="mt-4 flex flex-col gap-1">
+            {opened.courses.map((s) => (
+              <li key={s.packageId}>
+                <button type="button" onClick={() => onOpen(s.packageId)} className="flex w-full items-baseline justify-between gap-3 rounded-md border border-edge px-3 py-2 text-left hover:bg-elevated">
+                  <span className="truncate font-serif text-base text-ink">{s.title}</span>
+                  <span className="shrink-0 text-xs text-muted">{new Date(s.savedAt).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="mt-2 text-muted">No course is kept on this device yet. The courses you open while online are kept here, so you can work on them without a connection.</p>
+      )}
+    </div>
+  );
+}
+
+function KeptOutline({ course, current, onOpen }: { course: CourseSnapshot; current: string | null; onOpen: (path: string) => void }) {
+  const o = useMemo(() => keptOutline(course), [course]);
+  const unitOf = current && o ? o.units.find((u) => u.items.some((i) => i.path === current))?.slug ?? null : null;
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(unitOf ? [unitOf] : []));
+  const item = (i: OutlineItem) => (
+    <button key={i.path} type="button" onClick={() => onOpen(i.path)} aria-current={i.path === current ? "page" : undefined}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left ${i.path === current ? "bg-[var(--accent-soft)] text-accent" : "text-ink hover:bg-elevated"}`}>
+      <span className="min-w-0 flex-1 truncate">{i.label}</span>
+      {i.private ? <Lock aria-label="private" className="size-3 shrink-0 text-muted" /> : null}
+    </button>
+  );
+  // An outline from before it was kept: the pages by name.
+  const flat = Object.keys(course.pages).sort();
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 text-sm">
+      {!o ? flat.map((p) => item({ label: pageLabel(course, p), path: p, state: null })) : (
+        <>
+          {o.course.length ? <Group label="Course">{o.course.map(item)}</Group> : null}
+          {o.units.length ? (
+            <Group label={o.unitsLabel}>
+              {o.units.map((u, k) => (
+                <div key={u.slug}>
+                  <button type="button" aria-expanded={expanded.has(u.slug)} onClick={() => setExpanded((s) => { const n = new Set(s); if (n.has(u.slug)) n.delete(u.slug); else n.add(u.slug); return n; })}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-ink hover:bg-elevated">
+                    {expanded.has(u.slug) ? <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted" /> : <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted" />}
+                    <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted">{k + 1}</span>
+                    <span className="min-w-0 flex-1 truncate">{u.title}</span>
+                  </button>
+                  {expanded.has(u.slug) ? <div className="ml-6 border-l border-edge-soft pl-1">{u.items.map(item)}</div> : null}
+                </div>
+              ))}
+            </Group>
+          ) : null}
+          {o.semester?.items.length ? <Group label={o.semester.title ? `This semester · ${o.semester.title}` : "This semester"}>{o.semester.items.map(item)}</Group> : null}
+          {o.private.length ? <Group label="Private">{o.private.map(item)}</Group> : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Group({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="mb-3">
+      <h2 className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</h2>
+      {children}
+    </div>
+  );
+}
+
+/** Who the browser says is signed in; offline it may not be able to say (undefined), and the kept course's person edits. */
+async function offlineSessionUser(): Promise<string | null | undefined> {
+  try {
+    const { data, error } = await browserSupabase().auth.getSession();
+    if (error) return undefined;
+    return data.session?.user.id ?? (navigator.onLine ? null : undefined);
+  } catch { return undefined; }
+}
+
+/** One kept page in the same editor as online, with the same saving on this device. */
+function KeptPageEditor({ course, path, nonce, userId }: { course: CourseSnapshot; path: string; nonce?: string | undefined; userId: string }) {
+  const kept = course.pages[path]!;
+  const kind = kindOfPath(path)!;
+  const [assets, setAssets] = useState<Map<string, string> | null>(null);
+  // The course's kept pictures, for the preview (a picture not kept shows its description).
+  useEffect(() => {
+    let gone = false;
+    const urls: string[] = [];
+    void (async () => {
+      const m = new Map<string, string>();
+      if (course.pictures.kept && typeof caches !== "undefined") {
+        const pics = new CachePictureStore(caches, window.location.origin);
+        await Promise.all(Object.keys(course.pictures.paths).map(async (p) => {
+          const b = await pics.get(course.packageId, p).catch(() => null);
+          if (b) { const u = URL.createObjectURL(b); urls.push(u); m.set(p, u); }
+        }));
+      }
+      if (!gone) setAssets(m);
+    })();
+    return () => { gone = true; urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [course]);
+  if (!assets) return <p className="p-4 text-sm text-muted">Opening…</p>;
+  return (
+    <div className="h-full">
+      <h1 className="sr-only">{pageLabel(course, path)}</h1>
+      <EmbeddedEditor
+        kind={kind}
+        packageId={course.packageId}
+        docPath={path}
+        text={kept.text}
+        baseVersion={kept.version}
+        isPrivate={kept.private}
+        fromDevice
+        userId={userId}
+        onLanded={(t) => noteKeptLanded(course.packageId, path, t)}
+        sessionUser={offlineSessionUser}
+        {...(nonce ? { nonce } : {})}
+        assetUrls={assets}
+        savedAt={null}
+        readCourseText={async (p) => course.pages[p]?.text ?? null}
+        syncStatus={(id) => (navigator.onLine ? syncStatusAction(course.packageId, id) : Promise.reject(new Error("offline")))}
+        mintUid={async () => newDocId()}
+        sync={(a) => sendSync(a)}
+      />
+    </div>
+  );
+}

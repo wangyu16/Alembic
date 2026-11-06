@@ -1,13 +1,33 @@
 /*
- * Alembic's notifications helper (web push for Needs you; docs/specs/v3/web-push-v3.md).
- * It shows a notification and opens its page when tapped. It caches nothing and handles
- * no page requests (working offline is a separate piece of work).
+ * Alembic's helper in the browser (one per site):
+ *
+ * 1. Notifications (web push for Needs you; docs/specs/v3/web-push-v3.md): shows a notification and opens its page
+ *    when tapped.
+ * 2. Offline courses (Door F stage 2; docs/specs/v3/offline-v3.md): keeps the offline page (/offline) with its own
+ *    files and the editor's pinned script, and sends a workspace page to /offline ONLY when the network fails.
+ *    Online it never answers from what it keeps. The courses themselves are kept by the pages (IndexedDB), not here.
  *
  * A static file (a browser loads it directly), so plain JavaScript.
  */
 /* eslint-disable no-restricted-globals */
 
-self.addEventListener("install", () => { self.skipWaiting(); });
+const OFFLINE_CACHE = "alembic-offline-v1";
+const OFFLINE_URL = "/offline";
+const META_URL = "/__alembic-offline-meta";
+/*
+ * The editor's pinned script (CodeMirror, loaded by the orz editors from jsDelivr with this integrity). Kept so the
+ * editor is the same offline. push-sw.test.ts checks these against the installed editor packages.
+ */
+const EDITOR_SCRIPTS = [
+  { url: "https://cdn.jsdelivr.net/npm/orz-markdown@2.5.0/vendor/codemirror6.js", integrity: "sha384-265qYkDUs7Cbe/xL4/g6l08dOgRZWX+BGgzt+eU1/BQhla54z4ErWI4XSIekaIC+" },
+];
+const EDITOR_URLS = new Set(EDITOR_SCRIPTS.map((s) => s.url));
+
+self.addEventListener("install", (event) => {
+  self.skipWaiting();
+  // Best effort: notifications never wait on (or fail because of) the offline page.
+  if (event && typeof event.waitUntil === "function") event.waitUntil(keepOfflinePage().catch(() => undefined));
+});
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
 
 /** Only addresses inside the workspace on this site; anything else opens the workspace. */
@@ -39,4 +59,131 @@ self.addEventListener("notificationclick", (event) => {
   const url = safeUrl(event.notification.data && event.notification.data.url);
   // A new window rather than taking over an open one: an open page may hold unsaved work.
   event.waitUntil(self.clients.openWindow(url));
+});
+
+/* ---------- Offline courses ---------- */
+
+/** The site's own build files the offline page's HTML names (scripts, styles, fonts). */
+function staticUrls(html) {
+  const out = new Set();
+  for (const m of html.matchAll(/\/_next\/static\/[^"'\s<>()\\]+/g)) out.add(m[0]);
+  return [...out].sort();
+}
+
+/**
+ * Keep (or bring up to date) the offline page, its build files and the editor's pinned script. Returns the build's
+ * key, so a page can tell whether the editors' own files still need to be kept (see /offline?warm=1).
+ */
+async function keepOfflinePage() {
+  const res = await fetch(OFFLINE_URL, { cache: "no-store", credentials: "same-origin", redirect: "follow" });
+  if (!res.ok || res.redirected) throw new Error("offline page not available");
+  const html = await res.clone().text();
+  const statics = staticUrls(html);
+  const files = await Promise.all(statics.map(async (u) => {
+    const r = await fetch(u, { credentials: "same-origin" });
+    if (!r.ok) throw new Error("missing " + u);
+    return [u, r];
+  }));
+  const scripts = await Promise.all(EDITOR_SCRIPTS.map(async (s) => {
+    const r = await fetch(s.url, { mode: "cors", credentials: "omit", integrity: s.integrity });
+    if (!r.ok) throw new Error("missing " + s.url);
+    return [s.url, r];
+  }));
+  const cache = await caches.open(OFFLINE_CACHE);
+  const build = statics.join("\n");
+  const old = await cache.match(META_URL).then((m) => (m ? m.json() : null)).catch(() => null);
+  if (!old || old.build !== build) {
+    // A new build: the previous build's files are of no use any more.
+    for (const req of await cache.keys()) await cache.delete(req);
+  }
+  await cache.put(OFFLINE_URL, res);
+  for (const [u, r] of files) await cache.put(u, r);
+  for (const [u, r] of scripts) await cache.put(u, r);
+  await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now() }), { headers: { "content-type": "application/json" } }));
+  return build;
+}
+
+self.addEventListener("message", (event) => {
+  const data = event.data || {};
+  if (data.type !== "offline-keep") return;
+  const reply = (msg) => { const port = event.ports && event.ports[0]; if (port) port.postMessage(msg); };
+  event.waitUntil(keepOfflinePage().then((build) => reply({ ok: true, build }), () => reply({ ok: false })));
+});
+
+/** A workspace page the offline page stands in for, and where in it: /offline?c=<course>&p=<page>. */
+function offlineAddress(url) {
+  const m = /^\/workspace(?:\/([^/]+)(?:\/(.*))?)?\/?$/.exec(url.pathname);
+  if (!m) return null;
+  const course = m[1] ? safeDecode(m[1]) : null;
+  const rest = m[2] || "";
+  if (course === "offline-access" || course === "settings") return OFFLINE_URL;
+  const q = new URLSearchParams();
+  if (course) q.set("c", course);
+  const doc = /^(?:doc|history)\/(.+)$/.exec(rest);
+  const page = doc ? doc[1].split("/").map(safeDecode).join("/") : url.searchParams.get("from");
+  if (course && page) q.set("p", page);
+  const s = q.toString();
+  return s ? OFFLINE_URL + "?" + s : OFFLINE_URL;
+}
+
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
+/** Is this request from the offline page (its own build files are kept as it loads them)? */
+async function fromOfflinePage(event) {
+  if (!event.clientId) return false;
+  const c = await self.clients.get(event.clientId).catch(() => null);
+  if (!c) return false;
+  try { return new URL(c.url).pathname === OFFLINE_URL; } catch { return false; }
+}
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  let url;
+  try { url = new URL(req.url); } catch { return; }
+  const same = url.origin === self.location.origin;
+
+  if (same && req.mode === "navigate") {
+    if (url.pathname === OFFLINE_URL) {
+      event.respondWith(fetch(req).catch(() => caches.open(OFFLINE_CACHE).then((c) => c.match(OFFLINE_URL)).then((r) => r || Response.error())));
+      return;
+    }
+    const target = offlineAddress(url);
+    if (!target) return;
+    // The network first, always; only when it fails does the kept offline page stand in.
+    event.respondWith(fetch(req).catch(async () => {
+      const kept = await caches.open(OFFLINE_CACHE).then((c) => c.match(OFFLINE_URL));
+      return kept ? Response.redirect(new URL(target, self.location.origin).href, 302) : Response.error();
+    }));
+    return;
+  }
+
+  if (same && url.pathname.startsWith("/_next/static/")) {
+    event.respondWith((async () => {
+      try {
+        const res = await fetch(req);
+        // The offline page's own files (also the editors it loads) are kept as it loads them online.
+        if (res.ok && (await fromOfflinePage(event))) {
+          const copy = res.clone();
+          event.waitUntil(caches.open(OFFLINE_CACHE).then((c) => c.put(url.pathname + url.search, copy)).catch(() => undefined));
+        }
+        return res;
+      } catch (e) {
+        const kept = await caches.open(OFFLINE_CACHE).then((c) => c.match(url.pathname + url.search));
+        if (kept) return kept;
+        throw e;
+      }
+    })());
+    return;
+  }
+
+  if (EDITOR_URLS.has(url.href)) {
+    event.respondWith(fetch(req).catch(async (e) => {
+      const kept = await caches.open(OFFLINE_CACHE).then((c) => c.match(url.href));
+      if (kept) return kept;
+      throw e;
+    }));
+  }
 });

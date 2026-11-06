@@ -5,6 +5,8 @@ import { SiteHeader } from "@/components/site-header";
 import { HideInStudio } from "@/components/hide-in-studio";
 import { v3Enabled } from "@/lib/db";
 import { getRenderTheme } from "@/lib/theme";
+import { headers } from "next/headers";
+import { OFFLINE_SHELL_HEADER } from "@/lib/csp";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -38,6 +40,8 @@ export default async function RootLayout({
   // Read the theme cookie server-side so the chosen theme is applied on first
   // paint (no flash) and matches server-rendered markdown output.
   const theme = await getRenderTheme();
+  // The offline page is kept on the device: it carries nothing about the person, so no site header (Door F stage 2).
+  const offlineShell = (await headers()).get(OFFLINE_SHELL_HEADER) === "1";
   return (
     <html
       lang="en"
@@ -45,9 +49,11 @@ export default async function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <HideInStudio enabled={v3Enabled()}>
-          <SiteHeader />
-        </HideInStudio>
+        {offlineShell ? null : (
+          <HideInStudio enabled={v3Enabled()}>
+            <SiteHeader />
+          </HideInStudio>
+        )}
         {children}
       </body>
     </html>

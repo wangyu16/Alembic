@@ -5,12 +5,26 @@ import { EmbeddedEditor, type EmbeddedEditorHandle } from "@/lib/orz-editor/embe
 import type { OrzKind } from "@/lib/orz-editor/kit";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
-import type { SendResult } from "@/lib/device-save/scheduler";
+import { sendSync } from "@/lib/device-save/send-sync";
+import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 
-export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null }) {
+export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
   const others = usePresence(p.packageId, p.path);
   const assetMap = useMemo(() => new Map(p.assets ?? []), [p.assets]);
+
+  // A course kept on this device (Door F stage 2) keeps this page as it opened, so offline it starts from here.
+  useEffect(() => { noteKeptVersion(p.packageId, p.path, p.text, p.version); }, [p.packageId, p.path, p.text, p.version]);
+
+  // The commit the text on screen comes from: a version row of an older commit never replaces it (audit round 1 L1).
+  const have = useRef<string | undefined>(p.commit);
+  const take = (row: { version: string; commit_sha: string }) =>
+    readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current).then((text) => {
+      if (text === null) return;
+      have.current = row.commit_sha;
+      ed.current?.applyRemote(text, row.version);
+      noteKeptVersion(p.packageId, p.path, text, row.version);
+    });
 
   // Live updates (A8): a new version of this document (a co-author's sync, an edit on GitHub) comes in while it is open.
   useEffect(() => {
@@ -27,9 +41,8 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "doc_versions", filter: `package_id=eq.${p.packageId}` }, (msg: { new: unknown }) => {
           const row = msg.new as { path?: string; version?: string; commit_sha?: string };
           if (row.path !== p.path || !row.version || !row.commit_sha) return;
-          void readVersionAction(p.packageId, p.path, row.commit_sha, row.version).then((text) => {
-            if (text !== null) ed.current?.applyRemote(text, row.version!);
-          });
+          if (row.commit_sha === have.current) return;
+          void take({ version: row.version, commit_sha: row.commit_sha });
         })
         .subscribe((state: string) => {
           if (state !== "SUBSCRIBED" || gone) return;
@@ -39,9 +52,8 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
             .then(({ data: rows }: { data: unknown[] | null }) => {
               const row = rows?.[0] as { version: string; commit_sha: string } | undefined;
               if (!row || row.version === p.version) return;
-              void readVersionAction(p.packageId, p.path, row.commit_sha, row.version).then((text) => {
-                if (text !== null) ed.current?.applyRemote(text, row.version);
-              });
+              if (row.commit_sha === have.current) return;
+              void take(row);
             });
         });
     })();
@@ -73,6 +85,9 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
+      {...(p.userId ? { userId: p.userId } : {})}
+      onLanded={(t) => noteKeptLanded(p.packageId, p.path, t)}
+      sessionUser={async () => (await browserSupabase().auth.getSession()).data.session?.user.id ?? null}
     />
       </div>
     </div>
@@ -112,25 +127,4 @@ function usePresence(packageId: string, path: string): string[] {
     return () => { gone = true; if (channel) void sb.removeChannel(channel); };
   }, [packageId, path]);
   return others;
-}
-
-/**
- * Send to the course through the sync route (RC.13). keepalive lets the browser finish it while the
- * person leaves (it allows bodies up to 64 KB); a larger text is sent normally, which still completes
- * on navigation inside the workspace.
- */
-async function sendSync(a: { packageId: string; path: string; text: string; baseVersion: string | null; syncId: string }): Promise<SendResult> {
-  const body = JSON.stringify({ path: a.path, text: a.text, baseVersion: a.baseVersion, syncId: a.syncId });
-  const url = `/workspace/${encodeURIComponent(a.packageId)}/sync`;
-  const send = (keepalive: boolean) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, keepalive });
-  try {
-    // keepalive allows 64 KB of BYTES (not characters: Greek, arrows and subscripts take more); past it, or if
-    // the browser refuses it, a normal request (RC.17).
-    const small = new TextEncoder().encode(body).length < 60_000;
-    const res = await (small ? send(true).catch(() => send(false)) : send(false));
-    const r = (await res.json().catch(() => null)) as SendResult | null;
-    return r ?? { ok: false, retryable: true, reason: "Couldn't reach Alembic." };
-  } catch {
-    return { ok: false, retryable: true, reason: "Couldn't reach Alembic." };
-  }
 }
