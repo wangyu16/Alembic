@@ -11,6 +11,7 @@
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ensurePersistentStorage, type PersistAnswer } from "@/lib/persist-storage";
 import Link from "next/link";
 import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
@@ -456,14 +457,20 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // Page menu says when. The bar speaks up only when it matters: saving now, offline (at once, not at the next try),
   // or refused.
   const pendingHere = status.kind !== "synced";
+  // Door F stage 1: once a change is kept on this device, ask the browser to keep it; if it won't, say so while
+  // the change is still only here.
+  const [keep, setKeep] = useState<PersistAnswer | null>(null);
+  useEffect(() => { if (pendingHere && keep === null) void ensurePersistentStorage().then(setKeep); }, [pendingHere, keep]);
   const short = !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
-    : pendingHere && (offline || status.kind === "retrying") ? "Offline: kept on this device"
+    : pendingHere && (offline || status.kind === "retrying") ? (keep === "refused" ? "Offline: kept on this device for now" : "Offline: kept on this device")
     : status.kind === "syncing" ? "Saving…" : null;
+  // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
+  const tip = short?.endsWith("for now") ? `${label} This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
   const controls = (
     <>
       {p.bar}
-      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : short === "Offline: kept on this device" ? "text-warn" : "text-muted"}`} title={label} data-testid="sync-attention">{short}</span> : null}
-      {short ? <span aria-hidden title={label} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : short === "Offline: kept on this device" ? "bg-warn" : "bg-muted"}`} /> : null}
+      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : short?.startsWith("Offline:") ? "text-warn" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
+      {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : short?.startsWith("Offline:") ? "bg-warn" : "bg-muted"}`} /> : null}
       <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
       <details className="relative shrink-0" data-popover data-testid="page-menu">
         <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>
