@@ -557,14 +557,37 @@ export class GitHubClient {
     moveTimeoutMs?: number;
   }): Promise<{ commitShas: string[]; head: string }> {
     const branch = input.branch ?? "main";
-    const { owner, repo } = input.coords;
     if (input.steps.length === 0) return { commitShas: [], head: input.expectedHead };
-    const base = await this.request<{ tree: { sha: string } }>(
-      "GET",
-      `/repos/${owner}/${repo}/git/commits/${input.expectedHead}`,
-    );
-    let parent = input.expectedHead;
-    let tree = base.tree.sha;
+    const built = await this.buildChain({ coords: input.coords, parent: input.expectedHead, steps: input.steps });
+    if (input.beforeMove) await input.beforeMove(built.commitShas);
+    await this.moveRef({
+      coords: input.coords,
+      branch,
+      expectedHead: input.expectedHead,
+      to: built.head,
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.moveTimeoutMs !== undefined ? { moveTimeoutMs: input.moveTimeoutMs } : {}),
+    });
+    return { commitShas: built.commitShas, head: built.head };
+  }
+
+  /**
+   * Create a chain of commits on `parent` (each step's tree on the previous
+   * one) WITHOUT moving any branch (write-batching v3: a course's waiting
+   * saves are built as one chain, and the branch moves once at the end).
+   * The commits are real objects, readable by SHA. `parentTree` (the
+   * parent's tree, when the caller knows it) saves reading the parent commit.
+   */
+  async buildChain(input: {
+    coords: RepoCoords;
+    parent: string;
+    parentTree?: string;
+    steps: Array<{ message: string; files: ChainFile[] }>;
+  }): Promise<{ commitShas: string[]; head: string; tree: string }> {
+    const { owner, repo } = input.coords;
+    let tree: string =
+      input.parentTree ?? (await this.request<{ tree: { sha: string } }>("GET", `/repos/${owner}/${repo}/git/commits/${input.parent}`)).tree.sha;
+    let parent = input.parent;
     const commitShas: string[] = [];
     for (const step of input.steps) {
       const entries = await mapWithConcurrency(step.files, BLOB_UPLOAD_CONCURRENCY, async (f) => {
@@ -576,7 +599,7 @@ export class GitHubClient {
         }
         return { path: f.path, mode: "100644", type: "blob", content: f.content };
       });
-      const newTree = await this.request<{ sha: string }>("POST", `/repos/${owner}/${repo}/git/trees`, {
+      const newTree: { sha: string } = await this.request<{ sha: string }>("POST", `/repos/${owner}/${repo}/git/trees`, {
         base_tree: tree,
         tree: entries,
       });
@@ -589,19 +612,44 @@ export class GitHubClient {
       parent = commit.sha;
       tree = newTree.sha;
     }
-    if (input.beforeMove) await input.beforeMove(commitShas);
+    return { commitShas, head: parent, tree };
+  }
+
+  /** A commit's message (the committer reads a landed row's trailers from it). */
+  async getCommitMessage(coords: RepoCoords, sha: string): Promise<string> {
+    const c = await this.request<{ message: string }>("GET", `/repos/${coords.owner}/${coords.repo}/git/commits/${sha}`);
+    return c.message;
+  }
+
+  /**
+   * Move a branch from `expectedHead` to `to` (a descendant), guarded as
+   * `commitChain`'s move: the head is re-read right before the update (a
+   * rewind is caught), the update is a non-force PATCH (a push meanwhile is
+   * caught), and an aborted signal stops it. Throws `HeadMovedError`;
+   * nothing is moved in that case.
+   */
+  async moveRef(input: {
+    coords: RepoCoords;
+    branch?: string;
+    expectedHead: string;
+    to: string;
+    signal?: AbortSignal;
+    /** Hard limit for the ref update request (default 20 s). */
+    moveTimeoutMs?: number;
+  }): Promise<void> {
+    const branch = input.branch ?? "main";
+    const { owner, repo } = input.coords;
     const now = await this.getRefSha(input.coords, `heads/${branch}`);
     if (now !== input.expectedHead) throw new HeadMovedError(input.expectedHead, now);
     if (input.signal?.aborted) throw new Error("commit attempt aborted before the ref move");
     const timeout = AbortSignal.timeout(input.moveTimeoutMs ?? 20_000);
     const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
     try {
-      await this.request("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${branch}`, { sha: parent }, signal);
+      await this.request("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${branch}`, { sha: input.to }, signal);
     } catch (e) {
       if (isNotFastForward(e)) throw new HeadMovedError(input.expectedHead, null);
       throw e;
     }
-    return { commitShas, head: parent };
   }
 
   async listCommits(

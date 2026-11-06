@@ -59,7 +59,7 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
   const raw = new SqlQueueStore(cfg.sql);
   const payloads = new Map<string, QueueRow>();
   // Every method of the SQL store passes through (blobKnown went missing once: uploads were all refused live);
-  // only next, finish and baseText are wrapped below.
+  // only next, nextInBatch, finish and baseText are wrapped below.
   const store: QueueStore = {
     ...(bindAll(raw) as unknown as QueueStore),
     async next(p, holder, fence) {
@@ -67,10 +67,17 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
       if (row) payloads.set(row.id, row);
       return row;
     },
+    async nextInBatch(p, holder, fence, claimed) {
+      const row = await raw.nextInBatch(p, holder, fence, claimed);
+      if (row) payloads.set(row.id, row);
+      return row;
+    },
     async finish(i) {
       await raw.finish(i);
-      // Record what the course now holds for each file this row wrote.
-      const head = (i.result as { head?: string } | undefined)?.head;
+      // Record what the course now holds for each file this row wrote: at the row's own commit (`at`), since in a
+      // batch `head` is the batch's new head and a later save there may have changed the same file (write-batching-v3).
+      const res = i.result as { head?: string; at?: string } | undefined;
+      const head = res?.at ?? res?.head;
       const row = payloads.get(i.id);
       if (i.status !== "done" || !head || !row) return;
       // A file that landed holds exactly the text sent (version rule: write = incoming), so it needn't be
@@ -83,7 +90,7 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
         await cfg.sql.query(`insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, $2, $3, $4) on conflict do nothing`,
           [packageId, f.path, sha256(text), head]);
       }
-      await raiseBothChanged(cfg, packageId, row, i.result, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
+      await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
       await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
       await recordHarness(cfg, packageId, row, head, repo).catch((e) => console.error("[committer] recording the release failed", (e as Error).message));
     },
@@ -145,7 +152,7 @@ export async function recordHarness(cfg: CommitterConfig, packageId: string, row
   if (next === null || current === null) return;
   // One at a time: several changes of one job land before the first record does.
   const { rows } = await cfg.sql.query<{ n: number }>(
-    `select count(*)::int as n from public.write_queue where package_id = $1 and kind = 'system' and idem like 'harness:%' and status in ('queued', 'processing', 'retry')`, [packageId]);
+    `select count(*)::int as n from public.write_queue where package_id = $1 and kind = 'system' and idem_key like 'system:harness:%' and status in ('queued', 'processing', 'retry')`, [packageId]);
   if ((rows[0]?.n ?? 0) > 0) return;
   await new SqlQueueStore(cfg.sql).insert({
     packageId, kind: "system", idem: `harness:${h.name}:${h.version}:${row.id}`,

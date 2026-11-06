@@ -238,6 +238,25 @@ export const EDITED_ITEMS_MAX = 20;
 
 /** The "Edited elsewhere" items for a push's ordinary edits. */
 /** Who changed the course, as a person reads it: an automated account ("…[bot]") is not a name. */
+/** Throws while any change of the course is being processed (write-batching round 5, E3): the event is retried. */
+export async function notWhileRecording(sql: SqlClient, packageId: string): Promise<void> {
+  const { rows } = await sql.query<{ n: number }>(
+    `select count(*)::int as n from public.write_queue where package_id = $1 and status = 'processing'`, [packageId]);
+  if ((rows[0]?.n ?? 0) > 0) throw new Error("changes to this course are being saved; checking the push again shortly");
+}
+
+/**
+ * Of Alembic's candidate last commits (newest finished first: a recovered row's, then the newest other row's), the
+ * one newest on the branch: the second only if the first is its ancestor. If GitHub can't answer, the error is
+ * thrown, so the push event is handled again later rather than checked against a guess (round 4).
+ */
+export async function newestOwnCommit(candidates: readonly string[], isAncestor: (commit: string, of: string) => Promise<boolean>): Promise<string | null> {
+  const [first, second] = candidates;
+  if (!first) return null;
+  if (!second) return first;
+  return (await isAncestor(first, second)) ? second : first;
+}
+
 export function pusherName(login: string | null | undefined): string {
   if (!login) return "someone";
   return /\[bot\]$/.test(login) ? "an automated tool" : login;
@@ -281,11 +300,12 @@ async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client
   const { sql } = cfg;
   const after = ev.after_sha;
   if (!after) return false;
-  const { rows: last } = await sql.query<{ head: string }>(
-    `select result->>'head' as head from public.write_queue
-      where package_id = $1 and status = 'done' and result ? 'head'
-      order by finished_at desc nulls last, seq desc limit 1`, [packageId]);
-  const lastHead = last[0]?.head;
+  // Not while the committer is recording changes for this course: its newest commit may not be recorded yet, so an
+  // older one would be taken as Alembic's last and put back over newer work. The event is handled again shortly.
+  await notWhileRecording(sql, packageId);
+  // Alembic's own last commit, never a row's `head` (with write batching a row's head is the branch's head when it
+  // finished, which can be a commit someone else made: taking it would undo a deliberate force-push).
+  const lastHead = await newestOwnCommit(await new SqlQueueStore(sql).lastOwnCommits(packageId), (a, b) => client.isAncestor(coords, a, b));
   if (!lastHead || lastHead === after) return false;
   const who = pusherName(ev.pusher_login);
   const report = (title: string, detail: string) => raise(sql, packageId, `force:${after}`, { title, detail, pusher: who, materials: false }, null, true);

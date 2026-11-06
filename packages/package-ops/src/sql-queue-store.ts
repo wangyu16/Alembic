@@ -40,12 +40,104 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     );
     const r = rows[0];
     if (!r) return undefined;
+    return this.toRow(r);
+  }
+
+  /**
+   * Write batching (write-batching-v3 rule 1): claim the row committer_next would return once the `claimed` rows are
+   * finished (same order: priority, then seq), only if it is a `sync` row that is queued or due for retry and depends
+   * on nothing and carries no upload or move (a blob by id, `movedFrom`: these go one at a time, as `batchable`
+   * says); any other row there (a course operation, a system row, a restore, a changeset, an upload, a row
+   * still marked as being processed, a retry not yet due) ends the batch and claims nothing. Claimed as
+   * committer_next claims ('processing', attempts + 1), fenced on the lease.
+   */
+  async nextInBatch(packageId: string, holder: string, fence: string, claimed: string[]): Promise<QueueRow | undefined> {
+    const { rows } = await this.sql.query<Raw>(
+      `with cand as (
+         select q.id, q.kind, q.status, q.depends_on, q.next_attempt_at,
+                exists (select 1 from jsonb_array_elements(case when jsonb_typeof(q.payload->'files') = 'array' then q.payload->'files' else '[]'::jsonb end) f
+                         where coalesce(jsonb_typeof(f->'blob'), 'null') not in ('null', 'boolean')
+                            or (jsonb_typeof(f->'movedFrom') = 'string' and f->>'movedFrom' <> '')) as upload
+           from public.write_queue q
+          where q.package_id = $1 and q.status in ('queued', 'processing', 'retry') and q.id <> all($4::uuid[])
+          order by q.priority desc, q.seq
+          limit 1
+          for update
+       )
+       update public.write_queue w
+          set status = 'processing', attempts = w.attempts + 1
+         from cand
+        where w.id = cand.id and cand.kind = 'sync' and not cand.upload and cand.depends_on is null
+          and (cand.status = 'queued' or (cand.status = 'retry' and cand.next_attempt_at <= now()))
+          and public.committer_holds($1, $2, $3::bigint)
+       returning w.id, w.package_id, w.kind, w.actor_id, w.invoker_id, w.attempts, w.abandons, w.planned_shas, w.created_at, w.payload`,
+      [packageId, holder, fence, claimed],
+    );
+    const r = rows[0];
+    return r ? this.toRow(r, claimed) : undefined;
+  }
+
+  /**
+   * Write batching: give back a claim that was not used (a row claimed for a batch but not decided, or decided on
+   * commits that did not land): queued again with its attempt not counted, so it is neither abandoned nor closer to
+   * failing. Only this attempt's own claim, under the live lease; anything else is left as it is.
+   */
+  async release(rowId: string, holder: string, fence: string, attempts: number): Promise<void> {
+    await this.sql.query(
+      `update public.write_queue w set status = 'queued', attempts = w.attempts - 1
+        where w.id = $1 and w.status = 'processing' and w.attempts = $4
+          and public.committer_holds(w.package_id, $2, $3::bigint)`,
+      [rowId, holder, fence, attempts],
+    );
+  }
+
+  /**
+   * Alembic's last commit on the course's working branch (Door C's force-push check): the last of the commits of
+   * the newest finished row that made or found any. A row's `head` is the branch's head when it finished, which can
+   * be someone else's commit (a batch's or a recovered row's), so it is used only if no row has commits at all.
+   *
+   * A recovered row (found landed after a crash) is finished late, possibly after a row that committed on top of
+   * it meanwhile (a priority system row); so when the newest is a recovered row, the newest row that is not
+   * recovered is returned too, and the caller keeps whichever of the two is newer on the branch (`newestOwnCommit`).
+   * Newest finished first.
+   */
+  async lastOwnCommits(packageId: string): Promise<string[]> {
+    const { rows } = await this.sql.query<{ sha: string | null; recovered: boolean | null; other: string | null; head: string | null }>(
+      `with d as (
+         select result->'commits'->>-1 as sha, coalesce(result->>'recovered', '') = 'true' as recovered, finished_at, seq
+           from public.write_queue
+          where package_id = $1 and status = 'done' and (result->'commits'->>-1) is not null
+       ),
+       newest as (select sha, recovered from d order by finished_at desc nulls last, seq desc limit 1),
+       mine as (select sha from d where not recovered order by finished_at desc nulls last, seq desc limit 1)
+       select (select sha from newest) as sha, (select recovered from newest) as recovered, (select sha from mine) as other,
+              (select result->>'head' from public.write_queue where package_id = $1 and status = 'done' and result ? 'head'
+                order by finished_at desc nulls last, seq desc limit 1) as head`,
+      [packageId],
+    );
+    const r = rows[0];
+    if (!r?.sha) return r?.head ? [r.head] : [];
+    return r.recovered === true && r.other && r.other !== r.sha ? [r.sha, r.other] : [r.sha];
+  }
+
+  /** Alembic's last commit when the order of the candidates needn't be asked (the first of `lastOwnCommits`). */
+  async lastOwnCommit(packageId: string): Promise<string | null> {
+    return (await this.lastOwnCommits(packageId))[0] ?? null;
+  }
+
+  /**
+   * `claimed`: the batch's rows ahead of this one (nextInBatch). One by one, each of them is finished before this row
+   * is claimed, and finishing a row on a later attempt moves the outage mark (committer_finish): so a row joining a
+   * batch behind a retried row counts as waiting through an outage, exactly as alone (write-batching round 3, C6).
+   */
+  private async toRow(r: Raw, claimed: string[] = []): Promise<QueueRow> {
     // Compared in SQL (microseconds), not through JS dates (G2 r3 LOW).
     const { rows: c } = await this.sql.query<{ after: boolean }>(
-      `select coalesce(q.created_at < c.last_retry_at, false) as after
+      `select coalesce(q.created_at < c.last_retry_at, false)
+              or exists (select 1 from public.write_queue x where x.id = any($2::uuid[]) and x.attempts > 1) as after
          from public.write_queue q left join public.course_committer c on c.package_id = q.package_id
         where q.id = $1`,
-      [r.id],
+      [r.id, claimed],
     );
     return {
       abandons: Number(r.abandons ?? 0),

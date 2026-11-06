@@ -139,3 +139,37 @@ describe("commitChain", () => {
     ]);
   });
 });
+
+describe("buildChain and moveRef (write-batching-v3)", () => {
+  it("builds commits on a parent without touching the branch; a known parent tree saves reading the parent", async () => {
+    const r = repo();
+    const a = await r.client.buildChain({ coords, parent: "h0", steps: [{ message: "a", files: [{ path: "x.md", content: "1" }] }] });
+    expect(a).toEqual({ commitShas: ["c-1"], head: "c-1", tree: "tree-1" });
+    const b = await r.client.buildChain({ coords, parent: a.head, parentTree: a.tree, steps: [{ message: "b", files: [{ path: "y.md", content: "2" }] }] });
+    expect(b).toEqual({ commitShas: ["c-2"], head: "c-2", tree: "tree-2" });
+    expect(r.trees[1]!.base).toBe("tree-1");
+    expect(r.commits[1]!.parents).toEqual(["c-1"]);
+    expect(r.patches()).toBe(0);
+    expect(r.state.head).toBe("h0");
+    await r.client.moveRef({ coords, expectedHead: "h0", to: b.head });
+    expect(r.state.head).toBe("c-2");
+    expect(r.patches()).toBe(1);
+  });
+
+  it("moveRef is guarded like commitChain's move: a push, a rewind or an abort moves nothing", async () => {
+    const pushed = repo({ onBeforePatch: (s) => { s.head = "h-other"; } });
+    const built = await pushed.client.buildChain({ coords, parent: "h0", steps: [{ message: "m", files: [{ path: "x.md", content: "a" }] }] });
+    await expect(pushed.client.moveRef({ coords, expectedHead: "h0", to: built.head })).rejects.toBeInstanceOf(HeadMovedError);
+    expect(pushed.state.head).toBe("h-other");
+
+    const rewound = repo({ refReads: (n, s) => { if (n === 1) s.head = "h-older"; } });
+    await expect(rewound.client.moveRef({ coords, expectedHead: "h0", to: "c-1" })).rejects.toMatchObject({ name: "HeadMovedError", actual: "h-older" });
+    expect(rewound.patches()).toBe(0);
+
+    const aborted = repo();
+    const ctl = new AbortController();
+    ctl.abort();
+    await expect(aborted.client.moveRef({ coords, expectedHead: "h0", to: "c-1", signal: ctl.signal })).rejects.toThrow(/aborted/);
+    expect(aborted.patches()).toBe(0);
+  });
+});

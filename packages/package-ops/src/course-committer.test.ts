@@ -33,6 +33,9 @@ class FakeRepo implements WorkingRepo {
     this.commits.push({ sha: "c0", parent: null, files: new Map(Object.entries(initial)), message: "init" });
   }
   headSha = "c0";
+  /** Commit ids are never reused, as on GitHub: commits built for a move that failed still took theirs. */
+  private lastId = 0;
+  private newId() { return `c${++this.lastId}`; }
   private byId(sha: string) {
     return this.commits.find((c) => c.sha === sha)!;
   }
@@ -73,7 +76,7 @@ class FakeRepo implements WorkingRepo {
     const prev = this.byId(this.headSha);
     const next = new Map(prev.files);
     for (const [p, t] of Object.entries(files)) next.set(p, t);
-    const sha = `c${this.commits.length}`;
+    const sha = this.newId();
     this.commits.push({ sha, parent: this.headSha, files: next, message: "outside" });
     this.headSha = sha;
   }
@@ -89,7 +92,7 @@ class FakeRepo implements WorkingRepo {
         else if (f.content === null) files.delete(f.path);
         else files.set(f.path, f.content);
       }
-      const sha = `c${this.commits.length + staged.length}`;
+      const sha = this.newId();
       staged.push({ sha, parent, files, message: step.message, alembic: true });
       shas.push(sha);
       parent = sha;

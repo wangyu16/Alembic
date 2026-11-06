@@ -85,6 +85,18 @@ export interface QueueStore {
   changesetBlocked(row: QueueRow): Promise<string | null>;
   /** Record the commits built for this attempt, before the ref moves. */
   recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
+  /**
+   * Write batching (write-batching-v3 rule 1): claim the row `next` would return once the rows in `claimed` are
+   * finished, but only when it is a `sync` row that is queued (or due for retry) and depends on nothing; otherwise
+   * claim nothing (the batch ends where that row stands). Claimed exactly as `next` claims a row.
+   */
+  nextInBatch?(packageId: string, holder: string, fence: string, claimed: string[]): Promise<QueueRow | undefined>;
+  /**
+   * Write batching: give back the claim on a row that was claimed but not decided (or whose decision rested on
+   * commits that did not land), as if it had not been claimed: queued again, the attempt not counted. Fenced; a
+   * claim already lost is left alone.
+   */
+  release?(rowId: string, holder: string, fence: string, attempts: number): Promise<void>;
 }
 
 export interface WorkingRepo {
@@ -104,6 +116,15 @@ export interface WorkingRepo {
     /** Aborted at the attempt's deadline: the ref must not move (checked again right before the update). */
     signal?: AbortSignal;
   }): Promise<{ commitShas: string[]; head: string }>;
+  /**
+   * Write batching: build the chain on `parent` WITHOUT moving the branch (the commits are real and readable by SHA).
+   * `parentTree` (when known) saves reading the parent commit.
+   */
+  buildChain?(input: { parent: string; parentTree?: string; steps: Array<{ message: string; files: Array<ChainEntry> }> }): Promise<{ commitShas: string[]; head: string; tree: string }>;
+  /** Write batching: move the branch from `expectedHead` to its descendant `to`, guarded as commitChain's move (throws on a moved head). */
+  moveRef?(input: { expectedHead: string; to: string; signal?: AbortSignal }): Promise<void>;
+  /** A commit's message (a landed row's outcomes are read from its trailers when it is deeper than the scan). */
+  commitMessage?(sha: string): Promise<string>;
   /** Is `commit` the head or one of its ancestors? (A restore reads only the course's own history.) */
   isAncestor?(commit: string, head: string): Promise<boolean>;
   /** Newest first. `byAlembic` must be true only for commits Alembic itself wrote (its App identity). */
@@ -139,7 +160,8 @@ export class HeadMoved extends Error {
 
 export const MAX_ATTEMPTS = 8;
 export const MAX_REDECIDE = 5;
-export const TRAILER_SCAN = 50;
+/** One page of the branch's history (GitHub lists at most 100 commits per call): deep enough for a whole batch. */
+export const TRAILER_SCAN = 100;
 
 /** How a file combines: from the site type definition (`edits`), never from the core's own idea of folders (FD-10). */
 export function kindForPath(path: string): FileKind {
@@ -179,10 +201,31 @@ function rowCommits(row: QueueRow, recent: Array<{ sha: string; message: string;
 
 const isHeadMoved = (e: unknown) => e instanceof HeadMoved || (e instanceof Error && e.name === "HeadMovedError");
 
-/** The recorded result of a row that already landed: commits and per-file outcomes from its trailers (G2 r2). */
-async function alreadyLanded(row: QueueRow, repo: WorkingRepo): Promise<RowResult | null> {
+/**
+ * The recorded result of a row that already landed: commits and per-file outcomes from its trailers (G2 r2). Its
+ * planned commits are looked for in one page of the branch's history; one not found there is asked about directly
+ * (is it in the head's history?) when the repo can answer, so a row is recognised however far the branch has moved
+ * on since (write-batching-v3: a batch's oldest row sits up to BATCH_MAX commits deep before anyone else commits).
+ * `head` is the branch's head now; `at` the row's own newest commit. The direct question is asked only when
+ * `deep` (the attempt's first check): the later checks look for a competing holder's landing, which is recent.
+ */
+async function alreadyLanded(row: QueueRow, repo: WorkingRepo, deep = true): Promise<RowResult | null> {
   const recent = await repo.recentCommits(TRAILER_SCAN);
-  const mine = rowCommits(row, recent);
+  let mine = rowCommits(row, recent);
+  const head = recent[0]?.sha;
+  if (deep && mine.length === 0 && head && row.plannedShas?.length && repo.isAncestor && repo.commitMessage) {
+    // Planned commits are recorded oldest first, one chain per attempt, and at most one attempt's chain is on the
+    // branch: walk back from the newest and stop once the landed run has ended (one question per planned commit at
+    // most; usually one per attempt).
+    const seen = new Set(recent.map((c) => c.sha));
+    const landed: string[] = [];
+    for (const sha of [...new Set(row.plannedShas)].reverse()) {
+      if (seen.has(sha)) continue;
+      if (await repo.isAncestor(sha, head)) landed.push(sha);
+      else if (landed.length) break;
+    }
+    mine = await Promise.all(landed.map(async (sha) => ({ sha, message: await repo.commitMessage!(sha) }))); // newest first
+  }
   if (mine.length === 0) return null;
   const files: FileOutcome[] = [];
   for (const c of mine) {
@@ -196,7 +239,7 @@ async function alreadyLanded(row: QueueRow, repo: WorkingRepo): Promise<RowResul
       else files.push(entry);
     }
   }
-  return { status: "done", result: { head: mine[0]!.sha, commits: mine.map((c) => c.sha).reverse(), files, recovered: true } };
+  return { status: "done", result: { head: head ?? mine[0]!.sha, at: mine[0]!.sha, commits: mine.map((c) => c.sha).reverse(), files, recovered: true } };
 }
 
 export interface FileOutcome {
@@ -210,7 +253,18 @@ export interface FileOutcome {
  * -------------------------------------------------------------------------- */
 
 export type RowResult =
-  | { status: "done"; result: { head: string; commits: string[]; files: FileOutcome[]; recovered?: boolean; base?: string } }
+  | {
+      status: "done";
+      result: {
+        head: string; commits: string[]; files: FileOutcome[]; recovered?: boolean; base?: string;
+        /**
+         * The commit holding this row's own result (its last commit, or the head it was decided on when it made
+         * none). Set for rows applied in a batch, whose `head` is the batch's new head (write-batching-v3 rule 5):
+         * versions and items are read here, never at a head later rows of the batch may have changed.
+         */
+        at?: string;
+      };
+    }
   | { status: "refused"; reason: string }
   | { status: "retry"; error: string; retryAfterSeconds: number; access?: boolean }
   | { status: "failed"; error: string };
@@ -256,7 +310,31 @@ export interface ProcessOptions {
   signal?: AbortSignal;
   /** The claim this attempt runs under (to re-check right before the ref move). */
   claim?: { holder: string; fence: string };
+  /** The row's deep landed check was already made in this attempt (a batch decided again): look at recent history only. */
+  landedChecked?: boolean;
 }
+
+/**
+ * Did the branch take `target` although the move answered with an error (a 502, the client's own time limit after
+ * GitHub applied the update, a replay that met a push)? Read the head: `target` on it (the head or an ancestor) is
+ * `landed`; not on it is `no` (also when the repo can't be asked about ancestors and the head differs). A read that
+ * fails twice is `unknown` (round 5, E1): the caller then neither records nor classifies, it retries, and the next attempt
+ * settles it by the row's planned commits.
+ */
+type Landed = { landed: string } | "no" | "unknown";
+async function landedAnyway(repo: WorkingRepo, target: string): Promise<Landed> {
+  for (let tries = 0; tries < 2; tries++) { // a passing failure of the read is asked once more before "unknown"
+    try {
+      const head = await repo.head();
+      if (head === target) return { landed: head };
+      return repo.isAncestor && (await repo.isAncestor(target, head)) ? { landed: head } : "no";
+    } catch {
+      /* asked again, then unknown */
+    }
+  }
+  return "unknown";
+}
+const UNSURE: RowResult = { status: "retry", error: "GitHub's answer was unclear; checking again shortly", retryAfterSeconds: 60 };
 
 /** A row reclaimed this many times without landing is failed. */
 export const MAX_ABANDONS = 8;
@@ -276,7 +354,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
     if (new Set(paths).size !== paths.length) return { status: "refused", reason: "the same file appears twice in one change" };
 
     // 1. Already landed? (crash after the ref move, or a stale holder.)
-    const landed = await alreadyLanded(row, repo);
+    const landed = await alreadyLanded(row, repo, opts.landedChecked !== true);
     if (landed) return landed;
     if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
 
@@ -378,7 +456,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         ...(d.outcome === "both-changed" ? { reason: d.reason } : {}),
       }))];
       if (kept.length === 0 && top.length === 0) {
-        const competing = round > 0 ? await alreadyLanded(row, repo) : null; // a competing attempt landed it (G2 r3)
+        const competing = round > 0 ? await alreadyLanded(row, repo, false) : null; // a competing attempt landed it (G2 r3)
         return competing ?? { status: "done", result: { head, commits: [], files } };
       }
 
@@ -396,7 +474,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         ...(top.length ? [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}`, files: top }] : []),
       ];
       // Scan again right before moving the ref: another holder may have landed this row (G2 finding 1).
-      const meanwhile = await alreadyLanded(row, repo);
+      const meanwhile = await alreadyLanded(row, repo, false);
       if (meanwhile) return meanwhile;
       const stillMine = async () => {
         if (opts.signal?.aborted) return false;
@@ -404,6 +482,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         return true;
       };
       if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      let built: string[] | null = null;
       try {
         const out = await repo.commitChain({
           expectedHead: head,
@@ -413,30 +492,28 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           beforeMove: async (shas) => {
             if (!(await stillMine())) throw new AttemptSuperseded();
             if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
+            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
+            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            built = shas;
           },
         });
         return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: the head it replaced
       } catch (e) {
-        if (isHeadMoved(e)) continue; // decide again on the new head (re-scanning first)
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+        // The move answered with an error, but it may have landed (write-batching rounds 3 and 4, C2b, D1b: also a
+        // moved head, when a replayed update met a push after the first had landed): then it is done.
+        const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
+        const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
+        if (shas && typeof now === "object") return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        if (now === "unknown") return UNSURE;
+        if (isHeadMoved(e)) continue; // decide again on the new head (re-scanning first)
         throw e;
       }
     }
     return { status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 };
   } catch (caught) {
-    const e = classifyRepoError(caught);
-    if (e instanceof RepoUnavailableError) {
-      return e.kind === "access"
-        ? { status: "retry", error: e.message, retryAfterSeconds: 300, access: true }
-        : { status: "retry", error: e.message, retryAfterSeconds: Math.min(900, 60 * 2 ** Math.max(0, row.attempts - 1)) };
-    }
-    if (e instanceof DeterministicRefusal) {
-      // A blob that is no longer on GitHub (contract v3 §11.2): the person still has the file.
-      return { status: "refused", reason: row.payload.files.some((f) => f.blob) ? "a file in this change is no longer on GitHub; please add it again" : e.message };
-    }
-    const msg = e instanceof Error ? e.message : String(e);
-    if (row.attempts >= MAX_ATTEMPTS) return { status: "failed", error: msg };
-    return { status: "retry", error: msg, retryAfterSeconds: 60 };
+    // A blob that is no longer on GitHub (contract v3 §11.2) is refused: the person still has the file.
+    return outcomeOfError(caught, row);
   }
 }
 
@@ -685,7 +762,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const files: FileOutcome[] = r.writes.map((w) => ({ path: w.path, outcome: "landed" as const }));
       const summary = r.summary.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
       const fileLines = files.map((f) => `Alembic-File: landed ${f.path}`).join("\n");
-      const meanwhile = await alreadyLanded(row, repo);
+      const meanwhile = await alreadyLanded(row, repo, false);
       if (meanwhile) return meanwhile;
       const stillMine = async () => {
         if (opts.signal?.aborted) return false;
@@ -693,6 +770,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         return true;
       };
       if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      let built: string[] | null = null;
       try {
         const out = await repo.commitChain({
           expectedHead: head,
@@ -701,27 +779,25 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
           beforeMove: async (shas) => {
             if (!(await stillMine())) throw new AttemptSuperseded();
             if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
+            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
+            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            built = shas;
           },
         });
         return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: what a restore reads (§13.4)
       } catch (e) {
-        if (isHeadMoved(e)) continue;
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+        const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
+        const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
+        if (shas && typeof now === "object") return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        if (now === "unknown") return UNSURE;
+        if (isHeadMoved(e)) continue;
         throw e;
       }
     }
     return { status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 };
   } catch (caught) {
-    const e = classifyRepoError(caught);
-    if (e instanceof RepoUnavailableError) {
-      return e.kind === "access"
-        ? { status: "retry", error: e.message, retryAfterSeconds: 300, access: true }
-        : { status: "retry", error: e.message, retryAfterSeconds: Math.min(900, 60 * 2 ** Math.max(0, row.attempts - 1)) };
-    }
-    if (e instanceof DeterministicRefusal) return { status: "refused", reason: e.message };
-    const msg = e instanceof Error ? e.message : String(e);
-    if (row.attempts >= MAX_ATTEMPTS) return { status: "failed", error: msg };
-    return { status: "retry", error: msg, retryAfterSeconds: 60 };
+    return outcomeOfError(caught, row); // the same classification as a save's (round 5, E2: the time-limit rule)
   }
 }
 
@@ -759,37 +835,433 @@ export class DeterministicRefusal extends Error {
 /**
  * Drain a course's queue while holding its lease. Returns how many rows were
  * finished; stops when the course has nothing ready, or the lease is lost.
+ * People's saves (`sync` rows) waiting together are applied as one batch
+ * (write-batching-v3): see `drainBatch`.
  */
 export const ROW_DEADLINE_MS = 45_000;
+/** At most this many saves are applied together (write-batching-v3 rule 1). */
+export const BATCH_MAX = 20;
 
-export async function drainCourse(packageId: string, holder: string, store: QueueStore, repo: WorkingRepo, limit = 50, opts: ProcessOptions & { deadlineMs?: number } = {}): Promise<number> {
+type DrainOptions = ProcessOptions & { deadlineMs?: number };
+
+/** A row's attempt, bounded by its deadline: when it passes, the attempt is aborted (it can no longer commit) and retried. */
+async function attempt(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts: DrainOptions, claim: { holder: string; fence: string }): Promise<RowResult> {
+  const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    processRow(row, store, repo, { ...opts, signal: abort.signal, claim }),
+    new Promise<RowResult>((res) => {
+      timer = setTimeout(() => {
+        abort.abort(); // the abandoned attempt can no longer move the ref
+        res({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 });
+      }, deadline);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence: string, r: RowResult): Promise<void> {
+  if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
+  else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
+  else if (r.status === "failed") await store.finish({ id: row.id, holder, fence, status: "failed", error: r.error });
+  else await store.finish({ id: row.id, holder, fence, status: "retry", error: r.error, retryAfterSeconds: r.retryAfterSeconds, ...(r.access ? { result: { needsReconnect: true } } : {}) });
+}
+
+/**
+ * What a repository error means for one row: exactly processRow's own classification (its catch), so a batch's
+ * failed move ends each row as that row alone would have ended: an outage or lost access waits, a refusal GitHub
+ * will repeat (a 422) refuses, and any other error fails the row once it has used MAX_ATTEMPTS.
+ */
+function outcomeOfError(caught: unknown, row: QueueRow): RowResult {
+  const e = classifyRepoError(caught);
+  if (e instanceof RepoUnavailableError) {
+    return e.kind === "access"
+      ? { status: "retry", error: e.message, retryAfterSeconds: 300, access: true }
+      : { status: "retry", error: e.message, retryAfterSeconds: Math.min(900, 60 * 2 ** Math.max(0, row.attempts - 1)) };
+  }
+  if (e instanceof DeterministicRefusal) {
+    return { status: "refused", reason: row.payload.files.some((f) => f.blob) ? "a file in this change is no longer on GitHub; please add it again" : e.message };
+  }
+  const msg = e instanceof Error ? e.message : String(e);
+  // A request cut off by a time limit or an abort says nothing about the change (it may even have landed): wait.
+  const name = (e as { name?: unknown })?.name;
+  if (name === "TimeoutError" || name === "AbortError") {
+    // Bounded too (round 4, D2), but later: a landed move was already recognised before this (landedAnyway).
+    if (row.attempts >= MAX_ATTEMPTS * 2) return { status: "failed", error: msg };
+    return { status: "retry", error: "GitHub took too long to answer; trying again", retryAfterSeconds: 60 };
+  }
+  if (row.attempts >= MAX_ATTEMPTS) return { status: "failed", error: msg };
+  return { status: "retry", error: msg, retryAfterSeconds: 60 };
+}
+
+/** Rows that met a refusal of their batch's move (a 422 one row's content may cause): applied one at a time next. */
+const ALONE = new Set<string>();
+const ALONE_MAX = 1000;
+function markAlone(ids: string[]) {
+  for (const id of ids) {
+    if (ALONE.size >= ALONE_MAX) ALONE.delete(ALONE.values().next().value!);
+    ALONE.add(id);
+  }
+}
+
+/**
+ * A person's save that may join a batch (write-batching-v3 rule 1): a `sync` row of text only. Uploads (a blob by
+ * id) and moves keep going one at a time, as the spec's other rows do.
+ */
+export function batchable(row: Pick<QueueRow, "kind" | "payload">): boolean {
+  return row.kind === "sync" && !row.payload.files.some((f) => f.blob || f.movedFrom);
+}
+
+export async function drainCourse(packageId: string, holder: string, store: QueueStore, repo: WorkingRepo, limit = 50, opts: DrainOptions = {}): Promise<number> {
   const fence = await store.acquire(packageId, holder);
   if (fence === null) return 0;
   let done = 0;
-  for (; done < limit; done++) {
+  let first = true;
+  while (done < limit) {
     // Renew the lease before every row; stop if it was taken over (G2 finding 1).
-    if (done > 0 && (await store.acquire(packageId, holder)) !== fence) break;
+    if (!first && (await store.acquire(packageId, holder)) !== fence) break;
+    first = false;
     const row = await store.next(packageId, holder, fence);
     if (!row) break;
-    const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const r = await Promise.race([
-      processRow(row, store, repo, { ...opts, signal: abort.signal, claim: { holder, fence } }),
-      new Promise<RowResult>((res) => {
-        timer = setTimeout(() => {
-          abort.abort(); // the abandoned attempt can no longer move the ref
-          res({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 });
-        }, deadline);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
-    else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
-    else if (r.status === "failed") await store.finish({ id: row.id, holder, fence, status: "failed", error: r.error });
-    else {
-      await store.finish({ id: row.id, holder, fence, status: "retry", error: r.error, retryAfterSeconds: r.retryAfterSeconds, ...(r.access ? { result: { needsReconnect: true } } : {}) });
-      break; // strict order: the course waits for this row
+    if (batchable(row) && !ALONE.has(row.id) && store.nextInBatch && repo.buildChain && repo.moveRef) {
+      const b = await drainBatch(row, packageId, holder, fence, store, repo, Math.min(BATCH_MAX, limit - done), opts);
+      done += b.finished;
+      if (b.stop) break;
+      if (!b.carry) continue;
+      // A row the store handed the batch that may not join one (an upload): already claimed, it goes next, alone.
+      if ((await store.acquire(packageId, holder)) !== fence) break; // lease lost: the next holder reclaims it
+      if (done >= limit) {
+        await finishRow(store, b.carry, holder, fence, { status: "retry", error: "waiting for its turn", retryAfterSeconds: 0 });
+        break;
+      }
+      ALONE.delete(b.carry.id);
+      const r = await attempt(b.carry, store, repo, opts, { holder, fence });
+      await finishRow(store, b.carry, holder, fence, r);
+      if (r.status === "retry") break;
+      done++;
+      continue;
     }
+    ALONE.delete(row.id);
+    const r = await attempt(row, store, repo, opts, { holder, fence });
+    await finishRow(store, row, holder, fence, r);
+    if (r.status === "retry") break; // strict order: the course waits for this row
+    done++;
   }
   return done;
+}
+
+/* -------------------------------------------------------------------------- *
+ * Applying waiting saves together (write-batching-v3)
+ * -------------------------------------------------------------------------- */
+
+type BatchCommit = { sha: string; parent: string; message: string; files: Map<string, ChainEntry> };
+
+/**
+ * The working repo as one batch sees it: its head is the batch's own newest
+ * commit (the real head at first); commits are built on it for real but the
+ * branch does not move (drainBatch moves it once, at the end). Reads are at
+ * real SHAs (immutable), so they are shared within the batch: a file the batch
+ * wrote is answered from the batch itself, other reads are made once.
+ */
+function batchRepo(real: WorkingRepo, start: string) {
+  const created = new Map<string, BatchCommit>();
+  const order: BatchCommit[] = [];
+  const state = { head: start, tree: undefined as string | undefined, sealed: false };
+  const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+    let p = cache.get(key);
+    if (!p) {
+      p = load();
+      cache.set(key, p);
+      p.catch(() => cache.delete(key)); // a failed read is not remembered
+    }
+    return p;
+  };
+  const reads = new Map<string, Promise<string | null>>();
+  const trees = new Map<string, Promise<Map<string, { sha: string; mode: string }>>>();
+  const lists = new Map<string, Promise<string[]>>();
+  const recents = new Map<string, Promise<Array<{ sha: string; message: string; byAlembic?: boolean }>>>();
+  const repo: WorkingRepo = {
+    async head() {
+      return state.head;
+    },
+    readFile(ref, path) {
+      let at = ref;
+      for (let c = created.get(at); c; c = created.get(at)) {
+        const e = c.files.get(path);
+        if (e) {
+          if ("content" in e) return Promise.resolve(e.content);
+          break; // a blob by id: read it at this commit (a real object)
+        }
+        at = c.parent;
+      }
+      return memo(reads, `${at}\u0000${path}`, () => real.readFile(at, path));
+    },
+    ...(real.listPaths ? { listPaths: (ref: string) => memo(lists, ref, () => real.listPaths!(ref)) } : {}),
+    ...(real.treeAt ? { treeAt: (ref: string) => memo(trees, ref, () => real.treeAt!(ref)) } : {}),
+    ...(real.readBlob ? { readBlob: (sha: string) => real.readBlob!(sha) } : {}),
+    ...(real.commitMessage ? { commitMessage: async (sha: string) => created.get(sha)?.message ?? real.commitMessage!(sha) } : {}),
+    ...(real.isAncestor
+      ? {
+          async isAncestor(commit: string, head: string) {
+            if (!created.has(head)) return real.isAncestor!(commit, head);
+            for (let c = created.get(head); c; c = created.get(c.parent)) if (c.sha === commit) return true;
+            return real.isAncestor!(commit, start);
+          },
+        }
+      : {}),
+    async recentCommits(limit) {
+      // The branch's history doesn't change under a batch that will move it from `start`: a change there makes the
+      // move fail and the batch is decided again on a fresh view.
+      const theirs = await memo(recents, String(limit), () => real.recentCommits(limit));
+      const ours = [...order].reverse().map((c) => ({ sha: c.sha, message: c.message, byAlembic: true }));
+      return [...ours, ...theirs].slice(0, limit);
+    },
+    async commitChain(input) {
+      const gone = () => state.sealed || input.signal?.aborted === true;
+      if (gone()) throw new AttemptSuperseded();
+      if (input.expectedHead !== state.head) throw new HeadMoved();
+      const built = await real.buildChain!({ parent: state.head, ...(state.tree ? { parentTree: state.tree } : {}), steps: input.steps });
+      if (gone()) throw new AttemptSuperseded();
+      // The row's commits are recorded before they can ever reach the branch (crash recovery, G2 r2).
+      await input.beforeMove?.(built.commitShas);
+      if (gone()) throw new AttemptSuperseded();
+      if (input.expectedHead !== state.head) throw new HeadMoved();
+      let parent = state.head;
+      input.steps.forEach((step, i) => {
+        const sha = built.commitShas[i]!;
+        const c: BatchCommit = { sha, parent, message: step.message, files: new Map(step.files.map((f) => [f.path, f])) };
+        created.set(sha, c);
+        order.push(c);
+        parent = sha;
+      });
+      state.head = built.head;
+      state.tree = built.tree;
+      return { commitShas: built.commitShas, head: built.head };
+    },
+  };
+  return { repo, state };
+}
+
+/**
+ * Apply a course's waiting saves together (write-batching-v3): `first` and the
+ * `sync` rows directly after it (claimed one at a time, at most `max`), each
+ * decided by processRow against the batch's course so far, exactly as against
+ * the head after the rows before it (rule 2), each with its own commits (a
+ * refused row adds none, rule 3). Then, with every row's claim still current,
+ * the branch moves ONCE from the head the batch started on (rule 4); only
+ * after that are the rows finished, each with the batch's new head and its own
+ * commits (rule 5). If the move fails, or a claim was lost, or the batch ran
+ * past its time, no row is finished as done: they all go back to the queue as
+ * one retry. A head moved by someone else decides the whole batch again.
+ */
+async function drainBatch(
+  first: QueueRow, packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, max: number, opts: DrainOptions,
+): Promise<{ finished: number; stop: boolean; carry?: QueueRow }> {
+  const rows: QueueRow[] = [first];
+  /** A claimed row that may not join the batch (the store should never hand one over; if it does, it goes next, alone). */
+  let carry: QueueRow | undefined;
+  const claim = { holder, fence };
+  const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
+  const started = Date.now();
+  const budget = () => deadline * rows.length - (Date.now() - started);
+  /** The lease is renewed before every row (as one by one), before the claims are checked, and before every finish. */
+  const renew = async () => (await store.acquire(packageId, holder).catch(() => null)) === fence;
+  /**
+   * A claimed row that was not decided (or whose decision rested on commits that did not land) goes back to the
+   * queue at once, its claim given back uncounted (not abandoned, no attempt used).
+   */
+  const putBack = async (row: QueueRow) => {
+    if (store.release) await store.release(row.id, holder, fence, row.attempts);
+    else await finishRow(store, row, holder, fence, { status: "retry", error: "waiting for its turn", retryAfterSeconds: 0 });
+  };
+  /** The lease is gone: nothing may be recorded; the next holder reclaims the rows (and finds any that landed). */
+  const leaseLost = { finished: 0, stop: true };
+  /** Set per round: what the rows were decided as, and where the batch stopped. */
+  let results: RowResult[] = [];
+  let stopAt: number | null = null;
+  let start = "";
+  /**
+   * The branch did not take the batch (rule 4: no row it needed is done). The error is applied only to the rows
+   * that needed the move, those with commits of their own, each as that row alone would end on it. Every other row
+   * keeps its own outcome when it was decided on the branch as it is (the rows before the first commit: a save
+   * that changed nothing, a refusal for its own reason), and a row found already landed is done wherever it stands;
+   * rows decided on top of commits that did not land go back to the queue, as does every row after a waiting one.
+   */
+  const needsMove = (r: RowResult | undefined) => r?.status === "done" && r.result.recovered !== true && r.result.commits.length > 0;
+  const endAll = async (why: (row: QueueRow) => RowResult): Promise<{ finished: number; stop: boolean }> => {
+    const firstOwn = results.findIndex(needsMove);
+    let finished = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const r = results[i];
+      if (!(await renew())) return { finished, stop: true };
+      if (stopAt !== null && i > stopAt) await putBack(row);
+      else if (r === undefined) await finishRow(store, row, holder, fence, why(row)); // never decided here: the error is its own
+      else if (needsMove(r)) await finishRow(store, row, holder, fence, why(row));
+      else if (r.status === "done" && r.result.recovered === true) {
+        await finishRow(store, row, holder, fence, { status: "done", result: { ...r.result, head: start } });
+        finished++;
+      } else if (i === stopAt) await finishRow(store, row, holder, fence, r);
+      else if (firstOwn < 0 || i < firstOwn) {
+        await finishRow(store, row, holder, fence, r.status === "done" ? { status: "done", result: { ...r.result, head: start, at: r.result.head } } : r);
+        if (r.status !== "retry") finished++;
+      } else await putBack(row);
+    }
+    if (carry) await putBack(carry);
+    return { finished, stop: true };
+  };
+
+  for (let round = 0; ; round++) {
+    const earlier = results; // the previous round's decisions (rows found already landed stay so)
+    results = [];
+    stopAt = null;
+    try {
+      start = await repo.head();
+    } catch (e) {
+      if (!(await renew())) return leaseLost;
+      let finished = 0;
+      if (round === 0) {
+        // As one by one: the row at the front meets the error (it is the only row claimed yet).
+        await finishRow(store, rows[0]!, holder, fence, outcomeOfError(e, rows[0]!));
+      } else {
+        // Deciding again: a row already found on the branch is done; every other row goes back uncounted, none is
+        // charged with an error it met only because the batch was being decided again (round 4, D3).
+        for (let i = 0; i < rows.length; i++) {
+          const r = earlier[i];
+          if (r?.status === "done" && r.result.recovered === true) {
+            await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, at: r.result.at ?? r.result.commits.at(-1) ?? r.result.head } });
+            finished++;
+          } else await putBack(rows[i]!);
+        }
+      }
+      if (round === 0) for (const row of rows.slice(1)) await putBack(row);
+      if (carry) await putBack(carry);
+      return { finished, stop: true };
+    }
+    const b = batchRepo(repo, start);
+    // The versions this batch's earlier rows wrote are merge bases for the later ones, as the worker would have
+    // recorded them after each row (doc_versions) when the rows ran one by one.
+    const versions = new Map<string, string>();
+    const bstore = new Proxy(store, {
+      get(t, k) {
+        if (k === "baseText") {
+          return async (p: string, path: string, version: string) => versions.get(`${path}\u0000${version}`) ?? t.baseText(p, path, version);
+        }
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const before: string[] = []; // the batch's head before each row; `stopAt`: a row that asked to be retried
+    for (let i = 0; ; i++) {
+      if (i === rows.length) {
+        // Later rounds decide again exactly the rows already claimed.
+        if (round > 0 || rows.length >= max || carry) break;
+        if (!(await renew())) return leaseLost;
+        const next = await store.nextInBatch!(packageId, holder, fence, rows.map((r) => r.id)).catch(() => undefined);
+        if (!next) break;
+        if (!batchable(next) || ALONE.has(next.id)) {
+          carry = next;
+          break;
+        }
+        // One by one, a row before it that is on a later attempt moves the outage mark when it is finished, before
+        // this one is claimed: so this one counts as waiting through an outage (round 3, C6).
+        if (rows.some((r) => r.attempts > 1)) next.afterOutage = true;
+        rows.push(next);
+      } else if ((i > 0 || round > 0) && !(await renew())) {
+        return leaseLost;
+      }
+      before.push(b.state.head);
+      // A batch decided again: each row's deep landed check was made in the first round (round 3 LOW).
+      const r = await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true } : opts, claim);
+      results.push(r);
+      if (r.status === "retry") {
+        b.state.sealed = true; // an abandoned attempt can't add to the batch any more
+        stopAt = i;
+        break;
+      }
+      if (r.status === "done") {
+        const at = r.result.commits.at(-1) ?? r.result.head;
+        const outcome = new Map(r.result.files.map((f) => [f.path, f.outcome]));
+        for (const f of rows[i]!.payload.files) {
+          if (f.text === null) continue;
+          const text = outcome.get(f.path) === "landed" ? f.text : await b.repo.readFile(at, f.path).catch(() => null);
+          if (text !== null) versions.set(`${f.path}\u0000${await sha256Hex(text)}`, text);
+        }
+      }
+    }
+    b.state.sealed = true;
+    const decided = stopAt ?? results.length; // rows [0, decided) are decided; row `stopAt` waits
+    const target = stopAt !== null ? before[stopAt]! : b.state.head;
+
+    if (target !== start) {
+      if (budget() <= 0) return endAll(() => ({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 }));
+      if (!(await renew())) return leaseLost;
+      // Every row's claim must still be current right before the move (rule 4).
+      let lost = false;
+      if (store.claimCurrent) {
+        for (const row of rows.slice(0, decided)) {
+          if (!(await store.claimCurrent(row.id, holder, fence, row.attempts).catch(() => false))) {
+            lost = true;
+            break;
+          }
+        }
+      }
+      if (lost) return endAll(() => ({ status: "retry", error: "attempt superseded", retryAfterSeconds: 0 }));
+      const ownTime = AbortSignal.timeout(Math.max(1, budget()));
+      try {
+        const signal = AbortSignal.any([ownTime, ...(opts.signal ? [opts.signal] : [])]);
+        await repo.moveRef!({ expectedHead: start, to: target, signal });
+      } catch (e) {
+        // The move answered with an error but may have landed (a 502, the client's own time limit after GitHub applied
+        // it, or a replayed update that met a push after the first had landed: a moved head): then the batch is on
+        // the branch and is recorded as such, never decided again on top of itself (rounds 3 and 4: C2, C3, D1).
+        const check = await landedAnyway(repo, target);
+        if (check === "unknown") return endAll(() => UNSURE); // neither recorded nor classified: the next attempt settles it
+        const landed = typeof check === "object";
+        if (!landed && isHeadMoved(e)) {
+          if (round + 1 < MAX_REDECIDE) continue; // someone else changed the course: decide the batch again on it
+          return endAll(() => ({ status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 }));
+        }
+        if (!landed) {
+          // Cut off by the batch's own time (or the caller's): a deadline always retries, as one by one.
+          if (ownTime.aborted || opts.signal?.aborted) return endAll(() => ({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 }));
+          // GitHub refused the move for good, and more than one row needed it: the refusal may be one row's doing (a
+          // rule on one path). Every row goes back uncounted and is applied alone next, so only that row is refused.
+          if (classifyRepoError(e) instanceof DeterministicRefusal && results.filter(needsMove).length > 1) {
+            if (!(await renew())) return leaseLost;
+            markAlone([...rows, ...(carry ? [carry] : [])].map((r) => r.id));
+            for (const row of rows) await putBack(row);
+            if (carry) await putBack(carry);
+            return { finished: 0, stop: false };
+          }
+          return endAll((row) => outcomeOfError(e, row));
+        }
+      }
+    }
+
+    // The branch holds the batch: record each row's own outcome, in order. Every done row reports the branch's head
+    // now and the commit holding its own result (rule 5), a recovered one included.
+    let finished = 0;
+    for (let i = 0; i < decided; i++) {
+      if (!(await renew())) return { finished, stop: true }; // the rest are found landed by the next holder
+      const r = results[i]!;
+      if (r.status === "done") {
+        const at = r.result.at ?? r.result.commits.at(-1) ?? r.result.head;
+        await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, head: target, at } });
+      } else {
+        await finishRow(store, rows[i]!, holder, fence, r);
+      }
+      finished++;
+    }
+    if (stopAt !== null) {
+      if (!(await renew())) return { finished, stop: true };
+      await finishRow(store, rows[stopAt]!, holder, fence, results[stopAt]!);
+      // Rows claimed in an earlier round but not reached in this one go back at once (strict order is kept: they
+      // come after the row that waits).
+      for (const row of rows.slice(stopAt + 1)) await putBack(row);
+      if (carry) await putBack(carry);
+      return { finished, stop: true }; // strict order: the course waits for this row
+    }
+    return { finished, stop: false, ...(carry ? { carry } : {}) };
+  }
 }

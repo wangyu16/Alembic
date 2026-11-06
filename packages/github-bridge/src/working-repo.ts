@@ -22,6 +22,8 @@ export interface WorkingRepoAdapter {
   readBlob(sha: string): Promise<Uint8Array>;
   /** Is `commit` the head or an ancestor of it? */
   isAncestor(commit: string, head: string): Promise<boolean>;
+  /** A commit's message. */
+  commitMessage(sha: string): Promise<string>;
   recentCommits(limit: number): Promise<Array<{ sha: string; message: string }>>;
   commitChain(input: {
     expectedHead: string;
@@ -29,6 +31,14 @@ export interface WorkingRepoAdapter {
     beforeMove?: (shas: string[]) => Promise<void>;
     signal?: AbortSignal;
   }): Promise<{ commitShas: string[]; head: string }>;
+  /** Create a chain of commits on `parent` without moving the branch (write-batching v3). */
+  buildChain(input: {
+    parent: string;
+    parentTree?: string;
+    steps: Array<{ message: string; files: Array<{ path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" }> }>;
+  }): Promise<{ commitShas: string[]; head: string; tree: string }>;
+  /** Move the branch from `expectedHead` to its descendant `to`, guarded as commitChain's move; throws HeadMovedError. */
+  moveRef(input: { expectedHead: string; to: string; signal?: AbortSignal }): Promise<void>;
 }
 
 export function workingRepo(client: GitHubClient, coords: RepoCoords, branch = "main"): WorkingRepoAdapter {
@@ -55,6 +65,9 @@ export function workingRepo(client: GitHubClient, coords: RepoCoords, branch = "
     isAncestor(commit, head) {
       return client.isAncestor(coords, commit, head);
     },
+    commitMessage(sha) {
+      return client.getCommitMessage(coords, sha);
+    },
     async recentCommits(limit) {
       const list = await client.listCommits(coords, { perPage: Math.min(limit, 100), sha: branch });
       return list.map((c) => ({ sha: c.sha, message: c.message }));
@@ -68,6 +81,12 @@ export function workingRepo(client: GitHubClient, coords: RepoCoords, branch = "
         ...(input.beforeMove ? { beforeMove: input.beforeMove } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       });
+    },
+    buildChain(input) {
+      return client.buildChain({ coords, parent: input.parent, ...(input.parentTree ? { parentTree: input.parentTree } : {}), steps: input.steps });
+    },
+    moveRef(input) {
+      return client.moveRef({ coords, branch, expectedHead: input.expectedHead, to: input.to, ...(input.signal ? { signal: input.signal } : {}) });
     },
   };
 }

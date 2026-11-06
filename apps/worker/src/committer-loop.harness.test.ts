@@ -6,7 +6,11 @@ const h = { name: "oer-course", version: "coursewerk-1.0.2" };
 
 function fake(pending = 0) {
   const calls: Array<{ text: string; params: unknown[] }> = [];
-  const sql = { async query(text: string, params: unknown[] = []) { calls.push({ text, params }); return { rows: text.includes("count(*)") ? [{ n: pending }] : [{ id: "q1" }] }; } };
+  const sql = { async query(text: string, params: unknown[] = []) {
+    // The waiting check must read the queue's real column and key format (queue_insert stores `system:<idem>` in idem_key).
+    if (text.includes("count(*)")) expect(text).toMatch(/idem_key like 'system:harness:%'/);
+    calls.push({ text, params }); return { rows: text.includes("count(*)") ? [{ n: pending }] : [{ id: "q1" }] };
+  } };
   return { cfg: { sql } as never, calls };
 }
 const repo = (text: string | null) => ({ async readFile() { return text; } });
