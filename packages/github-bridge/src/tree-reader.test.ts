@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitBlobSha, treeReader } from "./client";
+import { gitBlobSha, treeReader, TreeTooManyFilesError } from "./client";
 import { GitHubError } from "./http";
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -61,5 +61,19 @@ describe("when the archive can't be had (audit r3 MEDIUM-5)", () => {
     const read = treeReader(f.client as never, { owner: "o", repo: "r" });
     await expect(read("W", "study-guide/a.md")).rejects.toMatchObject({ rateLimited: true });
     expect(f.calls.blob).toBe(0);
+  });
+
+  it("[RC.11] without the archive, a tree past the caller's bound is refused, not read one request per file (2026-11-07)", async () => {
+    const files = Object.fromEntries(Array.from({ length: 30 }, (_, k) => [`private/coursewerk/verification/r${k}.json`, `{}${k}`]));
+    const f = fake(files);
+    f.client.getTreeArchive = async () => { f.calls.archive++; throw new Error("timed out"); };
+    const read = treeReader(f.client as never, { owner: "o", repo: "r" }, { blobReadsMax: 20 });
+    await expect(read("W", "private/coursewerk/verification/r0.json")).rejects.toBeInstanceOf(TreeTooManyFilesError);
+    expect(f.calls.blob).toBe(0);
+    // within the bound, the fallback stands
+    const g = fake(files);
+    g.client.getTreeArchive = async () => { g.calls.archive++; throw new Error("timed out"); };
+    const ok = treeReader(g.client as never, { owner: "o", repo: "r" }, { blobReadsMax: 30 });
+    expect(new TextDecoder().decode((await ok("W", "private/coursewerk/verification/r1.json"))!)).toBe("{}1");
   });
 });

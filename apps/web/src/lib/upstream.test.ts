@@ -17,7 +17,23 @@ const fakeSql = {
 vi.mock("@/lib/db", () => ({ directDb: () => fakeSql, v3Enabled: () => true }));
 
 let ownerInstallationUsed = 0;
-const copyClient = { getBlob: async () => new TextEncoder().encode(NEW), getFileAtRef: async () => JSON.stringify({ license: "CC-BY-4.0" }) };
+/** The original's public tree as the copy's installation reads it (many files come as one archive). */
+let publicTree = new Map<string, Uint8Array>();
+let treeCalls = 0;
+const copyClient = {
+  getBlob: async () => new TextEncoder().encode(NEW),
+  getFileAtRef: async () => JSON.stringify({ license: "CC-BY-4.0" }),
+  listTreeEntries: async () => { treeCalls++; const { gitBlobSha } = await import("@alembic/github-bridge"); return { entries: [...publicTree].map(([path, b]) => ({ path, mode: "100644", type: "blob", sha: gitBlobSha(b), size: b.length })), truncated: false }; },
+  getTreeArchive: async () => { treeCalls++; return new Map(publicTree); },
+};
+/** The copy's own working repo (read the same way when many files are needed). */
+let copyTree = new Map<string, Uint8Array>();
+const copyRepoClient = {
+  getBlob: async () => new Uint8Array(),
+  getFileAtRef: async () => null,
+  listTreeEntries: async () => { treeCalls++; const { gitBlobSha } = await import("@alembic/github-bridge"); return { entries: [...copyTree].map(([path, b]) => ({ path, mode: "100644", type: "blob", sha: gitBlobSha(b), size: b.length })), truncated: false }; },
+  getTreeArchive: async () => { treeCalls++; return new Map(copyTree); },
+};
 vi.mock("@/lib/github", () => ({
   clientForCourse: async (_a: unknown, id: string) => { if (id === "pkg-orig") ownerInstallationUsed++; return { client: copyClient, owner: "me", repos: ["mine"] }; },
 }));
@@ -27,7 +43,7 @@ vi.mock("@/lib/supabase/service", () => ({
 let copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
 vi.mock("@/lib/course-v3", () => ({
   textVersion: (t: string) => require("node:crypto").createHash("sha256").update(t, "utf8").digest("hex"),
-  courseRepo: async () => ({ repo: { head: async () => "h".repeat(40), readFile: async (_r: string, p: string) => (p === "alembic.json" ? copyManifest : "my version\n") } }),
+  courseRepo: async () => ({ client: copyRepoClient, owner: "me", name: "mine", repo: { head: async () => "h".repeat(40), readFile: async (_r: string, p: string) => (p === "alembic.json" ? copyManifest : "my version\n") } }),
 }));
 vi.mock("@/lib/site-type-words", () => ({ courseLicences: () => ({ choices: [] }) }));
 let jobRefusal: string | null = null;
@@ -37,6 +53,7 @@ let pkgRow: Record<string, unknown> = {};
 const { takeUpdates, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, MAX_ADAPT_BYTES } = await import("./upstream");
 const { adaptCourse } = await import("./adapt-course");
 const { sha256Text } = await import("@alembic/package-ops");
+const { gitBlobSha } = await import("@alembic/github-bridge");
 
 const NEW = "the original's new text\n";
 const linkRow = (licence = "CC-BY-4.0") => ({ upstream_id: "pkg-orig", upstream_title: "Orig", upstream_owner: null, adapted_at: "2026-01-01", licence, archived: false, public_repo: { owner: "orig", name: "orig-pub" } });
@@ -95,31 +112,83 @@ describe("Take and the assistant's combine (§4)", () => {
   });
 });
 
+/** A fake GitHub client over one tree, counting every request (the installation's hourly budget). */
+function fakeRepo(files: Map<string, Uint8Array>, o: { archive?: boolean; sizeOnly?: number } = {}) {
+  const sha = new Map([...files].map(([p, b]) => [p, gitBlobSha(b)]));
+  const byBlob = new Map([...files].map(([p, b]) => [sha.get(p)!, b]));
+  const calls = { list: 0, archive: 0, blob: 0, file: 0 };
+  const client = {
+    calls,
+    listTreeEntries: async () => { calls.list++; return { entries: [...files].map(([p, b]) => ({ path: p, mode: "100644", type: "blob", sha: sha.get(p)!, size: o.sizeOnly ?? b.length })), truncated: false }; },
+    getTreeArchive: async () => { calls.archive++; if (o.archive === false) throw new Error("no archive"); return new Map(files); },
+    getBlob: async (_c: unknown, s: string) => { calls.blob++; return byBlob.get(s)!; },
+    getFileAtRef: async (_c: unknown, p: string) => { calls.file++; const b = files.get(p); return b ? new TextDecoder().decode(b) : null; },
+  };
+  return { client, sha, calls, total: () => calls.list + calls.archive + calls.blob + calls.file };
+}
+const enc = (t: string) => new TextEncoder().encode(t);
+function original(n: number, big = 0) {
+  const files = new Map<string, Uint8Array>([["alembic.json", enc(JSON.stringify({ title: "Orig", license: "CC-BY-4.0", units: [{ slug: "a", title: "A" }] }))]]);
+  for (let k = 0; k < n; k++) files.set(`assets/a/f${k}.png`, big ? new Uint8Array(big) : new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, k % 250]));
+  return files;
+}
+function originalDb(r: ReturnType<typeof fakeRepo>, files: Map<string, Uint8Array>) {
+  pkgRow = { id: "pkg-orig", title: "Orig", owner_id: null, archived_at: null, private_repo: { owner: "orig", name: "w" }, public_repo: { owner: "orig", name: "p" }, schema: 3 };
+  answer = (text) => {
+    if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+    if (text.includes("from public.published_files")) return { rows: [...files.keys()].filter((p) => p !== "alembic.json").map((p) => ({ path: p, blob_sha: r.sha.get(p)! })) };
+    return { rows: [] };
+  };
+}
+
 describe("adapting reads the original (§2)", () => {
-  it("[M2] with the person's own installation (from making the course), never the original owner's; and stops at the size limit", async () => {
-    let calls = 0;
-    const big = new Uint8Array(40 * 1024 * 1024);
-    const reader = { getBlob: async () => { calls++; return big; }, getFileAtRef: async () => JSON.stringify({ license: "CC-BY-4.0" }) };
-    pkgRow = { id: "pkg-orig", title: "Orig", owner_id: null, archived_at: null, private_repo: { owner: "orig", name: "w" }, public_repo: { owner: "orig", name: "p" }, schema: 3 };
-    answer = (text) => {
-      if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
-      if (text.includes("from public.published_files")) return { rows: Array.from({ length: 50 }, (_, k) => ({ path: `assets/a/f${k}.png`, blob_sha: String(k).padStart(40, "0") })) };
-      return { rows: [] };
-    };
-    const r = await readUpstream("pkg-orig", reader);
-    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/too large/) });
-    expect(calls * big.length).toBeLessThanOrEqual(MAX_ADAPT_BYTES + 8 * big.length);
-    expect(calls).toBeLessThan(50);
+  it("[2026-11-07 budget] a 300-file original costs at most 5 GitHub reads (one listing, one archive)", async () => {
+    const files = original(300);
+    const r = fakeRepo(files);
+    originalDb(r, files);
+    const got = await readUpstream("pkg-orig", r.client);
+    expect(got.ok).toBe(true);
+    expect(got.ok && got.snapshot.files.size).toBe(300);
+    expect(r.total()).toBeLessThanOrEqual(5);
+    expect(r.calls.blob).toBe(0);
+  });
+
+  it("a file whose archived bytes differ from what was published is read by its blob id; without the archive, a large original is refused, not read file by file", async () => {
+    const files = original(30);
+    const r = fakeRepo(files);
+    originalDb(r, files);
+    const differ = "assets/a/f3.png";
+    const realBlob = r.sha.get(differ)!;
+    r.client.getTreeArchive = async () => { r.calls.archive++; const m = new Map(files); m.set(differ, new Uint8Array([1, 2, 3])); return m; };
+    const got = await readUpstream("pkg-orig", r.client);
+    expect(got.ok && got.snapshot.files.get(differ)).toEqual(files.get(differ));
+    expect(r.calls.blob).toBe(1);
+    void realBlob;
+    const many = original(400);
+    const r2 = fakeRepo(many, { archive: false });
+    originalDb(r2, many);
+    expect(await readUpstream("pkg-orig", r2.client)).toMatchObject({ ok: false, message: expect.stringMatching(/can't be read right now/) });
+    expect(r2.calls.blob).toBe(0);
+  });
+
+  it("[M2] stops at the size limit; with the person's own installation (from making the course), never the original owner's", async () => {
+    const big = 40 * 1024 * 1024;
+    const files = original(50, big);
+    const r = fakeRepo(files);
+    originalDb(r, files);
+    const got = await readUpstream("pkg-orig", r.client);
+    expect(got).toMatchObject({ ok: false, message: expect.stringMatching(/too large/) });
+    // Too big for one archive: read one by one (settings first), and no file is read once the limit is passed.
+    expect(r.calls.blob).toBeLessThanOrEqual(1 + Math.ceil(MAX_ADAPT_BYTES / big));
     expect(ownerInstallationUsed).toBe(0);
     expect(await readUpstream("pkg-orig", null)).toMatchObject({ ok: false, message: expect.stringMatching(/Connect GitHub/) });
-    // The maker's reader is what adaptCourse hands over.
     let given: unknown = null;
     await adaptCourse({ upstreamId: "pkg-orig" }, {
-      maker: async () => ({ ok: true, place: { owner: "me", templateOwner: "t", privateTemplate: "p" }, installationId: 1, authorName: null, deps: {} as never, reader }),
+      maker: async () => ({ ok: true, place: { owner: "me", templateOwner: "t", privateTemplate: "p" }, installationId: 1, authorName: null, deps: {} as never, reader: r.client as never }),
       upstream: async (_id, rd) => { given = rd; return { ok: false, message: "x" }; },
       record: async () => true, link: async () => {},
     });
-    expect(given).toBe(reader);
+    expect(given).toBe(r.client);
   });
 });
 
@@ -152,10 +221,13 @@ describe("audit round 2", () => {
   it("[r2 LOW 5] a Take of more than 50 files is queued as several writes, each with its own Take record", async () => {
     course();
     const rows = Array.from({ length: 120 }, (_, k) => ({ file_key: `uid:doc-${k}`, upstream_path: `study-guide/p${k}.md`, local_path: `study-guide/p${k}.md`, is_binary: false, change: "changed", upstream_version: sha256Text(NEW), taking: false }));
+    publicTree = new Map(rows.map((r) => [r.upstream_path, new TextEncoder().encode(NEW)]));
+    copyTree = new Map(rows.map((r) => [r.local_path, new TextEncoder().encode("my version\n")]));
+    treeCalls = 0;
     const prev = answer;
     let w = 0;
     answer = (text, params) => text.includes("upstream_pending") ? { rows }
-      : text.includes("from public.published_files") ? { rows: rows.map((r) => ({ path: r.upstream_path, blob_sha: "b".repeat(40), version: sha256Text(NEW) })) }
+      : text.includes("from public.published_files") ? { rows: rows.map((r) => ({ path: r.upstream_path, blob_sha: gitBlobSha(new TextEncoder().encode(NEW)), version: sha256Text(NEW) })) }
       : text.includes("queue_insert") ? { rows: [{ id: `w-${++w}` }] } : prev(text, params);
     const d = await takeUpdates("pkg-copy", "me", rows.map((r) => r.file_key));
     expect(d.ok).toBe(true);
@@ -164,6 +236,8 @@ describe("audit round 2", () => {
     const sets = baselineSets();
     expect(sets.map((x) => x.length)).toEqual([50, 50, 20]);
     expect(new Set(sets.flatMap((x) => x.map((e) => (e.taking as { writeId: string }).writeId)))).toEqual(new Set(["w-1", "w-2", "w-3"]));
+    // 120 files on each side: one listing and one archive each, not 240 single reads.
+    expect(treeCalls).toBe(4);
   });
 
   it("[r2 LOW 3] after the original publishes, an unreadable licence leaves the check to be made again (its head isn't marked as seen)", async () => {

@@ -13,7 +13,7 @@ import {
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
 import { activeProfile, assistantReleaseFor, canWritePath, DEFAULT_SITE_TYPE, fileKind, harnessFor, isRecordsPath, siteType, taskRequest, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
-import { treeReader } from "@alembic/github-bridge";
+import { treeReader, TreeTooManyFilesError } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
 import { courseRepo } from "@/lib/course-v3";
@@ -330,6 +330,8 @@ export async function readFile(ctx: AgentCtx, rawPath: string): Promise<Reply> {
 
 /** The most a pull may carry (the archive is built in memory). */
 const PULL_MAX_BYTES = 300 * 1024 * 1024; // owner 2026-11-07 (was 200 MB): above the records cap with room for the course itself
+/** Without its one archive, the most files a pull reads one by one (each is a GitHub request). */
+const PULL_BLOB_READS_MAX = 400;
 
 /**
  * `GET /api/agent/pull` (§21): the whole course at its head for \`alembic pull\`, as one archive with its manifest.
@@ -347,10 +349,18 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
   if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
   // As one archive up to the pull's own limit: past the reader's default (80 MB) it read file by file, which outlasted
   // the job's proxy (502) once General Chemistry's records grew to 84 MB (2026-11-05).
-  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES });
+  // Never file by file past a few hundred: General Chemistry's ~8,500 record files spent the installation's hourly
+  // allowance when its archive once failed, and every pull after it refused (2026-11-07).
+  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX });
   const files: PullFile[] = [];
   for (const e of wanted) {
-    const bytes = await read(head, e.path);
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await read(head, e.path);
+    } catch (err) {
+      if (err instanceof TreeTooManyFilesError) return { ok: false, reply: fail(503, "the course can't be fetched as one right now; try again in a few minutes") };
+      throw err;
+    }
     if (!bytes) continue;
     files.push(fileKind(e.path) === "text" ? { path: e.path, kind: "text", text: new TextDecoder().decode(bytes) } : { path: e.path, kind: "blob", bytes, blob: e.sha });
   }

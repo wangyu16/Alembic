@@ -15,6 +15,7 @@ import {
   type UpstreamSnapshot,
 } from "@alembic/package-ops";
 import { clientForCourse } from "@/lib/github";
+import { gitBlobSha, treeReader, TreeTooManyFilesError, type GitHubClient } from "@alembic/github-bridge";
 import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -25,13 +26,54 @@ import type { UpstreamRead } from "@/lib/adapt-course";
 /** The most files and bytes one adaptation reads from the original. */
 export const MAX_ADAPT_FILES = 2000;
 export const MAX_ADAPT_BYTES = 150 * 1024 * 1024;
-const READ_CONCURRENCY = 8;
 
 type Sql = NonNullable<ReturnType<typeof directDb>>;
-/** What reading a public repository needs. */
-export interface PublicReader {
-  getBlob(coords: { owner: string; repo: string }, sha: string): Promise<Uint8Array>;
-  getFileAtRef(coords: { owner: string; repo: string }, path: string, ref: string): Promise<string | null>;
+/** What reading a repository needs: many files come as ONE archive of the tree (GitHub budget, found live 2026-11-07). */
+export type PublicReader = Pick<GitHubClient, "getBlob" | "getFileAtRef" | "listTreeEntries" | "getTreeArchive">;
+
+/** Files read one by one, at most, when a tree's archive can't be had (or a file in it doesn't match). */
+export const BLOB_READS_MAX = 300;
+
+/** Up to this many files are read one by one; more come from the tree's archive. */
+export const FEW = 20;
+
+/** The message when a repository's files can't be read within the budget. */
+const CANT_READ = "That course's files can't be read right now. Please try again later.";
+
+/**
+ * Many files of one repository at one commit: the tree listed once, its files from ONE archive (`treeReader`), a file
+ * read by itself only when the archive lacks it or differs. Past BLOB_READS_MAX single reads it refuses
+ * (TreeTooManyFilesError): a whole course is never read file by file.
+ */
+export function manyFiles(client: PublicReader, coords: { owner: string; repo: string }, expected = Infinity) {
+  // A handful of files are cheaper read one by one than as the whole tree's archive.
+  if (expected <= FEW) {
+    return {
+      bytes: (sha: string, path: string) => client.getFileAtRef(coords, path, sha).then((t) => (t === null ? null : new TextEncoder().encode(t))),
+      text: (sha: string, path: string) => client.getFileAtRef(coords, path, sha),
+      blob: (_sha: string, _path: string, blobSha: string) => client.getBlob(coords, blobSha),
+    };
+  }
+  const read = treeReader(client, coords, { archiveMaxBytes: MAX_ADAPT_BYTES, blobReadsMax: BLOB_READS_MAX });
+  let single = 0;
+  return {
+    bytes: (sha: string, path: string) => read(sha, path),
+    text: async (sha: string, path: string) => { const b = await read(sha, path); return b === null ? null : new TextDecoder().decode(b); },
+    /** A file whose blob id is known (published_files): the archive's bytes when they match it, else that blob, bounded. */
+    blob: async (sha: string, path: string, blobSha: string) => {
+      const b = await read(sha, path);
+      if (b && gitBlobSha(b) === blobSha) return b;
+      if (++single > BLOB_READS_MAX) throw new TreeTooManyFilesError(single);
+      return client.getBlob(coords, blobSha);
+    },
+  };
+}
+
+/** The adapted course's own files at a commit, the same way (its working repo through its installation). */
+function courseFiles(c: NonNullable<Awaited<ReturnType<typeof courseRepo>>>, expected: number) {
+  if (expected <= FEW) return (sha: string, path: string) => c.repo.readFile(sha, path);
+  const many = manyFiles(c.client, { owner: c.owner, repo: c.name });
+  return (sha: string, path: string) => many.text(sha, path);
 }
 
 const licenceLabel = (id: string) => courseLicences().choices.find((c) => c.id === id)?.label ?? id;
@@ -150,8 +192,16 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
   if (!sha || !p.public_repo) return { ok: false, message: "That course hasn't been published yet: only published courses can be adapted." };
   const side = await publicSide(upstreamId, reader);
   if (!side) return { ok: false, message: "That course can't be reached right now. Please try again later." };
+  // The whole published tree: one listing and one archive (General Chemistry read file by file spent an installation's
+  // hourly allowance, 2026-11-07).
+  const files = manyFiles(side.client, side.coords);
   let manifest: Record<string, unknown> | null;
-  try { manifest = JSON.parse((await side.client.getFileAtRef(side.coords, "alembic.json", sha)) ?? "null") as Record<string, unknown> | null; } catch { manifest = null; }
+  try {
+    manifest = JSON.parse((await files.text(sha, "alembic.json")) ?? "null") as Record<string, unknown> | null;
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) return { ok: false, message: CANT_READ };
+    manifest = null;
+  }
   if (!manifest || typeof manifest !== "object") return { ok: false, message: "That course's published settings can't be read." };
   const licence = typeof manifest.license === "string" ? manifest.license : "";
   const lic = adaptLicenceCheck(licence);
@@ -162,20 +212,15 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
   let total = 0;
   let over = false;
   const read: Array<readonly [string, Uint8Array]> = [];
-  let next = 0;
-  const worker = async () => {
-    while (!over && next < wanted.length) {
-      const r = wanted[next++]!;
-      const b = await side.client.getBlob(side.coords, r.blob_sha);
+  try {
+    for (const r of wanted) {
+      const b = await files.blob(sha, r.path, r.blob_sha);
       total += b.length;
-      if (total > MAX_ADAPT_BYTES) { over = true; return; }
+      if (total > MAX_ADAPT_BYTES) { over = true; break; } // no further file is read past the limit
       read.push([r.path, b] as const);
     }
-  };
-  try {
-    await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, wanted.length) }, worker));
   } catch {
-    return { ok: false, message: "That course's files can't be read right now. Please try again later." };
+    return { ok: false, message: CANT_READ };
   }
   if (over) return { ok: false, message: "That course is too large to adapt in one go." };
   const snapshot: UpstreamSnapshot = {
@@ -292,10 +337,9 @@ export async function suggestable(packageId: string, link: UpstreamLink): Promis
   if (!c) return [];
   const head = await c.repo.head();
   const texts = new Map<string, string | null>();
-  const files = link.files.filter((f) => !f.binary);
-  for (let k = 0; k < files.length; k += READ_CONCURRENCY) {
-    await Promise.all(files.slice(k, k + READ_CONCURRENCY).map(async (f) => { texts.set(f.localPath, await c.repo.readFile(head, f.localPath)); }));
-  }
+  const want = link.files.filter((x) => !x.binary);
+  const read = courseFiles(c, want.length);
+  for (const f of want) texts.set(f.localPath, await read(head, f.localPath));
   const versions = new Map([...texts].map(([p, t]) => [p, t === null ? null : textVersion(t)]));
   return changedSinceBase(link.files, versions).map((l) => ({ link: l, text: texts.get(l.localPath)! }));
 }
@@ -377,7 +421,9 @@ async function afterOriginalPublished(sql: Sql, packageId: string, actorId: stri
           and not exists (select 1 from public.upstream_files f where f.package_id = $2 and f.upstream_path = pf.path)
         order by pf.path limit 30`, [upstreamId, packageId]);
     const unlinked: Array<{ path: string; text: string }> = [];
-    for (const r of rows.filter((x) => !notCopied(x.path))) unlinked.push({ path: r.path, text: new TextDecoder().decode(await side.client.getBlob(side.coords, r.blob_sha)) });
+    const wanted = rows.filter((x) => !notCopied(x.path));
+    const pub = manyFiles(side.client, side.coords, wanted.length);
+    for (const r of wanted) unlinked.push({ path: r.path, text: new TextDecoder().decode(await pub.blob(sha, r.path, r.blob_sha)) });
     const moves = followMoves(pending, unlinked);
     if (moves.size && can(await roleOf(sql, packageId, actorId), "update.take")) {
       await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify([...moves].map(([key, upstreamPath]) => ({ key, upstreamPath })))]);
@@ -419,15 +465,19 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const files: RowFile[] = [];
   const taking: Array<{ key: string; upstreamVersion: string; localVersion: string; path: string; bytes: number }> = [];
   const gone: string[] = [];
+  const publicSha = await lastPublicSha(sql, link.upstreamId);
+  if (!publicSha) return { ok: false, message: "The original's files can't be read right now. Please try again." };
+  const pubFiles = manyFiles(side.client, side.coords, chosen.length);
+  const mine = courseFiles(c, chosen.length);
   try {
     for (const r of chosen) {
       const pub = blobOf.get(r.upstream_path);
       if (!pub) continue;
       // The copy's own document must still be where it was linked: a document moved or deleted here is never
       // recreated at its old place (audit r2 LOW 2); its update is skipped and said.
-      const current = await c.repo.readFile(head, r.local_path);
+      const current = await mine(head, r.local_path);
       if (current === null) { gone.push(r.local_path); continue; }
-      const text = new TextDecoder().decode(await side.client.getBlob(side.coords, pub.blob_sha));
+      const text = new TextDecoder().decode(await pubFiles.blob(publicSha, r.upstream_path, pub.blob_sha));
       if (sha256Text(text) !== pub.version) continue; // not what was published: left for the next time
       files.push({ path: r.local_path, baseVersion: textVersion(current), text });
       taking.push({ key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(text), path: r.local_path, bytes: Buffer.byteLength(text, "utf8") });

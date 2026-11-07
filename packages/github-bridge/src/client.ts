@@ -1035,6 +1035,13 @@ export class GitHubClient {
   }
 }
 
+/** A tree too big to read file by file within the caller's bound, when its one archive can't be had. */
+export class TreeTooManyFilesError extends Error {
+  constructor(readonly files: number) {
+    super(`the tree's archive can't be had and its ${files} files are too many to read one by one`);
+  }
+}
+
 /**
  * Many files of one tree, read the cheapest safe way (RC.11, RC.18): the tree
  * is listed once; a tree up to `archiveMaxBytes` comes in ONE archive request,
@@ -1045,7 +1052,7 @@ export class GitHubClient {
 export function treeReader(
   client: Pick<GitHubClient, "listTreeEntries" | "getTreeArchive" | "getBlob">,
   coords: RepoCoords,
-  opts: { archiveMaxBytes?: number } = {},
+  opts: { archiveMaxBytes?: number; blobReadsMax?: number } = {},
 ) {
   const max = opts.archiveMaxBytes ?? 80 * 1024 * 1024;
   const trees = new Map<string, Promise<{ entries: Map<string, { sha: string; size: number }>; archive: Promise<Map<string, Uint8Array> | null> | null }>>();
@@ -1079,6 +1086,9 @@ export function treeReader(
       const b = a.get(path);
       if (b && gitBlobSha(b) === e.sha) return b;
     }
+    // Without the archive, a tree of thousands of files read blob by blob spends the installation's whole hourly
+    // allowance (General Chemistry's records, 2026-11-07): past the caller's bound, refuse instead.
+    if (!a && opts.blobReadsMax !== undefined && t.entries.size > opts.blobReadsMax) throw new TreeTooManyFilesError(t.entries.size);
     return client.getBlob(coords, e.sha);
   };
 }

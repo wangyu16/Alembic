@@ -191,3 +191,17 @@ fixes.** Probes: `apps/web/src/lib/upstream.audit2.test.ts`,
 `SqlQueueStore.upstreamLicence` returns the adopted licence (the fixed bound);
 `upstreamLicences` returns both and is what the committer uses.
 
+
+**GitHub budget (2026-11-07, found live on testing).** An Adapt of General
+Chemistry read every published file with its own request, and the installation
+ran out of its hourly allowance. Many files are now read as ONE archive of the
+tree (`manyFiles` over `treeReader`: one listing, one archive). A file is read by
+its own blob id only when its archived bytes don't match `published_files.blob_sha`,
+at most 300 such reads, and never more than 300 files one by one when the archive
+can't be had. Past that, the person is told "can't be read right now, try again
+later". Twenty files or fewer are read one by one, which is cheaper. Applies to
+Adapt, Take (the original's side and the copy's), moved-file detection and the
+suggest-back scan. Writing the new course's first version takes one tree request,
+one commit and one branch update, plus one blob request per figure or per text over
+256 KB (git trees can't hold binary content inline). Test: `upstream.test.ts`
+"[2026-11-07 budget]" (a 300-file original costs ≤ 5 reads).
