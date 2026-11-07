@@ -31,6 +31,8 @@ export interface SyncInput {
   kind?: "sync" | "restore";
   /** History's line for this change (e.g. an accepted suggestion, credited); one line, cleaned by the committer. */
   summary?: string;
+  /** History's line when the change is kept as the other version instead (Both changed). */
+  keptSummary?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -58,7 +60,7 @@ export async function enqueueSync(sql: SqlClient, i: SyncInput): Promise<{ write
   }
   const { rows: ins } = await sql.query<{ id: string }>(
     `select public.queue_insert($1, $2, $3, $4::text::jsonb, $5) as id`,
-    [i.packageId, i.kind ?? "sync", i.syncId, JSON.stringify({ files: i.files, fromOpenEditor: i.fromOpenEditor, ...(i.summary ? { summary: i.summary.slice(0, 200) } : {}) }), i.actorId],
+    [i.packageId, i.kind ?? "sync", i.syncId, JSON.stringify({ files: i.files, fromOpenEditor: i.fromOpenEditor, ...(i.summary ? { summary: i.summary.slice(0, 200) } : {}), ...(i.keptSummary ? { keptSummary: i.keptSummary.slice(0, 200) } : {}) }), i.actorId],
   );
   return { writeId: ins[0]!.id, status: "queued" };
 }

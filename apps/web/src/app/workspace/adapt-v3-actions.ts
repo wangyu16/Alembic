@@ -4,6 +4,9 @@
  * its address, then make the copy in the person's own GitHub account, credited, with its link to the original.
  */
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { assistantReleaseFor, DEFAULT_SITE_TYPE, harnessFor } from "@alembic/package-contract";
+import { connectGithub, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { courseMaker, recordNewCourse } from "@/lib/course-create";
@@ -26,18 +29,47 @@ export async function findCourseToAdaptAction(form: FormData): Promise<void> {
   redirect(found ? `/workspace?adapt=${encodeURIComponent(found.id)}#adapt` : `/workspace?adaptm=${encodeURIComponent("No published course was found at that address.")}#adapt`);
 }
 
-/** Make the copy (about a minute for a large course). */
+const back = (upstreamId: string, title: string, message: string): never =>
+  redirect(`/workspace?adapt=${encodeURIComponent(upstreamId)}&t=${encodeURIComponent(title.slice(0, 200))}&adaptm=${encodeURIComponent(message.slice(0, 600))}#adapt`);
+
+/** Make the copy (about a minute for a large course). The title typed is kept whatever happens (blind round A H1). */
 export async function adaptCourseV3Action(upstreamId: string, form: FormData): Promise<void> {
   const userId = await signedIn();
+  await runAdapt(userId, upstreamId, String(form.get("title") ?? ""));
+}
+
+async function runAdapt(userId: string, upstreamId: string, title: string): Promise<never> {
   // Each adaptation reads a whole course and makes a repository: a few an hour per person (audit r1 M2).
   const gate = await checkUserRateLimit("adapt", userId);
-  if (!gate.ok) redirect(`/workspace?adapt=${encodeURIComponent(upstreamId)}&adaptm=${encodeURIComponent(`You've adapted several courses just now. Please try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minutes.`)}#adapt`);
-  const r = await adaptCourse({ upstreamId, title: String(form.get("title") ?? "") }, {
+  if (!gate.ok) back(upstreamId, title, `You've adapted several courses just now. Please try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minutes.`);
+  // A copy starts up to date with the pinned release of its type's tools, as a new course does (blind round A M2).
+  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const r = await adaptCourse({ upstreamId, title, ...(release ? { harness: harnessFor(release) } : {}) }, {
     upstream: (id, reader) => readUpstream(id, reader),
     maker: () => courseMaker(userId),
     record: (i) => recordNewCourse({ userId, ...i }),
     link: (i) => linkAdapted(userId, i),
   });
-  if (!r.ok) redirect(`/workspace?adapt=${encodeURIComponent(upstreamId)}&adaptm=${encodeURIComponent([r.message, ...(r.problems ?? [])].join(" ").slice(0, 600))}#adapt`);
+  (await cookies()).delete(PENDING_ADAPT_COOKIE);
+  if (!r.ok) back(upstreamId, title, [r.message, ...(r.problems ?? [])].join(" "));
   redirect(`/workspace/${r.ok ? r.packageId : ""}/course?m=${encodeURIComponent(`Adapted: your own copy, with every page a draft. “Course sharing” in the More menu shows the original, its updates, and suggesting back.`)}`);
+}
+
+/**
+ * Adapt for someone who hasn't connected GitHub yet (blind round A H1): one click connects it and goes on. When the
+ * App is already on their account, the copy is made at once; otherwise GitHub's install page comes first, and on the
+ * way back the same form opens with the title they typed.
+ */
+export async function connectAndAdaptAction(upstreamId: string, form: FormData): Promise<void> {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !v3Enabled()) redirect("/signin");
+  const title = String(form.get("title") ?? "").slice(0, 200);
+  (await cookies()).set(PENDING_ADAPT_COOKIE, JSON.stringify({ id: upstreamId, title }), { httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 60 * 60 });
+  const c = await connectGithub(user!);
+  if (c.kind === "install") redirect(c.url);
+  if (c.kind !== "connected") back(upstreamId, title, c.kind === "not-yours"
+    ? "The Alembic App on that GitHub account belongs to another person. Sign in with the account it's installed on."
+    : "GitHub couldn't be connected just now. Please try again.");
+  await runAdapt(user!.id, upstreamId, title);
 }

@@ -39,12 +39,16 @@ describe("adapting a course", () => {
     expect(f.commits).toHaveLength(1);
     expect(f.commits[0]!.message).toBe("Adapted from “General Chemistry” by Ada");
     const paths = f.commits[0]!.files.map((x) => x.path).sort();
-    expect(paths).toEqual([".alembic/upstream.json", "alembic.json", "study-guide/gases.md"]); // no private files, no records
+    // The original's published page, and this course's own site files (About, licence, citation); nothing private of the original.
+    expect(paths).toEqual([".alembic/upstream.json", "CITATION.cff", "LICENSE", "README.md", "alembic.json", "private/README.md", "study-guide/gases.md"]);
+    expect(f.commits[0]!.files.some((x) => "content" in x && x.content === "answers")).toBe(false);
+    const about = f.commits[0]!.files.find((x) => x.path === "README.md") as { content: string };
+    expect(about.content).toContain("adapted from “General Chemistry” by Ada");
     const manifest = JSON.parse((f.commits[0]!.files.find((x) => x.path === "alembic.json") as { content: string }).content);
     expect(manifest).toMatchObject({ title: "Chemistry for nurses", license: "CC-BY-SA-4.0" });
     expect(f.recorded[0]).toMatchObject({ title: "Chemistry for nurses", installationId: 7, ownMessage: "Adapted from “General Chemistry” by Ada" });
     expect(f.linked[0]!.lineage).toEqual([expect.objectContaining({ key: "uid:doc-gases-0001", upstreamPath: "study-guide/gases.md" })]);
-    expect(f.linked[0]!.texts.map((t) => t.path)).toEqual(["study-guide/gases.md"]);
+    expect(f.linked[0]!.texts.map((t) => t.path)).toContain("study-guide/gases.md"); // every first text is a known version
     expect(f.linked[0]!.ownerId).toBe("u-ada");
   });
 

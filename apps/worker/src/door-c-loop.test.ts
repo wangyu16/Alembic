@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyOutside } from "@alembic/package-ops";
 import { CompareIncompleteError } from "@alembic/github-bridge";
-import { changedBetween, EDITED_ITEMS_MAX, editedItems, newestOwnCommit, notWhileRecording } from "./door-c-loop";
+import { changedBetween, doorCPass, EDITED_ITEMS_MAX, editedItems, newestOwnCommit, notWhileRecording, pushedByAlembic } from "./door-c-loop";
 
 const tree = (files: Record<string, string>) => ({ entries: Object.entries(files).map(([path, sha]) => ({ path, mode: "100644", type: "blob", sha })), truncated: false });
 
@@ -59,3 +59,26 @@ describe("a force-push while changes are being recorded (write-batching round 5,
   });
 });
 
+
+describe("Alembic's own pushes (blind round A M5)", () => {
+  it("a push by the App's own login is Alembic's, whatever it holds; anyone else's, or an unknown App login, is checked", () => {
+    expect(pushedByAlembic("alembic-testing[bot]", "alembic-testing[bot]")).toBe(true);
+    expect(pushedByAlembic("Alembic-Testing[bot]", "alembic-testing[bot]")).toBe(true);
+    expect(pushedByAlembic("fishdream25", "alembic-testing[bot]")).toBe(false);
+    expect(pushedByAlembic("dependabot[bot]", "alembic-testing[bot]")).toBe(false);
+    expect(pushedByAlembic("alembic-testing[bot]", null)).toBe(false); // GitHub couldn't say who the App is: checked as before
+    expect(pushedByAlembic(null, "alembic-testing[bot]")).toBe(false);
+  });
+
+  it("the course's first push (all files added) by the App raises nothing and reads nothing", async () => {
+    const seen: string[] = [];
+    const sql = { query: async <T,>(text: string) => {
+      seen.push(text);
+      if (/from public.github_events/.test(text)) return { rows: [{ delivery_id: "d1", repo_full_name: "fish/tc1-private", ref: "refs/heads/main", before_sha: "a".repeat(40), after_sha: "b".repeat(40), forced: false, pusher_login: "alembic-testing[bot]", commit_ids: ["b".repeat(40)] } as T] };
+      if (/from public.packages p join public.course_installations/.test(text)) return { rows: [{ id: "pkg-tc1", installation_id: "1" } as T] };
+      return { rows: [] as T[] };
+    } };
+    expect(await doorCPass({ sql, appId: "1", privateKey: "k", appBotLogin: "alembic-testing[bot]" })).toBe(1);
+    expect(seen.some((t) => /needs_you|write_queue \(|queue_insert/.test(t) && !/processed_at/.test(t))).toBe(false);
+  });
+});

@@ -139,6 +139,23 @@ export async function getInstallationAccount(opts: {
 }
 
 /**
+ * The login GitHub shows for the App's own pushes (`<slug>[bot]`), asked as the App (JWT). A push by this login can
+ * only come from Alembic itself (its installation tokens), so Door C never reports it as an outside change.
+ */
+export async function getAppBotLogin(opts: { appId: string; privateKey: string; fetchImpl?: FetchLike; nowMs?: number }): Promise<string> {
+  const jwt = mintAppJwt(opts.appId, opts.privateKey, opts.nowMs);
+  const f = opts.fetchImpl ?? defaultFetch;
+  const res = await f("https://api.github.com/app", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${jwt}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  if (!res.ok) throw new GitHubError("Could not look up the App", res.status, await res.text().catch(() => undefined));
+  const data = (await res.json()) as { slug?: string };
+  if (!data.slug) throw new GitHubError("The App has no slug", res.status);
+  return `${data.slug}[bot]`;
+}
+
+/**
  * Where a client gets its bearer token. A static string never changes; an
  * installation source mints, caches and REFRESHES the App's installation
  * token, which GitHub expires after one hour.

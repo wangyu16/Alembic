@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
 import { readyTaskTitle } from "@alembic/package-contract";
+import { pageName } from "@/lib/page-name";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
 import { restoreVersionAction } from "../history/actions";
@@ -14,12 +15,16 @@ import { JOB_SIZES } from "../assistant/sizes";
 /** What the course type's update usually costs, by its size (the hold is the ceiling). */
 const updateCost = (size: string | undefined) => { const s = JOB_SIZES.find((x) => x.id === size); return s ? `${s.usually}; at most ${s.hold} credits` : ""; };
 
+/** Suggestions from other teachers sit with the owner's own decisions, not at the bottom (blind round A M3). */
+const rankOf = (i: { kind: NeedsYouKind; payload: { from?: string } | null }) => (i.kind === "suggestion" && i.payload?.from === "adopter" ? NEEDS_YOU_RANK.approve : NEEDS_YOU_RANK[i.kind]);
+const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.length <= 3 ? n.join(", ") : `${n.slice(0, 3).join(", ")} and ${n.length - 3} more`; };
+
 /** Kinds only the owner (or deputy) decides — mirrors needs_you_answer. */
 const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "method-version", "reconnect", "ready"]);
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed"]);
 
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -42,7 +47,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   const updateUnderWay = ((activeJobs ?? []) as Array<{ task: string }>).some((j) => readyTaskTitle(j.task) !== null);
   const items = ((data ?? []) as Item[])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
-    .sort((a, b) => NEEDS_YOU_RANK[a.kind] - NEEDS_YOU_RANK[b.kind] || a.created_at.localeCompare(b.created_at));
+    .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -64,6 +69,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                 <li key={i.id} className="p-3 text-sm">
                   <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>
                   {i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}</p> : null}
+                  {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
+                    // The pages by their titles, never file paths (blind round A M3).
+                    <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p)))}.</p>
+                  ) : null}
                   {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
                     <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
                   ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (

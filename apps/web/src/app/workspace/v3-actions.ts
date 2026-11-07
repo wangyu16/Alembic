@@ -4,14 +4,13 @@ import { redirect } from "next/navigation";
 import { assistantReleaseFor, DEFAULT_SITE_TYPE, harnessFor, siteType } from "@alembic/package-contract";
 import { courseLicences } from "@/lib/site-type-words";
 import { createCourseRepoV3 } from "@alembic/package-ops";
-import { findUserInstallation } from "@alembic/github-bridge";
-import { githubUserIdOf, installationOwnership } from "@/lib/github-installation-owner";
 import { clientForInstallation, githubConfig } from "@/lib/github";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { v3Enabled } from "@/lib/db";
 import { courseMaker, recordNewCourse } from "@/lib/course-create";
 import { recordDocVersion } from "@/lib/course-v3";
+import { connectGithub } from "@/lib/github-connect";
 
 /**
  * Create a v3 course (testing): its working repo is generated into the
@@ -87,21 +86,7 @@ export async function connectGithubAction(): Promise<void> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
-  const cfg = githubConfig();
-  const admin = createServiceClient();
-  if (!cfg || !admin) redirect("/workspace?v3=unconfigured");
-  const gh = (user.identities ?? []).find((i) => i.provider === "github");
-  const login = typeof gh?.identity_data?.["user_name"] === "string" ? (gh.identity_data["user_name"] as string) : null;
-  const install = `https://github.com/apps/${cfg.appSlug}/installations/new`;
-  if (!login) redirect(install);
-  let found: Awaited<ReturnType<typeof findUserInstallation>> = null;
-  try {
-    found = await findUserInstallation({ appId: cfg.appId, privateKey: cfg.privateKey, login });
-  } catch {
-    redirect("/workspace?v3=failed");
-  }
-  if (!found) redirect(install);
-  if (installationOwnership(found.account, githubUserIdOf(user)) !== "own") redirect("/workspace?v3=not-yours");
-  await admin.from("profiles").update({ github_installation_id: found.id, github_username: found.account.login }).eq("id", user.id);
-  redirect("/workspace?v3=connected");
+  const r = await connectGithub(user!);
+  if (r.kind === "install") redirect(r.url);
+  redirect(`/workspace?v3=${r.kind}`);
 }

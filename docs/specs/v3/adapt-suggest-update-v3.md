@@ -205,3 +205,27 @@ suggest-back scan. Writing the new course's first version takes one tree request
 one commit and one branch update, plus one blob request per figure or per text over
 256 KB (git trees can't hold binary content inline). Test: `upstream.test.ts`
 "[2026-11-07 budget]" (a 300-file original costs ≤ 5 reads).
+
+**Blind round A (2026-11-07, adopter/owner/co-author on testing): 2 HIGH, 5 MEDIUM, 5 LOW; fixed.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| H1 no way to connect GitHub from Adapt; the typed title was lost | the adapt form offers "Connect GitHub and adapt" (one click); an App already on the account connects and the copy is made at once, else GitHub's install page and back to the same form with the title kept (`alembic-adapt` cookie, 1 h); every refusal keeps the title (`t=`) | `upstream.test.ts` (pending adapt) |
+| H2 Accept didn't combine edits in different places; History said "accepted" over a page without it; the preview misled | a three-way combine by lines (`combineThreeWay`, `planAccept`): base = the version the suggestion started from (carried with it, checked by hash, else this course's history), ours = the page now, theirs = the suggestion. Different places: combined and written on the page now. The same passage: both versions kept, the person chooses; History says "kept as the other version" (`keptSummary`). The Suggestions page shows exactly what Accept will produce (`planSuggestion`) | `three-way.test.ts`; `upstream.test.ts` (H2); `course-committer.test.ts` [blind A H2] |
+| M1 the copy's About page was the template's technical text; no licence named | the copy gets its own site files: "About this course" in plain words (adapted from "<title>" by <name>, its licence by label, a link), its licence's files, a citation naming the person adapting. Course sharing names the licence | `upstream-v3.test.ts` [M1], `adapt-course.test.ts` |
+| M2 a fresh copy offered "Update available" (the course type's, 30–150 credits), and twice in the original | a copy starts up to date with the pinned release, as a new course does; an offer of an earlier release goes once a newer one is offered (`update-offer.ts`) | `upstream-v3.test.ts` [M2] |
+| M3 one item per suggestion group, file paths, at the bottom | one item "N suggestions from other teachers" (migration 0080), pages by title, ranked with the owner's own decisions | `upstream.sql.test.ts` [0080] |
+| M4 no comparison before Take; "Removed upstream", all ticked | "see the difference" per page; "No longer on the original's website (your copy keeps it)" with an OK; only pages with new text start ticked | page |
+| M5 Alembic's own first version reported as "Changed outside Alembic" | a push by the App's own login is Alembic's, whatever it holds (Door C asks GitHub the App's login once); a new course's first version is recorded before Door C can see the course. Items already raised in older courses stay until dismissed | worker `door-c-loop.test.ts` |
+| LOW decline sent at once | "Decline…" opens the note first, then "Send the decline" | page |
+| LOW typed note lost on a refusal | the confirm box is required in the form; any refusal reopens the form with the note and the ticks | page |
+| LOW own note not shown in "Sent" | shown | page |
+| LOW "Mute" on one's own suggestion; owner wording for co-authors | hidden; co-authors read that the owner or deputy decides | page |
+| LOW "Something went wrong" while GitHub was busy | the busy page / "GitHub is busy for a moment: please try again after …" | page |
+
+**Not changed (recorded):**
+- **Assessment guides copied:** a copy takes what the original's website serves now; those guides are still public from its Nov 2 Publish and leave at its next Publish. Copying what is public is right, and Alembic has no opinion about content.
+- **"No published course was found" for an unpublished course:** saying it exists would disclose a private course.
+- **All rights reserved:** refused before any file is read (`upstream.test.ts`, "an all-rights-reserved original"; `upstream-v3.test.ts`).
+- **Saving took 35–40 s:** during the GitHub allowance exhaustion; rechecked separately.
+

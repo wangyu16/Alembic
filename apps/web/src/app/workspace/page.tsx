@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
-import { adaptCourseV3Action, findCourseToAdaptAction } from "./adapt-v3-actions";
+import { adaptCourseV3Action, connectAndAdaptAction, findCourseToAdaptAction } from "./adapt-v3-actions";
 import { resolveCourseAddress } from "@/lib/upstream";
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
@@ -55,7 +55,7 @@ const V3_NOTICE: Record<string, string> = {
   "failed-connect": "GitHub couldn't be connected. Please try again.",
 };
 
-export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string }> }) {
+export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string; t?: string }> }) {
   const sp = await searchParams;
   // Back from installing the GitHub app (its callback says connected=1 / 0): the same notice as connecting here.
   const v3 = sp.v3 ?? (sp.connected === "1" ? "connected" : sp.connected === "0" ? "failed-connect" : undefined);
@@ -88,6 +88,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
 
   // Adapting a published course (adapt-suggest-update-v3 §2): the course an address named, shown for confirmation.
   const toAdapt = v3On && sp.adapt ? await resolveCourseAddress(sp.adapt) : null;
+  // Without GitHub connected, the adapt form connects it in the same click (blind round A H1).
+  const { data: me } = toAdapt ? await supabase.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle() : { data: null };
+  const needsGithub = toAdapt !== null && !me?.github_installation_id;
 
   const name =
     (user.user_metadata?.["full_name"] as string | undefined) ??
@@ -116,7 +119,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <section className="panel p-6">
           <h2 className="text-lg font-medium text-ink">New course</h2>
           <p className="mt-1 text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
-          {v3 && V3_NOTICE[v3] ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
+          {v3 && V3_NOTICE[v3] && !(toAdapt && v3 === "connected") ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
           {v3 === "connect" || v3 === "not-yours" ? (
             <form action={connectGithubAction} className="mt-2">
               <SubmitButton className="btn btn-ghost btn-sm" pending="Connecting…">Connect GitHub</SubmitButton>
@@ -150,13 +153,15 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
             <summary className="cursor-pointer text-sm font-medium text-ink">Adapt a published course</summary>
             {sp.adaptm ? <p className="mt-2 text-sm text-danger" role="alert">{sp.adaptm}</p> : null}
             {toAdapt ? (
-              <form action={adaptCourseV3Action.bind(null, toAdapt.id)} className="mt-3 flex flex-col gap-3 text-sm">
+              <form action={(needsGithub ? connectAndAdaptAction : adaptCourseV3Action).bind(null, toAdapt.id)} className="mt-3 flex flex-col gap-3 text-sm">
+                {v3 === "connected" ? <p className="text-ok" role="status">GitHub is connected. Adapt the course to finish.</p> : null}
                 <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
                 <label className="flex flex-col gap-1">
                   <span className="text-muted">Your course&apos;s title</span>
-                  <input name="title" defaultValue={toAdapt.title} maxLength={200} className="input" />
+                  <input name="title" defaultValue={sp.t?.trim() ? sp.t.slice(0, 200) : toAdapt.title} maxLength={200} className="input" />
                 </label>
-                <div><SubmitButton className="btn btn-primary" pending="Adapting… (up to a minute)">Adapt this course</SubmitButton></div>
+                {needsGithub ? <p className="text-muted">Your course is kept in your own GitHub account. This first connects Alembic to it (GitHub may ask you to allow it), then makes the course.</p> : null}
+                <div><SubmitButton className="btn btn-primary" pending={needsGithub ? "Connecting…" : "Adapting… (up to a minute)"}>{needsGithub ? "Connect GitHub and adapt" : "Adapt this course"}</SubmitButton></div>
               </form>
             ) : (
               <form action={findCourseToAdaptAction} className="mt-3 flex flex-col gap-2 text-sm sm:flex-row">

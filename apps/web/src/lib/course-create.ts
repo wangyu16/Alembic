@@ -71,8 +71,10 @@ export async function recordNewCourse(i: {
     private_repo: { owner: i.repo.owner, name: i.repo.name },
   });
   if (error) { console.error("recordNewCourse:", error.message); return false; }
-  await admin.from("course_installations").insert({ package_id: i.packageId, installation_id: i.installationId });
+  // The first version is recorded as Alembic's own BEFORE the course is tied to its installation, which is what lets
+  // Door C see the course at all: its first push can never be read as a change made outside Alembic (blind round A M5).
   const sql = directDb();
   if (sql) await new SqlQueueStore(sql).recordOwnCommit(i.packageId, i.head, i.ownMessage);
+  await admin.from("course_installations").insert({ package_id: i.packageId, installation_id: i.installationId });
   return true;
 }

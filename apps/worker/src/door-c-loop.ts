@@ -13,7 +13,7 @@
  *   again, and an urgent item names the pusher (§4 force-push restore).
  */
 import { createHash } from "node:crypto";
-import { CompareIncompleteError, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
+import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
 import { activeProfile, fileKind, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, unitPartForPath } from "@alembic/package-contract";
@@ -23,7 +23,28 @@ const MAX_PUSH_CHECKS = 50;
 /** A push that fails this many times is set aside (marked processed with its error) instead of blocking the line. */
 const MAX_EVENT_ATTEMPTS = 10;
 
-export interface DoorCConfig { sql: SqlClient; appId: string; privateKey: string; log?: (m: string) => void }
+export interface DoorCConfig {
+  sql: SqlClient; appId: string; privateKey: string; log?: (m: string) => void;
+  /** The App's own push login (`<slug>[bot]`); asked of GitHub once when not given. */
+  appBotLogin?: string;
+}
+
+let botLogin: Promise<string | null> | null = null;
+/** The App's own push login, asked once per process (null when GitHub can't say now: asked again next time). */
+async function appBot(cfg: DoorCConfig): Promise<string | null> {
+  if (cfg.appBotLogin) return cfg.appBotLogin;
+  botLogin ??= getAppBotLogin({ appId: cfg.appId, privateKey: cfg.privateKey }).catch(() => { botLogin = null; return null; });
+  return botLogin;
+}
+
+/**
+ * A push the App itself made (blind round A M5): only Alembic holds its installation tokens, so whatever such a push
+ * holds is Alembic's own (a course's first version, an adaptation, a commit whose record came later), never "changed
+ * outside Alembic". Pushes by anyone else are checked as before.
+ */
+export function pushedByAlembic(pusher: string | null | undefined, bot: string | null): boolean {
+  return !!pusher && !!bot && pusher.toLowerCase() === bot.toLowerCase();
+}
 
 const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const TEXT = /\.(md|json|txt|ya?ml|csv|bib|tex)$/i;
@@ -74,6 +95,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
       where lower(p.private_repo->>'owner') = lower($1) and lower(p.private_repo->>'name') = lower($2)`, [owner, name]);
   const course = courses[0];
   if (!course) return; // not a course's working repo
+  if (pushedByAlembic(ev.pusher_login, await appBot(cfg))) return;
 
   const { rows: known } = await sql.query<{ sha: string }>(
     `select unnest(planned_shas) as sha from public.write_queue where package_id = $1

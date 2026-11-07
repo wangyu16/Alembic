@@ -21,6 +21,9 @@ export async function raiseUpdateOffer(packageId: string, recorded: Harness | un
     await admin.rpc("needs_you_obsolete", { p_package: packageId, p_target: UPDATE_TARGET, p_kinds: ["update"] });
     return;
   }
+  // One offer at a time: an offer of an earlier release goes once a newer one is offered (blind round A M2: two showed).
+  await admin.from("needs_you").update({ state: "obsolete" }).eq("package_id", packageId).eq("kind", "update")
+    .eq("payload->>from", "course-type").in("state", ["waiting", "shown"]).neq("dedupe_key", `update:${release.version}`);
   await admin.rpc("needs_you_raise", {
     p_package: packageId, p_kind: "update", p_origin: "platform", p_dedupe: `update:${release.version}`, p_target: UPDATE_TARGET,
     p_payload: { from: "course-type", task: task.id, release: release.version, title: task.title, detail: task.summary, size: task.size },

@@ -10,12 +10,12 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { can, LicenseSchema, type Role } from "@alembic/package-contract";
 import {
-  acceptSummary, adaptLicenceCheck, buildSuggestion, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
+  acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
   relicenceCheck, sha256Text, takeSummary, updateKey, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
   type UpstreamSnapshot,
 } from "@alembic/package-ops";
 import { clientForCourse } from "@/lib/github";
-import { gitBlobSha, treeReader, TreeTooManyFilesError, type GitHubClient } from "@alembic/github-bridge";
+import { GitHubError, gitBlobSha, treeReader, TreeTooManyFilesError, type GitHubClient } from "@alembic/github-bridge";
 import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -82,6 +82,14 @@ const SAID = new Set(["22023", "42501", "P0001"]);
 function plain(e: unknown, fallback = "That didn't work. Please try again."): string {
   const x = e as { code?: string; message?: string };
   return x?.code && SAID.has(x.code) && x.message && x.message.length < 300 ? x.message : fallback;
+}
+
+/** "GitHub is busy for a moment" in the words used elsewhere, when that is why something failed (blind round A LOW). */
+export function githubBusyMessage(e: unknown): string | null {
+  const busy = e instanceof GitHubError && e.rateLimited;
+  if (!busy) return null;
+  const at = e.retryAt ? e.retryAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago", timeZoneName: "short" }) : null;
+  return `GitHub is busy for a moment${at ? `: please try again after ${at}` : "; please try again in a few minutes"}.`;
 }
 
 async function roleOf(sql: Sql, packageId: string, userId: string): Promise<Role> {
@@ -190,6 +198,7 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
   if (Number(p.schema) !== 3) return { ok: false, message: "That course was made with an earlier version of Alembic and can't be adapted this way." };
   const sha = await lastPublicSha(sql, upstreamId);
   if (!sha || !p.public_repo) return { ok: false, message: "That course hasn't been published yet: only published courses can be adapted." };
+  const pubRepo = p.public_repo as { owner: string; name: string };
   const side = await publicSide(upstreamId, reader);
   if (!side) return { ok: false, message: "That course can't be reached right now. Please try again later." };
   // The whole published tree: one listing and one archive (General Chemistry read file by file spent an installation's
@@ -226,6 +235,7 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
   const snapshot: UpstreamSnapshot = {
     packageId: upstreamId, title: p.title as string, ownerName: await personName(sql, p.owner_id as string | null), publicSha: sha, licence,
     publicManifest: manifest, files: new Map(read),
+    ...(pubRepo ? { siteUrl: `https://${pubRepo.owner.toLowerCase()}.github.io/${pubRepo.name}/` } : {}),
   };
   return { ok: true, snapshot, ownerId: (p.owner_id as string | null) ?? null };
 }
@@ -390,8 +400,8 @@ export async function refreshUpstream(packageId: string, actorId: string): Promi
   if (!key) return;
   const changed = pending.filter((r) => r.change === "changed").length;
   const removed = pending.length - changed;
-  const detail = [changed ? `${changed} ${changed === 1 ? "file was" : "files were"} updated` : "", removed ? `${removed} removed upstream; your ${removed === 1 ? "copy is" : "copies are"} kept` : ""].filter(Boolean).join("; ");
-  await raise(sql, packageId, key, { from: "upstream", title: `“${title}” has ${changed ? "updates" : "changes"}`, detail, changed, removed });
+  const detail = [changed ? `${changed} ${changed === 1 ? "page has" : "pages have"} new text` : "", removed ? `${removed} no longer on its website (your ${removed === 1 ? "copy keeps it" : "copies keep them"})` : ""].filter(Boolean).join("; ");
+  await raise(sql, packageId, key, { from: "upstream", title: changed ? `New text in “${title}”, the course you adapted` : `“${title}” took pages off its website`, detail, changed, removed });
 }
 
 /** After the original published again: a changed licence is a one-time notice; files it moved are followed by uid. */
@@ -513,6 +523,25 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${goneNote}` };
 }
 
+/**
+ * "See the difference" for one updated page (blind round A M4): this course's page now and the original's as published.
+ * Null when it can't be read now.
+ */
+export async function updateDifference(packageId: string, key: string): Promise<{ localPath: string; mine: string | null; theirs: string } | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  const row = (await pendingUpdates(packageId)).find((r) => r.file_key === key && r.change === "changed" && !r.is_binary);
+  const link = row ? await upstreamLink(packageId) : null;
+  if (!row || !link) return null;
+  const { rows: pf } = await sql.query<{ blob_sha: string; version: string }>(`select blob_sha, version from public.published_files where package_id = $1 and path = $2`, [link.upstreamId, row.upstream_path]);
+  const side = pf[0] ? await publicSide(link.upstreamId, await readerOf(packageId)) : null;
+  const c = await courseRepo(packageId);
+  if (!side || !c || !pf[0]) return null;
+  const theirs = new TextDecoder().decode(await side.client.getBlob(side.coords, pf[0].blob_sha));
+  if (sha256Text(theirs) !== pf[0].version) return null;
+  return { localPath: row.local_path, mine: await c.repo.readFile(await c.repo.head(), row.local_path), theirs };
+}
+
 /** Keep mine: nothing written; the original's new versions become the bases, and removals are said once. */
 export async function keepMine(packageId: string, actorId: string, keys: readonly string[]): Promise<Decision> {
   const sql = directDb();
@@ -564,8 +593,16 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
   const link = await upstreamLink(packageId);
   if (!link) return { ok: false, message: "This course wasn't adapted from another." };
   if (link.archived) return { ok: false, message: "The original was archived: it takes no suggestions." };
-  const offered = await suggestable(packageId, { ...link, files: link.files.filter((f) => keys.includes(f.key)) });
-  const built = buildSuggestion(offered, note);
+  let offered: Awaited<ReturnType<typeof suggestable>>;
+  try {
+    offered = await suggestable(packageId, { ...link, files: link.files.filter((f) => keys.includes(f.key)) });
+  } catch (e) {
+    return { ok: false, message: githubBusyMessage(e) ?? "This course's pages can't be read right now. Please try again in a moment." };
+  }
+  // Each page carries the version it started from (this course's own copy of it, from its history), so the owner's
+  // Accept can combine it with their page now (blind round A H2).
+  const withBase = await Promise.all(offered.map(async (o) => ({ ...o, baseText: await baseTextOf(packageId, o.link).catch(() => null) })));
+  const built = buildSuggestion(withBase, note);
   if (!built.ok) return { ok: false, message: built.reason };
   try {
     await sql.query(`select public.suggestion_send($1, $2, $3, $4::text::jsonb, $5::text[])`, [actorId, packageId, built.note, JSON.stringify(built.files), built.paths]);
@@ -573,6 +610,17 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
     return { ok: false, message: plain(e, "The suggestion couldn't be sent. Please try again.") };
   }
   return { ok: true, message: `Sent to the owner of “${link.title}”. You'll see here when they decide.` };
+}
+
+/** The copy's own text of a linked page as it was when copied or last updated (its local version), or null. */
+async function baseTextOf(packageId: string, link: LineageEntry): Promise<string | null> {
+  const sql = directDb();
+  const c = sql ? await courseRepo(packageId) : null;
+  if (!sql || !c) return null;
+  const { rows } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, link.localPath, link.localVersion]);
+  if (!rows[0]) return null;
+  const t = await c.repo.readFile(rows[0].commit_sha, link.localPath);
+  return t !== null && sha256Text(t) === link.upstreamVersion ? t : null;
 }
 
 export async function withdrawSuggestion(actorId: string, id: string): Promise<Decision> {
@@ -589,6 +637,45 @@ const reopen = (sql: Sql, actorId: string, id: string) =>
  * Accept: decided first under the row lock (for this course only), then queued as the accepter's own change, credited.
  * Only a failed queue reopens it (audit r1 L4); a decision made for another course is reopened (L3).
  */
+/** One suggested page as accepting it now would treat it: the page now, the version they started from, and the plan. */
+export interface PlannedFile { file: SuggestionFile; current: string | null; base: string | null; plan: AcceptPlan }
+
+/**
+ * Plan accepting a suggestion against the course as it is now (blind round A H2): a three-way combine of the version
+ * the suggestion started from, the page now and the suggested page. The Suggestions page shows exactly this plan and
+ * Accept applies it. The starting version comes with the suggestion (checked by its hash), or from this course's own
+ * history. Null when the course can't be reached.
+ */
+export async function planSuggestion(upstreamId: string, files: readonly SuggestionFile[], at?: { head: string; read: (sha: string, path: string) => Promise<string | null> }): Promise<PlannedFile[] | null> {
+  const sql = directDb();
+  let head = at?.head;
+  let read = at?.read;
+  if (!head || !read) {
+    const c = await courseRepo(upstreamId).catch(() => null);
+    if (!c) return null;
+    try { head = await c.repo.head(); } catch { return null; }
+    read = courseFiles(c, files.length);
+  }
+  const out: PlannedFile[] = [];
+  for (const f of files) {
+    const current = await read(head, f.path);
+    let base: string | null = typeof f.baseText === "string" && sha256Text(f.baseText) === f.baseVersion ? f.baseText : null;
+    if (base === null && current !== null && textVersion(current) === f.baseVersion) base = current;
+    if (base === null && sql) {
+      const { rows: v } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [upstreamId, f.path, f.baseVersion]);
+      const t = v[0] ? await read(v[0].commit_sha, f.path).catch(() => null) : null;
+      base = t !== null && sha256Text(t) === f.baseVersion ? t : null;
+    }
+    out.push({ file: f, current, base, plan: planAccept({ base, current, theirs: f.text }) });
+  }
+  return out;
+}
+
+/**
+ * Accept: decided first under the row lock (for this course only), then brought in as planned: combined with the page
+ * now when the edits are in different places; where both changed the same passage, both versions are kept and the
+ * person chooses (History then says so, never "accepted"). Only a failed queue reopens it (audit r1 L4).
+ */
 export async function acceptSuggestion(upstreamId: string, actorId: string, id: string): Promise<Decision> {
   const sql = directDb();
   if (!sql) return { ok: false, message: "Not available right now." };
@@ -603,18 +690,40 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
     await reopen(sql, actorId, id);
     return { ok: false, message: "That suggestion is for another course." };
   }
+  let planned: PlannedFile[] | null;
+  try { planned = await planSuggestion(upstreamId, row.files); } catch (e) { planned = null; if (githubBusyMessage(e)) { await reopen(sql, actorId, id); return { ok: false, message: githubBusyMessage(e)! }; } }
+  if (!planned) {
+    await reopen(sql, actorId, id);
+    return { ok: false, message: "This course can't be reached right now, so the suggestion is still open. Please try again in a moment." };
+  }
+  const files: RowFile[] = [];
+  for (const p of planned) {
+    if (p.plan.kind === "unchanged") continue;
+    if (p.plan.kind === "add") files.push({ path: p.file.path, baseVersion: null, text: p.plan.text });
+    else if (p.plan.kind === "clean") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.plan.text });
+    else files.push({ path: p.file.path, baseVersion: p.file.baseVersion, text: p.file.text }); // overlap: both versions are kept
+  }
+  if (!files.length) {
+    await sql.query(`select public.suggestion_accepted_queued($1::uuid, 'none')`, [id]).catch(() => {});
+    return { ok: true, message: "Accepted: your pages already had these changes." };
+  }
+  const author = await personName(sql, row.author_id);
+  const overlap = planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base");
   let writeId: string;
   try {
     writeId = (await enqueueSync(sql, {
-      actorId, packageId: upstreamId, syncId: randomUUID(), fromOpenEditor: false, summary: acceptSummary(await personName(sql, row.author_id), row.note),
-      files: row.files.map((f) => ({ path: f.path, baseVersion: f.baseVersion, text: f.text })),
+      actorId, packageId: upstreamId, syncId: randomUUID(), fromOpenEditor: false, summary: acceptSummary(author, row.note),
+      keptSummary: `Suggestion from ${author.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 80) || "an adopter"}: kept as the other version (you both changed the same passage)`,
+      files,
     })).writeId;
   } catch (e) {
     await reopen(sql, actorId, id);
     return { ok: false, message: `It couldn't be brought in, so it is still open: ${plain(e, "please try again")}.` };
   }
   await sql.query(`select public.suggestion_accepted_queued($1::uuid, $2)`, [id, writeId]).catch((e) => console.error("suggestion queued:", (e as Error).message));
-  return { ok: true, message: "Accepted: it is being brought in and shows in a few seconds. If you had changed the same passage, both versions are kept (see Needs you)." };
+  return { ok: true, message: overlap
+    ? "Accepted. Where you had both changed the same passage, both versions are kept: choose one in Needs you."
+    : "Accepted: it is being brought in, combined with your page, and shows in a few seconds." };
 }
 
 export async function declineSuggestion(upstreamId: string, actorId: string, id: string, note: string): Promise<Decision> {

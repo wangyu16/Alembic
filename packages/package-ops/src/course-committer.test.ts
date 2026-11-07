@@ -218,6 +218,20 @@ describe("course committer", () => {
     expect(repo.refMoves).toBe(2); // one per row
   });
 
+  it("[blind A H2] a change kept as the other version is named so in History, never as taken", async () => {
+    const { repo, q } = setup();
+    q.add(sync("a", "owner", "study-guide/gases.md", base, sg("ONE", "two", "three")));
+    const b = sync("b", "co", "study-guide/gases.md", base, sg("uno", "two", "three"), false);
+    q.add({ ...b, payload: { ...b.payload, summary: "Suggestion from Bo accepted", keptSummary: "Suggestion from Bo kept as the other version" } });
+    const c = sync("c", "co", "study-guide/gases.md", sg("ONE", "two", "three"), sg("ONE", "two", "THREE"), false);
+    q.add({ ...c, payload: { ...c.payload, summary: "Suggestion from Cy accepted", keptSummary: "Suggestion from Cy kept as the other version" } });
+    await drainCourse(P, "w", q, repo);
+    const msgs = (await repo.recentCommits(5)).map((m) => m.message.split("\n")[0]);
+    expect(msgs).toContain("Suggestion from Bo kept as the other version");
+    expect(msgs).not.toContain("Suggestion from Bo accepted");
+    expect(msgs[0]).toBe("Suggestion from Cy accepted"); // landed: named as taken
+  });
+
   it("A4.4 course-plan file: current stays on top even from an open editor", async () => {
     const { repo, q } = setup();
     q.add(sync("a", "owner", "concepts/gases.md", "plan\n", "plan A\n"));

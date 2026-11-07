@@ -6,7 +6,9 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { pageName } from "@/lib/page-name";
-import { pendingUpdates, rebuildLink, suggestable, upstreamLink } from "@/lib/upstream";
+import { pendingUpdates, rebuildLink, suggestable, updateDifference, upstreamLink } from "@/lib/upstream";
+import { diffLines, licenceLabelOf } from "@alembic/package-ops";
+import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
 import { JOB_SIZES } from "../assistant/sizes";
 import { decideUpdateAction, sendSuggestionAction, withdrawSuggestionAction } from "./actions";
@@ -19,9 +21,21 @@ const STATE: Record<string, string> = { open: "waiting for the owner", accepted:
  * Course sharing (design §6.6): where this course came from and what came of it — the original (credit, updates,
  * suggesting back, what was sent) and the copies others made of it. Suggestions received are decided on their own page.
  */
-export default async function CourseSharingPage({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string }> }) {
+export default async function CourseSharingPage(props: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string; diff?: string; note?: string; keys?: string }> }) {
+  // GitHub busy for a moment: the calm page used elsewhere, never "Something went wrong" (blind round A LOW).
+  try {
+    return await CourseSharing(props);
+  } catch (e) {
+    const busy = githubBusy(e);
+    if (!busy) throw e;
+    return <GithubBusy until={busy.until} back={`/workspace/${(await props.params).packageId}/course`} />;
+  }
+}
+
+async function CourseSharing({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string; diff?: string; note?: string; keys?: string }> }) {
   const { packageId } = await params;
-  const { m: message, suggest } = await searchParams;
+  const { m: message, suggest, diff: diffKey, note: keptNote, keys: keptKeys } = await searchParams;
+  const ticked = new Set((keptKeys ?? "").split("\n").filter(Boolean));
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -43,6 +57,7 @@ export default async function CourseSharingPage({ params, searchParams }: { para
   const size = JOB_SIZES.find((s) => s.id === combineSize(takeable.length)) ?? JOB_SIZES[0];
   const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
   const sql = directDb();
+  const difference = link && decides && diffKey ? await updateDifference(packageId, diffKey).catch(() => null) : null;
   const sent = link && sql ? (await sql.query<{ id: string; state: string; note: string; decision_note: string | null; paths: string[]; created_at: string; author_id: string }>(
     `select id, state, note, decision_note, paths, created_at::text, author_id from public.course_suggestions where from_package = $1 order by created_at desc limit 50`, [packageId])).rows : [];
   const { data: copies } = await supabase.rpc("course_copies", { p: packageId });
@@ -58,7 +73,7 @@ export default async function CourseSharingPage({ params, searchParams }: { para
         <section className="panel mt-6 p-4" data-testid="original">
           <h2 className="font-medium">Adapted from “{link.title}”</h2>
           <p className="mt-1 text-sm text-muted">
-            By {link.ownerName || "its owner"} · adapted <LocalTime at={link.adaptedAt} />{link.siteUrl && !link.archived ? <> · <a className="underline" href={link.siteUrl} target="_blank" rel="noreferrer">its website</a></> : null}
+            By {link.ownerName || "its owner"} · {licenceLabelOf(link.licence)} · adapted <LocalTime at={link.adaptedAt} />{link.siteUrl && !link.archived ? <> · <a className="underline" href={link.siteUrl} target="_blank" rel="noreferrer">its website</a></> : null}
           </p>
           {link.archived ? <p className="mt-2 text-sm">The original was archived by its owner. Your course is unchanged; updates and suggestions between the two have stopped.</p> : null}
 
@@ -68,45 +83,51 @@ export default async function CourseSharingPage({ params, searchParams }: { para
             {pending.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
               <p className="mt-1 text-sm text-muted">The original has {pending.length} change{pending.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
             ) : (
-              <form action={decideUpdateAction.bind(null, packageId, "keep")} className="mt-2 space-y-2 text-sm">
+              <div className="mt-2 space-y-3 text-sm">
                 {changed.length ? (
-                  <fieldset>
-                    <legend className="text-muted">Updated in the original (your own changes to them stay in History if you take them):</legend>
-                    <ul className="mt-1 space-y-1">
-                      {changed.map((r) => (
-                        <li key={r.file_key}>
-                          <label className="flex items-center gap-2">
-                            <input type="checkbox" name="key" value={r.file_key} defaultChecked={!r.is_binary} />
-                            <a className="underline" href={`${base}/doc/${r.local_path.split("/").map(encodeURIComponent).join("/")}`}>{pageName(r.local_path)}</a>
-                            {r.is_binary ? <span className="text-xs text-muted">(a figure: it can't be taken here; see the original's website, or tick it and keep yours)</span> : null}
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  </fieldset>
+                  <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-2">
+                    <fieldset>
+                      <legend className="text-muted">New text in the original (if you take it, your own version stays in History):</legend>
+                      <ul className="mt-1 space-y-1">
+                        {changed.map((r) => (
+                          <li key={r.file_key} className="flex flex-wrap items-center gap-x-2">
+                            <label className="flex items-center gap-2">
+                              {/* Only pages with new text start ticked (blind round A M4); a figure can't be taken here. */}
+                              <input type="checkbox" name="key" value={r.file_key} defaultChecked={!r.is_binary} />
+                              <span>{pageName(r.local_path)}</span>
+                            </label>
+                            {r.is_binary ? <span className="text-xs text-muted">(a figure: see it on the original&apos;s website)</span>
+                              : <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(r.file_key)}#updates`}>see the difference</Link>}
+                          </li>
+                        ))}
+                      </ul>
+                    </fieldset>
+                    {difference && changed.some((r) => r.file_key === diffKey) ? <Difference d={difference} /> : diffKey && changed.some((r) => r.file_key === diffKey) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
+                      <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
+                      {takeable.length ? (
+                        <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
+                          <SubmitButton className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
+                            Let the assistant combine ({size.usually}; at most {size.hold} credits)
+                          </SubmitButton>
+                        </span>
+                      ) : null}
+                    </div>
+                  </form>
                 ) : null}
                 {removed.length ? (
-                  <fieldset>
-                    <legend className="text-muted">Removed upstream; your copy kept:</legend>
-                    <ul className="mt-1 space-y-1">
+                  <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-1">
+                    <p className="text-muted">No longer on the original&apos;s website (your copy keeps {removed.length === 1 ? "it" : "them"}):</p>
+                    <ul className="space-y-0.5">
                       {removed.map((r) => (
-                        <li key={r.file_key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={r.file_key} defaultChecked /> {pageName(r.local_path)}</label></li>
+                        <li key={r.file_key}>{pageName(r.local_path)}<input type="hidden" name="key" value={r.file_key} /></li>
                       ))}
                     </ul>
-                  </fieldset>
+                    <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>
+                  </form>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s versions</SubmitButton> : null}
-                  <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">{changed.length ? "Keep mine" : "OK"}</SubmitButton>
-                  {takeable.length ? (
-                    <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
-                      <SubmitButton className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
-                        Let the assistant combine ({size.usually}; at most {size.hold} credits)
-                      </SubmitButton>
-                    </span>
-                  ) : null}
-                </div>
-              </form>
+              </div>
             )}
           </div>
 
@@ -124,15 +145,15 @@ export default async function CourseSharingPage({ params, searchParams }: { para
                 <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
                   <ul className="space-y-1">
                     {offered.map(({ link: l }) => (
-                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} /> {pageName(l.localPath)}</label></li>
+                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.has(l.key)} /> {pageName(l.localPath)}</label></li>
                     ))}
                   </ul>
                   <label className="block">
                     <span className="text-muted">A note for the original&apos;s owner: what you changed and why</span>
-                    <textarea name="note" rows={3} maxLength={2000} className="input mt-1 w-full" />
+                    <textarea name="note" rows={3} maxLength={2000} className="input mt-1 w-full" defaultValue={keptNote?.slice(0, 2000) ?? ""} />
                   </label>
                   <label className="flex items-start gap-2">
-                    <input type="checkbox" name="confirm" className="mt-1" />
+                    <input type="checkbox" name="confirm" className="mt-1" required />
                     <span>Send these documents as they are now, with my name and this note, to the owner of “{link.title}”. They decide whether to bring the changes in.</span>
                   </label>
                   <SubmitButton className="btn btn-primary btn-sm" pending="Sending…">Suggest back</SubmitButton>
@@ -149,6 +170,7 @@ export default async function CourseSharingPage({ params, searchParams }: { para
                   <li key={s.id} className="flex flex-wrap items-baseline gap-x-2">
                     <span>{s.paths.map((p) => pageName(p)).join(", ")}</span>
                     <span className="text-muted">· <LocalTime at={s.created_at} /> · {STATE[s.state] ?? s.state}</span>
+                    {s.note ? <span className="w-full text-muted">Your note: {s.note}</span> : null}
                     {s.decision_note ? <span className="w-full text-muted">Their note: {s.decision_note}</span> : null}
                     {s.state === "open" && s.author_id === user.id ? (
                       <form action={withdrawSuggestionAction.bind(null, packageId, s.id)}><SubmitButton className="underline" pending="Withdrawing…">Withdraw</SubmitButton></form>
@@ -175,5 +197,22 @@ export default async function CourseSharingPage({ params, searchParams }: { para
         </p>
       </section>
     </main>
+  );
+}
+
+/** "See the difference": this course's page now against the original's new text. */
+function Difference({ d }: { d: { localPath: string; mine: string | null; theirs: string } }) {
+  const x = diffLines(d.mine ?? "", d.theirs);
+  return (
+    <section className="rounded border border-edge-soft p-2" data-testid="update-difference">
+      <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: your page (−) and the original&apos;s new text (+)</p>
+      {x.ok ? (
+        <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
+          {x.lines.map((l, k) => l.op === "fold"
+            ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
+            : <div key={k} className={l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
+        </pre>
+      ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{d.theirs}</pre>}
+    </section>
   );
 }

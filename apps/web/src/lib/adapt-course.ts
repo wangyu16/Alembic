@@ -34,7 +34,7 @@ const NOT_READY: Record<"unconfigured" | "connect" | "failed", string> = {
   failed: "GitHub couldn't be reached to make the course. Please try again.",
 };
 
-export async function adaptCourse(i: { upstreamId: string; title?: string | null; now?: Date }, deps: AdaptDeps): Promise<AdaptResult> {
+export async function adaptCourse(i: { upstreamId: string; title?: string | null; now?: Date; harness?: { name: string; version: string } }, deps: AdaptDeps): Promise<AdaptResult> {
   // Whether the person can make a course at all comes first: nothing of the original is read otherwise (audit r1 M2).
   const maker = await deps.maker();
   if (!maker.ok) return { ok: false, message: NOT_READY[maker.reason] };
@@ -42,7 +42,7 @@ export async function adaptCourse(i: { upstreamId: string; title?: string | null
   if (!read.ok) return { ok: false, message: read.message };
   const title = i.title?.replace(/\s+/g, " ").trim().slice(0, 200) || read.snapshot.title;
   const packageId = newPackageId(title);
-  const planned = planAdaptation({ upstream: read.snapshot, packageId, title, adaptedAt: (i.now ?? new Date()).toISOString() });
+  const planned = planAdaptation({ upstream: read.snapshot, packageId, title, adaptedAt: (i.now ?? new Date()).toISOString(), adopterName: maker.authorName ?? maker.place.owner, ...(i.harness ? { harness: i.harness } : {}) });
   if (!planned.ok) return { ok: false, message: "This course can't be adapted:", problems: planned.problems.slice(0, 20) };
   const first: FirstFile[] = planned.plan.files.map((f) => ("text" in f ? { path: f.path, content: f.text } : { path: f.path, bytes: f.bytes }));
   let made: Awaited<ReturnType<typeof makeCourseRepo>>;
@@ -62,5 +62,5 @@ export async function adaptCourse(i: { upstreamId: string; title?: string | null
     // The course stands; its link is in the repository (.alembic/upstream.json) and can be recorded again.
     console.error("adapt link:", (e as Error).message);
   }
-  return { ok: true, packageId, title, files: planned.plan.files.length - 2 };
+  return { ok: true, packageId, title, files: planned.lineage.length }; // pages taken from the original
 }

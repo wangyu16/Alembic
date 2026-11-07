@@ -83,24 +83,24 @@ describe("suggest back (§3)", () => {
     expect(await attempt(() => send(adopter, unlinked, ["study-guide/a.md"]))).toMatch(/not adapted/);
   });
 
-  it("one item per group of suggestions sharing a file; the item holds no text or note; nothing starts the assistant", async () => {
+  it("[0080] one item for every open suggestion, named for the people, with the pages; no text or note; nothing starts the assistant", async () => {
     const jobsBefore = (await svc<{ n: number }>(`select count(*)::int as n from public.agent_jobs`)).rows[0]!.n;
     const s1 = await send(adopter, copy, ["study-guide/a.md"], "Fixed the units");
     expect(await items()).toHaveLength(1);
     const s2 = await send(other, copy2, ["study-guide/d.md"]);
-    expect(await items()).toHaveLength(2); // separate files, separate items
+    expect(await items()).toHaveLength(1); // one item, whatever the pages (blind round A M3)
     const s3 = await send(other, copy2, ["study-guide/a.md", "study-guide/d.md"]); // joins both groups into one
     const now = await items();
     expect(now).toHaveLength(1);
     expect(now[0]!.payload.suggestions.sort()).toEqual([s1, s2, s3].sort());
     expect(now[0]!.payload.paths).toEqual(["study-guide/a.md", "study-guide/d.md"]);
     expect(now[0]!.payload.people).toBe(2);
-    expect(now[0]!.payload.title).toBe("3 suggested changes to study-guide/a.md and 1 more");
+    expect(now[0]!.payload.title).toBe("3 suggestions from other teachers");
     expect(JSON.stringify(now[0]!.payload)).not.toMatch(/Fixed the units|new study-guide/);
     expect((await svc<{ n: number }>(`select count(*)::int as n from public.agent_jobs`)).rows[0]!.n).toBe(jobsBefore);
-    // Withdrawing the bridge splits the group again; superseded items go obsolete, never answered.
+    // A withdrawal makes a new set: its item replaces the old one, which goes obsolete, never answered.
     await svc(`select public.suggestion_withdraw($1, $2)`, [other, s3]);
-    expect((await items()).map((i) => i.payload.suggestions.length).sort()).toEqual([1, 1]);
+    expect((await items()).map((i) => i.payload.suggestions.length)).toEqual([2]);
     expect((await svc<{ n: number }>(`select count(*)::int as n from public.needs_you where package_id = $1 and kind = 'suggestion' and state = 'obsolete'`, [up])).rows[0]!.n).toBeGreaterThan(0);
     for (const s of [s1, s2]) await svc(`select public.suggestion_withdraw($1, $2)`, [s === s1 ? adopter : other, s]);
     expect(await items()).toHaveLength(0);

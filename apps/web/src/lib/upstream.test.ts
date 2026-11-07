@@ -41,9 +41,10 @@ vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: pkgRow }) }) }) }) }),
 }));
 let copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
+let pageNow: Record<string, string> = {};
 vi.mock("@/lib/course-v3", () => ({
   textVersion: (t: string) => require("node:crypto").createHash("sha256").update(t, "utf8").digest("hex"),
-  courseRepo: async () => ({ client: copyRepoClient, owner: "me", name: "mine", repo: { head: async () => "h".repeat(40), readFile: async (_r: string, p: string) => (p === "alembic.json" ? copyManifest : "my version\n") } }),
+  courseRepo: async () => ({ client: copyRepoClient, owner: "me", name: "mine", repo: { head: async () => "h".repeat(40), readFile: async (_r: string, p: string) => (p === "alembic.json" ? copyManifest : pageNow[p] ?? "my version\n") } }),
 }));
 vi.mock("@/lib/site-type-words", () => ({ courseLicences: () => ({ choices: [] }) }));
 let jobRefusal: string | null = null;
@@ -251,3 +252,64 @@ describe("audit round 2", () => {
   });
 });
 
+
+describe("blind round A: accepting combines with the page now (H2)", () => {
+  const base = "# Introduction\n\nStart writing here.\n\nSome test message.\n";
+  const ownerNow = "# Introduction\n\nThe owner's opening.\n\nStart writing here.\n\nSome test message.\n";
+  const theirs = "# Introduction\n\nStart writing here.\n\nSome test message.\n\nTheir closing line.\n";
+  function accepting(current: string, files: Array<Record<string, unknown>>) {
+    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "closing line", files }] }
+      : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
+      : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
+    pageNow = { "study-guide/introduction.md": current };
+  }
+  const queuedPayload = () => JSON.parse(queries.find((q) => q.text.includes("queue_insert"))!.params[3] as string) as { files: Array<{ path: string; baseVersion: string | null; text: string }>; summary: string; keptSummary: string };
+
+  it("edits in different places of one page: the combined page is written on the page now, nothing of the owner's lost", async () => {
+    accepting(ownerNow, [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: theirs, baseText: base }]);
+    const d = await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111");
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/combined with your page/) });
+    const p = queuedPayload();
+    expect(p.files).toEqual([{ path: "study-guide/introduction.md", baseVersion: sha256Text(ownerNow), text: "# Introduction\n\nThe owner's opening.\n\nStart writing here.\n\nSome test message.\n\nTheir closing line.\n" }]);
+    expect(p.summary).toBe("Suggestion from Bo accepted: closing line");
+  });
+
+  it("the same passage changed on both sides: both versions are kept, and History says so (never 'accepted' over a page without it)", async () => {
+    const mine = base.replace("Start writing here.", "Owner's words.");
+    const their = base.replace("Start writing here.", "Adopter's words.");
+    accepting(mine, [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: their, baseText: base }]);
+    const d = await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111");
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/both versions are kept/) });
+    const p = queuedPayload();
+    expect(p.files[0]).toMatchObject({ baseVersion: sha256Text(base), text: their });
+    expect(p.keptSummary).toMatch(/kept as the other version/);
+  });
+
+  it("a starting text that doesn't match its version is not used (nothing combined on a wrong base)", async () => {
+    accepting(ownerNow, [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: theirs, baseText: "forged" }]);
+    await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111");
+    expect(queuedPayload().files[0]).toMatchObject({ baseVersion: sha256Text(base), text: theirs });
+  });
+});
+
+describe("blind round A: adapting needs GitHub (H1)", async () => {
+  const { pendingAdapt } = await import("./github-connect");
+  it("the waiting adaptation keeps its course and title; anything else is ignored", () => {
+    expect(pendingAdapt(JSON.stringify({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses" }))).toEqual({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses" });
+    expect(pendingAdapt(JSON.stringify({ id: "javascript:alert(1)", title: "x" }))).toBeNull();
+    expect(pendingAdapt("not json")).toBeNull();
+    expect(pendingAdapt(undefined)).toBeNull();
+  });
+});
+
+describe("blind round A: an all-rights-reserved original (BLOCKED live, covered here)", () => {
+  it("is refused before any file is read, in plain words", async () => {
+    const files = new Map<string, Uint8Array>([["alembic.json", new TextEncoder().encode(JSON.stringify({ title: "Mine only", license: "ALL-RIGHTS-RESERVED", units: [] }))], ["study-guide/a.md", new TextEncoder().encode("# A\n")]]);
+    const r = fakeRepo(files);
+    originalDb(r, files);
+    const got = await readUpstream("pkg-orig", r.client);
+    expect(got).toMatchObject({ ok: false, message: expect.stringMatching(/all rights reserved/i) });
+    expect(r.calls.blob).toBe(0);
+    expect(got.ok === false && /licen[cs]e|reuse/i.test(got.message)).toBe(true);
+  });
+});

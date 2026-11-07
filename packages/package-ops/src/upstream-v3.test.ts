@@ -45,8 +45,11 @@ describe("adapting (§2)", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const paths = r.plan.files.map((f) => f.path).sort();
-    expect(paths).toEqual([UPSTREAM_RECORD, "alembic.json", "assets/gases/fig.png", "concepts/gases.md", "study-guide/gases.md"]);
-    expect(paths.some((p) => p.startsWith("private/") || p.startsWith("provenance/") || p.startsWith(".github/"))).toBe(false);
+    // The original's published pages, plus this course's own site files (its About page, licence, citation).
+    expect(paths).toEqual([UPSTREAM_RECORD, "CITATION.cff", "LICENSE", "README.md", "alembic.json", "assets/gases/fig.png", "concepts/gases.md", "private/README.md", "study-guide/gases.md"]);
+    // Nothing private of the original: the only private file is the new course's own template note.
+    expect(paths.filter((p) => p.startsWith("private/") || p.startsWith("provenance/") || p.startsWith(".github/"))).toEqual(["private/README.md"]);
+    expect(r.plan.files.some((f) => "text" in f && f.text === "answers")).toBe(false);
     expect(r.plan.manifest).toMatchObject({ packageId: "pkg-mine-bbbbbb", title: "General Chemistry", license: "CC-BY-4.0", units: [{ slug: "gases" }], harness: { name: "coursewerk", version: "1.0.3" } });
     expect(r.plan.manifest.status).toBeUndefined();
     expect(r.plan.suggestedCompleted).toEqual([]);
@@ -182,3 +185,35 @@ describe("audit round 1 fixes", () => {
     expect(buildSuggestion([{ link: link(), text: quotes }], "").ok).toBe(false);
   });
 });
+
+describe("blind round A", () => {
+  it("[M1] the copy's About page says where it comes from, by whom, under which licence, with a link; its own files aren't linked to the original", () => {
+    const files = new Map(upstream().files);
+    files.set("README.md", enc(doc("doc-readme-0001", "About the original")));
+    files.set("LICENSE", enc("CC BY 4.0 legal text"));
+    const r = planAdaptation({ upstream: upstream({ files, siteUrl: "https://ada.github.io/gen-chem/" }), packageId: "pkg-mine-bbbbbb", title: "Chemistry for nurses", adaptedAt: "2026-11-07T00:00:00.000Z", adopterName: "Bo", newUid: () => "doc-new-0001" });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const about = r.plan.files.find((f) => f.path === "README.md")!;
+    expect("text" in about && about.text).toContain("This course is adapted from [“General Chemistry”](https://ada.github.io/gen-chem/) by Ada Lovelace, used under its licence, Creative Commons Attribution 4.0.");
+    expect("text" in about && about.text).not.toMatch(/repository|alembic\.json|private half/i);
+    const cff = r.plan.files.find((f) => f.path === "CITATION.cff")!;
+    expect("text" in cff && cff.text).toContain("Bo");
+    expect(r.lineage.map((l) => l.upstreamPath)).not.toContain("README.md");
+    expect(r.lineage.map((l) => l.upstreamPath)).not.toContain("LICENSE");
+  });
+
+  it("[M2] a copy starts up to date with the pinned release (as a new course does), not the original's", () => {
+    const r = planAdaptation({ upstream: upstream(), packageId: "p", adaptedAt: "2026-11-07T00:00:00.000Z", harness: { name: "coursewerk", version: "1.0.4" } });
+    expect(r.ok && r.plan.manifest.harness).toEqual({ name: "coursewerk", version: "1.0.4" });
+  });
+
+  it("[H2] a suggestion carries the version it started from only when that text is exactly it", () => {
+    const l = link({ upstreamVersion: sha256Text("base\n") });
+    const ok = buildSuggestion([{ link: l, text: "new", baseText: "base\n" }], "");
+    expect(ok.ok && ok.files[0]!.baseText).toBe("base\n");
+    const wrong = buildSuggestion([{ link: l, text: "new", baseText: "something else" }], "");
+    expect(wrong.ok && "baseText" in wrong.files[0]!).toBe(false);
+  });
+});
+

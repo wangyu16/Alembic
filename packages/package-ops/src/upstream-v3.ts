@@ -12,6 +12,10 @@
 import { createHash } from "node:crypto";
 import {
   canAdapt,
+  DEFAULT_SITE_TYPE,
+  newDocId,
+  siteStartFiles,
+  siteType,
   isProjectable,
   isRecordsPath,
   isServerOnlyPath,
@@ -89,6 +93,8 @@ export interface UpstreamSnapshot {
   publicManifest: Record<string, unknown>;
   /** Its published files (path → bytes), as in its public repository. */
   files: ReadonlyMap<string, Uint8Array>;
+  /** Its website, for the credit's link. */
+  siteUrl?: string;
 }
 
 export type AdaptPlan =
@@ -106,7 +112,15 @@ export function adaptMessage(title: string, ownerName: string): string {
  * Plan a new course from an original's published files: checked as a course brought in is (planCourseImport), with
  * the original's licence, every page a draft, and the lineage of each copied file.
  */
-export function planAdaptation(i: { upstream: UpstreamSnapshot; packageId: string; title?: string; adaptedAt: string }): AdaptPlan {
+export function planAdaptation(i: {
+  upstream: UpstreamSnapshot; packageId: string; title?: string; adaptedAt: string;
+  /** The person adapting (named in the citation). */
+  adopterName?: string;
+  /** The release of the type package's tools pinned now: a copy starts up to date with it, as a new course does (blind round A M2). */
+  harness?: { name: string; version: string };
+  /** For tests: the new documents' ids. */
+  newUid?: () => string;
+}): AdaptPlan {
   const lic = adaptLicenceCheck(i.upstream.licence);
   if (!lic.ok) return { ok: false, problems: [lic.reason] };
   const files = new Map<string, Uint8Array>();
@@ -116,17 +130,40 @@ export function planAdaptation(i: { upstream: UpstreamSnapshot; packageId: strin
   const planned = planCourseImport({ files, sums: null, packageId: i.packageId, title: i.title?.trim() || i.upstream.title, license: i.upstream.licence, ready: [] });
   if (!planned.ok) return planned;
   const plan = planned.plan;
-  const harness = m.harness as { name?: unknown; version?: unknown } | undefined;
-  if (harness && typeof harness.name === "string" && typeof harness.version === "string") {
-    plan.manifest = { ...plan.manifest, harness: { name: harness.name, version: harness.version } };
+  if (plan.files.length <= 1) return { ok: false, problems: ["The original has no published files to copy."] };
+  // The pinned release, as for a new course; else the original's. The original's records aren't copied, so its release
+  // says nothing about this course.
+  const given = m.harness as { name?: unknown; version?: unknown } | undefined;
+  const harness = i.harness ?? (given && typeof given.name === "string" && typeof given.version === "string" ? { name: given.name, version: given.version } : undefined);
+  if (harness) {
+    plan.manifest = { ...plan.manifest, harness };
     plan.files[0] = { path: "alembic.json", text: `${JSON.stringify(plan.manifest, null, 2)}\n` };
   }
-  if (plan.files.length <= 1) return { ok: false, problems: ["The original has no published files to copy."] };
+  // The course's own site files (blind round A M1): its licence's files, its citation (this course, by the person
+  // adapting it), and "About this course" saying in plain words where it comes from and under which licence.
+  const t = siteType(DEFAULT_SITE_TYPE);
+  const newUid = i.newUid ?? newDocId;
+  const own = siteStartFiles(t.definition, t.files, { title: plan.manifest.title, licence: i.upstream.licence, authors: i.adopterName?.trim() || "The authors", year: new Date(i.adaptedAt).getFullYear(), newUid });
+  const about = t.definition.documents.find((d) => d.id === "readme" && d.scope === "site")?.path;
+  const ownPaths = new Set([...own.keys(), ...(about ? [about] : [])]);
+  for (const [path, content] of own) {
+    if (path === about) continue;
+    const at = plan.files.findIndex((f) => f.path === path);
+    if (at >= 0) plan.files[at] = { path, text: content };
+    else plan.files.push({ path, text: content });
+  }
+  if (about) {
+    const text = aboutText({ title: plan.manifest.title, uid: newUid(), original: i.upstream, licenceLabel: licenceLabelOf(i.upstream.licence) });
+    const at = plan.files.findIndex((f) => f.path === about);
+    if (at >= 0) plan.files[at] = { path: about, text };
+    else plan.files.push({ path: about, text });
+  }
   const lineage: LineageEntry[] = [];
   const keys = new Set<string>();
   for (const f of plan.files) {
     if (f.path === "alembic.json") continue;
-    const original = i.upstream.files.get(f.path)!;
+    const original = i.upstream.files.get(f.path);
+    if (!original || ownPaths.has(f.path)) continue; // this course's own (its About page, licence files, citation)
     const isText = "text" in f;
     const text = isText ? f.text : null;
     let key = lineageKey(f.path, text);
@@ -143,6 +180,20 @@ export function planAdaptation(i: { upstream: UpstreamSnapshot; packageId: strin
   }, null, 2)}\n`;
   plan.files.push({ path: UPSTREAM_RECORD, text: upstreamJson });
   return { ok: true, plan, lineage, upstreamJson, message: adaptMessage(i.upstream.title, i.upstream.ownerName) };
+}
+
+/** A licence's label, as the site type names it (e.g. "CC BY 4.0"). */
+export function licenceLabelOf(id: string): string {
+  return siteType(DEFAULT_SITE_TYPE).definition.licences?.choices.find((c) => c.id === id)?.label ?? id;
+}
+
+/** The adapted course's "About this course": plain words, crediting the original, its licence, and a link. */
+export function aboutText(i: { title: string; uid: string; original: Pick<UpstreamSnapshot, "title" | "ownerName" | "siteUrl">; licenceLabel: string }): string {
+  const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/[\[\]]/g, "").trim();
+  const title = clean(i.original.title);
+  const named = i.original.siteUrl && /^https:\/\/[^\s()]+$/.test(i.original.siteUrl) ? `[“${title}”](${i.original.siteUrl})` : `“${title}”`;
+  const by = clean(i.original.ownerName);
+  return `{{nyml\nkind: document\nformat: 1\ntitle: About this course\nuid: ${i.uid}\n}}\n\n# ${clean(i.title)}\n\nThis course is adapted from ${named}${by ? ` by ${by}` : ""}, used under its licence, ${clean(i.licenceLabel)}. It is shared under the same licence.\n`;
 }
 
 /** Where the adapted course's working repo records its original (Alembic's own; rebuildable link). */
@@ -167,23 +218,24 @@ export function changedSinceBase<L extends Pick<LineageEntry, "localPath" | "loc
   return links.filter((l) => suggestablePlace(l) && current.has(l.localPath) && current.get(l.localPath) !== null && current.get(l.localPath) !== l.localVersion);
 }
 
-export interface SuggestionFile { path: string; baseVersion: string; text: string }
+/** `baseText`: the version they started from (verified by its hash), so Accept can combine it with the page now. */
+export interface SuggestionFile { path: string; baseVersion: string; text: string; baseText?: string }
 
 /** Build a suggestion's files from the chosen links and the course's current texts; or why not. */
-export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text: string }>, note: string):
+export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text: string; baseText?: string | null }>, note: string):
   { ok: true; files: SuggestionFile[]; paths: string[]; note: string } | { ok: false; reason: string } {
   if (chosen.length === 0) return { ok: false, reason: "Choose at least one changed document." };
   if (chosen.length > MAX_SUGGESTION_FILES) return { ok: false, reason: `Suggest at most ${MAX_SUGGESTION_FILES} documents at a time.` };
   const paths = new Set<string>();
   let bytes = 0;
   const files: SuggestionFile[] = [];
-  for (const { link, text } of chosen) {
+  for (const { link, text, baseText } of chosen) {
     if (!suggestablePlace(link)) return { ok: false, reason: `${link.localPath} can't be suggested back: only published documents can.` };
     if (paths.has(link.upstreamPath)) return { ok: false, reason: `${link.localPath} is chosen twice.` };
     if (sha256Text(text) === link.localVersion) return { ok: false, reason: `${link.localPath} hasn't changed since it was copied.` };
     paths.add(link.upstreamPath);
     bytes += Buffer.byteLength(text, "utf8");
-    files.push({ path: link.upstreamPath, baseVersion: link.upstreamVersion, text });
+    files.push({ path: link.upstreamPath, baseVersion: link.upstreamVersion, text, ...(typeof baseText === "string" && sha256Text(baseText) === link.upstreamVersion ? { baseText } : {}) });
   }
   // What is stored is the JSON of the files (escapes included): that is what the limit counts (audit r1 L10).
   if (bytes > MAX_SUGGESTION_BYTES || Buffer.byteLength(JSON.stringify(files), "utf8") > MAX_SUGGESTION_BYTES) return { ok: false, reason: "That's too much text for one suggestion (1 MB): suggest fewer documents at a time." };

@@ -18,10 +18,11 @@ async function signedIn(): Promise<string> {
   return user!.id;
 }
 
-const back = (to: string, d: Decision, hash = ""): never => {
+const back = (to: string, d: Decision, hash = "", keep: Record<string, string> = {}): never => {
   revalidatePath(to);
   revalidatePath(to.replace(/\/[^/]+$/, "/needs-you"));
-  redirect(`${to}?m=${encodeURIComponent(d.message)}${hash}`);
+  const q = new URLSearchParams({ m: d.message, ...keep });
+  redirect(`${to}?${q}${hash}`);
 };
 
 const keysOf = (form: FormData) => form.getAll("key").map(String).filter((k) => /^(uid|path):.{1,1100}$/.test(k)).slice(0, 200);
@@ -43,10 +44,15 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
 export async function sendSuggestionAction(packageId: string, form: FormData): Promise<void> {
   const actor = await signedIn();
   const to = `/workspace/${packageId}/sharing`;
-  if (form.get("confirm") !== "on") back(to, { ok: false, message: "Tick the box to confirm what the original's owner will see." }, "#suggest");
+  // A refusal keeps what was typed and ticked (blind round A LOW): the form opens again with them.
+  const note = String(form.get("note") ?? "").slice(0, 2000);
+  const keep = (d: Decision): Record<string, string> => (d.ok ? {} : { suggest: "1", note, keys: keysOf(form).join("\n") });
+  const refuse = (message: string) => back(to, { ok: false, message }, "#suggest", keep({ ok: false, message }));
+  if (form.get("confirm") !== "on") refuse("Tick the box to confirm what the original's owner will see.");
   const gate = await checkUserRateLimit("suggest", actor);
-  if (!gate.ok) back(to, { ok: false, message: `You've sent several suggestions just now. Please try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minutes.` }, "#suggest");
-  back(to, await sendSuggestion(packageId, actor, keysOf(form), String(form.get("note") ?? "")), "#suggest");
+  if (!gate.ok) refuse(`You've sent several suggestions just now. Please try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minutes.`);
+  const d = await sendSuggestion(packageId, actor, keysOf(form), note);
+  back(to, d, "#suggest", keep(d));
 }
 
 export async function withdrawSuggestionAction(packageId: string, id: string): Promise<void> {

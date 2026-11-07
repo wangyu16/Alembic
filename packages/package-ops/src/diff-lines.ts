@@ -96,3 +96,32 @@ function fold(lines: Array<{ op: "same" | "add" | "remove"; text: string }>, con
   }
   return out;
 }
+
+/** One change between two texts, by lines: `a`'s lines [start, end) are replaced by `lines`. */
+export interface LineHunk { start: number; end: number; lines: string[] }
+
+/**
+ * The changes from `a` to `b` as hunks of `a`'s lines (for a three-way combine); null when the texts are too large or
+ * too different to compare (the same caps as diffLines).
+ */
+export function lineHunks(a: string, b: string): LineHunk[] | null {
+  const x = a.split("\n");
+  const y = b.split("\n");
+  if (x.length > MAX_DIFF_LINES || y.length > MAX_DIFF_LINES || a.length + b.length > MAX_DIFF_CHARS) return null;
+  let head = 0;
+  while (head < x.length && head < y.length && x[head] === y[head]) head++;
+  let tail = 0;
+  while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+  const script = myers(x.slice(head, x.length - tail), y.slice(head, y.length - tail));
+  if (!script) return null;
+  const hunks: LineHunk[] = [];
+  let i = head;
+  let open: LineHunk | null = null;
+  for (const l of script) {
+    if (l.op === "same") { if (open) { hunks.push(open); open = null; } i++; continue; }
+    open ??= { start: i, end: i, lines: [] };
+    if (l.op === "remove") { open.end++; i++; } else open.lines.push(l.text);
+  }
+  if (open) hunks.push(open);
+  return hunks;
+}
