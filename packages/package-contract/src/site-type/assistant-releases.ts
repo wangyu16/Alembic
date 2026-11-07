@@ -13,12 +13,12 @@ export interface AssistantRelease {
 
 /** Pinned releases by site type key (`type@major`). */
 export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
-  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.3 (114ab6d): v1.0.2
-  // (the General Chemistry Phase 0, the plans kept off the website) with the update task (contract draft 14, D5/D6).
+  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.4: v1.0.3 (the update
+  // task) with the narrow framing rule and the reference box at the end of each chapter (two audit rounds).
   "oer-course@1": {
-    version: "coursewerk-1.0.3",
-    sha256: "a099d755b91730ce7163a203b11d54b39d67b40a7883f80ff06908854d8e9c9c",
-    bytes: 8962529,
+    version: "coursewerk-1.0.4",
+    sha256: "43983972069e90af0705b23ed075a86e8e04c9efe5e09ccfa6964098efe68cfc",
+    bytes: 8964916,
   },
 };
 

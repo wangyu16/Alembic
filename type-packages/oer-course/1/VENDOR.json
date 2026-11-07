@@ -1,9 +1,9 @@
 {
   "source": "type-package",
   "repo": "orz-coursewerk",
-  "tag": "v1.0.3",
-  "commit": "114ab6d362ea39d45697fcb13240e9edbf96da49",
+  "tag": "v1.0.4",
+  "commit": "cb4d7ed933fb33d01f01371193fa4669d919e226",
   "version": "1.0.0-dev.1",
-  "copiedAt": "2026-11-05T13:21:28.841Z",
+  "copiedAt": "2026-11-07T14:35:17.027Z",
   "checksum": "dded25bdf15b11a07767867247554c0f02214444b12fb9390e902c865b116ea4"
 }

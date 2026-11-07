@@ -224,7 +224,7 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
     all += Number(pending.rows[0]?.b ?? 0);
     pub += Number(pending.rows[0]?.b ?? 0);
     if (pub > HANDIN_LIMITS.publicRecordBytes) return refuse("the public records would be larger than 1 MB in all");
-    if (all > HANDIN_LIMITS.siteRecordBytes) return refuse("the records would be larger than 100 MB in all");
+    if (all > HANDIN_LIMITS.siteRecordBytes) return refuse("the records would be larger than 200 MB in all");
   }
 
   if (!files.length) {
@@ -329,7 +329,7 @@ export async function readFile(ctx: AgentCtx, rawPath: string): Promise<Reply> {
 }
 
 /** The most a pull may carry (the archive is built in memory). */
-const PULL_MAX_BYTES = 200 * 1024 * 1024;
+const PULL_MAX_BYTES = 300 * 1024 * 1024; // owner 2026-11-07 (was 200 MB): above the records cap with room for the course itself
 
 /**
  * `GET /api/agent/pull` (§21): the whole course at its head for \`alembic pull\`, as one archive with its manifest.
