@@ -82,6 +82,16 @@ export const RATE_LIMITS = {
   // Figure uploads (contract v3 §11.3): every attempt counts, per person and per course (each is a GitHub call).
   upload: [{ limit: 60, windowMs: 60 * 60_000 }],
   uploadCourse: [{ limit: 200, windowMs: 60 * 60_000 }],
+  // Suggesting back (adapt-suggest-update-v3 §3, audit r2 M-B): per person, so send and withdraw can't loop.
+  suggest: [
+    { limit: 10, windowMs: 60 * 60_000 },
+    { limit: 30, windowMs: 24 * 60 * 60_000 },
+  ],
+  // Adapting a course (adapt-suggest-update-v3 §2, audit r1 M2): per person; each one reads a whole course and makes a repository.
+  adapt: [
+    { limit: 3, windowMs: 60 * 60_000 },
+    { limit: 10, windowMs: 24 * 60 * 60_000 },
+  ],
   contactEmail: [
     { limit: 3, windowMs: 60 * 60_000 },
     { limit: 10, windowMs: 24 * 60 * 60_000 },

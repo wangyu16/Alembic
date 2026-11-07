@@ -1,0 +1,179 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { can, type Role } from "@alembic/package-contract";
+import { combineSize } from "@alembic/package-ops";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { directDb, v3Enabled } from "@/lib/db";
+import { LocalTime } from "@/lib/local-time";
+import { pageName } from "@/lib/page-name";
+import { pendingUpdates, rebuildLink, suggestable, upstreamLink } from "@/lib/upstream";
+import { SubmitButton } from "../../../submit-button";
+import { JOB_SIZES } from "../assistant/sizes";
+import { decideUpdateAction, sendSuggestionAction, withdrawSuggestionAction } from "./actions";
+
+export const dynamic = "force-dynamic";
+
+const STATE: Record<string, string> = { open: "waiting for the owner", accepted: "accepted", declined: "declined", withdrawn: "withdrawn" };
+
+/**
+ * Course sharing (design §6.6): where this course came from and what came of it — the original (credit, updates,
+ * suggesting back, what was sent) and the copies others made of it. Suggestions received are decided on their own page.
+ */
+export default async function CourseSharingPage({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string }> }) {
+  const { packageId } = await params;
+  const { m: message, suggest } = await searchParams;
+  if (!v3Enabled()) redirect(`/workspace/${packageId}`);
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/sharing`)}`);
+  const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  if (!role) redirect("/workspace");
+  const decides = can(role as Role, "update.take");
+  const base = `/workspace/${packageId}`;
+
+  // A link lost from the database is rebuilt from the course's own record of its original (audit r1 L9).
+  let link = await upstreamLink(packageId);
+  if (!link && role === "owner" && (await rebuildLink(packageId, user.id))) link = await upstreamLink(packageId);
+  const all = link && !link.archived ? await pendingUpdates(packageId) : [];
+  const beingTaken = all.filter((r) => r.taking);
+  const pending = all.filter((r) => !r.taking);
+  const changed = pending.filter((r) => r.change === "changed");
+  const removed = pending.filter((r) => r.change === "removed");
+  const takeable = changed.filter((r) => !r.is_binary);
+  const size = JOB_SIZES.find((s) => s.id === combineSize(takeable.length)) ?? JOB_SIZES[0];
+  const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
+  const sql = directDb();
+  const sent = link && sql ? (await sql.query<{ id: string; state: string; note: string; decision_note: string | null; paths: string[]; created_at: string; author_id: string }>(
+    `select id, state, note, decision_note, paths, created_at::text, author_id from public.course_suggestions where from_package = $1 order by created_at desc limit 50`, [packageId])).rows : [];
+  const { data: copies } = await supabase.rpc("course_copies", { p: packageId });
+  const { count: received } = await supabase.from("course_suggestions").select("id", { count: "exact", head: true }).eq("upstream_id", packageId).eq("state", "open");
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+      <h1 className="page-title">Course sharing</h1>
+      <p className="mt-1 text-sm text-muted">Where this course came from, and the courses adapted from it.</p>
+      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+
+      {link ? (
+        <section className="panel mt-6 p-4" data-testid="original">
+          <h2 className="font-medium">Adapted from “{link.title}”</h2>
+          <p className="mt-1 text-sm text-muted">
+            By {link.ownerName || "its owner"} · adapted <LocalTime at={link.adaptedAt} />{link.siteUrl && !link.archived ? <> · <a className="underline" href={link.siteUrl} target="_blank" rel="noreferrer">its website</a></> : null}
+          </p>
+          {link.archived ? <p className="mt-2 text-sm">The original was archived by its owner. Your course is unchanged; updates and suggestions between the two have stopped.</p> : null}
+
+          <div id="updates" className="mt-4 border-t border-edge-soft pt-3">
+            <h3 className="font-medium">Updates from the original</h3>
+            {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((r) => pageName(r.local_path)).join(", ")}.</p> : null}
+            {pending.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
+              <p className="mt-1 text-sm text-muted">The original has {pending.length} change{pending.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
+            ) : (
+              <form action={decideUpdateAction.bind(null, packageId, "keep")} className="mt-2 space-y-2 text-sm">
+                {changed.length ? (
+                  <fieldset>
+                    <legend className="text-muted">Updated in the original (your own changes to them stay in History if you take them):</legend>
+                    <ul className="mt-1 space-y-1">
+                      {changed.map((r) => (
+                        <li key={r.file_key}>
+                          <label className="flex items-center gap-2">
+                            <input type="checkbox" name="key" value={r.file_key} defaultChecked={!r.is_binary} />
+                            <a className="underline" href={`${base}/doc/${r.local_path.split("/").map(encodeURIComponent).join("/")}`}>{pageName(r.local_path)}</a>
+                            {r.is_binary ? <span className="text-xs text-muted">(a figure: it can't be taken here; see the original's website, or tick it and keep yours)</span> : null}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  </fieldset>
+                ) : null}
+                {removed.length ? (
+                  <fieldset>
+                    <legend className="text-muted">Removed upstream; your copy kept:</legend>
+                    <ul className="mt-1 space-y-1">
+                      {removed.map((r) => (
+                        <li key={r.file_key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={r.file_key} defaultChecked /> {pageName(r.local_path)}</label></li>
+                      ))}
+                    </ul>
+                  </fieldset>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s versions</SubmitButton> : null}
+                  <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">{changed.length ? "Keep mine" : "OK"}</SubmitButton>
+                  {takeable.length ? (
+                    <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
+                      <SubmitButton className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
+                        Let the assistant combine ({size.usually}; at most {size.hold} credits)
+                      </SubmitButton>
+                    </span>
+                  ) : null}
+                </div>
+              </form>
+            )}
+          </div>
+
+          {!link.archived && decides ? (
+            <div id="suggest" className="mt-4 border-t border-edge-soft pt-3">
+              <h3 className="font-medium">Suggest back to the original</h3>
+              {!offered ? (
+                <p className="mt-1 text-sm">
+                  <Link prefetch={false} className="underline" href={`${base}/sharing?suggest=1#suggest`}>Find what you changed</Link>
+                  <span className="text-muted"> in documents that came from the original.</span>
+                </p>
+              ) : offered.length === 0 ? (
+                <p className="mt-1 text-sm text-muted">You haven&apos;t changed any published document that came from the original.</p>
+              ) : (
+                <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
+                  <ul className="space-y-1">
+                    {offered.map(({ link: l }) => (
+                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} /> {pageName(l.localPath)}</label></li>
+                    ))}
+                  </ul>
+                  <label className="block">
+                    <span className="text-muted">A note for the original&apos;s owner: what you changed and why</span>
+                    <textarea name="note" rows={3} maxLength={2000} className="input mt-1 w-full" />
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" name="confirm" className="mt-1" />
+                    <span>Send these documents as they are now, with my name and this note, to the owner of “{link.title}”. They decide whether to bring the changes in.</span>
+                  </label>
+                  <SubmitButton className="btn btn-primary btn-sm" pending="Sending…">Suggest back</SubmitButton>
+                </form>
+              )}
+            </div>
+          ) : null}
+
+          {sent.length ? (
+            <div id="sent" className="mt-4 border-t border-edge-soft pt-3">
+              <h3 className="font-medium">Sent to the original</h3>
+              <ul className="mt-2 space-y-2 text-sm">
+                {sent.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-baseline gap-x-2">
+                    <span>{s.paths.map((p) => pageName(p)).join(", ")}</span>
+                    <span className="text-muted">· <LocalTime at={s.created_at} /> · {STATE[s.state] ?? s.state}</span>
+                    {s.decision_note ? <span className="w-full text-muted">Their note: {s.decision_note}</span> : null}
+                    {s.state === "open" && s.author_id === user.id ? (
+                      <form action={withdrawSuggestionAction.bind(null, packageId, s.id)}><SubmitButton className="underline" pending="Withdrawing…">Withdraw</SubmitButton></form>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section className="panel mt-6 p-4" data-testid="copies">
+        <h2 className="font-medium">Courses adapted from this one</h2>
+        {(copies ?? []).length === 0 ? <p className="mt-1 text-sm text-muted">None yet. When someone adapts this course, their copy and its owner show here; nothing changes in yours.</p> : (
+          <ul className="mt-2 space-y-1 text-sm">
+            {((copies ?? []) as Array<{ package_id: string; title: string; owner_name: string; adapted_at: string }>).map((c) => (
+              <li key={c.package_id}>“{c.title}” · {c.owner_name} · <LocalTime at={c.adapted_at} /></li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-3 text-sm">
+          <Link prefetch={false} className="underline" href={`${base}/suggestions`}>Suggestions received{received ? ` (${received} waiting)` : ""}</Link>
+        </p>
+      </section>
+    </main>
+  );
+}

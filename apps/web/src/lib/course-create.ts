@@ -5,7 +5,7 @@ import "server-only";
  * first version is committed, and how the course is then recorded. The repository itself is made by
  * makeCourseRepo / createCourseRepoV3 in package-ops.
  */
-import { INLINE_TEXT_MAX_BYTES, type ChainFile } from "@alembic/github-bridge";
+import { INLINE_TEXT_MAX_BYTES, type ChainFile, type GitHubClient } from "@alembic/github-bridge";
 import type { WorkingManifestV3 } from "@alembic/package-contract";
 import { SqlQueueStore, type CourseRepoDeps, type CourseRepoPlace } from "@alembic/package-ops";
 import { clientForInstallation, githubConfig } from "@/lib/github";
@@ -14,7 +14,7 @@ import { directDb } from "@/lib/db";
 
 export type CourseMaker =
   | { ok: false; reason: "unconfigured" | "connect" | "failed" }
-  | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps };
+  | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps; reader?: GitHubClient };
 
 /** What's needed to make a course for this person, or why it can't be made yet. */
 export async function courseMaker(userId: string): Promise<CourseMaker> {
@@ -52,7 +52,8 @@ export async function courseMaker(userId: string): Promise<CourseMaker> {
       return (await client.commitChain({ coords, branch: "main", expectedHead: i.expectedHead, steps: [{ message: i.message, files }] })).head;
     },
   };
-  return { ok: true, place: { owner, templateOwner: cfg.templateOwner, privateTemplate: cfg.privateTemplate }, installationId, authorName: (profile?.display_name as string | null) ?? null, deps };
+  // `reader`: the person's own installation, which also reads public repositories (adapting reads the original with it).
+  return { ok: true, place: { owner, templateOwner: cfg.templateOwner, privateTemplate: cfg.privateTemplate }, installationId, authorName: (profile?.display_name as string | null) ?? null, deps, reader: client };
 }
 
 /**

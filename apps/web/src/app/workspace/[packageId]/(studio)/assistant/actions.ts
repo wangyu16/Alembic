@@ -1,5 +1,4 @@
 "use server";
-import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { can, tasksFor, taskRequest, type Role } from "@alembic/package-contract";
@@ -8,8 +7,8 @@ import { directDb } from "@/lib/db";
 import { JOB_SIZES, MAX_TASK } from "./sizes";
 import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
+import { queueAssistantJob } from "@/lib/assistant-jobs";
 
-const id = (p: string) => `${p}-${randomBytes(12).toString("hex").slice(0, 12)}`;
 const back = (packageId: string, m?: string, from?: string | null) => {
   const q = new URLSearchParams();
   if (m) q.set("m", m);
@@ -50,25 +49,7 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
 }
 
 /** Queue a job for the course (the orchestrator starts it): null, or why it can't be. */
-async function queueJob(packageId: string, userId: string, task: string, hold: number): Promise<string | null> {
-  const sql = directDb();
-  if (!sql) return "The assistant isn't available here.";
-  const bal = await sql.query<{ b: string | null }>(
-    `select public.ledger_balance(a.id)::text as b from public.ledger_accounts a where a.kind = 'user' and a.user_id = $1`, [userId]);
-  if (Number(bal.rows[0]?.b ?? 0) < hold) return `This needs up to ${hold} credits set aside, and you have ${Number(bal.rows[0]?.b ?? 0).toFixed(0)}. Choose a smaller size or add credit.`;
-  await sql.query(`insert into public.agent_sessions (id, package_id) values ($1, $2) on conflict (package_id) do nothing`, [id("as"), packageId]);
-  const st = await sql.query<{ state: string }>(`select state from public.agent_sessions where package_id = $1`, [packageId]);
-  if (st.rows[0]?.state?.startsWith("paused")) return "The assistant is paused for this course. The owner can let it go on.";
-  try {
-    await sql.query(
-      `insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits)
-       select $1, s.id, $2, $3, 'invoker', $4, 'starting', $5 from public.agent_sessions s where s.package_id = $2`,
-      [id("aj"), packageId, userId, task, hold]);
-  } catch {
-    return "The assistant is already working on this course. Wait for it to finish, or stop it.";
-  }
-  return null;
-}
+const queueJob = queueAssistantJob;
 
 /**
  * Start one of the course type's tasks (D5/D6): the person picks it by name; the job gets the definition's

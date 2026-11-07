@@ -22,7 +22,7 @@ const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-ch
 interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
-export async function NeedsYouView({ packageId, panel = false }: { packageId: string; panel?: boolean }) {
+export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -51,6 +51,7 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
       <p className="studio-hide text-sm"><Link href="/workspace">← Your courses</Link></p>
       {panel ? null : <h1 className="page-title mt-2">Needs you</h1>}
       <p className="studio-hide mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/people`}>People</Link></p>
+      {message ? <p className="notice mt-4" role="status">{message.slice(0, 300)}</p> : null}
       {items.length === 0 ? <p className="mt-4">Nothing needs you right now.</p> : null}
       {[...groups].map(([chapter, list]) => (
         <section key={chapter} className={panel ? "mt-4 first-of-type:mt-0" : "mt-6"}>
@@ -98,6 +99,12 @@ export async function NeedsYouView({ packageId, panel = false }: { packageId: st
                           <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
                           <button className="underline" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
                         </>
+                      ) : i.kind === "suggestion" && i.payload?.from === "adopter" ? (
+                        // Suggest back (§8.6 #29): opened and decided on its own page; nothing reads it before.
+                        <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/suggestions`}>Review</Link>
+                      ) : i.kind === "update" && i.payload?.from === "upstream" ? (
+                        // Update available (§8.6 #30): take, keep mine, or let the assistant combine (its cost shown there).
+                        <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/sharing#updates`}>Review</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
                         <Link className="underline" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (

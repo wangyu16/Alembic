@@ -295,6 +295,7 @@ export function StudioShell(p: {
 
 const SECTION_LABEL: Record<string, string> = {
   course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Assets", sources: "Sources",
+  sharing: "Course sharing", suggestions: "Suggestions received",
 };
 
 function locate(o: StudioOutline, path: string): { unit: string | null; label: string } | null {
@@ -457,6 +458,7 @@ function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, 
           {online ? <MenuLink href={`${base}/publish`}>Publish…</MenuLink> : off("Publish…")}
         </span>
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
+        {online ? <MenuLink href={`${base}/sharing`}>Course sharing</MenuLink> : off("Course sharing")}
         {online ? <MenuLink href={`${base}/people`}>People</MenuLink> : off("People")}
         {online ? <MenuLink href={`${base}/sources`}>Sources</MenuLink> : off("Sources")}
         <div className="my-1 border-t border-edge-soft" />

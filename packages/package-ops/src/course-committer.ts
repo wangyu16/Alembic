@@ -11,6 +11,7 @@
 import { activeProfile, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
+import { relicenceCheck } from "./upstream-v3";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -83,6 +84,12 @@ export interface QueueStore {
    * handout), or null. Asked at execution, with the other re-checks (agent-runtime §15, M4).
    */
   changesetBlocked(row: QueueRow): Promise<string | null>;
+  /**
+   * For a course adapted from another (adapt-suggest-update-v3 §4): the licences a licence change must keep to, the one
+   * the course was adapted under and the original's as last acknowledged (fail-closed: each must allow the new one).
+   * Null when it wasn't adapted.
+   */
+  upstreamLicences?(packageId: string): Promise<string[] | null>;
   /** Record the commits built for this attempt, before the ref moves. */
   recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
   /**
@@ -726,6 +733,12 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
     } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
       return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : "only the owner or deputy changes the course's chapters and details" };
+    }
+    if (op.op === "setLicense" && store.upstreamLicences) {
+      for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
+        const check = relicenceCheck(original, op.license);
+        if (!check.ok) return { status: "refused", reason: check.reason };
+      }
     }
     if (!repo.listPaths) return { status: "failed", error: "this repository can't list files" };
     for (let round = 0; round < MAX_REDECIDE; round++) {

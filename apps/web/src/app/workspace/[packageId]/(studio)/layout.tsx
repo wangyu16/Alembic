@@ -5,6 +5,7 @@ import { getRenderTheme } from "@/lib/theme";
 import { githubBusy } from "@/lib/github-busy";
 import { StudioShell } from "./studio-shell";
 import { raiseUpdateOffer } from "@/lib/update-offer";
+import { refreshUpstream } from "@/lib/upstream";
 
 /**
  * A v3 course's studio (workspace UI v3): the pages of this route group live inside one full-screen shell (a compact
@@ -29,6 +30,9 @@ export default async function CourseLayout({ children, panel, params }: { childr
   }
   // The course type's update, offered to the owner and deputy when they open the course (D5): raised here, once per release.
   if (outline && (role === "owner" || role === "deputy")) await raiseUpdateOffer(packageId, outline.harness).catch((e) => console.error("update offer:", (e as Error).message));
+  // The original's updates and notices, for a course adapted from another (§8.6 #30): database only, except once after
+  // each Publish of the original.
+  if (role === "owner" || role === "deputy") await refreshUpstream(packageId, user.id).catch((e) => console.error("upstream:", (e as Error).message));
   const [{ data: course }, { data: needs }, theme] = await Promise.all([
     supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
     supabase.from("needs_you").select("addressed_to, payload, answer").eq("package_id", packageId).in("state", ["waiting", "shown"]),

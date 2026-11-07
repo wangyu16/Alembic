@@ -56,7 +56,11 @@ export default async function ElementPage({ params }: { params: Promise<{ id: st
         <p className="mt-1"><strong>Cite:</strong> <span className="select-all">{citation}</span></p>
       </section>
       {activeProfile.licences.open.includes(e.course.licence) ? (
-        <p className="mt-4"><Link prefetch={false} className="btn btn-primary btn-sm" href={`/e/${e.id}/use`} data-testid="use-this">Use this element in my course</Link></p>
+        <p className="mt-4 flex flex-wrap gap-2">
+          <Link prefetch={false} className="btn btn-primary btn-sm" href={`/e/${e.id}/use`} data-testid="use-this">Use this element in my course</Link>
+          {/* The whole course, as a course of one's own (adapt-suggest-update-v3 §2). */}
+          <Link prefetch={false} className="btn btn-ghost btn-sm" href={`/workspace?adapt=${encodeURIComponent(`/e/${e.id}`)}#adapt`} data-testid="adapt-course">Adapt the whole course</Link>
+        </p>
       ) : null}
     </main>
   );

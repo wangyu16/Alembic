@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
+import { adaptCourseV3Action, findCourseToAdaptAction } from "./adapt-v3-actions";
+import { resolveCourseAddress } from "@/lib/upstream";
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
@@ -53,7 +55,7 @@ const V3_NOTICE: Record<string, string> = {
   "failed-connect": "GitHub couldn't be connected. Please try again.",
 };
 
-export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string }> }) {
+export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string }> }) {
   const sp = await searchParams;
   // Back from installing the GitHub app (its callback says connected=1 / 0): the same notice as connecting here.
   const v3 = sp.v3 ?? (sp.connected === "1" ? "connected" : sp.connected === "0" ? "failed-connect" : undefined);
@@ -83,6 +85,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   const archived = visible
     .filter((p) => p.archived_at !== null)
     .map((p) => ({ id: p.id, title: p.title, archivedAt: p.archived_at as string }));
+
+  // Adapting a published course (adapt-suggest-update-v3 §2): the course an address named, shown for confirmation.
+  const toAdapt = v3On && sp.adapt ? await resolveCourseAddress(sp.adapt) : null;
 
   const name =
     (user.user_metadata?.["full_name"] as string | undefined) ??
@@ -139,6 +144,26 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           <details className="mt-5 border-t border-edge pt-4" data-testid="bring-in">
             <summary className="cursor-pointer text-sm font-medium text-ink">Bring in a course from my computer</summary>
             <BringInForm maxBytes={BRING_IN_MAX_BYTES} maxLabel={BRING_IN_MAX_LABEL} />
+          </details>
+          {/* Adapt (design §8.1 #6): someone else's published course becomes a course of your own, credited and linked. */}
+          <details id="adapt" className="mt-5 border-t border-edge pt-4" data-testid="adapt" open={Boolean(sp.adapt || sp.adaptm)}>
+            <summary className="cursor-pointer text-sm font-medium text-ink">Adapt a published course</summary>
+            {sp.adaptm ? <p className="mt-2 text-sm text-danger" role="alert">{sp.adaptm}</p> : null}
+            {toAdapt ? (
+              <form action={adaptCourseV3Action.bind(null, toAdapt.id)} className="mt-3 flex flex-col gap-3 text-sm">
+                <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted">Your course&apos;s title</span>
+                  <input name="title" defaultValue={toAdapt.title} maxLength={200} className="input" />
+                </label>
+                <div><SubmitButton className="btn btn-primary" pending="Adapting… (up to a minute)">Adapt this course</SubmitButton></div>
+              </form>
+            ) : (
+              <form action={findCourseToAdaptAction} className="mt-3 flex flex-col gap-2 text-sm sm:flex-row">
+                <input name="address" required placeholder="The course's website, or its Alembic link" className="input min-w-0 flex-1" aria-label="Course address" />
+                <SubmitButton className="btn btn-ghost" pending="Finding…">Find it</SubmitButton>
+              </form>
+            )}
           </details>
         </section>
       ) : null}

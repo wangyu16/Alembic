@@ -187,6 +187,23 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     return null;
   }
 
+  /** For a course adapted from another: the licence it was adapted under (the fixed bound), or null. */
+  async upstreamLicence(packageId: string): Promise<string | null> {
+    return (await this.upstreamLicences(packageId))?.[0] ?? null;
+  }
+
+  /** For a course adapted from another (migration 0079): the licence it was adapted under and the original's now; or null. */
+  async upstreamLicences(packageId: string): Promise<string[] | null> {
+    try {
+      const { rows } = await this.sql.query<{ a: string; l: string }>(`select adopted_licence as a, licence as l from public.course_upstreams where package_id = $1`, [packageId]);
+      return rows[0] ? [...new Set([rows[0].a, rows[0].l])] : null;
+    } catch (e) {
+      // Only before migration 0079 exists (no course can have been adapted then); any other failure refuses the change.
+      if ((e as { code?: string }).code === "42P01") return null;
+      throw e;
+    }
+  }
+
   async roleOf(packageId: string, userId: string): Promise<Role> {
     const { rows } = await this.sql.query<{ r: string | null }>(`select public.course_role_of($1, $2) as r`, [packageId, userId]);
     const r = rows[0]?.r;

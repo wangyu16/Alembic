@@ -2,8 +2,9 @@
 
 import type { DigestQuestion } from "@alembic/package-ops";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
-import { MAX_STATUS_PATHS, parseCourseOp } from "@alembic/package-ops";
+import { MAX_STATUS_PATHS, parseCourseOp, relicenceCheck } from "@alembic/package-ops";
 import { normalizePath } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { queueCourseOp } from "@/lib/course-op";
@@ -115,6 +116,14 @@ export async function decideProposalAction(packageId: string, id: string, approv
   if (to.length && !to.includes(user.id)) return;
   const may = op.op === "setLicense" ? can((role ?? "none") as Role, "license.change") : can((role ?? "none") as Role, "edit.course-files");
   if (!may) return;
+  // A course adapted from another keeps a licence the original's allows (adapt-suggest-update-v3 §4, canAdapt).
+  if (approve && op.op === "setLicense") {
+    // Against the licence it was adapted under and the original's now (audit r2 M-C: fail-closed).
+    const { rows } = (await directDb()?.query<{ a: string; l: string }>(`select adopted_licence as a, licence as l from public.course_upstreams where package_id = $1`, [packageId])) ?? { rows: [] };
+    const check = rows[0] ? [rows[0].a, rows[0].l].map((x) => relicenceCheck(x, op.license)).find((c) => !c.ok) ?? null : null;
+    // Said, not silently dropped (audit r1 L7); the committer checks it again when it is applied.
+    if (check && !check.ok) redirect(`/workspace/${packageId}/needs-you?m=${encodeURIComponent(check.reason)}`);
+  }
   // Answer first: the item's own lock decides between an Approve and a Decline at the same moment (attack round B L3);
   // only the answer that won queues the change.
   const { error } = await supabase.rpc("needs_you_answer", { p_id: id, p_answer: { decision: approve ? "approved" : "declined" } });

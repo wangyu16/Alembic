@@ -61,3 +61,4 @@ export * from "./agent-pending";
 export * from "./agent-sync";
 export { writeTarGz } from "./tar-write";
 export * from "./course-update";
+export * from "./upstream-v3";

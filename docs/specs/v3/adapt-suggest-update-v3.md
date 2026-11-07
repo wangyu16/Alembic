@@ -1,0 +1,193 @@
+# Adapt, Suggest back, Update available (v3, E4)
+
+Design: family `docs/ALEMBIC-WORKSPACE-DESIGN.md` §8.1 #6, §8.6 #28–31, §10.1,
+§6.3 (kinds), §6.6 (Course sharing), §2.2 (matrix), §5.7 (tainted content).
+Alembic is mechanism only: it moves files, records who and when, and applies the
+version rule. It never judges what a suggestion or an update says.
+
+## 1. What exists (2026-11-07)
+
+| Piece | State | Reused here |
+|---|---|---|
+| `package-ops/adaptation.ts`, `pull-updates.ts`, `fork*.ts`, `adapt-actions.ts`, `0009_suggestions.sql` | **Old model only** (study-guide blocks, `writeThrough`, `portal_registrations`, `parseManifest` v1/v2). A v3 course is neither a source nor a target: `getPackage` throws on schemaVersion 3. | the licence rule `canAdapt` (package-contract) |
+| v3 course creation | `createCourseRepoV3`, `makeCourseRepo`, `recordNewCourse`, `planCourseImport` (bring-in, checks every file as a write) | yes: an adaptation is a new course made the same way, from the original's published files |
+| v3 manifest | `adaptedFrom` dropped (SITE-TYPE-CONTRACT §12); no `upstream` field (§18.2 asks for one; FC-15 not amended) | — |
+| File identity | `uid:` in the FC-18 header, written by starters; **no v3 reader**, no uid→path table; `published_files`, `doc_versions` are keyed by path | — |
+| Discover for v3 courses | **None**: no v3 course is ever projected into `discovery_courses`; `/p/<id>` 404s for a v3 course; no Course sharing panel. Only shared figures/sections (`shared_elements`, `/e/<id>`) | — |
+| Write path | the queue (`enqueueSync`, `course-committer.ts`), the version rule (`decideFile`: base current → lands; older → combined by block or Both changed; base unknown → Both changed, nothing lost) | yes: accepting a suggestion and taking an update are ordinary syncs with a base version |
+| Needs you | `0040_v3_needs_you.sql`: kinds `suggestion`, `update` exist, owner/deputy decide them; `suggestion` is used by bring-in (`from: "bring-in"`), `update` by the course type's offer (`from: "course-type"`) | yes: new `from` values `adopter`, `upstream`, `upstream-notice` |
+| Assistant jobs | `agent_jobs` with sizes and holds (`JOB_SIZES`, cost shown first) | yes: "Let the assistant combine" |
+
+**Adapting a v3 course into a new v3 course in someone else's account: not
+implemented.** E4 builds it (§2), because Suggest back and Update available need
+the upstream link it records.
+
+## 2. Adapting (new)
+
+- **Who and what:** any signed-in person with GitHub connected adapts a course
+  that is v3, **published** (a committed Publish run), **not archived**, and whose
+  licence allows adaptation (`canAdapt(licence, licence)`; all rights reserved or
+  an unknown licence refuses, fail-closed). Entry: the workspace's New course box,
+  "Adapt a published course" (the course's website or Alembic address), and
+  "Adapt the whole course" on a shared element's page.
+- **Copied:** the original's **published files** as they are in its public
+  repository, read at its last Publish (`published_files`), with the adapting
+  person's own GitHub installation (never the original owner's). Never: `private/`,
+  this term's pages (`current/`), sources, the type package's records,
+  `alembic.json` (rebuilt), Alembic's own files. Whether the person can make a
+  course is checked before anything is read; reading stops at 150 MB; at most 3
+  adaptations an hour and 10 a day per person. Every file goes through `planCourseImport` (the same checks as a course
+  brought in). Every page starts as a draft. Licence: the original's.
+- **Identity:** files are copied byte for byte, so each document keeps its
+  header `uid` and block ids. A document's lineage key is `uid:<uid>`; a file
+  without a header (a figure) is `path:<original path>`. Renames on either side
+  are followed by uid.
+- **Credit and link:** the first version reads "Adapted from “<title>” by <name>";
+  `.alembic/upstream.json` in the new working repo records the original (id, title,
+  owner name, public commit, licence, each file's key, path and version) so the
+  link is rebuildable from the repository; `course_upstreams` and `upstream_files`
+  hold it for queries (§5).
+- **Original owner:** nothing changes in their course; their Course sharing page
+  lists the copy and its owner (#28).
+
+## 3. Suggest back (#29)
+
+- **Who:** the owner or deputy of the adapted course. **What:** its documents
+  linked to the original whose text differs from what it was based on, at a place
+  that is published (`isProjectable`, not records, not server-only: the place
+  decides, never the text). Text files only. Up to 20 files, a note (≤ 2000),
+  confirmed. Each file carries its **base version** (the original's version the
+  copy was based on) and the author.
+- **Arrives** as `course_suggestions` rows; one **Suggestion received** item per
+  overlapping group (suggestions sharing a file are one group; computed in SQL
+  under a lock, so a group's item is replaced when it grows or shrinks). The item
+  holds ids, paths and a count, never the text or the note.
+- **Never agent work:** the text lives only in `course_suggestions` until
+  accepted; nothing starts a job.
+- **Accept** (owner/deputy of the original): queued as an ordinary sync by the
+  accepter, base = the suggestion's base version, so the version rule applies
+  (lands, combines by block, or Both changed with nothing lost). History reads
+  "Suggestion from <name> accepted". **Decline** with an optional note. The
+  decision is taken first under the row lock, then the change is queued; a failed
+  queue reopens the suggestion.
+- **Withdraw:** the author, while open. **Mute:** the owner mutes a person; their
+  open and later suggestions raise no item until unmuted (they are kept, and the
+  sender is not told).
+- The author sees state and decision note on their Course sharing page.
+
+## 4. Update available (#30)
+
+- **Detection** (when the owner or deputy opens the course; database only):
+  each linked file whose original's published version differs from its base.
+  When the original has published since the last check, Alembic also reads its
+  public `alembic.json` (licence) and follows moved files by uid (one public-tree
+  read, bounded).
+- **One item** per set of pending changes (`from: "upstream"`, superseded when
+  the set changes). Actions, per file (all ticked by default):
+  - **Take:** the original's text replaces the file (base = the file's current
+    version; the adopter's own version stays in History). The new base is
+    recorded only once the write has landed (until then "being taken"); a
+    refused write lets the Take go and the update is offered again.
+  - **Keep mine:** nothing written; the new base is recorded so it doesn't ask
+    again.
+  - **Let the assistant combine:** an assistant job for the ticked files, its
+    size and cost shown on the button first; paid by the person. Once queued,
+    the original's versions become the bases (Take isn't offered again for them).
+  - Take and combine are refused unless the original's licence (as recorded and
+    as published now) allows adapting and the copy's licence is one it allows.
+- **Removed upstream:** "removed upstream; your copy kept", once.
+- **Archived or licence changed:** a one-time notice item each
+  (`from: "upstream-notice"`). An archived original refuses new suggestions.
+- A licence change in the adapted course is refused unless `canAdapt` allows it
+  from **both** the licence the course was adapted under and the original's
+  current one: at the proposal (Needs you says why) and again in the committer.
+  This is the fail-closed choice (owner decision 11: the owner may relax it to the
+  current licence only).
+
+## 5. Data (migration 0079, not applied)
+
+`course_upstreams` (with `adopted_licence` and the last acknowledged `licence`,
+licence ids only), `upstream_files` (with `taking`), `course_suggestions`,
+`suggestion_mutes`;
+members read their course's rows, authors read their own suggestions; every write
+is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
+`_decide`, `_mute`, `suggestion_items_refresh`, `upstream_link_record`,
+`upstream_baseline_set`, `upstream_takes_settle`, `upstream_pending`,
+`course_copies`). A link lost from the database is rebuilt from
+`.alembic/upstream.json` when the owner opens Course sharing.
+
+## 6. Owner decisions (chosen, not blocking)
+
+1. **Lineage in `.alembic/upstream.json` + tables, not the manifest.** §18.2's
+   manifest `upstream` would need FC-15 amended first; the v3 schema strips
+   unknown keys. Move it into `alembic.json` once FC-15 has the field.
+2. **Copies keep uids and block ids** (identity shared along the lineage; ids
+   stay unique within a course). The old model re-minted ids on adapt; keeping
+   them is what lets the version rule combine updates and suggestions by block.
+3. **Adapting needs no Discover listing** (v3 listing doesn't exist yet): any
+   published, open-licence, unarchived v3 course can be adapted by its address.
+   When v3 listing lands, Discover's Adapt calls the same action.
+4. **Licence of a copy = the original's**, fixed at adaptation; a later change
+   must pass `canAdapt`.
+5. **Who suggests back:** owner or deputy of the adapted course (co-authors ask them).
+6. **Take replaces** the file (the adopter's version stays in History) rather than
+   combining; combining is the assistant's option.
+7. **Figures:** copied on adapt; their upstream changes are listed but not taken
+   or suggested (text only, for now).
+8. **New files/chapters upstream** are not offered (adding chapters is a course
+   operation); the item says how many and links to the original's website.
+9. **Muting is silent** to the sender, and kept suggestions stay listed for the owner.
+10. **The adopter is not notified** of a decision by a Needs-you item; it shows on
+    their Course sharing page.
+11. **A copy's licence is bound by both** the licence it was adapted under and
+    the original's current one (fail-closed; may be relaxed later).
+
+## 7. Audit rounds
+
+**Round 1 (2026-11-07, independent auditor): no HIGH, 6 MEDIUM, 11 LOW; all fixed.**
+Probes: `apps/web/src/lib/upstream.audit.test.ts`, `upstream.audit.sql.test.ts`,
+`packages/package-ops/src/upstream-v3.audit.test.ts` (all pass).
+
+| Finding | Fix | Test |
+|---|---|---|
+| M1 Take/combine ignored a later licence change | `licenceRefusal`: recorded and published licence must allow adapting; copy's licence must pass `canAdapt` | `upstream.test.ts` [M1]; probe "Take respects the original's licence" |
+| M2 the original was read before checking the person could make a course; sizes checked after reading; no rate limit | maker first; reading stops at the limit; `adapt` rate bucket (3/h, 10/day) | `upstream.test.ts` [M2]; both probes "adapting reads the original…" |
+| M3 the original was read with its owner's installation | read with the adapting person's installation (adapt) or the copy's (updates) | `upstream.test.ts` [M2], [M6, M3] |
+| M4 Accept possible without seeing a too-large comparison | the whole suggested page is shown when it can't be compared | page (`suggestions/page.tsx`) |
+| M5 combine left Take offered again | bases recorded once the job is queued | `upstream.test.ts` [M5] |
+| M6 Take moved the bases before the write landed | `taking` + `upstream_takes_settle` from the queue's result | `upstream.sql.test.ts` [M6], `upstream.test.ts` [M6, M3] |
+| L1 files ≠ paths as a set | distinct file paths must equal `p_paths` | SQL probe "files match its paths" |
+| L2 the 10-open cap raced | advisory lock per person and original | (by construction) |
+| L3 decide for another course | `p_expected` in `suggestion_decide`; the app reopens on mismatch | `upstream.sql.test.ts` [L3]; probe "Accept for the wrong course" |
+| L4 reopened when only recording the queue id failed | reopen only when queuing threw | `upstream.test.ts` [L4] |
+| L5 any text stored as the licence | licence-id check; `adopted_licence` column; unknown ids said, never stored | SQL probe "the link's licence"; `upstream.sql.test.ts` [L5] |
+| L6 `current/` copied | `notCopied` refuses it | `upstream-v3.test.ts` [L6]; probe |
+| L7 refused licence change silent; committer unaware | Needs you says why; `QueueStore.upstreamLicence` + `relicenceCheck` in `processCourseOp` | `course-committer.test.ts` [audit r1 L7] |
+| L8 any course found by address | only v3, published, not archived | (query) |
+| L9 lost link not rebuildable | `linkFromRecord` + `rebuildLink` (owner, Course sharing) | `upstream-v3.test.ts` [L9] |
+| L10 raw errors; size by characters | `plain()` messages; size counted as stored JSON bytes (and `octet_length` in SQL) | `upstream.test.ts` [L4]; `upstream-v3.test.ts` [L10] |
+| L11 compared only with the owner's page now | when the owner changed the page since, their changes are shown against their base too | page |
+
+Not verified: that an installation token reads another account's public repository
+(GitHub documents it for public resources; to check on testing).
+
+**Round 2 (2026-11-07, fresh auditor): no HIGH (stop rule met); round 1 fixes
+verified (the committer's licence refusal changes no other row's outcome). Final
+fixes.** Probes: `apps/web/src/lib/upstream.audit2.test.ts`,
+`upstream.audit2.sql.test.ts` (all pass).
+
+| Finding | Fix | Test |
+|---|---|---|
+| M-A a forged `.alembic/upstream.json` could link to any course | `rebuildLink` needs a committed Publish of that original with the record's `publicSha`, and an adaptable licence; `suggestion_send` refuses an original never published | probes (both files); `upstream.sql.test.ts` [r2 M-A] |
+| M-B send/withdraw could loop, keeping text | `suggest` rate bucket (10/h, 30/day) in `sendSuggestionAction`; withdraw and decline clear `files` (paths kept) | SQL probe; `upstream.sql.test.ts` [r2 M-B] |
+| M-C the licence bound forgot the adopted licence | `adopted_licence` and current both bound a change (`upstreamLicences` in the committer, the proposal action; Take/combine too) | `course-committer.test.ts` [audit r1 L7]; SQL probe |
+| LOW 1 Take with an unreadable published licence | refused, "try again later" | probe "M1 Take and the original's licence now" |
+| LOW 2 Take recreated a file moved/removed here | skipped and said | probe "Take and the copy's own renames" |
+| LOW 3 unreadable licence marked the original's Publish as seen | not advanced; checked again | `upstream.test.ts` [r2 LOW 3] |
+| LOW 4 Suggestions page read without bound | 20 suggestions and 40 pages per view | page |
+| LOW 5 Take of more than 50 files | split into writes of ≤ 50 files and ≤ 2 MB | `upstream.test.ts` [r2 LOW 5] |
+| LOW 6 downloads after the limit; unreachable course read as "not in this course" | no new download once past the limit; the page says the course can't be reached and offers nothing | `upstream.test.ts` [M2]; page |
+
+`SqlQueueStore.upstreamLicence` returns the adopted licence (the fixed bound);
+`upstreamLicences` returns both and is what the committer uses.
+

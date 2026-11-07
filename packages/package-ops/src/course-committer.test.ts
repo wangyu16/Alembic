@@ -463,6 +463,27 @@ describe("course operations in the committer (contract v3 §13.3)", () => {
     expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "study-guide/gases-restored.md", "concepts/gases-restored.md", "assessment-support/gases-restored.md"]);
     expect(r.ok && r.manifest.units.at(-1)).toEqual({ slug: "gases-restored", title: "Gases (restored)" });
   });
+  it("[audit r1 L7] a course adapted from another keeps a licence the original's allows; a course not adapted is unaffected", async () => {
+    const { repo, q } = course();
+    const store = q as typeof q & { upstreamLicences(p: string): Promise<string[] | null> };
+    store.upstreamLicences = async () => ["CC-BY-SA-4.0"];
+    q.add(op("o1", "owner", { op: "setLicense", license: "CC-BY-4.0" }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("o1")).toBe("refused");
+    // Adapted under BY-SA, the original now BY: both bound it (audit r2 M-C), so NonCommercial is refused.
+    store.upstreamLicences = async () => ["CC-BY-SA-4.0", "CC-BY-4.0"];
+    q.add(op("o1b", "owner", { op: "setLicense", license: "CC-BY-NC-4.0" }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("o1b")).toBe("refused");
+    store.upstreamLicences = async () => ["CC-BY-4.0"];
+    q.add(op("o2", "owner", { op: "setLicense", license: "CC-BY-NC-4.0" }));
+    await drainCourse(P, "w", q, repo);
+    store.upstreamLicences = async () => null;
+    q.add(op("o3", "owner", { op: "setLicense", license: "CC0-1.0" }));
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("o2"), q.status("o3")]).toEqual(["done", "done"]);
+    expect(JSON.parse(repo.file("alembic.json")!).license).toBe("CC0-1.0");
+  });
   it("[K1.18] only the owner changes the licence, and LICENSE and the citation's licence line follow in the same commit", async () => {
     const { repo, q } = course();
     repo.push({ "CITATION.cff": 'cff-version: 1.2.0\ntitle: "Chem"\nlicense: CC-BY-4.0\nauthors: []' });
