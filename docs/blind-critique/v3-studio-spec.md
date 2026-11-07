@@ -201,6 +201,23 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
   sent under the second person's name.
 - **F6** Online, everything behaves as before; no technical words appear; the offline page fits a phone.
 
+## Block A: adapting a course, suggesting back, taking updates (E4, added 2026-11-07 before it was verified)
+
+- **A1** A teacher can adapt a published, openly licensed course of someone else (from its website or its Alembic
+  link) into a new course of their own; the copy has the original's published pages (every page a draft, nothing of
+  the original's unpublished or private material), says where it came from, and keeps the original's licence. A course
+  that isn't published, or isn't openly licensed, can't be adapted, and the page says why.
+- **A2** In the copy, Course sharing shows the original and, after the original publishes changes, what changed, with
+  Take, Keep mine, or Let the assistant combine (the cost shown before anything starts). Taking replaces the page and
+  the teacher's earlier version is still in History.
+- **A3** The adapting teacher can suggest changed pages back to the original with a note; they can see what they sent
+  and withdraw it.
+- **A4** The original's owner sees one Needs-you item for suggestions received, and on the Suggestions page the change
+  itself; accepting brings it in (History credits the suggester), declining (with a note) doesn't; nothing in the
+  original changes without accepting. Muting a person stops their suggestions from reaching Needs you.
+- **A5** Nobody but the original's owner (or deputy) can bring a suggestion in; nothing private crosses; no technical
+  words appear; the pages fit a phone.
+
 ## Amendment log
 
 - **2026-11-03, S9 (owner's direction, after round 1).** The owner asked for saving to be a secondary item, not a row.
