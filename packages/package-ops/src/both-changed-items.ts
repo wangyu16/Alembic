@@ -28,6 +28,9 @@ export interface ItemSpec {
     /** The version on top when the item was raised (sha256 of a text, or a figure's blob id): "Use the other version"
      *  lands only on it, so newer work is never overwritten silently (audit r1 M-1). */
     topVersion?: string | null;
+    /** The version both changes started from (their common base): "Use the other version" then takes the other
+     *  version's passage only where they met, keeping every other change (blind re-check R2). */
+    baseVersion?: string | null;
     /** What the item offers to do (the page runs it after checking the person's right). */
     action?: { op: "restoreChapter"; slug: string; fromCommit: string };
   };
@@ -49,6 +52,8 @@ export function itemsForLandedChange(i: {
   deciders: readonly string[];
   /** The version on top of each path after the change. */
   tops?: ReadonlyMap<string, string | null>;
+  /** The version each file's change started from. */
+  bases?: ReadonlyMap<string, string | null>;
 }): ItemSpec[] {
   const out: ItemSpec[] = [];
   // The commit holding the version that isn't on top: the kept-version commit, or, when the typist's text went on
@@ -85,7 +90,7 @@ export function itemsForLandedChange(i: {
           : f.reason === "delete-vs-edit"
             ? "Someone deleted this while another person was changing it. The changed version stays; nothing was lost."
             : "Two people changed the same place at nearly the same time. Both versions are kept: one is in the course now, the other in its history.",
-        path: f.path, keptCommit, topVersion: i.tops?.get(f.path) ?? null,
+        path: f.path, keptCommit, topVersion: i.tops?.get(f.path) ?? null, baseVersion: i.bases?.get(f.path) ?? null,
       },
     });
   }

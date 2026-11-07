@@ -130,12 +130,20 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
 4. **Licence of a copy = the original's**, fixed at adaptation; a later change
    must pass `canAdapt`.
 5. **Who suggests back:** owner or deputy of the adapted course (co-authors ask them).
-6. **Take replaces** the file (the adopter's version stays in History) rather than
-   combining; combining is the assistant's option.
+6. **Take combines** (since the blind re-check, R2): the original's new text comes in
+   combined with the copy's own edits by lines, from the original's version the page
+   was based on (its blob, kept in `upstream_files.upstream_blob`); where both
+   changed the same passage, the original's passage is taken (that is what Take
+   means). Without that base, the page is replaced (the copy's version stays in
+   History) and the preview says so. The assistant's combine stays as an option.
 7. **Figures:** copied on adapt; their upstream changes are listed but not taken
    or suggested (text only, for now).
-8. **New files/chapters upstream** are not offered (adding chapters is a course
-   operation); the item says how many and links to the original's website.
+8. **New pages upstream** (since the blind re-check, R1) are offered for the chapters
+   the copy has (and course-wide pages), ticked, added as drafts and linked like
+   adapted pages; a page at a place the copy already uses on its own is offered as a
+   change to it (not ticked). Pages of chapters the copy doesn't have are only listed
+   (adding chapters is a course operation). A path-keyed file (no uid) the original
+   moved shows as removed plus new.
 9. **Muting is silent** to the sender, and kept suggestions stay listed for the owner.
 10. **The adopter is not notified** of a decision by a Needs-you item; it shows on
     their Course sharing page.
@@ -228,4 +236,25 @@ one commit and one branch update, plus one blob request per figure or per text o
 - **"No published course was found" for an unpublished course:** saying it exists would disclose a private course.
 - **All rights reserved:** refused before any file is read (`upstream.test.ts`, "an all-rights-reserved original"; `upstream-v3.test.ts`).
 - **Saving took 35–40 s:** during the GitHub allowance exhaustion; rechecked separately.
+
+**Blind re-check of Block A (2026-11-07, on 0436a70): 1 HIGH confirmed fixed set; new findings fixed.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| R1 pages the original adds never reached a copy | `upstream_new_pages` (0081); Course sharing lists "New in the original" (ticked; added as drafts, linked like adapted pages via `upstream_link_add`, kept only if the write lands); a place the copy already uses is a change to that page; other chapters' pages listed with OK; Keep mine skips a new page until it changes (`upstream_skip`); the item counts new pages | `upstream.test.ts` (R1 ×4), `upstream.sql.test.ts` [0081], `upstream-v3.test.ts` (classifyNewPages) |
+| R2 a shared passage became a generic two-version item whose choice dropped the owner's other edits | Accept asks per passage first: "Accept, keeping my version of that passage" / "Accept, taking theirs for that passage", both previewed; the owner's other edits and the suggestion's clean parts are in both results; History says which (`combineThreeWay(…, onOverlap)`). Take combines the same way (original's passage on overlap, the copy's edits elsewhere kept). An ordinary "Use the other version" item now takes the other version only where the two changes met (its common base is in the item, `baseVersion`) | `three-way.test.ts` [R2], `upstream.test.ts` (R2 ×4), `both-changed-items.test.ts` |
+| R3 the course type's offer twice (co-author) | `update_offers_retire` for every member on every look (layout and Needs you), and Needs you shows at most the newest | `upstream.sql.test.ts` [R3] |
+| R4 owner wording for co-authors on Suggestions | "The owner's page…", "The page after accepting", "the owner chooses" | page |
+| R5 `/workspace?adapt=<unpublished>` empty | the address form's refusal; a member of that course is told it isn't published yet | page |
+| LOW suggest: one changed page not ticked | all changed pages start ticked | page |
+| LOW "from another teacher" for one known sender | one person's suggestions are named for them (0081) | `upstream.sql.test.ts` [LOW] |
+| LOW the update item appeared only after opening Course sharing | the original's news is checked on every Needs-you look and on Course sharing, not only when the studio first loads | page |
+| LOW History badges ran into the summary | real spaces | page |
+| LOW adjacent edits flagged | only shared lines (or two insertions at one place) overlap | `three-way.test.ts` [LOW] |
+| LOW the pending title lost via the Adapt link | prefilled from the waiting-adapt cookie | page |
+| LOW slide markup in comparisons | comment lines (`<!-- … -->`) shown muted | page |
+
+**Not changed:** the leftover Oct 28 "changed outside Alembic" items (test data); the editor's
+nyml header (orz-editor); an unpublished course answers like a wrong address to non-members
+(disclosing it would leak a private course).
 

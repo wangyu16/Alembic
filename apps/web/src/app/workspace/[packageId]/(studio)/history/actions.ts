@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { can, canWritePath, fileKind, MAX_UPLOAD_BYTES, normalizePath, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { SqlQueueStore } from "@alembic/package-ops";
+import { combineThreeWay, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -59,12 +59,30 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
   }
   // "Use the other version": the item is answered only once the restore passed every check, so a refusal leaves it
   // open (audit r2 L-a); a stale or second click is refused (audit r1 M-1).
+  let combined: string | null = null;
   if (itemId) {
     // The item must be this course's Both-changed item for this document (audit r3 L3-6).
-    const { data: item } = await supabase.from("needs_you").select("id").eq("id", itemId).eq("package_id", packageId).eq("kind", "both-changed").eq("target_path", path).maybeSingle();
+    const { data: item } = await supabase.from("needs_you").select("id, payload").eq("id", itemId).eq("package_id", packageId).eq("kind", "both-changed").eq("target_path", path).maybeSingle();
     if (!item) back(to, "That choice was already made.");
+    // "Use the other version" takes the other version's passage only where the two changes met; every other change,
+    // on either side, stays (blind re-check R2). Without their common base, the whole version is brought back.
+    const baseVersion = (item!.payload as { baseVersion?: string | null } | null)?.baseVersion ?? null;
+    if (kind === "text" && baseVersion && file!.text !== null) {
+      const current = await c!.repo.readFile(head, path);
+      const { rows: bv } = await sql!.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, path, baseVersion]);
+      const baseText = bv[0] ? await c!.repo.readFile(bv[0].commit_sha, path) : null;
+      if (current !== null && baseText !== null && textVersion(baseText) === baseVersion) {
+        const m = combineThreeWay(baseText, current, file!.text, "theirs");
+        if (m.ok && m.text !== file!.text) combined = m.text;
+      }
+    }
     const { error } = await supabase.rpc("needs_you_answer", { p_id: itemId, p_answer: { decision: "used-version", commit: sha } });
     if (error) back(to, "That choice was already made.");
+  }
+  if (combined !== null) {
+    await new SqlQueueStore(sql!).insert({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
+      summary: `Used the other version of ${path.split("/").pop()} where the two changes met (other changes kept)` } });
+    back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.");
   }
   await new SqlQueueStore(sql!).insert({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: `Restored the version of ${path.split("/").pop()}` } });
   back(to, "Restoring that version; it shows here in a few seconds.");

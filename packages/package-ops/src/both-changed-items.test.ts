@@ -16,4 +16,9 @@ describe("Needs-you items for a landed change", () => {
     expect(items[1]!.payload.action).toEqual({ op: "restoreChapter", slug: "gases", fromCommit: "b".repeat(40) });
     expect(items[1]!.dedupe).toBe(`restore:gases:${"b".repeat(40)}`);
   });
+  it("[blind re-check R2] the item carries the version both changes started from, so the other version can be taken passage by passage", () => {
+    const items = itemsForLandedChange({ rowId: "r3", actorId: "u1", commits: ["k", "t"], deciders: ["o"], removed: new Map(),
+      files: [{ path: "study-guide/x.md", outcome: "both-changed", reason: "same-block" }], bases: new Map([["study-guide/x.md", "a".repeat(64)]]) });
+    expect(items[0]!.payload.baseVersion).toBe("a".repeat(64));
+  });
 });

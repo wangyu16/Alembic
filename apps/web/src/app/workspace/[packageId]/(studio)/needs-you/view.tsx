@@ -2,6 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
 import { readyTaskTitle } from "@alembic/package-contract";
+import { retireOldOffers } from "@/lib/update-offer";
+import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
@@ -37,6 +39,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   if (!role) redirect("/workspace");
   const decides = role === "owner" || role === "deputy";
 
+  // Fresh on every look (blind re-check R3, LOW): earlier offers retired for everyone, and the original's news checked
+  // here too (the course's frame stays loaded while the person moves around, so it doesn't run again).
+  await retireOldOffers(packageId);
+  if (decides) await refreshUpstream(packageId, user.id).catch((e) => console.error("upstream:", (e as Error).message));
   const { data } = await supabase
     .from("needs_you")
     .select("id, kind, chapter, payload, answer, created_at, addressed_to")
@@ -45,7 +51,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   // An update already waiting or running: the offer points to it instead of starting another (round U, 2).
   const { data: activeJobs } = await supabase.from("agent_jobs").select("task").eq("package_id", packageId).in("status", ["starting", "running"]).limit(3);
   const updateUnderWay = ((activeJobs ?? []) as Array<{ task: string }>).some((j) => readyTaskTitle(j.task) !== null);
+  // At most one offer of the course type's update shows, the newest (a guard, should one not be retired yet).
+  const offers = ((data ?? []) as Item[]).filter((i) => i.kind === "update" && i.payload?.from === "course-type").sort((a, b) => b.created_at.localeCompare(a.created_at));
   const items = ((data ?? []) as Item[])
+    .filter((i) => !(i.kind === "update" && i.payload?.from === "course-type") || i === offers[0])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
     .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
   const groups = new Map<string, Item[]>();

@@ -5,6 +5,8 @@ import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
 import { adaptCourseV3Action, connectAndAdaptAction, findCourseToAdaptAction } from "./adapt-v3-actions";
 import { resolveCourseAddress } from "@/lib/upstream";
+import { cookies } from "next/headers";
+import { pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
@@ -91,6 +93,16 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   // Without GitHub connected, the adapt form connects it in the same click (blind round A H1).
   const { data: me } = toAdapt ? await supabase.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle() : { data: null };
   const needsGithub = toAdapt !== null && !me?.github_installation_id;
+  // A link naming a course that can't be adapted says so, as the address form does (blind re-check R5); a member of
+  // that course is told it isn't published yet (anyone else learns nothing about a private course).
+  let adaptRefusal: string | null = null;
+  if (v3On && sp.adapt && !toAdapt && !sp.adaptm) {
+    const { data: mine } = /^pkg-[a-z0-9-]{1,60}$/.test(sp.adapt) ? await supabase.rpc("course_role", { p: sp.adapt }) : { data: null };
+    adaptRefusal = mine ? "This course isn't published yet: publish it first, then it can be adapted." : "No published course was found at that address.";
+  }
+  // Back by the Adapt link while an adaptation waits for GitHub: the title typed then (blind re-check LOW).
+  const waiting = toAdapt && !sp.t ? pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value) : null;
+  const keptTitle = sp.t?.trim() ? sp.t.slice(0, 200) : waiting && waiting.id === toAdapt?.id && waiting.title.trim() ? waiting.title : null;
 
   const name =
     (user.user_metadata?.["full_name"] as string | undefined) ??
@@ -151,14 +163,14 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           {/* Adapt (design §8.1 #6): someone else's published course becomes a course of your own, credited and linked. */}
           <details id="adapt" className="mt-5 border-t border-edge pt-4" data-testid="adapt" open={Boolean(sp.adapt || sp.adaptm)}>
             <summary className="cursor-pointer text-sm font-medium text-ink">Adapt a published course</summary>
-            {sp.adaptm ? <p className="mt-2 text-sm text-danger" role="alert">{sp.adaptm}</p> : null}
+            {sp.adaptm || adaptRefusal ? <p className="mt-2 text-sm text-danger" role="alert">{sp.adaptm ?? adaptRefusal}</p> : null}
             {toAdapt ? (
               <form action={(needsGithub ? connectAndAdaptAction : adaptCourseV3Action).bind(null, toAdapt.id)} className="mt-3 flex flex-col gap-3 text-sm">
                 {v3 === "connected" ? <p className="text-ok" role="status">GitHub is connected. Adapt the course to finish.</p> : null}
                 <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
                 <label className="flex flex-col gap-1">
                   <span className="text-muted">Your course&apos;s title</span>
-                  <input name="title" defaultValue={sp.t?.trim() ? sp.t.slice(0, 200) : toAdapt.title} maxLength={200} className="input" />
+                  <input name="title" defaultValue={keptTitle ?? toAdapt.title} maxLength={200} className="input" />
                 </label>
                 {needsGithub ? <p className="text-muted">Your course is kept in your own GitHub account. This first connects Alembic to it (GitHub may ask you to allow it), then makes the course.</p> : null}
                 <div><SubmitButton className="btn btn-primary" pending={needsGithub ? "Connecting…" : "Adapting… (up to a minute)"}>{needsGithub ? "Connect GitHub and adapt" : "Adapt this course"}</SubmitButton></div>

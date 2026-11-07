@@ -10,6 +10,16 @@ import { createServiceClient } from "@/lib/supabase/service";
 
 export const UPDATE_TARGET = "alembic.json";
 
+/**
+ * One offer at a time, for every member (blind re-check R3): an offer of an earlier release goes as soon as a newer one
+ * exists, whoever opens the course (update_offers_retire, migration 0081). Never throws.
+ */
+export async function retireOldOffers(packageId: string): Promise<void> {
+  const admin = createServiceClient();
+  if (!admin) return;
+  await admin.rpc("update_offers_retire", { p_package: packageId }).then(() => {}, () => {});
+}
+
 export async function raiseUpdateOffer(packageId: string, recorded: Harness | undefined): Promise<void> {
   // A course type that offers nothing costs nothing here.
   if (!siteType(DEFAULT_SITE_TYPE).definition.tasks?.some((t) => t.offer)) return;

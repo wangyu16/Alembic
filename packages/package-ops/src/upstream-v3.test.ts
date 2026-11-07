@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   acceptSummary, adaptLicenceCheck, adaptMessage, buildSuggestion, changedSinceBase, combineSize, combineTask, followMoves, gitBlobId,
   groupSuggestions, headerUid, lineageKey, notCopied, planAdaptation, relicenceCheck, sha256Text, suggestablePlace, updateKey,
-  linkFromRecord, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type UpstreamSnapshot,
+  linkFromRecord, UPSTREAM_RECORD, classifyNewPages, type LineageEntry, type PendingRow, type UpstreamSnapshot,
 } from "./upstream-v3";
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -55,7 +55,7 @@ describe("adapting (§2)", () => {
     expect(r.plan.suggestedCompleted).toEqual([]);
     const sg = r.plan.files.find((f) => f.path === "study-guide/gases.md")!;
     expect("text" in sg && sg.text).toBe(doc("doc-gases-0001", "Gases")); // uid and block ids kept
-    expect(r.lineage).toContainEqual({ key: "uid:doc-gases-0001", upstreamPath: "study-guide/gases.md", localPath: "study-guide/gases.md", upstreamVersion: sha256Text(doc("doc-gases-0001", "Gases")), localVersion: sha256Text(doc("doc-gases-0001", "Gases")), binary: false });
+    expect(r.lineage).toContainEqual({ upstreamBlob: gitBlobId(enc(doc("doc-gases-0001", "Gases"))), key: "uid:doc-gases-0001", upstreamPath: "study-guide/gases.md", localPath: "study-guide/gases.md", upstreamVersion: sha256Text(doc("doc-gases-0001", "Gases")), localVersion: sha256Text(doc("doc-gases-0001", "Gases")), binary: false });
     expect(r.lineage).toContainEqual(expect.objectContaining({ key: "path:assets/gases/fig.png", binary: true, upstreamVersion: gitBlobId(PNG) }));
     expect(JSON.parse(r.upstreamJson)).toMatchObject({ upstream: { packageId: "pkg-chem-aaaaaa", licence: "CC-BY-4.0", publicSha: "a".repeat(40) } });
     expect(r.message).toBe("Adapted from “General Chemistry” by Ada Lovelace");
@@ -214,6 +214,24 @@ describe("blind round A", () => {
     expect(ok.ok && ok.files[0]!.baseText).toBe("base\n");
     const wrong = buildSuggestion([{ link: l, text: "new", baseText: "something else" }], "");
     expect(wrong.ok && "baseText" in wrong.files[0]!).toBe(false);
+  });
+});
+
+describe("blind re-check A2", () => {
+  const row = (p: string, version: string | null = "1".repeat(64)) => ({ upstream_path: p, blob_sha: "b".repeat(40), version, is_binary: version === null });
+  it("[R1] new pages of the course's chapters can be added; a place the course already uses is a change to that page; other chapters' pages are only counted", () => {
+    const r = classifyNewPages([row("slides/gases.slides.md"), row("study-guide/gases.md"), row("study-guide/liquids.md"), row("README.md"), row("private/instructor/key.md"), row("concepts/course.md")], {
+      units: new Set(["gases"]), paths: new Set(["study-guide/gases.md"]),
+    });
+    expect(r.addable.map((p) => [p.upstream_path, p.exists])).toEqual([["slides/gases.slides.md", false], ["study-guide/gases.md", true], ["README.md", false], ["concepts/course.md", false]]);
+    expect(r.otherUnits.map((p) => p.upstream_path)).toEqual(["study-guide/liquids.md"]);
+  });
+
+  it("[R1] the item's key changes when a new page appears or changes", () => {
+    const a = updateKey([], [row("slides/gases.slides.md")]);
+    expect(a).not.toBe(updateKey([]));
+    expect(a).not.toBe(updateKey([], [row("slides/gases.slides.md", "2".repeat(64))]));
+    expect(a).toBe(updateKey([], [row("slides/gases.slides.md")]));
   });
 });
 

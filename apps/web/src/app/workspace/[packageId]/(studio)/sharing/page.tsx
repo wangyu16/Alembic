@@ -6,7 +6,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { pageName } from "@/lib/page-name";
-import { pendingUpdates, rebuildLink, suggestable, updateDifference, upstreamLink } from "@/lib/upstream";
+import { newKey, newPages, pendingUpdates, rebuildLink, refreshUpstream, suggestable, updateDifference, upstreamLink } from "@/lib/upstream";
 import { diffLines, licenceLabelOf } from "@alembic/package-ops";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
@@ -48,12 +48,18 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   // A link lost from the database is rebuilt from the course's own record of its original (audit r1 L9).
   let link = await upstreamLink(packageId);
   if (!link && role === "owner" && (await rebuildLink(packageId, user.id))) link = await upstreamLink(packageId);
+  // The original's news and notices are brought up to date here too (blind re-check LOW: not only lazily elsewhere).
+  if (link && decides) await refreshUpstream(packageId, user.id).catch((e) => console.error("upstream:", (e as Error).message));
   const all = link && !link.archived ? await pendingUpdates(packageId) : [];
+  // Pages new in the original (blind re-check R1): those of chapters this course has can be added; others are counted.
+  const fresh = link && !link.archived ? await newPages(packageId).catch(() => null) : null;
+  const addable = (fresh?.addable ?? []).filter((p) => !p.is_binary);
+  const notAddable = [...(fresh?.otherUnits ?? []), ...(fresh?.addable ?? []).filter((p) => p.is_binary)];
   const beingTaken = all.filter((r) => r.taking);
   const pending = all.filter((r) => !r.taking);
   const changed = pending.filter((r) => r.change === "changed");
   const removed = pending.filter((r) => r.change === "removed");
-  const takeable = changed.filter((r) => !r.is_binary);
+  const takeable = [...changed.filter((r) => !r.is_binary), ...addable];
   const size = JOB_SIZES.find((s) => s.id === combineSize(takeable.length)) ?? JOB_SIZES[0];
   const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
   const sql = directDb();
@@ -80,14 +86,31 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
           <div id="updates" className="mt-4 border-t border-edge-soft pt-3">
             <h3 className="font-medium">Updates from the original</h3>
             {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((r) => pageName(r.local_path)).join(", ")}.</p> : null}
-            {pending.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
-              <p className="mt-1 text-sm text-muted">The original has {pending.length} change{pending.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
+            {pending.length + addable.length + notAddable.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
+              <p className="mt-1 text-sm text-muted">The original has {pending.length + addable.length + notAddable.length} change{pending.length + addable.length + notAddable.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
             ) : (
               <div className="mt-2 space-y-3 text-sm">
-                {changed.length ? (
+                {changed.length || addable.length ? (
                   <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-2">
-                    <fieldset>
-                      <legend className="text-muted">New text in the original (if you take it, your own version stays in History):</legend>
+                    {addable.length ? (
+                      <fieldset>
+                        <legend className="text-muted">New in the original (added to your copy as drafts):</legend>
+                        <ul className="mt-1 space-y-1">
+                          {addable.map((p) => (
+                            <li key={p.upstream_path} className="flex flex-wrap items-center gap-x-2">
+                              <label className="flex items-center gap-2">
+                                {/* A page this course already has at that place on its own: a change to it, not ticked. */}
+                                <input type="checkbox" name="key" value={newKey(p.upstream_path)} defaultChecked={!p.exists} />
+                                <span>{pageName(p.upstream_path)}{p.exists ? " (your copy has its own page here: taking replaces it, yours stays in History)" : " — add to my copy"}</span>
+                              </label>
+                              <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(newKey(p.upstream_path))}#updates`}>{p.exists ? "see the difference" : "see it"}</Link>
+                            </li>
+                          ))}
+                        </ul>
+                      </fieldset>
+                    ) : null}
+                    {changed.length ? <fieldset>
+                      <legend className="text-muted">New text in the original (your own changes elsewhere in the page are kept; your version stays in History):</legend>
                       <ul className="mt-1 space-y-1">
                         {changed.map((r) => (
                           <li key={r.file_key} className="flex flex-wrap items-center gap-x-2">
@@ -101,8 +124,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                           </li>
                         ))}
                       </ul>
-                    </fieldset>
-                    {difference && changed.some((r) => r.file_key === diffKey) ? <Difference d={difference} /> : diffKey && changed.some((r) => r.file_key === diffKey) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
+                    </fieldset> : null}
+                    {difference && diffKey ? <Difference d={difference} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
                       <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
@@ -114,6 +137,17 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                         </span>
                       ) : null}
                     </div>
+                  </form>
+                ) : null}
+                {notAddable.length ? (
+                  <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-1">
+                    <p className="text-muted">Also new in the original, for chapters your copy doesn&apos;t have (or figures): see them on its website. Add the chapter first to take its pages.</p>
+                    <ul className="space-y-0.5">
+                      {notAddable.map((p) => (
+                        <li key={p.upstream_path}>{pageName(p.upstream_path)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /></li>
+                      ))}
+                    </ul>
+                    <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>
                   </form>
                 ) : null}
                 {removed.length ? (
@@ -145,7 +179,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                 <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
                   <ul className="space-y-1">
                     {offered.map(({ link: l }) => (
-                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.has(l.key)} /> {pageName(l.localPath)}</label></li>
+                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.size ? ticked.has(l.key) : true} /> {pageName(l.localPath)}</label></li>
                     ))}
                   </ul>
                   <label className="block">
@@ -200,19 +234,24 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   );
 }
 
-/** "See the difference": this course's page now against the original's new text. */
-function Difference({ d }: { d: { localPath: string; mine: string | null; theirs: string } }) {
-  const x = diffLines(d.mine ?? "", d.theirs);
+/** "See the difference": this course's page now against the page after Take (blind re-check R2), markup muted. */
+function Difference({ d }: { d: { localPath: string; mine: string | null; after: string; combined: boolean; replaced: boolean } }) {
+  const x = diffLines(d.mine ?? "", d.after);
   return (
     <section className="rounded border border-edge-soft p-2" data-testid="update-difference">
-      <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: your page (−) and the original&apos;s new text (+)</p>
+      <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "your page now (−) and after taking (+)"}</p>
+      {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept; where you and the original changed the same passage, the original&apos;s is taken.</p> : null}
+      {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original&apos;s (your version stays in History).</p> : null}
       {x.ok ? (
         <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
           {x.lines.map((l, k) => l.op === "fold"
             ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-            : <div key={k} className={l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
+            : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${isMarkup(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
         </pre>
-      ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{d.theirs}</pre>}
+      ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{d.after}</pre>}
     </section>
   );
 }
+
+/** Page markup (slide breaks, comments) is shown muted in comparisons (blind re-check LOW). */
+const isMarkup = (line: string) => /^\s*<!--.*-->\s*$/.test(line);

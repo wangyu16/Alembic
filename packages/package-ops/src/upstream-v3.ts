@@ -11,6 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import {
+  activeProfile,
+  unitPartForPath,
   canAdapt,
   DEFAULT_SITE_TYPE,
   newDocId,
@@ -50,6 +52,8 @@ export interface LineageEntry {
   upstreamVersion: string;
   localVersion: string;
   binary: boolean;
+  /** The git blob id of the original's page (in its public repository): the base of a later three-way Take. */
+  upstreamBlob?: string;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -171,12 +175,12 @@ export function planAdaptation(i: {
     keys.add(key);
     const upstreamVersion = isText ? sha256Text(new TextDecoder().decode(original)) : gitBlobId(original);
     const localVersion = isText ? sha256Text(f.text) : gitBlobId(f.bytes);
-    lineage.push({ key, upstreamPath: f.path, localPath: f.path, upstreamVersion, localVersion, binary: !isText });
+    lineage.push({ key, upstreamPath: f.path, localPath: f.path, upstreamVersion, localVersion, binary: !isText, upstreamBlob: gitBlobId(original) });
   }
   const upstreamJson = `${JSON.stringify({
     upstream: { packageId: i.upstream.packageId, title: i.upstream.title, by: i.upstream.ownerName, publicSha: i.upstream.publicSha, licence: i.upstream.licence },
     adaptedAt: i.adaptedAt,
-    files: lineage.map((l) => ({ key: l.key, path: l.upstreamPath, version: l.upstreamVersion, ...(l.binary ? { binary: true } : {}) })),
+    files: lineage.map((l) => ({ key: l.key, path: l.upstreamPath, version: l.upstreamVersion, ...(l.upstreamBlob ? { blob: l.upstreamBlob } : {}), ...(l.binary ? { binary: true } : {}) })),
   }, null, 2)}\n`;
   plan.files.push({ path: UPSTREAM_RECORD, text: upstreamJson });
   return { ok: true, plan, lineage, upstreamJson, message: adaptMessage(i.upstream.title, i.upstream.ownerName) };
@@ -290,9 +294,31 @@ export function followMoves(pending: readonly PendingRow[], unlinked: ReadonlyAr
   return moves;
 }
 
+/** A page the original publishes that this course hasn't linked (upstream_new_pages). */
+export interface NewPageRow { upstream_path: string; blob_sha: string; version: string | null; is_binary: boolean }
+
+/**
+ * The original's new pages as this course can take them (blind re-check R1): pages of units the course has (or
+ * course-wide pages) can be added; a page whose place the course already uses on its own is offered as a change to
+ * that page (`exists`), never as a second page; pages of units the course doesn't have are only counted.
+ */
+export function classifyNewPages(rows: readonly NewPageRow[], course: { units: ReadonlySet<string>; paths: ReadonlySet<string> }):
+  { addable: Array<NewPageRow & { exists: boolean }>; otherUnits: NewPageRow[] } {
+  const addable: Array<NewPageRow & { exists: boolean }> = [];
+  const otherUnits: NewPageRow[] = [];
+  for (const r of rows) {
+    if (notCopied(r.upstream_path)) continue;
+    const part = unitPartForPath(r.upstream_path);
+    if (part && !course.units.has(part.slug) && !activeProfile.reservedUnitSlugs.includes(part.slug)) { otherUnits.push(r); continue; }
+    addable.push({ ...r, exists: course.paths.has(r.upstream_path) });
+  }
+  return { addable, otherUnits };
+}
+
 /** The Update available item's key: the set of pending changes (a new set supersedes; an answered set never returns). */
-export function updateKey(pending: readonly PendingRow[]): string {
+export function updateKey(pending: readonly PendingRow[], newPages: readonly NewPageRow[] = []): string {
   const h = createHash("sha256");
+  for (const p of [...newPages].sort((a, b) => a.upstream_path.localeCompare(b.upstream_path))) h.update(`new\0${p.upstream_path}\0${p.version ?? p.blob_sha}\n`);
   for (const r of [...pending].sort((a, b) => a.file_key.localeCompare(b.file_key))) h.update(`${r.file_key}\0${r.change}\0${r.upstream_version ?? ""}\n`);
   return `upstream:${h.digest("hex").slice(0, 32)}`;
 }
@@ -331,7 +357,8 @@ export function linkFromRecord(text: string | null): { upstream: { packageId: st
     if (typeof f?.key !== "string" || typeof f.path !== "string" || typeof f.version !== "string" || !/^(uid|path):./.test(f.key) || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(f.version)) return null;
     if (notCopied(f.path)) continue;
     const binary = f.binary === true || f.version.length === 40;
-    lineage.push({ key: f.key, upstreamPath: f.path, localPath: f.path, upstreamVersion: f.version, localVersion: f.version, binary });
+    const blob = typeof f.blob === "string" && /^[0-9a-f]{40}$/.test(f.blob) ? f.blob : undefined;
+    lineage.push({ key: f.key, upstreamPath: f.path, localPath: f.path, upstreamVersion: f.version, localVersion: f.version, binary, ...(blob ? { upstreamBlob: blob } : {}) });
   }
   return { upstream: { packageId: u.packageId, title: u.title, publicSha: u.publicSha, licence: u.licence }, adaptedAt: typeof j.adaptedAt === "string" ? j.adaptedAt : new Date(0).toISOString(), lineage };
 }

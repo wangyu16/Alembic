@@ -25,7 +25,7 @@ const back = (to: string, d: Decision, hash = "", keep: Record<string, string> =
   redirect(`${to}?${q}${hash}`);
 };
 
-const keysOf = (form: FormData) => form.getAll("key").map(String).filter((k) => /^(uid|path):.{1,1100}$/.test(k)).slice(0, 200);
+const keysOf = (form: FormData) => form.getAll("key").map(String).filter((k) => /^(uid|path|new):.{1,1100}$/.test(k)).slice(0, 200);
 
 /** Update available: Take, Keep mine, or Let the assistant combine, for the ticked files. */
 export async function decideUpdateAction(packageId: string, what: "take" | "keep" | "assistant", form: FormData): Promise<void> {
@@ -60,9 +60,9 @@ export async function withdrawSuggestionAction(packageId: string, id: string): P
   back(`/workspace/${packageId}/sharing`, await withdrawSuggestion(actor, id), "#sent");
 }
 
-export async function acceptSuggestionAction(packageId: string, id: string): Promise<void> {
+export async function acceptSuggestionAction(packageId: string, id: string, choice: "ours" | "theirs" | "none"): Promise<void> {
   const actor = await signedIn();
-  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id));
+  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id, choice === "ours" || choice === "theirs" ? choice : undefined));
 }
 
 export async function declineSuggestionAction(packageId: string, id: string, form: FormData): Promise<void> {

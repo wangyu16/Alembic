@@ -16,7 +16,7 @@ describe("combining a suggestion with the page now", () => {
     const ours = base.replace("Start writing here.", "Owner's words.");
     const theirs = base.replace("Start writing here.", "Adopter's words.");
     expect(combineThreeWay(base, ours, theirs)).toMatchObject({ ok: false, reason: "overlap", overlaps: 1 });
-    expect(planAccept({ base, current: ours, theirs })).toEqual({ kind: "overlap" });
+    expect(planAccept({ base, current: ours, theirs })).toMatchObject({ kind: "overlap", overlaps: 1 });
     // Two insertions at one place overlap too (their order can't be known).
     expect(combineThreeWay("a\nb\n", "a\nX\nb\n", "a\nY\nb\n")).toMatchObject({ ok: false, reason: "overlap" });
   });
@@ -35,3 +35,29 @@ describe("combining a suggestion with the page now", () => {
     expect(planAccept({ base: null, current: "a", theirs: "b" })).toEqual({ kind: "no-base" });
   });
 });
+
+describe("the blind re-check (R2, adjacency)", () => {
+  const page = "# A\n\npara one\n\npara two\n\npara three\n\npara four\n";
+  it("[R2] choosing per passage: the owner's unrelated edit and the suggestion's clean parts are kept in both results", () => {
+    const ours = page.replace("para one", "OWNER'S OPENING").replace("para three", "owner's three");
+    const theirs = page.replace("para three", "their three").replace("para four", "THEIR CLOSING");
+    const p = planAccept({ base: page, current: ours, theirs });
+    expect(p.kind).toBe("overlap");
+    if (p.kind !== "overlap") return;
+    expect(p.overlaps).toBe(1);
+    expect(p.keepOurs).toBe("# A\n\nOWNER'S OPENING\n\npara two\n\nowner's three\n\nTHEIR CLOSING\n");
+    expect(p.takeTheirs).toBe("# A\n\nOWNER'S OPENING\n\npara two\n\ntheir three\n\nTHEIR CLOSING\n");
+  });
+
+  it("[LOW] a paragraph changed next to one added touch but don't overlap; only shared lines do", () => {
+    const ours = page.replace("para two", "OWNER'S TWO");
+    const theirs = page.replace("para two\n", "para two\nan added line\n");
+    // A line added right after the line the owner changed: they touch, nothing shared, so both are kept.
+    expect(combineThreeWay(page, ours, theirs)).toEqual({ ok: true, text: "# A\n\npara one\n\nOWNER'S TWO\nan added line\n\npara three\n\npara four\n" });
+    // The same line changed on both sides is still an overlap.
+    expect(combineThreeWay(page, ours, page.replace("para two", "THEIR TWO"))).toMatchObject({ ok: false, reason: "overlap" });
+    const added = page.replace("\npara three", "\nnew paragraph\n\npara three");
+    expect(combineThreeWay(page, ours, added)).toEqual({ ok: true, text: "# A\n\npara one\n\nOWNER'S TWO\n\nnew paragraph\n\npara three\n\npara four\n" });
+  });
+});
+

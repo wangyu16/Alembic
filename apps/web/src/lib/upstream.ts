@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { can, LicenseSchema, type Role } from "@alembic/package-contract";
 import {
   acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
-  relicenceCheck, sha256Text, takeSummary, updateKey, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
+  relicenceCheck, sha256Text, takeSummary, updateKey, classifyNewPages, combineThreeWay, lineageKey, type NewPageRow, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
   type UpstreamSnapshot,
 } from "@alembic/package-ops";
 import { clientForCourse } from "@/lib/github";
@@ -285,6 +285,9 @@ export async function linkAdapted(actorId: string, i: { packageId: string; upstr
   if (!sql) throw new Error("no database");
   await sql.query(`select public.upstream_link_record($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb)`,
     [i.packageId, i.upstream.packageId, i.upstream.title, i.ownerId, actorId, i.upstream.publicSha, i.upstream.licence, JSON.stringify(i.lineage)]);
+  // The original's blob of each page: the base of a later three-way Take (blind re-check R2).
+  const blobs = i.lineage.filter((l) => l.upstreamBlob).map((l) => ({ key: l.key, upstreamBlob: l.upstreamBlob }));
+  if (blobs.length) await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [i.packageId, actorId, JSON.stringify(blobs)]).catch(() => {});
   await sql.query(
     `insert into public.doc_versions (package_id, path, version, commit_sha)
      select $1, x.path, x.version, $2 from jsonb_to_recordset($3::text::jsonb) as x(path text, version text) on conflict do nothing`,
@@ -332,12 +335,12 @@ export async function upstreamLink(packageId: string): Promise<UpstreamLink | nu
        from public.course_upstreams u left join public.packages p on p.id = u.upstream_id where u.package_id = $1`, [packageId]);
   const r = rows[0];
   if (!r) return null;
-  const { rows: f } = await sql.query<{ file_key: string; upstream_path: string; local_path: string; upstream_version: string; local_version: string; is_binary: boolean; removed_noticed: boolean }>(
+  const { rows: f } = await sql.query<{ file_key: string; upstream_path: string; local_path: string; upstream_version: string; local_version: string; is_binary: boolean; removed_noticed: boolean; upstream_blob?: string | null }>(
     `select * from public.upstream_files where package_id = $1 order by local_path`, [packageId]);
   return {
     upstreamId: r.upstream_id, title: r.upstream_title, ownerName: await personName(sql, r.upstream_owner), adaptedAt: r.adapted_at, licence: r.licence, adoptedLicence: r.adopted_licence ?? r.licence,
     archived: r.archived === true, siteUrl: r.public_repo ? `https://${r.public_repo.owner.toLowerCase()}.github.io/${r.public_repo.name}/` : null,
-    files: f.map((x) => ({ key: x.file_key, upstreamPath: x.upstream_path, localPath: x.local_path, upstreamVersion: x.upstream_version, localVersion: x.local_version, binary: x.is_binary, removedNoticed: x.removed_noticed })),
+    files: f.map((x) => ({ key: x.file_key, upstreamPath: x.upstream_path, localPath: x.local_path, upstreamVersion: x.upstream_version, localVersion: x.local_version, binary: x.is_binary, removedNoticed: x.removed_noticed, ...(x.upstream_blob ? { upstreamBlob: x.upstream_blob } : {}) })),
   };
 }
 
@@ -394,14 +397,17 @@ export async function refreshUpstream(packageId: string, actorId: string): Promi
     }
   }
   const pending = link.archived ? [] : (await pendingUpdates(packageId)).filter((r) => !r.taking);
-  const key = pending.length ? updateKey(pending) : null;
+  // Pages new in the original (blind re-check R1), from the database alone (the sharing page tells which can be added).
+  const fresh = link.archived ? [] : (await sql.query<NewPageRow>(`select * from public.upstream_new_pages($1)`, [packageId])).rows.filter((r) => !notCopied(r.upstream_path));
+  const key = pending.length || fresh.length ? updateKey(pending, fresh) : null;
   await sql.query(`update public.needs_you set state = 'obsolete' where package_id = $1 and kind = 'update' and payload ->> 'from' = 'upstream'
                     and state in ('waiting', 'shown') and dedupe_key is distinct from $2`, [packageId, key]);
   if (!key) return;
   const changed = pending.filter((r) => r.change === "changed").length;
   const removed = pending.length - changed;
-  const detail = [changed ? `${changed} ${changed === 1 ? "page has" : "pages have"} new text` : "", removed ? `${removed} no longer on its website (your ${removed === 1 ? "copy keeps it" : "copies keep them"})` : ""].filter(Boolean).join("; ");
-  await raise(sql, packageId, key, { from: "upstream", title: changed ? `New text in “${title}”, the course you adapted` : `“${title}” took pages off its website`, detail, changed, removed });
+  const added = fresh.length;
+  const detail = [added ? `${added} new ${added === 1 ? "page" : "pages"} you can add` : "", changed ? `${changed} ${changed === 1 ? "page has" : "pages have"} new text` : "", removed ? `${removed} no longer on its website (your ${removed === 1 ? "copy keeps it" : "copies keep them"})` : ""].filter(Boolean).join("; ");
+  await raise(sql, packageId, key, { from: "upstream", title: changed || added ? `New in “${title}”, the course you adapted` : `“${title}” took pages off its website`, detail, changed, removed, added });
 }
 
 /** After the original published again: a changed licence is a one-time notice; files it moved are followed by uid. */
@@ -448,9 +454,58 @@ async function decider(sql: Sql, packageId: string, actorId: string): Promise<st
   return can(await roleOf(sql, packageId, actorId), "update.take") ? null : "Only the course's owner or deputy takes updates from the original.";
 }
 
+/** The key a page new in the original is chosen by (its path in the original). */
+export const newKey = (upstreamPath: string) => `new:${upstreamPath}`;
+
+/** The original's pages this course doesn't have yet, as the course can take them (blind re-check R1). */
+export async function newPages(packageId: string, c?: NonNullable<Awaited<ReturnType<typeof courseRepo>>> | null, head?: string) {
+  const sql = directDb();
+  if (!sql) return null;
+  const rows = (await sql.query<NewPageRow>(`select * from public.upstream_new_pages($1)`, [packageId])).rows.filter((r) => !notCopied(r.upstream_path));
+  if (!rows.length) return { addable: [], otherUnits: [] };
+  const course = c ?? (await courseRepo(packageId));
+  if (!course) return null;
+  const at = head ?? (await course.repo.head());
+  const tree = await course.client.listTreeEntries({ owner: course.owner, repo: course.name }, at);
+  let units: string[] = [];
+  try { const m = JSON.parse((await course.repo.readFile(at, "alembic.json")) ?? "{}") as { units?: Array<{ slug: string }>; chapters?: Array<{ slug: string }> }; units = (m.units ?? m.chapters ?? []).map((u) => u.slug); } catch { units = []; }
+  return classifyNewPages(rows, { units: new Set(units), paths: new Set(tree.entries.filter((e) => e.type === "blob").map((e) => e.path)) });
+}
+
 /**
- * Take: the original's text replaces each chosen file (the course's version stays in History). The new bases are
- * recorded only once the write has landed (audit r1 M6): until then the files show as being taken.
+ * What Take does to one changed page (blind re-check R2): the original's new text combined with this course's page
+ * by lines, from the original's version the page was based on; where both changed the same passage the original's
+ * passage is taken, and this course's own edits elsewhere are kept. Without that base, the page is replaced (the
+ * course's version stays in History), and the preview says so.
+ */
+async function planTake(i: {
+  base: { blob: string | null; version: string }; current: string; theirs: string; readBlob: (sha: string) => Promise<Uint8Array>;
+  copyBase: () => Promise<string | null>;
+}): Promise<{ text: string; combined: boolean }> {
+  let base: string | null = null;
+  if (i.base.blob) {
+    try { const t = new TextDecoder().decode(await i.readBlob(i.base.blob)); if (sha256Text(t) === i.base.version) base = t; } catch { base = null; }
+  }
+  if (base === null) base = await i.copyBase().catch(() => null);
+  if (base === null) return { text: i.theirs, combined: false };
+  const c = combineThreeWay(base, i.current, i.theirs, "theirs");
+  return c.ok ? { text: c.text, combined: c.text !== i.theirs } : { text: i.theirs, combined: false };
+}
+
+/** The copy's own text of a linked page at a given version (from its history), or null. */
+async function copyTextAt(packageId: string, path: string, version: string): Promise<string | null> {
+  const sql = directDb();
+  const c = sql ? await courseRepo(packageId) : null;
+  if (!sql || !c) return null;
+  const { rows } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, path, version]);
+  const t = rows[0] ? await c.repo.readFile(rows[0].commit_sha, path) : null;
+  return t !== null && sha256Text(t) === version ? t : null;
+}
+
+/**
+ * Take: for each chosen page, the original's new text comes in combined with this course's own edits (planTake); a
+ * page new in the original is added as a draft and linked like an adapted page (blind re-check R1). The new bases
+ * are recorded only once the write has landed (audit r1 M6): until then the pages show as being taken.
  */
 export async function takeUpdates(packageId: string, actorId: string, keys: readonly string[]): Promise<Decision> {
   const sql = directDb();
@@ -464,43 +519,60 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const lic = await licenceRefusal(sql, packageId, link, reader);
   if (lic) return { ok: false, message: lic };
   const chosen = (await pendingUpdates(packageId)).filter((r) => keys.includes(r.file_key) && r.change === "changed" && !r.is_binary && !r.taking);
-  if (!chosen.length) return { ok: false, message: "Nothing to take: choose updated documents." };
+  const wantNew = keys.filter((k) => k.startsWith("new:")).map((k) => k.slice(4));
+  if (!chosen.length && !wantNew.length) return { ok: false, message: "Nothing to take: choose pages with new text." };
   const side = await publicSide(link.upstreamId, reader);
   const c = await courseRepo(packageId);
   if (!side || !c) return { ok: false, message: "The original or this course can't be reached right now. Please try again." };
+  const head = await c.repo.head();
+  const fresh = wantNew.length ? await newPages(packageId, c, head) : { addable: [], otherUnits: [] };
+  if (!fresh) return { ok: false, message: "This course can't be reached right now. Please try again." };
+  const adding = fresh.addable.filter((p) => wantNew.includes(p.upstream_path) && !p.is_binary && p.version);
   const { rows: pf } = await sql.query<{ path: string; blob_sha: string; version: string }>(
     `select path, blob_sha, version from public.published_files where package_id = $1 and path = any ($2::text[])`, [link.upstreamId, chosen.map((r) => r.upstream_path)]);
   const blobOf = new Map(pf.map((r) => [r.path, r]));
-  const head = await c.repo.head();
-  const files: RowFile[] = [];
-  const taking: Array<{ key: string; upstreamVersion: string; localVersion: string; path: string; bytes: number }> = [];
+  const linkOf = new Map(link.files.map((f) => [f.key, f]));
+  type Item = { file: RowFile; bytes: number; key: string; upstreamVersion: string; localVersion: string; upstreamBlob: string; add?: { upstreamPath: string } };
+  const items: Item[] = [];
   const gone: string[] = [];
   const publicSha = await lastPublicSha(sql, link.upstreamId);
   if (!publicSha) return { ok: false, message: "The original's files can't be read right now. Please try again." };
-  const pubFiles = manyFiles(side.client, side.coords, chosen.length);
-  const mine = courseFiles(c, chosen.length);
+  const pubFiles = manyFiles(side.client, side.coords, chosen.length + adding.length);
+  const mine = courseFiles(c, chosen.length + adding.length);
+  let combined = 0;
   try {
     for (const r of chosen) {
       const pub = blobOf.get(r.upstream_path);
-      if (!pub) continue;
+      const l = linkOf.get(r.file_key);
+      if (!pub || !l) continue;
       // The copy's own document must still be where it was linked: a document moved or deleted here is never
       // recreated at its old place (audit r2 LOW 2); its update is skipped and said.
       const current = await mine(head, r.local_path);
       if (current === null) { gone.push(r.local_path); continue; }
-      const text = new TextDecoder().decode(await pubFiles.blob(publicSha, r.upstream_path, pub.blob_sha));
-      if (sha256Text(text) !== pub.version) continue; // not what was published: left for the next time
-      files.push({ path: r.local_path, baseVersion: textVersion(current), text });
-      taking.push({ key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(text), path: r.local_path, bytes: Buffer.byteLength(text, "utf8") });
+      const theirs = new TextDecoder().decode(await pubFiles.blob(publicSha, r.upstream_path, pub.blob_sha));
+      if (sha256Text(theirs) !== pub.version) continue; // not what was published: left for the next time
+      const t = await planTake({ base: { blob: l.upstreamBlob ?? null, version: l.upstreamVersion }, current, theirs,
+        readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => copyTextAt(packageId, l.localPath, l.upstreamVersion) });
+      if (t.combined) combined++;
+      items.push({ file: { path: r.local_path, baseVersion: textVersion(current), text: t.text }, bytes: Buffer.byteLength(t.text, "utf8"), key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(t.text), upstreamBlob: pub.blob_sha });
+    }
+    for (const p of adding) {
+      const theirs = new TextDecoder().decode(await pubFiles.blob(publicSha, p.upstream_path, p.blob_sha));
+      if (sha256Text(theirs) !== p.version) continue;
+      // The same place used by this course's own page: taken as a change to that page (its version stays in History).
+      const current = p.exists ? await mine(head, p.upstream_path) : null;
+      items.push({ file: { path: p.upstream_path, baseVersion: current === null ? null : textVersion(current), text: theirs }, bytes: Buffer.byteLength(theirs, "utf8"),
+        key: lineageKey(p.upstream_path, theirs), upstreamVersion: p.version!, localVersion: sha256Text(theirs), upstreamBlob: p.blob_sha, add: { upstreamPath: p.upstream_path } });
     }
   } catch {
     return { ok: false, message: "The original's files can't be read right now. Please try again." };
   }
   const goneNote = gone.length ? ` Not taken, because you moved or removed ${gone.length === 1 ? "it" : "them"} here: ${gone.map((p) => p.split("/").pop()).join(", ")}.` : "";
-  if (!files.length) return { ok: false, message: gone.length ? `Nothing was taken.${goneNote}` : "The original's files can't be read right now. Please try again." };
+  if (!items.length) return { ok: false, message: gone.length ? `Nothing was taken.${goneNote}` : "The original's files can't be read right now. Please try again." };
   // One write holds at most MAX_SYNC_FILES files and MAX_SYNC_BYTES: more are taken in several (audit r2 LOW 5).
   const chunks: number[][] = [[]];
   let size = 0;
-  taking.forEach((t, k) => {
+  items.forEach((t, k) => {
     const cur = chunks[chunks.length - 1]!;
     if (cur.length && (cur.length >= MAX_SYNC_FILES || size + t.bytes > MAX_SYNC_BYTES)) { chunks.push([]); size = 0; }
     chunks[chunks.length - 1]!.push(k);
@@ -509,37 +581,63 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   let taken = 0;
   for (const chunk of chunks) {
     let writeId: string;
+    const part = chunk.map((k) => items[k]!);
     try {
-      writeId = (await enqueueSync(sql, { actorId, packageId, syncId: randomUUID(), files: chunk.map((k) => files[k]!), fromOpenEditor: false, summary: takeSummary(link.title, chunk.length) })).writeId;
+      writeId = (await enqueueSync(sql, { actorId, packageId, syncId: randomUUID(), files: part.map((x) => x.file), fromOpenEditor: false, summary: takeSummary(link.title, part.length) })).writeId;
     } catch (e) {
       if (!taken) return { ok: false, message: `The update can't be taken: ${plain(e, "please try again")}.` };
       break; // what was queued stands; the rest stays offered
     }
-    await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(chunk.map((k) => taking[k]!).map((t) => ({ key: t.key, taking: { writeId, upstreamVersion: t.upstreamVersion, localVersion: t.localVersion } })))]);
-    taken += chunk.length;
+    const taking = (x: Item) => ({ writeId, upstreamVersion: x.upstreamVersion, localVersion: x.localVersion, upstreamBlob: x.upstreamBlob });
+    const updated = part.filter((x) => !x.add);
+    const added = part.filter((x) => x.add);
+    if (updated.length) await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(updated.map((x) => ({ key: x.key, taking: taking(x) })))]);
+    if (added.length) await sql.query(`select public.upstream_link_add($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(added.map((x) => ({
+      key: x.key, upstreamPath: x.add!.upstreamPath, localPath: x.file.path, upstreamVersion: x.upstreamVersion, localVersion: x.localVersion, binary: false, upstreamBlob: x.upstreamBlob, taking: taking(x),
+    })))]);
+    taken += part.length;
   }
   await refreshUpstream(packageId, actorId);
-  const rest = files.length - taken;
-  return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${goneNote}` };
+  const rest = items.length - taken;
+  const keptNote = combined ? ` Your own changes elsewhere in ${combined === 1 ? "that page are" : `${combined} of those pages are`} kept.` : "";
+  return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${goneNote}` };
 }
 
 /**
- * "See the difference" for one updated page (blind round A M4): this course's page now and the original's as published.
+ * "See the difference" for one page (blind round A M4, re-check R2): this course's page now against the page after
+ * Take (the original's new text, combined with this course's own edits where it can be), or a new page's text.
  * Null when it can't be read now.
  */
-export async function updateDifference(packageId: string, key: string): Promise<{ localPath: string; mine: string | null; theirs: string } | null> {
+export async function updateDifference(packageId: string, key: string): Promise<{ localPath: string; mine: string | null; after: string; combined: boolean; replaced: boolean } | null> {
   const sql = directDb();
   if (!sql) return null;
-  const row = (await pendingUpdates(packageId)).find((r) => r.file_key === key && r.change === "changed" && !r.is_binary);
-  const link = row ? await upstreamLink(packageId) : null;
-  if (!row || !link) return null;
-  const { rows: pf } = await sql.query<{ blob_sha: string; version: string }>(`select blob_sha, version from public.published_files where package_id = $1 and path = $2`, [link.upstreamId, row.upstream_path]);
-  const side = pf[0] ? await publicSide(link.upstreamId, await readerOf(packageId)) : null;
+  const link = await upstreamLink(packageId);
+  if (!link) return null;
+  const side = await publicSide(link.upstreamId, await readerOf(packageId));
   const c = await courseRepo(packageId);
-  if (!side || !c || !pf[0]) return null;
+  if (!side || !c) return null;
+  const head = await c.repo.head();
+  if (key.startsWith("new:")) {
+    const path = key.slice(4);
+    const { rows: pf } = await sql.query<{ blob_sha: string; version: string | null }>(`select blob_sha, version from public.published_files where package_id = $1 and path = $2`, [link.upstreamId, path]);
+    if (!pf[0]?.version) return null;
+    const theirs = new TextDecoder().decode(await side.client.getBlob(side.coords, pf[0].blob_sha));
+    if (sha256Text(theirs) !== pf[0].version) return null;
+    const mine = await c.repo.readFile(head, path);
+    return { localPath: path, mine, after: theirs, combined: false, replaced: mine !== null };
+  }
+  const row = (await pendingUpdates(packageId)).find((r) => r.file_key === key && r.change === "changed" && !r.is_binary);
+  const l = link.files.find((f) => f.key === key);
+  if (!row || !l) return null;
+  const { rows: pf } = await sql.query<{ blob_sha: string; version: string }>(`select blob_sha, version from public.published_files where package_id = $1 and path = $2`, [link.upstreamId, row.upstream_path]);
+  if (!pf[0]) return null;
   const theirs = new TextDecoder().decode(await side.client.getBlob(side.coords, pf[0].blob_sha));
   if (sha256Text(theirs) !== pf[0].version) return null;
-  return { localPath: row.local_path, mine: await c.repo.readFile(await c.repo.head(), row.local_path), theirs };
+  const mine = await c.repo.readFile(head, row.local_path);
+  if (mine === null) return { localPath: row.local_path, mine, after: theirs, combined: false, replaced: false };
+  const t = await planTake({ base: { blob: l.upstreamBlob ?? null, version: l.upstreamVersion }, current: mine, theirs,
+    readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => copyTextAt(packageId, l.localPath, l.upstreamVersion) });
+  return { localPath: row.local_path, mine, after: t.text, combined: t.combined, replaced: !t.combined && sha256Text(mine) !== l.localVersion };
 }
 
 /** Keep mine: nothing written; the original's new versions become the bases, and removals are said once. */
@@ -549,9 +647,13 @@ export async function keepMine(packageId: string, actorId: string, keys: readonl
   const refused = await decider(sql, packageId, actorId);
   if (refused) return { ok: false, message: refused };
   const chosen = (await pendingUpdates(packageId)).filter((r) => keys.includes(r.file_key) && !r.taking);
-  if (!chosen.length) return { ok: false, message: "Nothing chosen." };
-  await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(chosen.map((r) =>
+  const skipping = keys.filter((k) => k.startsWith("new:")).map((k) => k.slice(4));
+  const skipRows = skipping.length ? (await sql.query<NewPageRow>(`select * from public.upstream_new_pages($1)`, [packageId])).rows.filter((r) => skipping.includes(r.upstream_path)) : [];
+  if (!chosen.length && !skipRows.length) return { ok: false, message: "Nothing chosen." };
+  if (chosen.length) await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(chosen.map((r) =>
     r.change === "removed" ? { key: r.file_key, removedNoticed: true } : { key: r.file_key, upstreamVersion: r.upstream_version }))]);
+  // New pages not added now aren't offered again until the original changes them (blind re-check R1).
+  if (skipRows.length) await sql.query(`select public.upstream_skip($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(skipRows.map((r) => ({ upstreamPath: r.upstream_path, version: r.version ?? r.blob_sha })))]);
   await refreshUpstream(packageId, actorId);
   return { ok: true, message: "Kept your versions." };
 }
@@ -676,7 +778,7 @@ export async function planSuggestion(upstreamId: string, files: readonly Suggest
  * now when the edits are in different places; where both changed the same passage, both versions are kept and the
  * person chooses (History then says so, never "accepted"). Only a failed queue reopens it (audit r1 L4).
  */
-export async function acceptSuggestion(upstreamId: string, actorId: string, id: string): Promise<Decision> {
+export async function acceptSuggestion(upstreamId: string, actorId: string, id: string, choice?: "ours" | "theirs"): Promise<Decision> {
   const sql = directDb();
   if (!sql) return { ok: false, message: "Not available right now." };
   let row: { upstream_id: string; author_id: string; note: string; files: SuggestionFile[] } | undefined;
@@ -696,12 +798,20 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
     await reopen(sql, actorId, id);
     return { ok: false, message: "This course can't be reached right now, so the suggestion is still open. Please try again in a moment." };
   }
+  // Where both changed the same passage, the person chooses per passage (blind re-check R2): their own passage kept,
+  // or theirs taken; every other change on either side is in the page either way. Without a choice, nothing is decided.
+  if (!choice && planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base")) {
+    await reopen(sql, actorId, id);
+    return { ok: false, message: "This suggestion touches a passage you also changed: choose which to keep." };
+  }
   const files: RowFile[] = [];
   for (const p of planned) {
     if (p.plan.kind === "unchanged") continue;
     if (p.plan.kind === "add") files.push({ path: p.file.path, baseVersion: null, text: p.plan.text });
     else if (p.plan.kind === "clean") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.plan.text });
-    else files.push({ path: p.file.path, baseVersion: p.file.baseVersion, text: p.file.text }); // overlap: both versions are kept
+    else if (p.plan.kind === "overlap") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: choice === "theirs" ? p.plan.takeTheirs : p.plan.keepOurs });
+    // No common version to combine from: theirs only when chosen (the page's own version stays in History).
+    else if (choice === "theirs") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.file.text });
   }
   if (!files.length) {
     await sql.query(`select public.suggestion_accepted_queued($1::uuid, 'none')`, [id]).catch(() => {});
@@ -709,10 +819,11 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   }
   const author = await personName(sql, row.author_id);
   const overlap = planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base");
+  const how = !overlap ? "" : choice === "theirs" ? ", with their version where you had both changed the same passage" : ", keeping your version where you had both changed the same passage";
   let writeId: string;
   try {
     writeId = (await enqueueSync(sql, {
-      actorId, packageId: upstreamId, syncId: randomUUID(), fromOpenEditor: false, summary: acceptSummary(author, row.note),
+      actorId, packageId: upstreamId, syncId: randomUUID(), fromOpenEditor: false, summary: overlap ? `${acceptSummary(author, "")}${how}`.slice(0, 200) : acceptSummary(author, row.note),
       keptSummary: `Suggestion from ${author.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 80) || "an adopter"}: kept as the other version (you both changed the same passage)`,
       files,
     })).writeId;
@@ -722,7 +833,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   }
   await sql.query(`select public.suggestion_accepted_queued($1::uuid, $2)`, [id, writeId]).catch((e) => console.error("suggestion queued:", (e as Error).message));
   return { ok: true, message: overlap
-    ? "Accepted. Where you had both changed the same passage, both versions are kept: choose one in Needs you."
+    ? `Accepted${how}; every other change is kept. It shows in a few seconds.`
     : "Accepted: it is being brought in, combined with your page, and shows in a few seconds." };
 }
 

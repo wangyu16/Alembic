@@ -95,7 +95,7 @@ describe("suggest back (§3)", () => {
     expect(now[0]!.payload.suggestions.sort()).toEqual([s1, s2, s3].sort());
     expect(now[0]!.payload.paths).toEqual(["study-guide/a.md", "study-guide/d.md"]);
     expect(now[0]!.payload.people).toBe(2);
-    expect(now[0]!.payload.title).toBe("3 suggestions from other teachers");
+    expect(now[0]!.payload.title).toBe("3 suggestions from 2 other teachers");
     expect(JSON.stringify(now[0]!.payload)).not.toMatch(/Fixed the units|new study-guide/);
     expect((await svc<{ n: number }>(`select count(*)::int as n from public.agent_jobs`)).rows[0]!.n).toBe(jobsBefore);
     // A withdrawal makes a new set: its item replaces the old one, which goes obsolete, never answered.
@@ -242,5 +242,56 @@ describe("audit round 1 fixes", () => {
     await svc(`select * from public.suggestion_decide($1, $2, 'declined', null, null)`, [owner, d]);
     const rows = (await svc<{ files: unknown[]; paths: string[] }>(`select files, paths from public.course_suggestions where id = any($1::uuid[])`, [[w, d]])).rows;
     expect(rows).toEqual([{ files: [], paths: ["study-guide/b.md"] }, { files: [], paths: ["study-guide/b.md"] }]);
+  });
+});
+
+describe("[0081] blind re-check A2", () => {
+  it("[R1] the original's new pages are listed until added or skipped; an added page stays linked only if its write lands", async () => {
+    const orig = await seedPackage(db, { owner });
+    const mine = await seedPackage(db, { owner: adopter });
+    const run = (await svc<{ id: string }>(`insert into public.publish_runs (package_id, by_user, working_sha, public_sha, status) values ($1, $2, $3, $4, 'committed') returning id`, [orig, owner, "1".repeat(40), "2".repeat(40)])).rows[0]!.id;
+    await svc(`insert into public.published_files (package_id, path, unit, blob_sha, version, run_id) values
+      ($1, 'study-guide/a.md', 'a', $2, $3, $4), ($1, 'slides/a.slides.md', 'a', $2, $5, $4), ($1, 'practice/a.md', 'a', $2, $6, $4)`, [orig, "e".repeat(40), V("1"), run, V("7"), V("8")]);
+    await svc(`select public.upstream_link_record($1, $2, 'T', $3, $4, $5, 'CC-BY-4.0', $6::jsonb)`, [mine, orig, owner, adopter, "2".repeat(40), JSON.stringify([entry("uid:doc-a-0001", "study-guide/a.md")])]);
+    const fresh = async () => (await svc<{ upstream_path: string }>(`select * from public.upstream_new_pages($1)`, [mine])).rows.map((r) => r.upstream_path);
+    expect(await fresh()).toEqual(["practice/a.md", "slides/a.slides.md"]);
+    // Skipped at its version: not offered until the original changes it.
+    await svc(`select public.upstream_skip($1, $2, $3::jsonb)`, [mine, adopter, JSON.stringify([{ upstreamPath: "practice/a.md", version: V("8") }])]);
+    expect(await fresh()).toEqual(["slides/a.slides.md"]);
+    await svc(`update public.published_files set version = $2 where package_id = $1 and path = 'practice/a.md'`, [orig, V("9")]);
+    expect(await fresh()).toEqual(["practice/a.md", "slides/a.slides.md"]);
+    // Being added: linked at once (so not offered twice); a refused write unlinks it again, a landed one keeps it.
+    const queue = async (status: string, path: string, outcome: string | null) => (await svc<{ id: string }>(
+      `insert into public.write_queue (package_id, kind, idem_key, payload, status, actor_id, result) values ($1, 'sync', $2, '{"files":[]}'::jsonb, $3, $4, $5::jsonb) returning id`,
+      [mine, `sync:${Math.random()}`, status, adopter, outcome ? JSON.stringify({ head: "e".repeat(40), commits: [], files: [{ path, outcome }] }) : null])).rows[0]!.id;
+    const add = (writeId: string, key: string, path: string, v: string) => svc(`select public.upstream_link_add($1, $2, $3::jsonb)`, [mine, adopter, JSON.stringify([{ key, upstreamPath: path, localPath: path, upstreamVersion: v, localVersion: v, binary: false, upstreamBlob: "e".repeat(40), taking: { writeId, upstreamVersion: v, localVersion: v, upstreamBlob: "e".repeat(40) } }])]);
+    expect(await attempt(() => svc(`select public.upstream_link_add($1, $2, '[]'::jsonb)`, [mine, owner]))).toMatch(/owner or deputy/);
+    const w1 = await queue("queued", "slides/a.slides.md", null);
+    await add(w1, "uid:doc-s-0001", "slides/a.slides.md", V("7"));
+    expect(await fresh()).toEqual(["practice/a.md"]);
+    await svc(`update public.write_queue set status = 'refused' where id = $1`, [w1]);
+    await svc(`select public.upstream_takes_settle($1)`, [mine]);
+    expect(await fresh()).toEqual(["practice/a.md", "slides/a.slides.md"]); // offered again
+    const w2 = await queue("done", "slides/a.slides.md", "landed");
+    await add(w2, "uid:doc-s-0001", "slides/a.slides.md", V("7"));
+    await svc(`select public.upstream_takes_settle($1)`, [mine]);
+    expect(await fresh()).toEqual(["practice/a.md"]);
+    const linked = (await svc<{ adding: boolean; taking: unknown; upstream_blob: string }>(`select adding, taking, upstream_blob from public.upstream_files where package_id = $1 and file_key = 'uid:doc-s-0001'`, [mine])).rows[0];
+    expect(linked).toEqual({ adding: false, taking: null, upstream_blob: "e".repeat(40) });
+    expect((await svc(`select * from public.upstream_pending($1)`, [mine])).rows).toEqual([]);
+  });
+
+  it("[R3] one course-type offer at a time, for everyone; [LOW] one person's suggestions are named for them", async () => {
+    const p = await seedPackage(db, { owner });
+    for (const v of ["1.0.3", "1.0.4"]) await svc(`select public.needs_you_raise($1, 'update', 'platform', $2, $3::jsonb)`, [p, `update:${v}`, JSON.stringify({ from: "course-type", release: v })]);
+    expect((await svc<{ n: number }>(`select public.update_offers_retire($1) as n`, [p])).rows[0]!.n).toBe(1);
+    const live = (await svc<{ dedupe_key: string }>(`select dedupe_key from public.needs_you where package_id = $1 and kind = 'update' and state in ('waiting', 'shown')`, [p])).rows;
+    expect(live.map((r) => r.dedupe_key)).toEqual(["update:1.0.4"]);
+    const s1 = await send(adopter, copy, ["study-guide/a.md"]);
+    const s2 = await send(adopter, copy, ["study-guide/b.md"]);
+    const [it1] = await items();
+    expect(it1!.payload.title).toMatch(/^2 suggestions from \S/);
+    expect(it1!.payload.title).not.toMatch(/other teachers/);
+    for (const s of [s1, s2]) await svc(`select public.suggestion_withdraw($1, $2)`, [adopter, s]);
   });
 });

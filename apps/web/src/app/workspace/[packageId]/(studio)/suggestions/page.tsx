@@ -80,26 +80,47 @@ export default async function SuggestionsPage({ params, searchParams }: { params
           <li key={r.id} className="panel p-4" data-testid="suggestion">
             <p className="font-medium">{r.author} <span className="font-normal text-muted">from “{r.from_title}” · <LocalTime at={r.created_at} />{r.muted ? " · muted" : ""}</span></p>
             {r.note ? <p className="mt-2 whitespace-pre-wrap text-sm">{r.note}</p> : null}
+            {plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? (
+              <p className="mt-2 text-sm font-medium text-warn">
+                A suggestion from {r.author} for {listOf(plans.get(r.id)!.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => `“${pageName(p.file.path)}”`))} touches a passage {decides ? "you" : "the owner"} also changed: {decides ? "choose which to keep" : "the owner or deputy chooses which to keep"}.
+              </p>
+            ) : null}
             {plans.get(r.id)!.map(({ file: f, current: now, base, plan }) => {
               // What Accept will do, shown before it is done: the page now against the page after accepting.
               const after = plan.kind === "clean" || plan.kind === "add" ? plan.text : null;
               const d = after !== null ? diffLines(now ?? "", after) : null;
               const theirs = base !== null ? diffLines(base, f.text) : diffLines(now ?? "", f.text);
+              const changedSince = now !== null && textVersion(now) !== f.baseVersion;
               return (
                 <section key={f.path} className="mt-3">
                   <h2 className="text-sm font-medium">{pageName(f.path)}</h2>
-                  {plan.kind === "unchanged" ? <p className="mt-1 text-sm text-muted">Your page already has this change.</p>
-                    : plan.kind === "add" ? <p className="mt-1 text-sm text-muted">This page isn&apos;t in your course now: accepting adds it as shown.</p>
-                    : plan.kind === "clean" ? <p className="mt-1 text-sm text-muted">{now !== null && textVersion(now) !== f.baseVersion ? "You changed this page since they copied it, in other places: accepting combines both, keeping your changes." : "Accepting changes your page as shown."}</p>
-                    : <p className="mt-1 text-sm text-warn">{plan.kind === "overlap" ? "You both changed the same passage." : "Their starting version can't be found to combine with yours."} Accepting keeps both versions: yours stays in the page and theirs is kept beside it, and Needs you asks which to keep. Their changes:</p>}
-                  {d ? (d.ok ? <Diff d={d} label="Your page after accepting" /> : <Whole text={after!} />)
-                    : plan.kind === "overlap" || plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label={base !== null ? "Their changes" : "Their page compared with yours"} /> : <Whole text={f.text} />) : null}
+                  {plan.kind === "unchanged" ? <p className="mt-1 text-sm text-muted">The page already has this change.</p>
+                    : plan.kind === "add" ? <p className="mt-1 text-sm text-muted">This page isn&apos;t in the course now: accepting adds it as shown.</p>
+                    : plan.kind === "clean" ? <p className="mt-1 text-sm text-muted">{changedSince ? (decides ? "You changed this page since they copied it, in other places: accepting combines both, keeping your changes." : "The owner's page has changed since they copied it, in other places: accepting combines both.") : (decides ? "Accepting changes your page as shown." : "Accepting changes the page as shown.")}</p>
+                    : plan.kind === "overlap" ? <p className="mt-1 text-sm text-muted">Their changes elsewhere are combined with {decides ? "yours" : "the owner's"} either way. For the {plan.overlaps === 1 ? "passage" : `${plan.overlaps} passages`} {decides ? "you both changed" : "both changed"}, {decides ? "choose" : "the owner chooses"}:</p>
+                    : <p className="mt-1 text-sm text-muted">The version they started from can&apos;t be found, so their page can&apos;t be combined with {decides ? "yours" : "the owner's"}: it can only be taken as a whole ({decides ? "your" : "the"} version stays in History). Their page compared with {decides ? "yours" : "the page now"}:</p>}
+                  {d ? (d.ok ? <Diff d={d} label={decides ? "Your page after accepting" : "The page after accepting"} /> : <Whole text={after!} />) : null}
+                  {plan.kind === "overlap" ? (
+                    <>
+                      {(() => { const x = diffLines(now ?? "", plan.keepOurs); return x.ok ? <Diff d={x} label={decides ? "Keeping your version of that passage" : "Keeping the owner's version of that passage"} /> : <Whole text={plan.keepOurs} />; })()}
+                      {(() => { const x = diffLines(now ?? "", plan.takeTheirs); return x.ok ? <Diff d={x} label="Taking their version of that passage" /> : <Whole text={plan.takeTheirs} />; })()}
+                    </>
+                  ) : plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label="Their page compared with yours" /> : <Whole text={f.text} />) : null}
                 </section>
               );
             })}
             {decides ? (
               <div className="mt-3 flex flex-wrap items-start gap-3">
-                <form action={acceptSuggestionAction.bind(null, packageId, r.id)}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept</SubmitButton></form>
+                {plans.get(r.id)!.some((p) => p.plan.kind === "overlap") ? (
+                  <>
+                    <form action={acceptSuggestionAction.bind(null, packageId, r.id, "ours")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept, keeping my version of that passage</SubmitButton></form>
+                    <form action={acceptSuggestionAction.bind(null, packageId, r.id, "theirs")}><SubmitButton className="btn btn-ghost btn-sm" pending="Accepting…">Accept, taking theirs for that passage</SubmitButton></form>
+                  </>
+                ) : plans.get(r.id)!.some((p) => p.plan.kind === "no-base") ? (
+                  <form action={acceptSuggestionAction.bind(null, packageId, r.id, "theirs")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Take their page as a whole</SubmitButton></form>
+                ) : (
+                  <form action={acceptSuggestionAction.bind(null, packageId, r.id, "none")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept</SubmitButton></form>
+                )}
                 {/* Two steps (blind round A LOW): opening Decline offers the note before anything is sent. */}
                 <details className="min-w-0 flex-1">
                   <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden">Decline…</summary>
@@ -147,8 +168,10 @@ function Diff({ d, label }: { d: Extract<ReturnType<typeof diffLines>, { ok: tru
       <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap rounded border border-edge-soft p-2 text-xs leading-5">
         {d.lines.map((l, k) => l.op === "fold"
           ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-          : <div key={k} className={l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
+          : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${/^\s*<!--.*-->\s*$/.test(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
       </pre>
     </>
   );
 }
+
+const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.length <= 2 ? n.join(" and ") : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`; };
