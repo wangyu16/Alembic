@@ -232,6 +232,18 @@ describe("course committer", () => {
     expect(msgs[0]).toBe("Suggestion from Cy accepted"); // landed: named as taken
   });
 
+  it("[audit round 3 LOW] History names per file what was kept when only some files of a change were", async () => {
+    const { repo, q } = setup();
+    repo.push({ "study-guide/liquids.md": base });
+    q.add(sync("a", "owner", "study-guide/gases.md", base, sg("ONE", "two", "three")));
+    const b = sync("b", "co", "study-guide/gases.md", base, sg("uno", "two", "three"), false);
+    q.add({ ...b, payload: { ...b.payload, files: [...b.payload.files, { path: "study-guide/liquids.md", baseVersion: h(base), text: sg("L", "two", "three") }],
+      summary: "Suggestion from Bo accepted", keptSummary: "Suggestion from Bo kept as the other version" } });
+    await drainCourse(P, "w", q, repo);
+    const top = (await repo.recentCommits(1))[0]!.message.split("\n")[0];
+    expect(top).toBe("Suggestion from Bo accepted (gases.md kept as the other version)");
+  });
+
   it("A4.4 course-plan file: current stays on top even from an open editor", async () => {
     const { repo, q } = setup();
     q.add(sync("a", "owner", "concepts/gases.md", "plan\n", "plan A\n"));

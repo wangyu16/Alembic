@@ -258,3 +258,22 @@ one commit and one branch update, plus one blob request per figure or per text o
 nyml header (orz-editor); an unpublished course answers like a wrong address to non-members
 (disclosing it would leak a private course).
 
+**Audit round 3 (independent code audit of 0436a70 + a917d52): 2 HIGH, 2 MEDIUM, 5 LOW; fixed.**
+Probes adopted: `packages/package-ops/src/three-way.audit3.test.ts`, `upstream-v3.audit3.test.ts`,
+`apps/web/src/lib/upstream.audit3.test.ts` (all pass).
+
+| Finding | Fix | Test |
+|---|---|---|
+| F1 (HIGH) the combine duplicated or dropped a line when both sides made the same edit aligned differently (repeated blank lines) | a diff3-style region merge: each side's hunks slid to their earliest equivalent place (so the same edit meets itself), hunks that overlap or touch form regions; a region becomes what both sides make it once, or is combined only when the two sides share no base line, don't insert at one place and insert no line in common; otherwise a conflict (`onOverlap` picks that region only). Feeds Accept, Take and "Use the other version" | `three-way.audit3.test.ts` F1a–d; property tests in `three-way.test.ts` (identical sides; edits in separate parts appear exactly once; an edit made on both sides never twice) |
+| F2 (HIGH) + F5 (MEDIUM) "Keep mine" and the assistant's combine moved the base a suggestion and Take used, without the copy holding that text | a real per-page MERGE BASE (`merge_version`, `merge_blob`, migration 0082), separate from the offer baseline (`upstream_version`). It moves only when the copy's text takes a version in: adaptation, a Take that lands (landed or combined). Suggestions carry it with a server proof (`baseProof: "record"`) and its text; Take and Accept combine from it. A base without proof (or text matching its hash) is no base: the owner is asked page by page, never told "combined". `.alembic/upstream.json` values are hints: `upstream_merge_verify` keeps one only where the copy's own history holds that text. On a page the owner has changed since, a suggestion that shortens a passage is confirmed, not taken silently | `upstream.audit3.test.ts`; `upstream.test.ts` [audit round 3 F2] ×2; `upstream-v3.test.ts` [audit round 3 F2]; `upstream.sql.test.ts` [0082] |
+| F3 (MEDIUM) the copy's own About, LICENSE, CITATION.cff came back as the original's "new pages" | a course's own site files (`ownSiteFile`: the readme document, the licence files, the citation) never travel: not copied, not offered as new pages or updates, not suggested | `upstream-v3.audit3.test.ts`; `upstream-v3.test.ts` |
+| LOW mixed suggestion | a choice per page that needs one (overlap: keep mine / take theirs for that passage; no base: leave my page / take their whole page), sent with one Accept | page; `acceptSuggestion` per-page choices |
+| LOW History summary when only some files were kept | per file: all kept → the kept line; some → the summary names them | `course-committer.test.ts` [audit round 3 LOW] |
+| LOW "Use the other version" without a usable base | says "(the whole page)", with "see the difference" (History compare) before choosing | page |
+| LOW the item was answered before its change was queued | a change that can't be queued opens the item again | `history/actions.ts` |
+| LOW the waiting-adapt cookie | carries the person's id, checked on use, cleared at sign-out | `upstream.test.ts` (H1) |
+
+Not done (optional): line-ending normalisation (a CRLF/LF change stays a whole-page change, as the audit verified);
+caching `newPages`/`refreshUpstream` per original head (they read GitHub only when the original published since, or
+when Course sharing lists new pages: one listing and one settings read).
+

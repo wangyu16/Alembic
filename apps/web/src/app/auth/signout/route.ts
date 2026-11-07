@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requestOrigin } from "@/lib/request-origin";
 import { PUSH_DEVICE_COOKIE, isPushEndpoint } from "@/lib/web-push";
+import { PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 
 /** This browser's notifications device, from the cookie the settings switch set. */
 function pushDevice(request: Request): string | null {
@@ -21,5 +22,7 @@ export async function POST(request: Request) {
   // The public origin, not request.url (a self-hosted server sees its bind address there).
   const res = NextResponse.redirect(new URL("/", requestOrigin(request)), { status: 302 });
   if (device) res.cookies.delete(PUSH_DEVICE_COOKIE);
+  // An adaptation waiting for GitHub belongs to the person signing out (audit round 3 LOW).
+  res.cookies.delete(PENDING_ADAPT_COOKIE);
   return res;
 }

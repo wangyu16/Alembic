@@ -79,13 +79,23 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
     const { error } = await supabase.rpc("needs_you_answer", { p_id: itemId, p_answer: { decision: "used-version", commit: sha } });
     if (error) back(to, "That choice was already made.");
   }
+  // The item was answered first (its lock decides between two clicks); a change that can't be queued opens it again
+  // (audit round 3 LOW), so the choice is never lost.
+  const queue = async (row: Parameters<SqlQueueStore["insert"]>[0]) => {
+    try {
+      await new SqlQueueStore(sql!).insert(row);
+    } catch {
+      if (itemId) await sql!.query(`update public.needs_you set state = 'shown', answer = null, answered_by = null, answered_at = null where id = $1::uuid and package_id = $2 and state = 'answered'`, [itemId, packageId]).catch(() => {});
+      back(to, "That couldn't be done just now; nothing changed. Please try again.");
+    }
+  };
   if (combined !== null) {
-    await new SqlQueueStore(sql!).insert({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
+    await queue({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
       summary: `Used the other version of ${path.split("/").pop()} where the two changes met (other changes kept)` } });
     back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.");
   }
-  await new SqlQueueStore(sql!).insert({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: `Restored the version of ${path.split("/").pop()}` } });
-  back(to, "Restoring that version; it shows here in a few seconds.");
+  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${path.split("/").pop()} (the whole page)` : `Restored the version of ${path.split("/").pop()}` } });
+  back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.");
 }
 
 /**

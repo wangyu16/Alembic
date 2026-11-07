@@ -53,7 +53,7 @@ let jobRefusal: string | null = null;
 vi.mock("@/lib/assistant-jobs", () => ({ queueAssistantJob: async () => jobRefusal }));
 
 let pkgRow: Record<string, unknown> = {};
-const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, MAX_ADAPT_BYTES } = await import("./upstream");
+const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, sendSuggestion, MAX_ADAPT_BYTES } = await import("./upstream");
 const { adaptCourse } = await import("./adapt-course");
 const { sha256Text } = await import("@alembic/package-ops");
 const { gitBlobSha } = await import("@alembic/github-bridge");
@@ -297,10 +297,12 @@ describe("blind round A: accepting combines with the page now (H2)", () => {
 describe("blind round A: adapting needs GitHub (H1)", async () => {
   const { pendingAdapt } = await import("./github-connect");
   it("the waiting adaptation keeps its course and title; anything else is ignored", () => {
-    expect(pendingAdapt(JSON.stringify({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses" }))).toEqual({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses" });
-    expect(pendingAdapt(JSON.stringify({ id: "javascript:alert(1)", title: "x" }))).toBeNull();
-    expect(pendingAdapt("not json")).toBeNull();
-    expect(pendingAdapt(undefined)).toBeNull();
+    expect(pendingAdapt(JSON.stringify({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses", uid: "u1" }), "u1")).toEqual({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses" });
+    expect(pendingAdapt(JSON.stringify({ id: "pkg-gen-chem-abc", title: "Chemistry for nurses", uid: "u1" }), "u2")).toBeNull(); // someone else's (audit round 3 LOW)
+    expect(pendingAdapt(JSON.stringify({ id: "pkg-gen-chem-abc", title: "x" }), "u1")).toBeNull(); // no owner: not used
+    expect(pendingAdapt(JSON.stringify({ id: "javascript:alert(1)", title: "x", uid: "u1" }), "u1")).toBeNull();
+    expect(pendingAdapt("not json", "u1")).toBeNull();
+    expect(pendingAdapt(undefined, "u1")).toBeNull();
   });
 });
 
@@ -379,7 +381,7 @@ describe("blind re-check A2: no choice drops an unrelated edit (R2)", () => {
     answer = (text) => {
       if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
       if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
-      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:doc-i", upstream_path: "study-guide/introduction.md", local_path: "study-guide/introduction.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, upstream_blob: "c".repeat(40) }] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:doc-i", upstream_path: "study-guide/introduction.md", local_path: "study-guide/introduction.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, upstream_blob: "c".repeat(40), merge_version: sha256Text(base), merge_blob: "c".repeat(40) }] };
       if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
       if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:doc-i", upstream_path: "study-guide/introduction.md", local_path: "study-guide/introduction.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
       if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/introduction.md", blob_sha: "d".repeat(40), version: sha256Text(theirs) }] };
@@ -425,6 +427,58 @@ describe("blind re-check A2: no choice drops an unrelated edit (R2)", () => {
     const q = queuedOne();
     expect(q.files[0]!.text).toBe("# Introduction\n\nOWNER'S ONE\n\ntheir two\n\nTHEIR THREE\n");
     expect(q.summary).toMatch(/with their version where you had both changed the same passage/);
+  });
+});
+
+describe("[audit round 3 F2] after 'Keep mine', a suggestion still combines from what the copy really holds", () => {
+  const V1 = "# Topic\n\nIntro.\n\nBody.\n";
+  const V2 = "# Topic\n\nIntro.\n\nThe owner's new paragraph.\n\nBody.\n";
+  const copyNow = "# Topic\n\nIntro, fixed typo.\n\nBody.\n";
+  it("the suggestion carries the merge base V1 (proven), not the offer baseline V2; Accept keeps the owner's paragraph", async () => {
+    blobs.set("1".repeat(40), new TextEncoder().encode(V1));
+    pkgRow = { public_repo: { owner: "orig", name: "orig-pub" } };
+    pageNow = { "study-guide/t.md": copyNow };
+    answer = (text) => {
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      // Keep mine moved the offer baseline to V2; the merge base stays V1 (what the copy took in).
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(V2), local_version: sha256Text(V1), is_binary: false, removed_noticed: false, merge_version: sha256Text(V1), merge_blob: "1".repeat(40) }] };
+      return { rows: [] };
+    };
+    const sent = await sendSuggestion("pkg-copy", "me", ["uid:t"], "typo");
+    expect(sent.ok).toBe(true);
+    const files = JSON.parse(queries.find((q) => q.text.includes("suggestion_send"))!.params[3] as string) as Array<{ baseVersion: string; baseProof?: string; baseText?: string; text: string }>;
+    expect(files).toEqual([{ path: "study-guide/t.md", baseVersion: sha256Text(V1), baseProof: "record", baseText: V1, text: copyNow }]);
+    // The owner's side: their page is V2; accepting combines the typo fix and keeps their paragraph.
+    queries.length = 0;
+    pageNow = { "study-guide/t.md": V2 };
+    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "typo", files }] }
+      : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
+      : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
+    expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111")).ok).toBe(true);
+    const written = (JSON.parse(queries.find((q) => q.text.includes("queue_insert"))!.params[3] as string) as { files: Array<{ text: string }> }).files[0]!.text;
+    expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nThe owner's new paragraph.\n\nBody.\n");
+  });
+
+  it("Take after 'Keep mine' combines from the merge base: the copy's own edit stays", async () => {
+    const V3 = V2.replace("Body.", "Body, updated.");
+    blobs.set("1".repeat(40), new TextEncoder().encode(V1));
+    blobs.set("3".repeat(40), new TextEncoder().encode(V3));
+    copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
+    pageNow = { "study-guide/t.md": copyNow };
+    answer = (text) => {
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(V2), local_version: sha256Text(V1), is_binary: false, removed_noticed: false, upstream_blob: "2".repeat(40), merge_version: sha256Text(V1), merge_blob: "1".repeat(40) }] };
+      if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+      if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(V3), taking: false }] };
+      if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "3".repeat(40), version: sha256Text(V3) }] };
+      if (text.includes("queue_insert")) return { rows: [{ id: "w-1" }] };
+      return { rows: [] };
+    };
+    expect((await takeUpdates("pkg-copy", "me", ["uid:t"])).ok).toBe(true);
+    const written = (JSON.parse(queries.find((q) => q.text.includes("queue_insert"))!.params[3] as string) as { files: Array<{ text: string }> }).files[0]!.text;
+    expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nThe owner's new paragraph.\n\nBody, updated.\n");
   });
 });
 

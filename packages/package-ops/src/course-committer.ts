@@ -476,8 +476,11 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       // History shows this line to teachers: plain words, never the queue's own terms.
       const names = row.payload.files.map((f) => f.path.split("/").pop()).slice(0, 3).join(", ") + (row.payload.files.length > 3 ? ` and ${row.payload.files.length - 3} more` : "");
       const plain = row.kind === "sync" ? `Saved ${names}` : row.kind === "restore" ? `Restored ${names}` : row.kind === "changeset" ? `Changes by the assistant: ${names}` : row.kind === "outside" ? `Changes made on GitHub: ${names}` : `Updated ${names}`;
-      const keptOnly = row.payload.keptSummary && decisions.some(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text);
-      const summary = ((keptOnly ? row.payload.keptSummary : undefined) ?? row.payload.summary ?? plain).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+      // Per file (audit round 3 LOW): every file kept as the other version → the kept line; some → the summary names them.
+      const keptFiles = decisions.filter(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text).map(({ file }) => file.path.split("/").pop());
+      const allKept = keptFiles.length > 0 && keptFiles.length === decisions.length;
+      const headline = (allKept && row.payload.keptSummary) || row.payload.summary || plain;
+      const summary = (keptFiles.length && !allKept && row.payload.keptSummary ? `${headline} (${keptFiles.slice(0, 3).join(", ")}${keptFiles.length > 3 ? " and more" : ""} kept as the other version)` : headline).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
       const fileLines = files
         .filter((f) => f.outcome !== "refused")
         .map((f) => `Alembic-File: ${f.outcome}${f.reason ? ` ${f.reason}` : ""} ${f.path}`)

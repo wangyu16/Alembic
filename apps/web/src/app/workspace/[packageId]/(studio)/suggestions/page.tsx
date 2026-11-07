@@ -106,18 +106,23 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                       {(() => { const x = diffLines(now ?? "", plan.takeTheirs); return x.ok ? <Diff d={x} label="Taking their version of that passage" /> : <Whole text={plan.takeTheirs} />; })()}
                     </>
                   ) : plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label="Their page compared with yours" /> : <Whole text={f.text} />) : null}
+                  {/* A choice per page that needs one (audit round 3 LOW), all sent with this suggestion's Accept. */}
+                  {decides && (plan.kind === "overlap" || plan.kind === "no-base") ? (
+                    <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                      <legend className="sr-only">For {pageName(f.path)}</legend>
+                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="ours" required />
+                        {plan.kind === "overlap" ? "Keep my version of that passage" : "Leave my page as it is"}</label>
+                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="theirs" required />
+                        {plan.kind === "overlap" ? "Take theirs for that passage" : "Take their whole page"}</label>
+                    </fieldset>
+                  ) : null}
                 </section>
               );
             })}
             {decides ? (
               <div className="mt-3 flex flex-wrap items-start gap-3">
-                {plans.get(r.id)!.some((p) => p.plan.kind === "overlap") ? (
-                  <>
-                    <form action={acceptSuggestionAction.bind(null, packageId, r.id, "ours")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept, keeping my version of that passage</SubmitButton></form>
-                    <form action={acceptSuggestionAction.bind(null, packageId, r.id, "theirs")}><SubmitButton className="btn btn-ghost btn-sm" pending="Accepting…">Accept, taking theirs for that passage</SubmitButton></form>
-                  </>
-                ) : plans.get(r.id)!.some((p) => p.plan.kind === "no-base") ? (
-                  <form action={acceptSuggestionAction.bind(null, packageId, r.id, "theirs")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Take their page as a whole</SubmitButton></form>
+                {plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? (
+                  <form id={`accept-${r.id}`} action={acceptSuggestionAction.bind(null, packageId, r.id, "pages")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept with these choices</SubmitButton></form>
                 ) : (
                   <form action={acceptSuggestionAction.bind(null, packageId, r.id, "none")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept</SubmitButton></form>
                 )}

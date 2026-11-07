@@ -314,6 +314,8 @@ export async function rebuildLink(packageId: string, actorId: string): Promise<b
   try {
     await sql.query(`select public.upstream_link_record($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb)`,
       [packageId, rec.upstream.packageId, rec.upstream.title, rows[0]?.owner_id ?? null, actorId, rec.upstream.publicSha, rec.upstream.licence, JSON.stringify(rec.lineage)]);
+    // The record's bases are hints: kept only where this course's own history holds that very text (audit round 3 F2).
+    await sql.query(`select public.upstream_merge_verify($1)`, [packageId]);
     return true;
   } catch { return false; }
 }
@@ -335,12 +337,13 @@ export async function upstreamLink(packageId: string): Promise<UpstreamLink | nu
        from public.course_upstreams u left join public.packages p on p.id = u.upstream_id where u.package_id = $1`, [packageId]);
   const r = rows[0];
   if (!r) return null;
-  const { rows: f } = await sql.query<{ file_key: string; upstream_path: string; local_path: string; upstream_version: string; local_version: string; is_binary: boolean; removed_noticed: boolean; upstream_blob?: string | null }>(
+  const { rows: f } = await sql.query<{ file_key: string; upstream_path: string; local_path: string; upstream_version: string; local_version: string; is_binary: boolean; removed_noticed: boolean; upstream_blob?: string | null; merge_version?: string | null; merge_blob?: string | null }>(
     `select * from public.upstream_files where package_id = $1 order by local_path`, [packageId]);
   return {
     upstreamId: r.upstream_id, title: r.upstream_title, ownerName: await personName(sql, r.upstream_owner), adaptedAt: r.adapted_at, licence: r.licence, adoptedLicence: r.adopted_licence ?? r.licence,
     archived: r.archived === true, siteUrl: r.public_repo ? `https://${r.public_repo.owner.toLowerCase()}.github.io/${r.public_repo.name}/` : null,
-    files: f.map((x) => ({ key: x.file_key, upstreamPath: x.upstream_path, localPath: x.local_path, upstreamVersion: x.upstream_version, localVersion: x.local_version, binary: x.is_binary, removedNoticed: x.removed_noticed, ...(x.upstream_blob ? { upstreamBlob: x.upstream_blob } : {}) })),
+    files: f.map((x) => ({ key: x.file_key, upstreamPath: x.upstream_path, localPath: x.local_path, upstreamVersion: x.upstream_version, localVersion: x.local_version, binary: x.is_binary, removedNoticed: x.removed_noticed, ...(x.upstream_blob ? { upstreamBlob: x.upstream_blob } : {}),
+      mergeVersion: x.merge_version ?? null, mergeBlob: x.merge_blob ?? null })),
   };
 }
 
@@ -478,11 +481,15 @@ export async function newPages(packageId: string, c?: NonNullable<Awaited<Return
  * passage is taken, and this course's own edits elsewhere are kept. Without that base, the page is replaced (the
  * course's version stays in History), and the preview says so.
  */
+/** A page's merge base (audit round 3 F2): the original's version its text took in, never the offer baseline. */
+const mergeBaseOf = (l: LineageEntry) => ({ blob: l.mergeBlob ?? null, version: l.mergeVersion ?? null });
+
 async function planTake(i: {
-  base: { blob: string | null; version: string }; current: string; theirs: string; readBlob: (sha: string) => Promise<Uint8Array>;
+  base: { blob: string | null; version: string | null }; current: string; theirs: string; readBlob: (sha: string) => Promise<Uint8Array>;
   copyBase: () => Promise<string | null>;
 }): Promise<{ text: string; combined: boolean }> {
   let base: string | null = null;
+  if (i.base.version === null) return { text: i.theirs, combined: false }; // no base the copy can prove
   if (i.base.blob) {
     try { const t = new TextDecoder().decode(await i.readBlob(i.base.blob)); if (sha256Text(t) === i.base.version) base = t; } catch { base = null; }
   }
@@ -551,8 +558,8 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
       if (current === null) { gone.push(r.local_path); continue; }
       const theirs = new TextDecoder().decode(await pubFiles.blob(publicSha, r.upstream_path, pub.blob_sha));
       if (sha256Text(theirs) !== pub.version) continue; // not what was published: left for the next time
-      const t = await planTake({ base: { blob: l.upstreamBlob ?? null, version: l.upstreamVersion }, current, theirs,
-        readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => copyTextAt(packageId, l.localPath, l.upstreamVersion) });
+      const t = await planTake({ base: mergeBaseOf(l), current, theirs,
+        readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => (l.mergeVersion ? copyTextAt(packageId, l.localPath, l.mergeVersion) : Promise.resolve(null)) });
       if (t.combined) combined++;
       items.push({ file: { path: r.local_path, baseVersion: textVersion(current), text: t.text }, bytes: Buffer.byteLength(t.text, "utf8"), key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(t.text), upstreamBlob: pub.blob_sha });
     }
@@ -635,8 +642,8 @@ export async function updateDifference(packageId: string, key: string): Promise<
   if (sha256Text(theirs) !== pf[0].version) return null;
   const mine = await c.repo.readFile(head, row.local_path);
   if (mine === null) return { localPath: row.local_path, mine, after: theirs, combined: false, replaced: false };
-  const t = await planTake({ base: { blob: l.upstreamBlob ?? null, version: l.upstreamVersion }, current: mine, theirs,
-    readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => copyTextAt(packageId, l.localPath, l.upstreamVersion) });
+  const t = await planTake({ base: mergeBaseOf(l), current: mine, theirs,
+    readBlob: (sha) => side.client.getBlob(side.coords, sha), copyBase: () => (l.mergeVersion ? copyTextAt(packageId, l.localPath, l.mergeVersion) : Promise.resolve(null)) });
   return { localPath: row.local_path, mine, after: t.text, combined: t.combined, replaced: !t.combined && sha256Text(mine) !== l.localVersion };
 }
 
@@ -703,7 +710,7 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
   }
   // Each page carries the version it started from (this course's own copy of it, from its history), so the owner's
   // Accept can combine it with their page now (blind round A H2).
-  const withBase = await Promise.all(offered.map(async (o) => ({ ...o, baseText: await baseTextOf(packageId, o.link).catch(() => null) })));
+  const withBase = await Promise.all(offered.map(async (o) => ({ ...o, baseText: await baseTextOf(packageId, o.link, link.upstreamId).catch(() => null) })));
   const built = buildSuggestion(withBase, note);
   if (!built.ok) return { ok: false, message: built.reason };
   try {
@@ -715,14 +722,18 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
 }
 
 /** The copy's own text of a linked page as it was when copied or last updated (its local version), or null. */
-async function baseTextOf(packageId: string, link: LineageEntry): Promise<string | null> {
-  const sql = directDb();
-  const c = sql ? await courseRepo(packageId) : null;
-  if (!sql || !c) return null;
-  const { rows } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, link.localPath, link.localVersion]);
-  if (!rows[0]) return null;
-  const t = await c.repo.readFile(rows[0].commit_sha, link.localPath);
-  return t !== null && sha256Text(t) === link.upstreamVersion ? t : null;
+/**
+ * The text of a page's merge base (audit round 3 F2): the original's page at that version, read from its public
+ * repository by its blob, or this course's own history when it holds that very text. Null when neither proves it.
+ */
+async function baseTextOf(packageId: string, link: LineageEntry, upstreamId: string): Promise<string | null> {
+  if (!link.mergeVersion) return null;
+  if (link.mergeBlob) {
+    const side = await publicSide(upstreamId, await readerOf(packageId));
+    const t = side ? new TextDecoder().decode(await side.client.getBlob(side.coords, link.mergeBlob).catch(() => new Uint8Array())) : null;
+    if (t !== null && sha256Text(t) === link.mergeVersion) return t;
+  }
+  return copyTextAt(packageId, link.localPath, link.mergeVersion);
 }
 
 export async function withdrawSuggestion(actorId: string, id: string): Promise<Decision> {
@@ -761,9 +772,12 @@ export async function planSuggestion(upstreamId: string, files: readonly Suggest
   const out: PlannedFile[] = [];
   for (const f of files) {
     const current = await read(head, f.path);
+    // Only a base the copy proved (the server's record of its merge base, or the text itself by its hash) is used;
+    // anything else is no base, and the person is asked (audit round 3 F2).
+    const proven = f.baseProof === "record" || (typeof f.baseText === "string" && sha256Text(f.baseText) === f.baseVersion);
     let base: string | null = typeof f.baseText === "string" && sha256Text(f.baseText) === f.baseVersion ? f.baseText : null;
-    if (base === null && current !== null && textVersion(current) === f.baseVersion) base = current;
-    if (base === null && sql) {
+    if (proven && base === null && current !== null && textVersion(current) === f.baseVersion) base = current;
+    if (proven && base === null && sql) {
       const { rows: v } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [upstreamId, f.path, f.baseVersion]);
       const t = v[0] ? await read(v[0].commit_sha, f.path).catch(() => null) : null;
       base = t !== null && sha256Text(t) === f.baseVersion ? t : null;
@@ -778,7 +792,9 @@ export async function planSuggestion(upstreamId: string, files: readonly Suggest
  * now when the edits are in different places; where both changed the same passage, both versions are kept and the
  * person chooses (History then says so, never "accepted"). Only a failed queue reopens it (audit r1 L4).
  */
-export async function acceptSuggestion(upstreamId: string, actorId: string, id: string, choice?: "ours" | "theirs"): Promise<Decision> {
+export async function acceptSuggestion(upstreamId: string, actorId: string, id: string, choice?: "ours" | "theirs" | Readonly<Record<string, "ours" | "theirs">>): Promise<Decision> {
+  // One choice for every page, or one per page (audit round 3 LOW: a page that can't be combined is asked on its own).
+  const choiceFor = (path: string) => (typeof choice === "object" ? choice[path] : choice);
   const sql = directDb();
   if (!sql) return { ok: false, message: "Not available right now." };
   let row: { upstream_id: string; author_id: string; note: string; files: SuggestionFile[] } | undefined;
@@ -800,7 +816,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   }
   // Where both changed the same passage, the person chooses per passage (blind re-check R2): their own passage kept,
   // or theirs taken; every other change on either side is in the page either way. Without a choice, nothing is decided.
-  if (!choice && planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base")) {
+  if (planned.some((p) => (p.plan.kind === "overlap" || p.plan.kind === "no-base") && !choiceFor(p.file.path))) {
     await reopen(sql, actorId, id);
     return { ok: false, message: "This suggestion touches a passage you also changed: choose which to keep." };
   }
@@ -809,9 +825,9 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
     if (p.plan.kind === "unchanged") continue;
     if (p.plan.kind === "add") files.push({ path: p.file.path, baseVersion: null, text: p.plan.text });
     else if (p.plan.kind === "clean") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.plan.text });
-    else if (p.plan.kind === "overlap") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: choice === "theirs" ? p.plan.takeTheirs : p.plan.keepOurs });
+    else if (p.plan.kind === "overlap") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: choiceFor(p.file.path) === "theirs" ? p.plan.takeTheirs : p.plan.keepOurs });
     // No common version to combine from: theirs only when chosen (the page's own version stays in History).
-    else if (choice === "theirs") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.file.text });
+    else if (choiceFor(p.file.path) === "theirs") files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text: p.file.text });
   }
   if (!files.length) {
     await sql.query(`select public.suggestion_accepted_queued($1::uuid, 'none')`, [id]).catch(() => {});
@@ -819,7 +835,9 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   }
   const author = await personName(sql, row.author_id);
   const overlap = planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base");
-  const how = !overlap ? "" : choice === "theirs" ? ", with their version where you had both changed the same passage" : ", keeping your version where you had both changed the same passage";
+  const asked = planned.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => choiceFor(p.file.path));
+  const how = !overlap ? "" : asked.every((c) => c === "theirs") ? ", with their version where you had both changed the same passage"
+    : asked.every((c) => c === "ours") ? ", keeping your version where you had both changed the same passage" : ", choosing page by page where you had both changed the same passage";
   let writeId: string;
   try {
     writeId = (await enqueueSync(sql, {

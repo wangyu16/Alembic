@@ -295,3 +295,30 @@ describe("[0081] blind re-check A2", () => {
     for (const s of [s1, s2]) await svc(`select public.suggestion_withdraw($1, $2)`, [adopter, s]);
   });
 });
+
+describe("[0082] the merge base (audit round 3 F2/F5)", () => {
+  it("starts at the copied version, moves only when a Take lands, never on Keep mine; rebuilt hints are kept only when the copy's history proves them", async () => {
+    const orig = await seedPackage(db, { owner });
+    const mine = await seedPackage(db, { owner: adopter });
+    await svc(`select public.upstream_link_record($1, $2, 'T', $3, $4, $5, 'CC-BY-4.0', $6::jsonb)`, [mine, orig, owner, adopter, "a".repeat(40),
+      JSON.stringify([{ ...entry("uid:doc-m-0001", "study-guide/m.md"), upstreamBlob: "1".repeat(40) }])]);
+    const row = async () => (await svc<{ upstream_version: string; merge_version: string | null; merge_blob: string | null }>(`select upstream_version, merge_version, merge_blob from public.upstream_files where package_id = $1`, [mine])).rows[0]!;
+    expect(await row()).toEqual({ upstream_version: V("1"), merge_version: V("1"), merge_blob: "1".repeat(40) });
+    // Keep mine: the offer baseline moves; the merge base doesn't.
+    await svc(`select public.upstream_baseline_set($1, $2, $3::jsonb)`, [mine, adopter, JSON.stringify([{ key: "uid:doc-m-0001", upstreamVersion: V("2") }])]);
+    expect(await row()).toEqual({ upstream_version: V("2"), merge_version: V("1"), merge_blob: "1".repeat(40) });
+    // A Take that lands: both move to the version taken.
+    const w = (await svc<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, status, actor_id, result) values ($1, 'sync', 'sync:m3', '{"files":[]}'::jsonb, 'done', $2, $3::jsonb) returning id`,
+      [mine, adopter, JSON.stringify({ head: "e".repeat(40), commits: [], files: [{ path: "study-guide/m.md", outcome: "combined" }] })])).rows[0]!.id;
+    await svc(`select public.upstream_baseline_set($1, $2, $3::jsonb)`, [mine, adopter, JSON.stringify([{ key: "uid:doc-m-0001", taking: { writeId: w, upstreamVersion: V("3"), localVersion: V("4"), upstreamBlob: "3".repeat(40) } }])]);
+    await svc(`select public.upstream_takes_settle($1)`, [mine]);
+    expect(await row()).toEqual({ upstream_version: V("3"), merge_version: V("3"), merge_blob: "3".repeat(40) });
+    // Rebuilt from the copy's own record: a hint the copy's history doesn't hold is dropped (no base, asked page by page).
+    await svc(`select public.upstream_merge_verify($1)`, [mine]);
+    expect((await row()).merge_version).toBeNull();
+    await svc(`update public.upstream_files set merge_version = $2, merge_blob = $3 where package_id = $1`, [mine, V("5"), "5".repeat(40)]);
+    await svc(`insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, 'study-guide/m.md', $2, $3)`, [mine, V("5"), "f".repeat(40)]);
+    await svc(`select public.upstream_merge_verify($1)`, [mine]);
+    expect((await row()).merge_version).toBe(V("5"));
+  });
+});

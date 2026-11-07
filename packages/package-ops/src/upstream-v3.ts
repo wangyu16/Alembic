@@ -52,9 +52,18 @@ export interface LineageEntry {
   upstreamVersion: string;
   localVersion: string;
   binary: boolean;
-  /** The git blob id of the original's page (in its public repository): the base of a later three-way Take. */
+  /** The git blob id of the original's page at the offer baseline (in its public repository). */
   upstreamBlob?: string;
+  /**
+   * The merge base (audit round 3 F2): the original's version whose text this page actually took in (adapt, a landed
+   * Take), and its blob. null: none the copy can prove. undefined: not known here (older callers).
+   */
+  mergeVersion?: string | null;
+  mergeBlob?: string | null;
 }
+
+/** The base a suggestion carries when the copy can prove none: matches no version, so the owner is asked. */
+export const NO_BASE = "0".repeat(64);
 
 /* -------------------------------------------------------------------------- *
  * Adapting
@@ -77,12 +86,24 @@ export function relicenceCheck(from: string, to: string): { ok: true } | { ok: f
   return c.ok ? { ok: true } : { ok: false, reason: `This course was adapted from another: ${c.reason ?? "the original's licence doesn't allow that"}` };
 }
 
-/** Files of the original that are never copied: Alembic's own, the type package's records, anything private. */
+/**
+ * A course's own site files (audit round 3 F3): its "About this course", its licence's files and its citation. Each
+ * course writes its own (a copy credits its original there), so they never travel between an original and a copy:
+ * not copied, not offered as new pages or updates, not suggested back.
+ */
+export function ownSiteFile(path: string): boolean {
+  const def = siteType(DEFAULT_SITE_TYPE).definition;
+  if (def.documents.some((d) => d.scope === "site" && d.id === "readme" && d.path === path)) return true;
+  if (def.licences?.citation?.file === path) return true;
+  return (def.licences?.choices ?? []).some((c) => Object.keys(c.files).includes(path));
+}
+
+/** Files of the original that are never copied: Alembic's own, the type package's records, anything private, the course's own site files. */
 export function notCopied(path: string): boolean {
   let p: string;
   try { p = normalizePath(path); } catch { return true; }
   // This term's pages (`current/…`, design §4.2) are never shareable, whatever the original published (audit r1 L6).
-  return p === "alembic.json" || p.startsWith("current/") || isServerOnlyPath(p) || isRecordsPath(p) || !isProjectable(p) || p.split("/").some((s) => s.startsWith("."));
+  return p === "alembic.json" || p.startsWith("current/") || ownSiteFile(p) || isServerOnlyPath(p) || isRecordsPath(p) || !isProjectable(p) || p.split("/").some((s) => s.startsWith("."));
 }
 
 export interface UpstreamSnapshot {
@@ -175,7 +196,9 @@ export function planAdaptation(i: {
     keys.add(key);
     const upstreamVersion = isText ? sha256Text(new TextDecoder().decode(original)) : gitBlobId(original);
     const localVersion = isText ? sha256Text(f.text) : gitBlobId(f.bytes);
-    lineage.push({ key, upstreamPath: f.path, localPath: f.path, upstreamVersion, localVersion, binary: !isText, upstreamBlob: gitBlobId(original) });
+    // A byte copy: the page took in exactly this version, so it is the merge base too.
+    lineage.push({ key, upstreamPath: f.path, localPath: f.path, upstreamVersion, localVersion, binary: !isText, upstreamBlob: gitBlobId(original),
+      ...(isText ? { mergeVersion: upstreamVersion, mergeBlob: gitBlobId(original) } : {}) });
   }
   const upstreamJson = `${JSON.stringify({
     upstream: { packageId: i.upstream.packageId, title: i.upstream.title, by: i.upstream.ownerName, publicSha: i.upstream.publicSha, licence: i.upstream.licence },
@@ -222,8 +245,12 @@ export function changedSinceBase<L extends Pick<LineageEntry, "localPath" | "loc
   return links.filter((l) => suggestablePlace(l) && current.has(l.localPath) && current.get(l.localPath) !== null && current.get(l.localPath) !== l.localVersion);
 }
 
-/** `baseText`: the version they started from (verified by its hash), so Accept can combine it with the page now. */
-export interface SuggestionFile { path: string; baseVersion: string; text: string; baseText?: string }
+/**
+ * `baseText`: the version they started from (verified by its hash), so Accept can combine it with the page now.
+ * `baseProof`: "record" when `baseVersion` is the copy's merge base as the server recorded it (audit round 3 F2);
+ * a base without a proof or a matching text is never used.
+ */
+export interface SuggestionFile { path: string; baseVersion: string; text: string; baseText?: string; baseProof?: "record" }
 
 /** Build a suggestion's files from the chosen links and the course's current texts; or why not. */
 export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text: string; baseText?: string | null }>, note: string):
@@ -239,7 +266,11 @@ export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text
     if (sha256Text(text) === link.localVersion) return { ok: false, reason: `${link.localPath} hasn't changed since it was copied.` };
     paths.add(link.upstreamPath);
     bytes += Buffer.byteLength(text, "utf8");
-    files.push({ path: link.upstreamPath, baseVersion: link.upstreamVersion, text, ...(typeof baseText === "string" && sha256Text(baseText) === link.upstreamVersion ? { baseText } : {}) });
+    // The merge base when known (null: none provable); older callers' links carry only the offer baseline.
+    const baseVersion = link.mergeVersion === undefined ? link.upstreamVersion : (link.mergeVersion ?? NO_BASE);
+    const proven = typeof link.mergeVersion === "string";
+    files.push({ path: link.upstreamPath, baseVersion, text, ...(proven ? { baseProof: "record" as const } : {}),
+      ...(baseVersion !== NO_BASE && typeof baseText === "string" && sha256Text(baseText) === baseVersion ? { baseText } : {}) });
   }
   // What is stored is the JSON of the files (escapes included): that is what the limit counts (audit r1 L10).
   if (bytes > MAX_SUGGESTION_BYTES || Buffer.byteLength(JSON.stringify(files), "utf8") > MAX_SUGGESTION_BYTES) return { ok: false, reason: "That's too much text for one suggestion (1 MB): suggest fewer documents at a time." };
@@ -358,7 +389,9 @@ export function linkFromRecord(text: string | null): { upstream: { packageId: st
     if (notCopied(f.path)) continue;
     const binary = f.binary === true || f.version.length === 40;
     const blob = typeof f.blob === "string" && /^[0-9a-f]{40}$/.test(f.blob) ? f.blob : undefined;
-    lineage.push({ key: f.key, upstreamPath: f.path, localPath: f.path, upstreamVersion: f.version, localVersion: f.version, binary, ...(blob ? { upstreamBlob: blob } : {}) });
+    // Hints only: the server keeps a merge base only where the copy's own history holds that text (upstream_merge_verify).
+    lineage.push({ key: f.key, upstreamPath: f.path, localPath: f.path, upstreamVersion: f.version, localVersion: f.version, binary, ...(blob ? { upstreamBlob: blob } : {}),
+      ...(!binary ? { mergeVersion: f.version, ...(blob ? { mergeBlob: blob } : {}) } : {}) });
   }
   return { upstream: { packageId: u.packageId, title: u.title, publicSha: u.publicSha, licence: u.licence }, adaptedAt: typeof j.adaptedAt === "string" ? j.adaptedAt : new Date(0).toISOString(), lineage };
 }

@@ -60,9 +60,15 @@ export async function withdrawSuggestionAction(packageId: string, id: string): P
   back(`/workspace/${packageId}/sharing`, await withdrawSuggestion(actor, id), "#sent");
 }
 
-export async function acceptSuggestionAction(packageId: string, id: string, choice: "ours" | "theirs" | "none"): Promise<void> {
+export async function acceptSuggestionAction(packageId: string, id: string, choice: "ours" | "theirs" | "none" | "pages", form?: FormData): Promise<void> {
   const actor = await signedIn();
-  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id, choice === "ours" || choice === "theirs" ? choice : undefined));
+  // "pages": a choice per page from the form (`c:<path>` → ours | theirs).
+  let byPage: Record<string, "ours" | "theirs"> | undefined;
+  if (choice === "pages" && form) {
+    byPage = {};
+    for (const [k, v] of form.entries()) if (k.startsWith("c:") && (v === "ours" || v === "theirs")) byPage[k.slice(2)] = v;
+  }
+  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id, byPage ?? (choice === "ours" || choice === "theirs" ? choice : undefined)));
 }
 
 export async function declineSuggestionAction(packageId: string, id: string, form: FormData): Promise<void> {

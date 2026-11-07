@@ -101,7 +101,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
     adaptRefusal = mine ? "This course isn't published yet: publish it first, then it can be adapted." : "No published course was found at that address.";
   }
   // Back by the Adapt link while an adaptation waits for GitHub: the title typed then (blind re-check LOW).
-  const waiting = toAdapt && !sp.t ? pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value) : null;
+  const waiting = toAdapt && !sp.t ? pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value, user.id) : null;
   const keptTitle = sp.t?.trim() ? sp.t.slice(0, 200) : waiting && waiting.id === toAdapt?.id && waiting.title.trim() ? waiting.title : null;
 
   const name =

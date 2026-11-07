@@ -65,7 +65,7 @@ export async function connectAndAdaptAction(upstreamId: string, form: FormData):
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !v3Enabled()) redirect("/signin");
   const title = String(form.get("title") ?? "").slice(0, 200);
-  (await cookies()).set(PENDING_ADAPT_COOKIE, JSON.stringify({ id: upstreamId, title }), { httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 60 * 60 });
+  (await cookies()).set(PENDING_ADAPT_COOKIE, JSON.stringify({ id: upstreamId, title, uid: user!.id }), { httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 60 * 60 });
   const c = await connectGithub(user!);
   if (c.kind === "install") redirect(c.url);
   if (c.kind !== "connected") back(upstreamId, title, c.kind === "not-yours"

@@ -75,7 +75,7 @@ export async function GET(request: Request) {
   // Land on the new editor (the default "Open editor"); its publish header runs
   // the same auto-resume on ?publish=1.
   // An adaptation waiting for GitHub (blind round A H1): back to its form, with the title the person typed.
-  const adapt = pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value);
+  const adapt = pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value, user.id);
   const target =
     state && /^pkg-/.test(state)
       ? `${origin}/workspace/${state}/edit?publish=1`

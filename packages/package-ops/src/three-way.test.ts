@@ -61,3 +61,53 @@ describe("the blind re-check (R2, adjacency)", () => {
   });
 });
 
+
+describe("[audit round 3 F1] properties of the region merge", () => {
+  let seed = 12345;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const ALPHA = ["", "", "x", "y", "Same para.", "z"];
+  const randomLines = (n: number) => Array.from({ length: n }, () => ALPHA[rnd(ALPHA.length)]!);
+  function edit(lines: string[]): string[] {
+    const b = lines.slice();
+    for (let e = 0; e < 1 + rnd(3); e++) {
+      const op = rnd(3), at = rnd(b.length + 1);
+      if (op === 0) b.splice(at, 0, ...[["NEW"], ["", "NEW"], ["x"], [""]][rnd(4)]!);
+      else if (op === 1 && b.length) b.splice(Math.min(at, b.length - 1), 1);
+      else if (b.length) b[Math.min(at, b.length - 1)] = `r${rnd(3)}`;
+    }
+    return b;
+  }
+
+  it("the same edit on both sides is that side, exactly", () => {
+    for (let k = 0; k < 400; k++) {
+      const base = randomLines(1 + rnd(10));
+      const x = edit(base).join("\n");
+      expect(combineThreeWay(base.join("\n"), x, x)).toEqual({ ok: true, text: x });
+    }
+  });
+
+  it("edits in two separate parts: when combined, each appears exactly once and nothing else changes; mostly they combine", () => {
+    let combined = 0;
+    const N = 400;
+    for (let k = 0; k < N; k++) {
+      const a = randomLines(1 + rnd(8)), b = randomLines(1 + rnd(8));
+      const S = `=== separator ${k} ===`;
+      const a2 = edit(a), b2 = edit(b);
+      const base = [...a, S, ...b].join("\n");
+      const r = combineThreeWay(base, [...a2, S, ...b].join("\n"), [...a, S, ...b2].join("\n"));
+      if (r.ok) { combined++; expect(r.text).toBe([...a2, S, ...b2].join("\n")); }
+    }
+    expect(combined).toBeGreaterThan(N * 0.9);
+  });
+
+  it("an edit made on both sides, with one side also editing elsewhere: never written twice", () => {
+    for (let k = 0; k < 400; k++) {
+      const a = randomLines(1 + rnd(8)), b = randomLines(1 + rnd(8));
+      const S = `=== separator ${k} ===`;
+      const a2 = edit(a), b2 = edit(b);
+      const base = [...a, S, ...b].join("\n");
+      const r = combineThreeWay(base, [...a2, S, ...b].join("\n"), [...a2, S, ...b2].join("\n"));
+      if (r.ok) expect(r.text).toBe([...a2, S, ...b2].join("\n"));
+    }
+  });
+});

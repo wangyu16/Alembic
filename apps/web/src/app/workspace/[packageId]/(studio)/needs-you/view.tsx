@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
 import { readyTaskTitle } from "@alembic/package-contract";
 import { retireOldOffers } from "@/lib/update-offer";
+import { directDb } from "@/lib/db";
 import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -57,6 +58,15 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     .filter((i) => !(i.kind === "update" && i.payload?.from === "course-type") || i === offers[0])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
     .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
+  // Two-version items whose common base is unknown: "Use the other version" then replaces the whole page, and says so.
+  const wholeOf = new Set<string>();
+  const sqlc = directDb();
+  for (const i of items) {
+    if (i.kind !== "both-changed" || !i.payload?.keptCommit || !i.payload.path) continue;
+    const bv = (i.payload as { baseVersion?: string | null }).baseVersion;
+    const known = bv && sqlc ? (await sqlc.query<{ n: number }>(`select count(*)::int as n from public.doc_versions where package_id = $1 and path = $2 and version = $3`, [packageId, i.payload.path, bv])).rows[0]!.n > 0 : false;
+    if (!known) wholeOf.add(i.id);
+  }
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -108,7 +118,11 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                       ) : i.kind === "both-changed" ? (
                         <>
                           {i.payload?.keptCommit && i.payload.path ? (
-                            <button className="btn btn-primary btn-sm" title="Bring the other version back as the newest one" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>Use the other version</button>
+                            <>
+                              <button className="btn btn-primary btn-sm" title={wholeOf.has(i.id) ? "The other version replaces the whole page; the page as it is stays in History" : "The other version where the two changes met; every other change stays"} formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</button>
+                              {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
+                              <Link className="underline text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?a=${i.payload.keptCommit}&b=current`}>see the difference</Link>
+                            </>
                           ) : null}
                           <button className="underline" title="Both versions are kept.">Keep it as it is</button>
                         </>

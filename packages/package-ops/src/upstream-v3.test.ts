@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   acceptSummary, adaptLicenceCheck, adaptMessage, buildSuggestion, changedSinceBase, combineSize, combineTask, followMoves, gitBlobId,
   groupSuggestions, headerUid, lineageKey, notCopied, planAdaptation, relicenceCheck, sha256Text, suggestablePlace, updateKey,
-  linkFromRecord, UPSTREAM_RECORD, classifyNewPages, type LineageEntry, type PendingRow, type UpstreamSnapshot,
+  linkFromRecord, UPSTREAM_RECORD, classifyNewPages, NO_BASE, type LineageEntry, type PendingRow, type UpstreamSnapshot,
 } from "./upstream-v3";
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -55,7 +55,7 @@ describe("adapting (§2)", () => {
     expect(r.plan.suggestedCompleted).toEqual([]);
     const sg = r.plan.files.find((f) => f.path === "study-guide/gases.md")!;
     expect("text" in sg && sg.text).toBe(doc("doc-gases-0001", "Gases")); // uid and block ids kept
-    expect(r.lineage).toContainEqual({ upstreamBlob: gitBlobId(enc(doc("doc-gases-0001", "Gases"))), key: "uid:doc-gases-0001", upstreamPath: "study-guide/gases.md", localPath: "study-guide/gases.md", upstreamVersion: sha256Text(doc("doc-gases-0001", "Gases")), localVersion: sha256Text(doc("doc-gases-0001", "Gases")), binary: false });
+    expect(r.lineage).toContainEqual({ upstreamBlob: gitBlobId(enc(doc("doc-gases-0001", "Gases"))), mergeVersion: sha256Text(doc("doc-gases-0001", "Gases")), mergeBlob: gitBlobId(enc(doc("doc-gases-0001", "Gases"))), key: "uid:doc-gases-0001", upstreamPath: "study-guide/gases.md", localPath: "study-guide/gases.md", upstreamVersion: sha256Text(doc("doc-gases-0001", "Gases")), localVersion: sha256Text(doc("doc-gases-0001", "Gases")), binary: false });
     expect(r.lineage).toContainEqual(expect.objectContaining({ key: "path:assets/gases/fig.png", binary: true, upstreamVersion: gitBlobId(PNG) }));
     expect(JSON.parse(r.upstreamJson)).toMatchObject({ upstream: { packageId: "pkg-chem-aaaaaa", licence: "CC-BY-4.0", publicSha: "a".repeat(40) } });
     expect(r.message).toBe("Adapted from “General Chemistry” by Ada Lovelace");
@@ -91,7 +91,9 @@ describe("adapting (§2)", () => {
 
   it("never copies Alembic's own files, records or private files", () => {
     for (const p of ["alembic.json", ".alembic/x.json", ".github/a.yml", "private/instructor/k.md", "private/coursewerk/LOG.jsonl", "provenance/coursewerk/x.json", "../x", ".hidden/x.md"]) expect(notCopied(p), p).toBe(true);
-    for (const p of ["study-guide/a.md", "assets/a/f.png", "README.md"]) expect(notCopied(p), p).toBe(false);
+    for (const p of ["study-guide/a.md", "assets/a/f.png"]) expect(notCopied(p), p).toBe(false);
+    // A course's own site files never travel (audit round 3 F3).
+    for (const p of ["README.md", "LICENSE", "CITATION.cff"]) expect(notCopied(p), p).toBe(true);
   });
 });
 
@@ -223,7 +225,7 @@ describe("blind re-check A2", () => {
     const r = classifyNewPages([row("slides/gases.slides.md"), row("study-guide/gases.md"), row("study-guide/liquids.md"), row("README.md"), row("private/instructor/key.md"), row("concepts/course.md")], {
       units: new Set(["gases"]), paths: new Set(["study-guide/gases.md"]),
     });
-    expect(r.addable.map((p) => [p.upstream_path, p.exists])).toEqual([["slides/gases.slides.md", false], ["study-guide/gases.md", true], ["README.md", false], ["concepts/course.md", false]]);
+    expect(r.addable.map((p) => [p.upstream_path, p.exists])).toEqual([["slides/gases.slides.md", false], ["study-guide/gases.md", true], ["concepts/course.md", false]]); // README.md is the course's own
     expect(r.otherUnits.map((p) => p.upstream_path)).toEqual(["study-guide/liquids.md"]);
   });
 
@@ -235,3 +237,16 @@ describe("blind re-check A2", () => {
   });
 });
 
+
+describe("[audit round 3 F2] a suggestion carries the copy's merge base, never the offer baseline", () => {
+  const V1 = "# T\n\nIntro.\n\nBody.\n", V2 = "# T\n\nIntro.\n\nNew para.\n\nBody.\n";
+  const l = { key: "uid:t", upstreamPath: "study-guide/t.md", localPath: "study-guide/t.md", upstreamVersion: sha256Text(V2), localVersion: sha256Text(V1), binary: false };
+  it("the merge base (proven by the server's record), with its text when it matches", () => {
+    const r = buildSuggestion([{ link: { ...l, mergeVersion: sha256Text(V1), mergeBlob: "c".repeat(40) }, text: "# T\n\nIntro, fixed.\n\nBody.\n", baseText: V1 }], "");
+    expect(r.ok && r.files[0]).toMatchObject({ baseVersion: sha256Text(V1), baseProof: "record", baseText: V1 });
+  });
+  it("no merge base the copy can prove: a base that matches nothing, unproven, so the owner is asked", () => {
+    const r = buildSuggestion([{ link: { ...l, mergeVersion: null }, text: "x\n", baseText: V2 }], "");
+    expect(r.ok && r.files[0]).toEqual({ path: "study-guide/t.md", baseVersion: NO_BASE, text: "x\n" });
+  });
+});
