@@ -14,7 +14,8 @@ export function instaboxSandbox(apiKey: string, machineId: string, base = "https
       const text = (await r.text()).slice(0, 2000);
       // Cooling down (409 machine_cooldown, "it can wake again at <time>") or another "not now": the orchestrator waits
       // until then, never counting it as a job's failure, and sends nothing meanwhile.
-      const resting = restingFrom(r.status, text, r.headers.get("retry-after"));
+      // /wake's own "not now" counts only when it says it is cooling down (a bare 429 there pauses nothing; audit L2).
+      const resting = restingFrom(r.status, text, r.headers.get("retry-after"), new Date(), { needWords: path === "/wake" });
       if (resting) throw resting;
       throw new Error(`instabox ${path}: ${r.status} ${text.slice(0, 200)}`);
     }

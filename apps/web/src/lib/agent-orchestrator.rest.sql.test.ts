@@ -54,10 +54,15 @@ afterAll(async () => { await db?.close(); });
 
 describe("reading the provider's answer", () => {
   it("instabox's cooldown (with its wake time), a Retry-After, and ordinary failures told apart", () => {
-    const r = restingFrom(409, '{"error":"machine_cooldown","message":"it can wake again at 2026-11-08T07:58:16Z"}');
+    const now = new Date("2026-11-08T07:00:00Z");
+    const r = restingFrom(409, '{"error":"machine_cooldown","message":"it can wake again at 2026-11-08T07:58:16Z"}', null, now);
     expect(r).toBeInstanceOf(SandboxResting);
     expect(r!.until!.toISOString()).toBe("2026-11-08T07:58:16.000Z");
-    const now = new Date("2026-11-08T07:00:00Z");
+    // The time the provider says it wakes, before any other time in the body; never past the bound.
+    expect(restingFrom(409, "cooling down since 2026-11-08T06:00:00Z; it can wake again at 2026-11-08T07:58:16Z", null, now)!.until!.toISOString()).toBe("2026-11-08T07:58:16.000Z");
+    expect(restingFrom(409, "cooldown; wake again at 2099-01-01T00:00:00Z", null, now)!.until!.toISOString()).toBe("2026-11-08T09:00:00.000Z");
+    // /wake's bare 429 with a Retry-After isn't a rest; with a cooldown word it is.
+    expect(restingFrom(429, "slow", "60", now, { needWords: true })).toBeNull();
     expect(restingFrom(429, "slow down", "120", now)!.until!.toISOString()).toBe("2026-11-08T07:02:00.000Z");
     expect(restingFrom(409, '{"error":"conflict"}')).toBeNull();
     expect(restingFrom(500, "machine_cooldown until 2026-11-08T07:58:16Z")).toBeNull();
@@ -139,8 +144,12 @@ describe("a resting sandbox (live 2026-11-08)", () => {
 
   it("past the bound it ends cleanly as \"couldn't start\", uncharged; also after too many tries still resting", async () => {
     await db.query(`update public.agent_sandboxes set resting_until = null, rest_attempts = 0, rest_started_at = null where ref = 'instabox:m_rest'`);
-    await job("aj-rest00000003", 30);
-    wakeAt = new Date(Date.now() + REST_LIMITS.waitMs); // asked 30 minutes ago, wakes in 2 hours: past the bound
+    await job("aj-rest00000003", 150); // asked 2.5 hours ago: its normal wait in the queue doesn't count
+    wakeAt = new Date(Date.now() + 30 * 60_000);
+    await orchestratorPass(cfg()); // the rest begins: it waits
+    expect((await row("aj-rest00000003"))["status"]).toBe("starting");
+    // Two hours and more of rest since it began (its wait counts from the rest, not from when it was asked).
+    await db.query(`update public.agent_sandboxes set rest_since = now() - interval '121 minutes' where ref = 'instabox:m_rest'`);
     await orchestratorPass(cfg());
     const j = await row("aj-rest00000003");
     expect(j).toMatchObject({ status: "failed", summary: "The assistant's computer couldn't start in time, so your request didn't run. Nothing was charged. Please ask again later." });
@@ -153,5 +162,27 @@ describe("a resting sandbox (live 2026-11-08)", () => {
     wakeAt = new Date(Date.now() + 5 * 60_000);
     await orchestratorPass(cfg()); // one more try, still resting: too many
     expect((await row("aj-rest00000004"))["status"]).toBe("failed");
+  });
+
+  it("stopped during the rest: ended at once with no call to the sandbox; its processes are cleaned up when it answers", async () => {
+    await db.query(`update public.agent_sandboxes set resting_until = null, rest_attempts = 0, rest_started_at = null, rest_since = null where ref = 'instabox:m_rest'`);
+    await db.query(`update public.agent_jobs set status = 'cancelled', ended_at = coalesce(ended_at, now()) where package_id = $1 and status in ('starting', 'running')`, [pkg]);
+    wakeAt = null;
+    await job("aj-rest00000005");
+    expect((await orchestratorPass(cfg())).started).toBe("aj-rest00000005");
+    wakeAt = new Date(Date.now() + 20 * 60_000);
+    await orchestratorPass(cfg()); // resting now
+    await db.query(`update public.agent_jobs set status = 'cancelled', summary = 'Stopped by a person.' where id = 'aj-rest00000005'`); // Stop
+    calls.length = 0;
+    await orchestratorPass(cfg());
+    expect(calls).toEqual([]);
+    const j = await row("aj-rest00000005");
+    expect(j).toMatchObject({ status: "cancelled", cleanup_pending: true });
+    expect(j["ended_at"]).not.toBeNull();
+    wakeAt = null;
+    await wakeNow();
+    await orchestratorPass(cfg());
+    expect(calls.some((c) => c.startsWith("set -e"))).toBe(true);
+    expect((await row("aj-rest00000005"))["cleanup_pending"]).toBe(false);
   });
 });

@@ -580,3 +580,18 @@ orchestrator checked every few seconds and the waiting job failed as "past its t
   charged."; a running one after 6 tries ends as stopped (what it handed in is saved).
 - Nothing is done to dodge the provider's cooldown.
 Tests: `apps/web/src/lib/agent-orchestrator.rest.sql.test.ts`, `apps/worker/src/agent-loop.rest.test.ts`.
+
+Audit round 1 of the rest (2026-11-08):
+- A wake time is clamped to [now, now + 2 hours]; the time named after "wake", "again at" or "until" is taken
+  before any other time in the body; a bare 429 from `/wake` (no cooldown word) is not a rest.
+- A running job always reaches a try (at the clamped wake time) or an end: the bounds count from when the rest began
+  (`rest_since`), for a waiting request from when the rest began for it (its normal wait in the queue doesn't count).
+- Credit is released during a rest (settle needs no sandbox); a job Stopped during a rest is ended at once without
+  calling the sandbox, and its processes and files are cleaned up when it answers (`cleanup_pending`), never while
+  the same course user runs another job.
+- A rest is over when a pass finds the sandbox answering or has nothing to try it with; a rest whose wake time is
+  long past never lends its tries to a new one.
+- At the wake time a running job's AI key is extended by the rest too, at most to its moved start + its limit + 10
+  minutes; spend caps are unchanged.
+- Ending a job from the rest only acts on the state it was read in (a Stop, or another sandbox's claim, is never
+  overwritten).
