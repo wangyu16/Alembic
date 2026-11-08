@@ -130,12 +130,14 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
 4. **Licence of a copy = the original's**, fixed at adaptation; a later change
    must pass `canAdapt`.
 5. **Who suggests back:** owner or deputy of the adapted course (co-authors ask them).
-6. **Take combines** (since the blind re-check, R2): the original's new text comes in
-   combined with the copy's own edits by lines, from the original's version the page
-   was based on (its blob, kept in `upstream_files.upstream_blob`); where both
-   changed the same passage, the original's passage is taken (that is what Take
-   means). Without that base, the page is replaced (the copy's version stays in
-   History) and the preview says so. The assistant's combine stays as an option.
+6. **Take combines** (since the blind re-check, R2; audit round 4 A1): the original's new
+   text comes in combined with the copy's own edits by lines, from the page's merge
+   base. Only a combine without conflict is automatic. Where both changed the same
+   passage, or there is no base while the copy has its own edits, the person chooses
+   in "see the difference" (keep mine / take the original's, for that passage or the
+   page), both results previewed; nothing of theirs is overwritten unasked. After an
+   assistant combine the merge base stays where it was, so its passages differ from
+   both sides and the next Take asks for them. The assistant's combine stays an option.
 7. **Figures:** copied on adapt; their upstream changes are listed but not taken
    or suggested (text only, for now).
 8. **New pages upstream** (since the blind re-check, R1) are offered for the chapters
@@ -276,4 +278,16 @@ Probes adopted: `packages/package-ops/src/three-way.audit3.test.ts`, `upstream-v
 Not done (optional): line-ending normalisation (a CRLF/LF change stays a whole-page change, as the audit verified);
 caching `newPages`/`refreshUpstream` per original head (they read GitHub only when the original published since, or
 when Course sharing lists new pages: one listing and one settings read).
+
+**Audit round 4 (on f11180e): 1 HIGH, 2 MEDIUM, 2 LOW (+1 note); fixed.** Probes adopted:
+`packages/package-ops/src/three-way.audit4.test.ts` (A1a–d and the property searches), `apps/web/src/lib/upstream.audit4.test.ts` (A1–A4); all pass.
+
+| Finding | Fix | Test |
+|---|---|---|
+| A1 (HIGH) Take resolved conflicts as the original's and said "your changes are kept" | Take is automatic only without conflict; a conflict (or no base with the copy's own edits) skips the page with "needs your choice", and "see the difference" offers keep mine / take the original's for that passage (or page), both previewed, posted with the page version seen; the message says exactly what was combined and chosen. The assistant-combine sibling: its passages differ from both sides at the old merge base, so the next Take asks (no extra state) | `upstream.audit4.test.ts` A1; `upstream.test.ts` [audit round 4] ×3 |
+| A1 (HIGH, merge) + A1c/d (MEDIUM) a blank-line change slid across the other side's paragraph removed or glued it | in `combineThreeWay`: a blank-line-only hunk that touches the other side's text first moves to an equivalent place clear of every other hunk (any of several blank lines); where it can't, its region takes the other side's version | `three-way.audit4.test.ts` A1a–d and properties (counts between the sides over 6000 cases; separated edits exactly once) |
+| A2 (MEDIUM) Accept and Take planned on the page at click time, not the one previewed | forms post `v:<path>` / `v:<key>`; the choice is planned on that version (read back from history) and queued with it as the base, so a newer save is kept by the version rule. A choice without a known version keeps the page's passages; a whole page without it is queued against no version (both kept) | `upstream.audit4.test.ts` A2; `upstream.test.ts` |
+| A3 (LOW) own site files linked before F3 could still be taken | `pendingUpdates`, Take, Keep mine, the assistant's combine and the difference skip `ownSiteFile` paths; migration 0083 removes such links | `upstream.audit4.test.ts` A3; `upstream.sql.test.ts` [0083] |
+| A4 (LOW) a rebuilt link could keep unverified bases if the check failed | record and check in one statement (one transaction) | `upstream.audit4.test.ts` A4; `upstream.sql.test.ts` [0083] |
+| note: "Use the other version" fell back to a whole page on a too-long page | refused in plain words, the item stays open | `history/actions.ts` |
 

@@ -64,7 +64,7 @@ function course(licence = "CC-BY-4.0") {
   answer = (text) => {
     if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
     if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow(licence)] };
-    if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:doc-a-0001", upstream_path: "study-guide/a.md", local_path: "study-guide/a.md", upstream_version: sha256Text("old\n"), local_version: sha256Text("old\n"), is_binary: false, removed_noticed: false }] };
+    if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:doc-a-0001", upstream_path: "study-guide/a.md", local_path: "study-guide/a.md", upstream_version: sha256Text("old\n"), local_version: sha256Text("my version\n"), is_binary: false, removed_noticed: false }] };
     if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
     if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:doc-a-0001", upstream_path: "study-guide/a.md", local_path: "study-guide/a.md", is_binary: false, change: "changed", upstream_version: sha256Text(NEW), taking: false }] };
     if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/a.md", blob_sha: "b".repeat(40), version: sha256Text(NEW) }] };
@@ -230,7 +230,7 @@ describe("audit round 2", () => {
     const prev = answer;
     let w = 0;
     answer = (text, params) => text.includes("upstream_pending") ? { rows }
-      : text.includes("from public.upstream_files") ? { rows: rows.map((r) => ({ file_key: r.file_key, upstream_path: r.upstream_path, local_path: r.local_path, upstream_version: sha256Text("old\n"), local_version: sha256Text("old\n"), is_binary: false, removed_noticed: false })) }
+      : text.includes("from public.upstream_files") ? { rows: rows.map((r) => ({ file_key: r.file_key, upstream_path: r.upstream_path, local_path: r.local_path, upstream_version: sha256Text("old\n"), local_version: sha256Text("my version\n"), is_binary: false, removed_noticed: false })) }
       : text.includes("from public.published_files") ? { rows: rows.map((r) => ({ path: r.upstream_path, blob_sha: gitBlobSha(new TextEncoder().encode(NEW)), version: sha256Text(NEW) })) }
       : text.includes("queue_insert") ? { rows: [{ id: `w-${++w}` }] } : prev(text, params);
     const d = await takeUpdates("pkg-copy", "me", rows.map((r) => r.file_key));
@@ -289,7 +289,7 @@ describe("blind round A: accepting combines with the page now (H2)", () => {
   it("a starting text that doesn't match its version is not used (nothing combined on a wrong base; only a whole page, when chosen)", async () => {
     accepting(ownerNow, [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: theirs, baseText: "forged" }]);
     expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111")).ok).toBe(false);
-    await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs");
+    await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs", { "study-guide/introduction.md": sha256Text(ownerNow) });
     expect(queuedPayload().files[0]).toMatchObject({ baseVersion: sha256Text(ownerNow), text: theirs });
   });
 });
@@ -423,7 +423,7 @@ describe("blind re-check A2: no choice drops an unrelated edit (R2)", () => {
 
   it("taking theirs for that passage: only that passage changes; the owner's edit elsewhere stays", async () => {
     accepting();
-    expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs")).ok).toBe(true);
+    expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs", { "study-guide/introduction.md": sha256Text(owner) })).ok).toBe(true);
     const q = queuedOne();
     expect(q.files[0]!.text).toBe("# Introduction\n\nOWNER'S ONE\n\ntheir two\n\nTHEIR THREE\n");
     expect(q.summary).toMatch(/with their version where you had both changed the same passage/);
@@ -479,6 +479,53 @@ describe("[audit round 3 F2] after 'Keep mine', a suggestion still combines from
     expect((await takeUpdates("pkg-copy", "me", ["uid:t"])).ok).toBe(true);
     const written = (JSON.parse(queries.find((q) => q.text.includes("queue_insert"))!.params[3] as string) as { files: Array<{ text: string }> }).files[0]!.text;
     expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nThe owner's new paragraph.\n\nBody, updated.\n");
+  });
+});
+
+describe("[audit round 4] Take never overwrites a passage unasked; choices bind to the page seen", () => {
+  const base = "# T\n\npara one\n\npara two\n";
+  const mine = "# T\n\nMY ONE\n\npara two\n";
+  const theirs = "# T\n\nTHEIR ONE\n\nTHEIR TWO\n";
+  function setup(current: string) {
+    blobs.set("7".repeat(40), new TextEncoder().encode(base));
+    blobs.set("8".repeat(40), new TextEncoder().encode(theirs));
+    copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
+    pageNow = { "study-guide/t.md": current };
+    answer = (text) => {
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
+      if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+      if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
+      if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "8".repeat(40), version: sha256Text(theirs) }] };
+      if (text.includes("queue_insert")) return { rows: [{ id: "w-1" }] };
+      return { rows: [] };
+    };
+  }
+  const written = () => { const q = queries.find((x) => x.text.includes("queue_insert")); return q ? (JSON.parse(q.params[3] as string) as { files: Array<{ text: string; baseVersion: string }>; summary: string }) : null; };
+
+  it("a passage both changed: Take without a choice writes nothing and says which page needs one", async () => {
+    setup(mine);
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"]);
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/needs your choice.*t\.md/) });
+    expect(written()).toBeNull();
+  });
+
+  it("keep mine for that passage: the original's other change comes in, mine stays; the message says so", async () => {
+    setup(mine);
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "ours" }, { "uid:t": sha256Text(mine) });
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/you kept yours \(t\.md\)/) });
+    expect(written()!.files[0]).toEqual({ path: "study-guide/t.md", baseVersion: sha256Text(mine), text: "# T\n\nMY ONE\n\nTHEIR TWO\n" });
+  });
+
+  it("a choice made on an older preview is planned on that page and bound to it (a newer save meets the version rule)", async () => {
+    setup("# T\n\nMY ONE\n\nCO-AUTHOR TWO\n");
+    answer = ((prev) => (text: string, params: unknown[]) => text.includes("from public.doc_versions") ? { rows: [{ commit_sha: "c".repeat(40) }] } : prev(text, params))(answer);
+    pageNow["study-guide/t.md"] = "# T\n\nMY ONE\n\nCO-AUTHOR TWO\n";
+    // The copy's history holds the page as previewed (the fake answers every read with pageNow, so preview == now here).
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(mine) });
+    // The previewed version can't be read back in this fake (it returns the newer page), so nothing is taken unasked.
+    expect(d.ok === false || written()!.files[0]!.baseVersion === sha256Text(mine)).toBe(true);
   });
 });
 

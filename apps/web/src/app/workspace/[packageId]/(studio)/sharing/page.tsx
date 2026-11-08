@@ -6,7 +6,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { pageName } from "@/lib/page-name";
-import { newKey, newPages, pendingUpdates, rebuildLink, refreshUpstream, suggestable, updateDifference, upstreamLink } from "@/lib/upstream";
+import { newKey, newPages, pendingUpdates, rebuildLink, refreshUpstream, suggestable, updateDifference, upstreamLink, type UpdateDifference } from "@/lib/upstream";
 import { diffLines, licenceLabelOf } from "@alembic/package-ops";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
@@ -125,7 +125,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                         ))}
                       </ul>
                     </fieldset> : null}
-                    {difference && diffKey ? <Difference d={difference} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
+                    {difference && diffKey ? <Difference d={difference} k={diffKey} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
                       <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
@@ -235,20 +235,47 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
 }
 
 /** "See the difference": this course's page now against the page after Take (blind re-check R2), markup muted. */
-function Difference({ d }: { d: { localPath: string; mine: string | null; after: string; combined: boolean; replaced: boolean } }) {
-  const x = diffLines(d.mine ?? "", d.after);
+function Lines({ a, b, fallback }: { a: string; b: string; fallback: string }) {
+  const x = diffLines(a, b);
+  return x.ok ? (
+    <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
+      {x.lines.map((l, k) => l.op === "fold"
+        ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
+        : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${isMarkup(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
+    </pre>
+  ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{fallback}</pre>;
+}
+
+/**
+ * "See the difference" before Take (audit round 4 A1/A2): the page after taking, or, where you and the original
+ * changed the same passage, both results and a choice; the version seen is sent with it, so a newer save is kept.
+ */
+function Difference({ d, k }: { d: UpdateDifference; k: string }) {
   return (
     <section className="rounded border border-edge-soft p-2" data-testid="update-difference">
-      <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "your page now (−) and after taking (+)"}</p>
-      {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept; where you and the original changed the same passage, the original&apos;s is taken.</p> : null}
-      {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original&apos;s (your version stays in History).</p> : null}
-      {x.ok ? (
-        <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
-          {x.lines.map((l, k) => l.op === "fold"
-            ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-            : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${isMarkup(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
-        </pre>
-      ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{d.after}</pre>}
+      {d.version ? <input type="hidden" name={`v:${k}`} value={d.version} /> : null}
+      {d.kind === "after" ? (
+        <>
+          <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "your page now (−) and after taking (+)"}</p>
+          {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept, combined with the original&apos;s.</p> : null}
+          {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original&apos;s (your version stays in History).</p> : null}
+          <Lines a={d.mine ?? ""} b={d.after} fallback={d.after} />
+        </>
+      ) : (
+        <>
+          <p className="text-xs font-medium text-warn">{d.whole ? "Your page and the original's can't be combined passage by passage: choose which page to keep." : "You and the original changed the same passage: choose which to keep. Everything else is combined either way."}</p>
+          <p className="mt-2 text-xs uppercase tracking-wide text-muted">{d.whole ? "Keeping your page" : "Keeping your version of that passage"}</p>
+          <Lines a={d.mine ?? ""} b={d.keepMine} fallback={d.keepMine} />
+          <p className="mt-2 text-xs uppercase tracking-wide text-muted">{d.whole ? "Taking the original's page (yours stays in History)" : "Taking the original's version of that passage"}</p>
+          <Lines a={d.mine ?? ""} b={d.takeTheirs} fallback={d.takeTheirs} />
+          <fieldset className="mt-2 flex flex-wrap gap-x-4 text-sm">
+            <legend className="sr-only">For {pageName(d.localPath)}</legend>
+            <label className="flex items-center gap-2"><input type="radio" name={`c:${k}`} value="ours" defaultChecked /> {d.whole ? "Keep my page" : "Keep mine for that passage"}</label>
+            <label className="flex items-center gap-2"><input type="radio" name={`c:${k}`} value="theirs" /> {d.whole ? "Take the original's page" : "Take the original's for that passage"}</label>
+          </fieldset>
+          <p className="mt-1 text-xs text-muted">Then press “Take the original&apos;s text” below.</p>
+        </>
+      )}
     </section>
   );
 }

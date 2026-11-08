@@ -45,12 +45,37 @@ const strictOverlap = (a: LineHunk, b: LineHunk) =>
   (a.start < b.end && b.start < a.end) || (a.start === b.start && a.start === a.end && b.start === b.end) ||
   (a.start === a.end && b.start < a.start && a.start < b.end) || (b.start === b.end && a.start < b.start && b.start < a.end);
 
+/**
+ * A blank-line hunk that touches the other side's text, moved to an equivalent place clear of every other hunk (a
+ * blank line removed or added among several blank lines may be any of them), or left where it is when none is.
+ */
+function moveClear(base: readonly string[], h: Tagged, all: readonly Tagged[]): Tagged {
+  const blankHunk = base.slice(h.start, h.end).every(isBlank) && h.lines.every(isBlank);
+  const others = all.filter((x) => x !== h);
+  const clashes = (c: LineHunk) => others.some((o) => c.start <= o.end && o.start <= c.end);
+  if (!blankHunk || !clashes(h)) return h;
+  for (const dir of [1, -1]) {
+    let c: Tagged = h;
+    for (;;) {
+      const s0 = c.start + dir, e0 = c.end + dir;
+      if (s0 < 0 || e0 > base.length) break;
+      // Equivalent only over blank lines: a deletion slides over its equal first/last line, an insertion over a blank neighbour.
+      const over = dir > 0 ? (c.start === c.end ? base[c.start] : base[c.end]) : (c.start === c.end ? base[c.start - 1] : base[c.start - 1]);
+      if (over === undefined || !isBlank(over)) break;
+      c = { ...c, start: s0, end: e0 };
+      if (!clashes(c)) return c;
+    }
+  }
+  return h;
+}
+
 /** Apply hunks (of one base slice starting at `offset`) to that slice. */
 function apply(slice: readonly string[], offset: number, hunks: readonly LineHunk[]): string[] {
   const out = [...slice];
   for (const h of [...hunks].sort((a, b) => b.start - a.start || (b.end - b.start) - (a.end - a.start))) out.splice(h.start - offset, h.end - h.start, ...h.lines);
   return out;
 }
+const isBlank = (l: string) => l.trim() === "";
 const eq = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, k) => x === b[k]);
 
 /**
@@ -74,6 +99,13 @@ export function combineThreeWay(base: string, ours: string, theirs: string, onOv
     if (twin) { matched.add(twin); tagged.push({ ...h, side: "both" }); } else tagged.push({ ...h, side: "o" });
   }
   for (const h of t) if (!matched.has(h)) tagged.push({ ...h, side: "t" });
+  // A blank-line change next to the other side's text moves clear of it where it can (audit round 4 A1).
+  for (let k = 0; k < tagged.length; k++) {
+    const h = tagged[k]!;
+    if (h.side === "both") continue;
+    const writer = tagged.some((x) => x.side !== h.side && x.side !== "both" && x.lines.some((l) => !isBlank(l)) && x.start <= h.end && h.start <= x.end);
+    if (writer) tagged[k] = moveClear(lines, h, tagged);
+  }
   tagged.sort((a, b) => a.start - b.start || a.end - b.end);
   // Regions: hunks that overlap or touch, chained.
   const regions: Tagged[][] = [];
@@ -100,8 +132,17 @@ export function combineThreeWay(base: string, ours: string, theirs: string, onOv
     // A passage `theirs` shortens (more non-blank lines removed than written) is a removal of the page's text.
     const nonBlank = (xs: readonly string[]) => xs.filter((l) => l.trim() !== "").length;
     const removes = opts.deletionsAsk === true && onlyT.some((h) => nonBlank(lines.slice(h.start, h.end)) > nonBlank(h.lines));
+    // A side that changes only blank lines in this region yields to the other side's version of it (audit round 4 A1:
+    // a trimmed or collapsed blank line never removes a paragraph written next to it, nor glues two together).
+    // (Only against a side that writes text there: blank-line changes next to a deletion still combine.)
+    const writes = (hs: readonly LineHunk[]) => hs.some((h) => h.lines.some((l) => !isBlank(l)));
+    const blankOnly = (hs: readonly LineHunk[]) => hs.length > 0 && hs.every((h) => lines.slice(h.start, h.end).every(isBlank) && h.lines.every(isBlank));
     if (!removes && (!onlyO.length || !onlyT.length || eq(oursVer, theirsVer))) {
       out.push(...(onlyT.length && !onlyO.length ? theirsVer : oursVer));
+    } else if (!removes && blankOnly(onlyT) && writes(onlyO)) {
+      out.push(...oursVer); // a blank-line change that couldn't be moved clear of the other side's text yields to it
+    } else if (!removes && blankOnly(onlyO) && writes(onlyT)) {
+      out.push(...theirsVer);
     } else {
       const insertedO = new Set(onlyO.flatMap((h) => h.lines));
       const composable = !removes && onlyO.every((a) => onlyT.every((b) => !strictOverlap(a, b))) && !onlyT.some((h) => h.lines.some((l) => insertedO.has(l)));

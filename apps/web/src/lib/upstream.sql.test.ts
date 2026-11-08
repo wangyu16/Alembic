@@ -322,3 +322,19 @@ describe("[0082] the merge base (audit round 3 F2/F5)", () => {
     expect((await row()).merge_version).toBe(V("5"));
   });
 });
+
+describe("[0083] a course's own site files are never linked (audit round 4 A3)", () => {
+  it("the rebuild statement records and checks the link in one go; old links to README/LICENSE/CITATION are removed by 0083", async () => {
+    const orig = await seedPackage(db, { owner });
+    const mine = await seedPackage(db, { owner: adopter });
+    // The statement rebuildLink runs: record and verify together.
+    await svc(`with r as (select public.upstream_link_record($1, $2, 'T', null, $3, $4, 'CC-BY-4.0', $5::jsonb) as x) select public.upstream_merge_verify($1) from r`,
+      [mine, orig, adopter, "a".repeat(40), JSON.stringify([entry("uid:x", "study-guide/x.md")])]);
+    const rows = (await svc<{ merge_version: string | null }>(`select merge_version from public.upstream_files where package_id = $1`, [mine])).rows;
+    expect(rows).toEqual([{ merge_version: null }]); // the hint isn't in this course's history: no proven base
+    // 0083's delete, run again here (it ran once at migration): an own site file link is removed.
+    await svc(`insert into public.upstream_files (package_id, file_key, upstream_path, local_path, upstream_version, local_version) values ($1, 'path:README.md', 'README.md', 'README.md', $2, $2)`, [mine, V("1")]);
+    await svc(`delete from public.upstream_files where upstream_path in ('README.md', 'LICENSE', 'CITATION.cff') or local_path in ('README.md', 'LICENSE', 'CITATION.cff')`);
+    expect((await svc(`select 1 from public.upstream_files where package_id = $1 and upstream_path = 'README.md'`, [mine])).rows).toEqual([]);
+  });
+});

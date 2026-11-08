@@ -73,6 +73,9 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
       const baseText = bv[0] ? await c!.repo.readFile(bv[0].commit_sha, path) : null;
       if (current !== null && baseText !== null && textVersion(baseText) === baseVersion) {
         const m = combineThreeWay(baseText, current, file!.text, "theirs");
+        // The button promised every other change stays: too long to combine here is said, never a whole-page restore
+        // instead (audit round 4 LOW). The item stays open.
+        if (!m.ok) back(to, "This page is too long to take only the passage where the two changes met. To bring back one whole version, use Restore in the list below.");
         if (m.ok && m.text !== file!.text) combined = m.text;
       }
     }

@@ -121,11 +121,11 @@ export default async function SuggestionsPage({ params, searchParams }: { params
             })}
             {decides ? (
               <div className="mt-3 flex flex-wrap items-start gap-3">
-                {plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? (
-                  <form id={`accept-${r.id}`} action={acceptSuggestionAction.bind(null, packageId, r.id, "pages")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept with these choices</SubmitButton></form>
-                ) : (
-                  <form action={acceptSuggestionAction.bind(null, packageId, r.id, "none")}><SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">Accept</SubmitButton></form>
-                )}
+                {/* The page versions previewed go with the choice (audit round 4 A2): a newer save is kept, not overwritten. */}
+                <form id={`accept-${r.id}`} action={acceptSuggestionAction.bind(null, packageId, r.id, plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? "pages" : "none")}>
+                  {plans.get(r.id)!.filter((p) => p.current !== null).map((p) => <input key={p.file.path} type="hidden" name={`v:${p.file.path}`} value={textVersion(p.current!)} />)}
+                  <SubmitButton className="btn btn-primary btn-sm" pending="Accepting…">{plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? "Accept with these choices" : "Accept"}</SubmitButton>
+                </form>
                 {/* Two steps (blind round A LOW): opening Decline offers the note before anything is sent. */}
                 <details className="min-w-0 flex-1">
                   <summary className="btn btn-ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden">Decline…</summary>
