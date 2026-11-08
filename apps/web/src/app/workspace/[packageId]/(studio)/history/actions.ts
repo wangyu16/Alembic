@@ -70,7 +70,10 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
     if (kind === "text" && baseVersion && file!.text !== null) {
       const current = await c!.repo.readFile(head, path);
       const { rows: bv } = await sql!.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, path, baseVersion]);
-      const baseText = bv[0] ? await c!.repo.readFile(bv[0].commit_sha, path) : null;
+      const baseText = bv[0] ? await c!.repo.readFile(bv[0].commit_sha, path).catch(() => null) : null;
+      // The base is known but can't be read (or doesn't match): the button promised every other change stays, so it
+      // refuses, never a whole-page restore instead (audit round 5 residue). The item stays open.
+      if (bv[0] && (baseText === null || textVersion(baseText) !== baseVersion)) back(to, "This page can't be combined just now, so nothing changed. Please try again in a moment, or use Restore in the list below to bring back one whole version.");
       if (current !== null && baseText !== null && textVersion(baseText) === baseVersion) {
         const m = combineThreeWay(baseText, current, file!.text, "theirs");
         // The button promised every other change stays: too long to combine here is said, never a whole-page restore

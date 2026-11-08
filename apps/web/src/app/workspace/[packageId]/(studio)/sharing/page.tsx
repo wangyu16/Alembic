@@ -7,7 +7,7 @@ import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { pageName } from "@/lib/page-name";
 import { newKey, newPages, pendingUpdates, rebuildLink, refreshUpstream, suggestable, updateDifference, upstreamLink, type UpdateDifference } from "@/lib/upstream";
-import { diffLines, licenceLabelOf } from "@alembic/package-ops";
+import { diffLines, licenceLabelOf, sha256Text } from "@alembic/package-ops";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
 import { JOB_SIZES } from "../assistant/sizes";
@@ -268,6 +268,9 @@ function Difference({ d, k }: { d: UpdateDifference; k: string }) {
           <Lines a={d.mine ?? ""} b={d.keepMine} fallback={d.keepMine} />
           <p className="mt-2 text-xs uppercase tracking-wide text-muted">{d.whole ? "Taking the original's page (yours stays in History)" : "Taking the original's version of that passage"}</p>
           <Lines a={d.mine ?? ""} b={d.takeTheirs} fallback={d.takeTheirs} />
+          {/* What each option writes, exactly as shown (audit round 5 B1): anything else at Take asks again. */}
+          <input type="hidden" name={`h:ours:${k}`} value={sha256Text(d.keepMine)} />
+          <input type="hidden" name={`h:theirs:${k}`} value={sha256Text(d.takeTheirs)} />
           <fieldset className="mt-2 flex flex-wrap gap-x-4 text-sm">
             <legend className="sr-only">For {pageName(d.localPath)}</legend>
             <label className="flex items-center gap-2"><input type="radio" name={`c:${k}`} value="ours" defaultChecked /> {d.whole ? "Keep my page" : "Keep mine for that passage"}</label>

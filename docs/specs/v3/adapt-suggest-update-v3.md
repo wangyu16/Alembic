@@ -291,3 +291,13 @@ when Course sharing lists new pages: one listing and one settings read).
 | A4 (LOW) a rebuilt link could keep unverified bases if the check failed | record and check in one statement (one transaction) | `upstream.audit4.test.ts` A4; `upstream.sql.test.ts` [0083] |
 | note: "Use the other version" fell back to a whole page on a too-long page | refused in plain words, the item stays open | `history/actions.ts` |
 
+**Audit round 5 (on 46c4bc2): no HIGH (stop rule met); 2 MEDIUM, 2 LOW and a residue; fixed.** Probes adopted:
+`packages/package-ops/src/three-way.audit5.test.ts`, `apps/web/src/lib/upstream.audit5.test.ts`; all pass.
+
+| Finding | Fix | Test |
+|---|---|---|
+| B1 + B2 (MEDIUM) a choice could write text never previewed (the original published again; a base read failed and the plan flipped to a whole page) | "write only what was previewed": each previewed option posts the hash of its exact text (`h:ours:<key|path>`, `h:theirs:…`); a chosen page is written only if the text recomputed at click time matches, else nothing is written for it and it asks again ("changed since you looked"). Take requires the hash for any choice. A failed base read (blob or history, at Take, at Accept, or of the page seen) is "can't be read right now, try again", never no base | `upstream.audit5.test.ts` B1a, B1b, B2; `upstream.test.ts` [audit round 5 B1] |
+| B3 (LOW) a whole page queued against no version was reported as taken | counted as "kept as the other version", and the message says so | `upstream.audit5.test.ts` B3 |
+| B4 (LOW) moveClear treated any two blank lines as equal | a pure insertion or deletion slides only over an exactly equal line (insertions rotate); a blank-line change with a single possible place is exact and combines as any other; only one whose place was ambiguous and every place touched the other side's text yields | `three-way.audit5.test.ts` B4 and its property searches (20 000 cases each) |
+| residue "Use the other version" with a known base that reads null or doesn't match | refused with a plain message, the item stays open; never a whole-page restore | `history/actions.ts` |
+

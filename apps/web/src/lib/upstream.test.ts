@@ -192,7 +192,7 @@ describe("adapting reads the original (§2)", () => {
       record: async () => true, link: async () => {},
     });
     expect(given).toBe(r.client);
-  });
+  }, 30_000); // allocates and hashes about 200 MB of fake files: slow on a busy machine
 });
 
 describe("accepting a suggestion (§3)", () => {
@@ -513,7 +513,8 @@ describe("[audit round 4] Take never overwrites a passage unasked; choices bind 
 
   it("keep mine for that passage: the original's other change comes in, mine stays; the message says so", async () => {
     setup(mine);
-    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "ours" }, { "uid:t": sha256Text(mine) });
+    const shown = "# T\n\nMY ONE\n\nTHEIR TWO\n";
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "ours" }, { "uid:t": sha256Text(mine) }, { "ours:uid:t": sha256Text(shown) });
     expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/you kept yours \(t\.md\)/) });
     expect(written()!.files[0]).toEqual({ path: "study-guide/t.md", baseVersion: sha256Text(mine), text: "# T\n\nMY ONE\n\nTHEIR TWO\n" });
   });
@@ -526,6 +527,31 @@ describe("[audit round 4] Take never overwrites a passage unasked; choices bind 
     const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(mine) });
     // The previewed version can't be read back in this fake (it returns the newer page), so nothing is taken unasked.
     expect(d.ok === false || written()!.files[0]!.baseVersion === sha256Text(mine)).toBe(true);
+  });
+});
+
+describe("[audit round 5 B1] Take writes only what was previewed", () => {
+  it("an option whose text differs from what was shown (the original published again) writes nothing and asks again", async () => {
+    const base = "# T\n\npara one\n\npara two\n";
+    const mine = "# T\n\nMY ONE\n\npara two\n";
+    blobs.set("7".repeat(40), new TextEncoder().encode(base));
+    blobs.set("9".repeat(40), new TextEncoder().encode("# T\n\nTHEIR ONE\n\nTHEIR TWO AGAIN\n"));
+    copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
+    pageNow = { "study-guide/t.md": mine };
+    const theirs = "# T\n\nTHEIR ONE\n\nTHEIR TWO AGAIN\n";
+    answer = (text) => {
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
+      if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+      if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
+      if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "9".repeat(40), version: sha256Text(theirs) }] };
+      return { rows: [] };
+    };
+    // What was shown for "theirs" before the original published again.
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(mine) }, { "theirs:uid:t": sha256Text("# T\n\nTHEIR ONE\n\npara two\n") });
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
+    expect(queries.some((q) => q.text.includes("queue_insert"))).toBe(false);
   });
 });
 

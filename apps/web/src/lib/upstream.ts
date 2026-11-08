@@ -503,11 +503,15 @@ async function planTake(i: {
   /** The page's version right after it was copied or last updated: unchanged since, a whole-page Take loses nothing. */
   localVersion: string;
 }): Promise<TakePlan> {
+  // A base that can't be READ right now is never taken for no base (audit round 5 B1b): that would turn a passage
+  // choice into a whole page. Only a base the copy can't prove (a text that doesn't match) is none.
   let base: string | null = null;
+  let readFailed: unknown = null;
   if (i.base.version !== null && i.base.blob) {
-    try { const t = new TextDecoder().decode(await i.readBlob(i.base.blob)); if (sha256Text(t) === i.base.version) base = t; } catch { base = null; }
+    try { const t = new TextDecoder().decode(await i.readBlob(i.base.blob)); if (sha256Text(t) === i.base.version) base = t; } catch (e) { readFailed = e; }
   }
-  if (base === null && i.base.version !== null) base = await i.copyBase().catch(() => null);
+  if (base === null && i.base.version !== null) base = await i.copyBase(); // a failed read throws
+  if (base === null && readFailed) throw readFailed;
   if (base === null) {
     return textVersion(i.current) === i.localVersion || i.current === i.theirs
       ? { kind: "clean", text: i.theirs, combined: false }
@@ -537,7 +541,9 @@ async function copyTextAt(packageId: string, path: string, version: string): Pro
  * are recorded only once the write has landed (audit r1 M6): until then the pages show as being taken.
  */
 export async function takeUpdates(packageId: string, actorId: string, keys: readonly string[],
-  choices: Readonly<Record<string, "ours" | "theirs">> = {}, previewed: Readonly<Record<string, string>> = {}): Promise<Decision> {
+  choices: Readonly<Record<string, "ours" | "theirs">> = {}, previewed: Readonly<Record<string, string>> = {},
+  /** The hash of each option's exact text as previewed, `ours:<key>` / `theirs:<key>` (audit round 5 B1). */
+  hashes: Readonly<Record<string, string>> = {}): Promise<Decision> {
   const sql = directDb();
   if (!sql) return { ok: false, message: "This course can't be reached right now." };
   const refused = await decider(sql, packageId, actorId);
@@ -573,6 +579,7 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const choseMine: string[] = [];
   const choseTheirs: string[] = [];
   const needChoice: string[] = [];
+  const changedSince: string[] = [];
   try {
     for (const r of chosen) {
       const pub = blobOf.get(r.upstream_path);
@@ -597,6 +604,9 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
         const pick = choices[r.file_key];
         if (!pick || !seen) { needChoice.push(r.local_path); continue; } // never overwritten unasked
         text = pick === "theirs" ? t.takeTheirs : t.keepMine;
+        // Written only if it is exactly what was previewed (audit round 5 B1: the original may have published again,
+        // or the plan changed since); otherwise the page asks again.
+        if (hashes[`${pick}:${r.file_key}`] !== sha256Text(text)) { changedSince.push(r.local_path); continue; }
         (pick === "theirs" ? choseTheirs : choseMine).push(r.local_path);
       }
       items.push({ file: { path: r.local_path, baseVersion: textVersion(page), text }, bytes: Buffer.byteLength(text, "utf8"), key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(text), upstreamBlob: pub.blob_sha });
@@ -609,13 +619,14 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
       items.push({ file: { path: p.upstream_path, baseVersion: current === null ? null : textVersion(current), text: theirs }, bytes: Buffer.byteLength(theirs, "utf8"),
         key: lineageKey(p.upstream_path, theirs), upstreamVersion: p.version!, localVersion: sha256Text(theirs), upstreamBlob: p.blob_sha, add: { upstreamPath: p.upstream_path } });
     }
-  } catch {
-    return { ok: false, message: "The original's files can't be read right now. Please try again." };
+  } catch (e) {
+    return { ok: false, message: githubBusyMessage(e) ?? "The original's files can't be read right now, so nothing was taken. Please try again." };
   }
   const goneNote = gone.length ? ` Not taken, because you moved or removed ${gone.length === 1 ? "it" : "them"} here: ${gone.map((p) => p.split("/").pop()).join(", ")}.` : "";
   const named = (ps: string[]) => ps.map((p) => p.split("/").pop()).join(", ");
+  const changedNote = changedSince.length ? ` The page changed since you looked (${named(changedSince)}): look at the difference again and choose.` : "";
   const choiceNote = needChoice.length ? ` ${needChoice.length === 1 ? "One page needs" : `${needChoice.length} pages need`} your choice where you and the original changed the same passage (${named(needChoice)}): open “see the difference”, choose, and take ${needChoice.length === 1 ? "it" : "them"} again.` : "";
-  if (!items.length) return { ok: false, message: gone.length || needChoice.length ? `Nothing was taken.${choiceNote}${goneNote}` : "The original's files can't be read right now. Please try again." };
+  if (!items.length) return { ok: false, message: gone.length || needChoice.length || changedSince.length ? `Nothing was taken.${changedNote}${choiceNote}${goneNote}` : "The original's files can't be read right now. Please try again." };
   // One write holds at most MAX_SYNC_FILES files and MAX_SYNC_BYTES: more are taken in several (audit r2 LOW 5).
   const chunks: number[][] = [[]];
   let size = 0;
@@ -650,7 +661,7 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const keptNote = combined ? ` Your own changes elsewhere in ${combined === 1 ? "that page are" : `${combined} of those pages are`} kept.` : "";
   const choseNote = (choseMine.length ? ` Where you both changed the same passage you kept yours (${named(choseMine)}).` : "")
     + (choseTheirs.length ? ` Where you both changed the same passage you took the original's (${named(choseTheirs)}).` : "");
-  return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${choiceNote}${goneNote}` };
+  return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
 }
 
 /**
@@ -827,7 +838,7 @@ export async function planSuggestion(upstreamId: string, files: readonly Suggest
     if (proven && base === null && current !== null && textVersion(current) === f.baseVersion) base = current;
     if (proven && base === null && sql) {
       const { rows: v } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [upstreamId, f.path, f.baseVersion]);
-      const t = v[0] ? await read(v[0].commit_sha, f.path).catch(() => null) : null;
+      const t = v[0] ? await read(v[0].commit_sha, f.path) : null; // a failed read throws: "try again", never no base (B2)
       base = t !== null && sha256Text(t) === f.baseVersion ? t : null;
     }
     out.push({ file: f, current, base, plan: planAccept({ base, current, theirs: f.text }) });
@@ -842,7 +853,9 @@ export async function planSuggestion(upstreamId: string, files: readonly Suggest
  */
 export async function acceptSuggestion(upstreamId: string, actorId: string, id: string, choice?: "ours" | "theirs" | Readonly<Record<string, "ours" | "theirs">>,
   /** The version of each page the person saw when choosing (audit round 4 A2). */
-  previewed?: Readonly<Record<string, string>>): Promise<Decision> {
+  previewed?: Readonly<Record<string, string>>,
+  /** The hash of each option's exact text as previewed, `ours:<path>` / `theirs:<path>` (audit round 5 B2). */
+  hashes?: Readonly<Record<string, string>>): Promise<Decision> {
   // One choice for every page, or one per page (audit round 3 LOW: a page that can't be combined is asked on its own).
   const choiceFor = (path: string) => (typeof choice === "object" ? choice[path] : choice);
   const sql = directDb();
@@ -859,33 +872,51 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
     return { ok: false, message: "That suggestion is for another course." };
   }
   let planned: PlannedFile[] | null;
-  try { planned = await planSuggestion(upstreamId, row.files); } catch (e) { planned = null; if (githubBusyMessage(e)) { await reopen(sql, actorId, id); return { ok: false, message: githubBusyMessage(e)! }; } }
-  if (!planned) {
+  // A page or base that can't be read right now: try again later; never planned as if there were no base (B2).
+  const cantRead = async (e?: unknown) => {
     await reopen(sql, actorId, id);
-    return { ok: false, message: "This course can't be reached right now, so the suggestion is still open. Please try again in a moment." };
-  }
+    return { ok: false as const, message: githubBusyMessage(e) ?? "This course's pages can't be read right now, so the suggestion is still open. Please try again in a moment." };
+  };
+  try { planned = await planSuggestion(upstreamId, row.files); } catch (e) { return cantRead(e); }
+  if (!planned) return cantRead();
   // A choice binds to the page the person saw (audit round 4 A2): planned on that version and queued on it, so a newer
   // save by someone else meets the version rule and is kept, never overwritten. A choice whose page version isn't
   // known keeps the page's own passages; a whole page without it is queued so that both versions are kept.
   const unknownSeen = new Set<string>();
-  for (const p of planned) {
-    const seen = previewed?.[p.file.path];
-    if (p.current === null) continue;
-    if (!seen) { unknownSeen.add(p.file.path); continue; }
-    if (seen === textVersion(p.current)) continue;
-    const { rows: v } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [upstreamId, p.file.path, seen]);
-    const c = v[0] ? await courseRepo(upstreamId) : null;
-    const t = c && v[0] ? await c.repo.readFile(v[0].commit_sha, p.file.path).catch(() => null) : null;
-    if (t !== null && textVersion(t) === seen) {
-      p.current = t;
-      p.plan = planAccept({ base: p.base, current: t, theirs: p.file.text });
-    } else unknownSeen.add(p.file.path);
-  }
+  try {
+    for (const p of planned) {
+      const seen = previewed?.[p.file.path];
+      if (p.current === null) continue;
+      if (!seen) { unknownSeen.add(p.file.path); continue; }
+      if (seen === textVersion(p.current)) continue;
+      const { rows: v } = await sql.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [upstreamId, p.file.path, seen]);
+      const c = v[0] ? await courseRepo(upstreamId) : null;
+      const t = c && v[0] ? await c.repo.readFile(v[0].commit_sha, p.file.path) : null; // a failed read throws
+      if (t !== null && textVersion(t) === seen) {
+        p.current = t;
+        p.plan = planAccept({ base: p.base, current: t, theirs: p.file.text });
+      } else unknownSeen.add(p.file.path);
+    }
+  } catch (e) { return cantRead(e); }
   // Where both changed the same passage, the person chooses per passage (blind re-check R2): their own passage kept,
   // or theirs taken; every other change on either side is in the page either way. Without a choice, nothing is decided.
   if (planned.some((p) => (p.plan.kind === "overlap" || p.plan.kind === "no-base") && !choiceFor(p.file.path))) {
     await reopen(sql, actorId, id);
     return { ok: false, message: "This suggestion touches a passage you also changed: choose which to keep." };
+  }
+  // Written only as previewed (audit round 5 B2): a posted option's hash must match the text it would write now.
+  if (hashes) {
+    for (const p of planned) {
+      const pick = choiceFor(p.file.path);
+      if (!pick || (p.plan.kind !== "overlap" && p.plan.kind !== "no-base")) continue;
+      const posted = hashes[`${pick}:${p.file.path}`];
+      if (posted === undefined) continue;
+      const text = p.plan.kind === "overlap" ? (pick === "theirs" ? p.plan.takeTheirs : p.plan.keepOurs) : (pick === "theirs" ? p.file.text : p.current ?? "");
+      if (posted !== sha256Text(text)) {
+        await reopen(sql, actorId, id);
+        return { ok: false, message: `${pageNameOf(p.file.path)} changed since you looked, so nothing was written: look at it again and choose.` };
+      }
+    }
   }
   const files: RowFile[] = [];
   for (const p of planned) {
@@ -905,10 +936,14 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   const author = await personName(sql, row.author_id);
   const overlap = planned.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base");
   // What was actually applied (a choice on an unknown page version keeps the page's passages).
+  // A whole page queued against no version is kept as the other version, not taken (audit round 5 B3).
   const asked = planned.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base")
-    .map((p) => (p.plan.kind === "overlap" && unknownSeen.has(p.file.path) ? "ours" : choiceFor(p.file.path)));
+    .map((p) => (unknownSeen.has(p.file.path) ? (p.plan.kind === "overlap" ? "ours" : choiceFor(p.file.path) === "theirs" ? "kept" : "ours") : choiceFor(p.file.path)));
   const how = !overlap ? "" : asked.every((c) => c === "theirs") ? ", with their version where you had both changed the same passage"
-    : asked.every((c) => c === "ours") ? ", keeping your version where you had both changed the same passage" : ", choosing page by page where you had both changed the same passage";
+    : asked.every((c) => c === "ours") ? ", keeping your version where you had both changed the same passage"
+    : asked.every((c) => c === "kept") ? ", their page kept as the other version (the page changed since you looked)"
+    : ", choosing page by page where you had both changed the same passage";
+  const keptOther = asked.some((c) => c === "kept");
   let writeId: string;
   try {
     writeId = (await enqueueSync(sql, {
@@ -922,7 +957,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   }
   await sql.query(`select public.suggestion_accepted_queued($1::uuid, $2)`, [id, writeId]).catch((e) => console.error("suggestion queued:", (e as Error).message));
   return { ok: true, message: overlap
-    ? `Accepted${how}; every other change is kept. It shows in a few seconds.`
+    ? `Accepted${how}; every other change is kept. It shows in a few seconds.${keptOther ? " Where the page changed since you looked, their page is kept as the other version: choose which stays in Needs you." : ""}`
     : "Accepted: it is being brought in, combined with your page, and shows in a few seconds." };
 }
 
@@ -939,5 +974,7 @@ export async function muteSuggestions(upstreamId: string, actorId: string, userI
   try { await sql.query(`select public.suggestion_mute($1, $2, $3::uuid, $4)`, [actorId, upstreamId, userId, on]); } catch (e) { return { ok: false, message: plain(e) }; }
   return { ok: true, message: on ? "Muted: their suggestions no longer reach Needs you." : "Unmuted." };
 }
+
+const pageNameOf = (path: string) => `“${path.split("/").pop()}”`;
 
 export { personName };

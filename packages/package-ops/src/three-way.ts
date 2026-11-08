@@ -16,7 +16,7 @@ import { lineHunks, type LineHunk } from "./diff-lines";
 export type Combined = { ok: true; text: string } | { ok: false; reason: "overlap" | "too-large"; overlaps: number };
 
 type Side = "o" | "t" | "both";
-interface Tagged extends LineHunk { side: Side }
+interface Tagged extends LineHunk { side: Side; /** A blank-line change with equivalent places, all touching the other side's text. */ stuck?: boolean }
 
 /** Slide each hunk to its earliest equivalent place, never past the previous hunk of the same side. */
 function canonical(base: readonly string[], hunks: readonly LineHunk[]): LineHunk[] {
@@ -54,18 +54,39 @@ function moveClear(base: readonly string[], h: Tagged, all: readonly Tagged[]): 
   const others = all.filter((x) => x !== h);
   const clashes = (c: LineHunk) => others.some((o) => c.start <= o.end && o.start <= c.end);
   if (!blankHunk || !clashes(h)) return h;
+  // Only pure insertions or deletions slide, and only over a line exactly equal to the one that changes place
+  // (audit round 5 B4: "" and " " are different lines).
+  const insertion = h.start === h.end && h.lines.length > 0;
+  const deletion = h.lines.length === 0 && h.end > h.start;
+  if (!insertion && !deletion) return h;
+  let moved = false;
   for (const dir of [1, -1]) {
     let c: Tagged = h;
     for (;;) {
       const s0 = c.start + dir, e0 = c.end + dir;
       if (s0 < 0 || e0 > base.length) break;
-      // Equivalent only over blank lines: a deletion slides over its equal first/last line, an insertion over a blank neighbour.
-      const over = dir > 0 ? (c.start === c.end ? base[c.start] : base[c.end]) : (c.start === c.end ? base[c.start - 1] : base[c.start - 1]);
-      if (over === undefined || !isBlank(over)) break;
-      c = { ...c, start: s0, end: e0 };
+      let next: Tagged;
+      if (deletion) {
+        // Deleting [s, e) = deleting [s+1, e+1) when base[e] === base[s]; up: base[s-1] === base[e-1].
+        const equal = dir > 0 ? base[c.end] === base[c.start] : base[c.start - 1] === base[c.end - 1];
+        if (!equal) break;
+        next = { ...c, start: s0, end: e0 };
+      } else {
+        // Inserting L at p = inserting L rotated at p+1 when base[p] === L[0]; up: base[p-1] === L[last].
+        const over = dir > 0 ? base[c.start] : base[c.start - 1];
+        const edge = dir > 0 ? c.lines[0] : c.lines[c.lines.length - 1];
+        if (over === undefined || over !== edge) break;
+        const lines = dir > 0 ? [...c.lines.slice(1), over] : [over, ...c.lines.slice(0, -1)];
+        next = { ...c, start: s0, end: e0, lines };
+      }
+      c = next;
+      moved = true;
       if (!clashes(c)) return c;
     }
   }
+  // Which blank line it is was a matter of choice and every choice touches the other side's text: it yields there.
+  // A change with a single possible place is exact and combines as any other.
+  if (moved) return { ...h, stuck: true };
   return h;
 }
 
@@ -136,7 +157,7 @@ export function combineThreeWay(base: string, ours: string, theirs: string, onOv
     // a trimmed or collapsed blank line never removes a paragraph written next to it, nor glues two together).
     // (Only against a side that writes text there: blank-line changes next to a deletion still combine.)
     const writes = (hs: readonly LineHunk[]) => hs.some((h) => h.lines.some((l) => !isBlank(l)));
-    const blankOnly = (hs: readonly LineHunk[]) => hs.length > 0 && hs.every((h) => lines.slice(h.start, h.end).every(isBlank) && h.lines.every(isBlank));
+    const blankOnly = (hs: readonly Tagged[]) => hs.length > 0 && hs.some((h) => h.stuck) && hs.every((h) => lines.slice(h.start, h.end).every(isBlank) && h.lines.every(isBlank));
     if (!removes && (!onlyO.length || !onlyT.length || eq(oursVer, theirsVer))) {
       out.push(...(onlyT.length && !onlyO.length ? theirsVer : oursVer));
     } else if (!removes && blankOnly(onlyT) && writes(onlyO)) {

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
-import { diffLines, type SuggestionFile } from "@alembic/package-ops";
+import { diffLines, sha256Text, type SuggestionFile } from "@alembic/package-ops";
 import { githubBusyMessage, manyFiles, planSuggestion, type PlannedFile } from "@/lib/upstream";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
@@ -110,6 +110,9 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                   {decides && (plan.kind === "overlap" || plan.kind === "no-base") ? (
                     <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
                       <legend className="sr-only">For {pageName(f.path)}</legend>
+                      {/* What each option writes, exactly as shown (audit round 5 B2). */}
+                      <input type="hidden" form={`accept-${r.id}`} name={`h:ours:${f.path}`} value={sha256Text(plan.kind === "overlap" ? plan.keepOurs : now ?? "")} />
+                      <input type="hidden" form={`accept-${r.id}`} name={`h:theirs:${f.path}`} value={sha256Text(plan.kind === "overlap" ? plan.takeTheirs : f.text)} />
                       <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="ours" required />
                         {plan.kind === "overlap" ? "Keep my version of that passage" : "Leave my page as it is"}</label>
                       <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="theirs" required />

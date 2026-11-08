@@ -36,11 +36,14 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
   // Per-page choices where both changed the same passage (`c:<key>`), and the page version they were made on (`v:<key>`).
   const choices: Record<string, "ours" | "theirs"> = {};
   const previewed: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
   for (const [k, v] of form.entries()) {
     if (k.startsWith("c:") && (v === "ours" || v === "theirs")) choices[k.slice(2)] = v;
     if (k.startsWith("v:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) previewed[k.slice(2)] = v;
+    // The exact text each previewed option would write (`h:ours:<key>`, `h:theirs:<key>`, audit round 5 B1).
+    if (k.startsWith("h:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) hashes[k.slice(2)] = v;
   }
-  const d = what === "take" ? await takeUpdates(packageId, actor, keys, choices, previewed)
+  const d = what === "take" ? await takeUpdates(packageId, actor, keys, choices, previewed, hashes)
     : what === "keep" ? await keepMine(packageId, actor, keys)
     : what === "assistant" ? await combineWithAssistant(packageId, actor, keys, hold)
     : { ok: false as const, message: "Choose what to do with the updates." };
@@ -73,13 +76,15 @@ export async function acceptSuggestionAction(packageId: string, id: string, choi
   let byPage: Record<string, "ours" | "theirs"> | undefined;
   // The page version each choice was made on (`v:<path>`, audit round 4 A2).
   const previewed: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
   if (form) {
     for (const [k, v] of form.entries()) {
       if (k.startsWith("c:") && (v === "ours" || v === "theirs") && choice === "pages") (byPage ??= {})[k.slice(2)] = v;
       if (k.startsWith("v:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) previewed[k.slice(2)] = v;
+      if (k.startsWith("h:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) hashes[k.slice(2)] = v;
     }
   }
-  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id, byPage ?? (choice === "ours" || choice === "theirs" ? choice : undefined), previewed));
+  back(`/workspace/${packageId}/suggestions`, await acceptSuggestion(packageId, actor, id, byPage ?? (choice === "ours" || choice === "theirs" ? choice : undefined), previewed, hashes));
 }
 
 export async function declineSuggestionAction(packageId: string, id: string, form: FormData): Promise<void> {
