@@ -103,7 +103,7 @@ describe("audit4 A2: Accept applies the per-page choice to the page as it is at 
   const P2 = "# T\n\nOWNER ONE\n\nCO-AUTHOR TWO\n\npara three\n";
   it("the co-author's newer passage is kept, or the write is bound to the version previewed (P1)", async () => {
     pageNow = { "study-guide/t.md": P2 };
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: "study-guide/t.md", baseVersion: sha256Text(base), baseProof: "record", baseText: base, text: theirs }] }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: "study-guide/t.md", baseVersion: sha256Text(base), baseProof: "record", baseText: base, text: theirs }] }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     const d = await acceptSuggestion("pkg-A", "me", ID, { "study-guide/t.md": "theirs" });

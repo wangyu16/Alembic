@@ -68,7 +68,7 @@ describe("audit3 F2: a suggestion sent after 'Keep mine' carries a base the copy
     answer = (text) => text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("upstream_pending") ? { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(V2), taking: false }] }
       : { rows: [] };
-    await keepMine("pkg-copy", "me", ["uid:t"]);
+    await keepMine("pkg-copy", "me", ["uid:t"], { "uid:t": sha256Text(V2) }); // the version shown (audit round 6 H)
     const set = queries.find((q) => q.text.includes("upstream_baseline_set"))!;
     expect(JSON.parse(set.params[2] as string)).toEqual([{ key: "uid:t", upstreamVersion: sha256Text(V2) }]); // local_version untouched
     // sendSuggestion then builds the file with baseVersion = link.upstreamVersion = V2 (baseTextOf finds no copy text hashing to V2).
@@ -77,7 +77,7 @@ describe("audit3 F2: a suggestion sent after 'Keep mine' carries a base the copy
   });
 
   it("the owner's Accept then treats the missing paragraph as the adopter deleting it: a 'clean' combine removes the owner's text", async () => {
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "typo", files: [{ path: "study-guide/t.md", baseVersion: sha256Text(V2), text: copyNow }] }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "typo", files: [{ path: "study-guide/t.md", baseVersion: sha256Text(V2), text: copyNow }] }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     pageNow = { "study-guide/t.md": V2 }; // the owner's page is V2

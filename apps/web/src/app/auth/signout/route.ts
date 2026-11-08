@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requestOrigin } from "@/lib/request-origin";
 import { PUSH_DEVICE_COOKIE, isPushEndpoint } from "@/lib/web-push";
-import { PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
+import { PENDING_ADAPT_COOKIE } from "@/lib/pending-adapt";
 
 /** This browser's notifications device, from the cookie the settings switch set. */
 function pushDevice(request: Request): string | null {

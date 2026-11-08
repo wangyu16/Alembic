@@ -51,6 +51,16 @@ describe("course operations applied at the head (K1.15)", () => {
     const all = applyCourseOp(manifest([]), new Set(), { op: "addChapters", titles: ["Gases"], startParts: true }, uid);
     expect(all.ok && all.writes.length).toBe(6);
   });
+  it("[audit round 6 C] an original's chapter is added at its own place; run again (a second click, a late op), it adds nothing", () => {
+    const op = parseCourseOp({ op: "addChapters", titles: ["Chemical Kinetics"], startParts: false, slugs: ["kinetics"] })!;
+    expect(op).toEqual({ op: "addChapters", titles: ["Chemical Kinetics"], startParts: false, slugs: ["kinetics"] });
+    const r = applyCourseOp(manifest([]), new Set(["study-guide/kinetics.md"]), op, uid);
+    expect(r.ok && r.manifest.units).toEqual([{ slug: "kinetics", title: "Chemical Kinetics" }]);
+    expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "concepts/kinetics.md", "assessment-support/kinetics.md"]); // the page written first isn't started again
+    expect(applyCourseOp(manifest([{ slug: "kinetics", title: "Chemical Kinetics" }]), new Set(), op, uid)).toEqual({ ok: false, reason: "that chapter is already in the course" });
+    expect(parseCourseOp({ op: "addChapters", titles: ["A"], startParts: false, slugs: ["a", "b"] })).toBeNull();
+    expect(parseCourseOp({ op: "addChapters", titles: ["A"], startParts: false, slugs: ["../x"] })).toBeNull();
+  });
   it("[K1.15] a course that already breaks a rule can still be changed; an operation can't introduce a new break", () => {
     // "empty" lists no study guide already (made before the rule); renaming another chapter still works.
     const start = manifest([{ slug: "gases", title: "Gases" }, { slug: "empty", title: "Empty" }]);

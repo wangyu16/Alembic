@@ -32,15 +32,5 @@ export async function connectGithub(user: User): Promise<Connected> {
   return { kind: "connected" };
 }
 
-/** The adaptation waiting while the person connects GitHub (blind round A H1): which course, and the title they typed. */
-export const PENDING_ADAPT_COOKIE = "alembic-adapt";
-
-/** The waiting adaptation, only for the person who started it (audit round 3 LOW: one browser, two people). */
-export function pendingAdapt(raw: string | undefined, userId: string): { id: string; title: string } | null {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw) as { id?: unknown; title?: unknown; uid?: unknown };
-    if (v.uid !== userId) return null;
-    return typeof v.id === "string" && /^pkg-[a-z0-9-]{1,60}$/.test(v.id) ? { id: v.id, title: typeof v.title === "string" ? v.title.slice(0, 200) : "" } : null;
-  } catch { return null; }
-}
+// The waiting adaptation's cookie lives in a module without "server-only", so sign-out (and its test) can clear it.
+export { PENDING_ADAPT_COOKIE, pendingAdapt } from "@/lib/pending-adapt";

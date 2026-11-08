@@ -37,14 +37,17 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
   const choices: Record<string, "ours" | "theirs"> = {};
   const previewed: Record<string, string> = {};
   const hashes: Record<string, string> = {};
+  // The original's version each listed update showed (`u:<key>`, audit round 6 H): Keep mine declines only that.
+  const shown: Record<string, string> = {};
   for (const [k, v] of form.entries()) {
+    if (k.startsWith("u:") && typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v)) shown[k.slice(2)] = v;
     if (k.startsWith("c:") && (v === "ours" || v === "theirs")) choices[k.slice(2)] = v;
     if (k.startsWith("v:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) previewed[k.slice(2)] = v;
     // The exact text each previewed option would write (`h:ours:<key>`, `h:theirs:<key>`, audit round 5 B1).
     if (k.startsWith("h:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) hashes[k.slice(2)] = v;
   }
   const d = what === "take" ? await takeUpdates(packageId, actor, keys, choices, previewed, hashes)
-    : what === "keep" ? await keepMine(packageId, actor, keys)
+    : what === "keep" ? await keepMine(packageId, actor, keys, shown)
     : what === "assistant" ? await combineWithAssistant(packageId, actor, keys, hold)
     : { ok: false as const, message: "Choose what to do with the updates." };
   back(to, d, "#updates");

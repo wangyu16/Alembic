@@ -12,7 +12,8 @@ import { activeProfile, COURSE_WEBSITE, DEFAULT_SITE_TYPE, SITE_TYPES, HOME_PAGE
 import { addChapters, chapterPartPath, chapterPartText, CHAPTER_PARTS } from "./chapter-parts";
 
 export type CourseOp =
-  | { op: "addChapters"; titles: string[]; startParts: boolean }
+  /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
+  | { op: "addChapters"; titles: string[]; startParts: boolean; slugs?: string[] }
   | { op: "renameChapter"; slug: string; title: string }
   | { op: "moveChapter"; slug: string; toIndex: number }
   | { op: "removeChapter"; slug: string }
@@ -62,8 +63,9 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
   const slugOk = (s: unknown): s is string => typeof s === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length <= 60;
   switch (r.op) {
     case "addChapters":
+      if (r.slugs !== undefined && !(Array.isArray(r.slugs) && Array.isArray(r.titles) && r.slugs.length === r.titles.length && r.slugs.every(slugOk))) return null;
       return Array.isArray(r.titles) && r.titles.length <= 200 && r.titles.every((t) => typeof t === "string" && t.length <= 1000) && typeof r.startParts === "boolean"
-        ? { op: "addChapters", titles: r.titles as string[], startParts: r.startParts } : null;
+        ? { op: "addChapters", titles: r.titles as string[], startParts: r.startParts, ...(r.slugs ? { slugs: r.slugs as string[] } : {}) } : null;
     case "renameChapter":
       return slugOk(r.slug) && oneLine(r.title, 200) ? { op: "renameChapter", slug: r.slug, title: oneLine(r.title, 200) } : null;
     case "moveChapter":
@@ -163,11 +165,11 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     case "addChapters": {
       let r: ReturnType<typeof addChapters>;
       try {
-        r = addChapters(m, op.titles);
+        r = addChapters(m, op.titles, op.slugs ? { slugs: op.slugs } : {});
       } catch (e) {
         return { ok: false, reason: e instanceof RangeError ? e.message : "the chapters can't be added" };
       }
-      if (!r.added.length) return { ok: false, reason: "no chapter title given" };
+      if (!r.added.length) return { ok: false, reason: op.slugs ? "that chapter is already in the course" : "no chapter title given" };
       next = r.manifest;
       for (const ch of r.added) {
         for (const { part } of CHAPTER_PARTS) {

@@ -107,7 +107,7 @@ describe("audit5 B2 (MEDIUM): Accept's 'Take theirs for that passage' becomes 't
     const theirs = "# T\n\nTHEIR ONE\n\npara two\n\npara three\n";
     pageNow = { [PATH]: now };
     atCommit = { c0: { [PATH]: base } };
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: V(base), baseProof: "record", text: theirs }] }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: V(base), baseProof: "record", text: theirs }] }] }
       : text.includes("from public.doc_versions") ? { rows: [{ commit_sha: "c0" }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
@@ -127,7 +127,7 @@ describe("audit5 B3 (LOW): Accept's message says their version was taken when it
     const seen = "# T\n\nwhat the owner saw\n";
     const now = "# T\n\nsaved since by a co-author\n";
     pageNow = { [PATH]: now };
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: "0".repeat(64), text: "# T\n\ntheirs\n" }] }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: "0".repeat(64), text: "# T\n\ntheirs\n" }] }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     const d = await acceptSuggestion("pkg-A", "me", ID, { [PATH]: "theirs" }, { [PATH]: V(seen) });
@@ -145,7 +145,7 @@ describe("audit5 verified sound: a posted page version can't make Accept or Take
   const P1 = "# T\n\nOWNER ONE\n\npara two\n\npara three\n";
   const P2 = "# T\n\nOWNER ONE\n\nCO-AUTHOR TWO\n\npara three\n";
   const acceptAnswer = (versions: Record<string, string>) => (text: string, params: unknown[]) =>
-    text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: V(base), baseProof: "record", baseText: base, text: theirs }] }] }
+    (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: PATH, baseVersion: V(base), baseProof: "record", baseText: base, text: theirs }] }] }
     : text.includes("from public.doc_versions") ? { rows: versions[`${params[1]}@${params[2]}`] ? [{ commit_sha: versions[`${params[1]}@${params[2]}`] }] : [] }
     : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
     : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };

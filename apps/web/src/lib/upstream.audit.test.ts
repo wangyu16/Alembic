@@ -86,11 +86,14 @@ describe("audit: adapting reads the original only for someone who can make a cou
 describe("audit: Accept for the wrong course", () => {
   it("a suggestion decided under another course's page is reopened, not left accepted with nothing brought in", async () => {
     answer = (text) => {
-      if (text.includes("suggestion_decide") && text.includes("'accepted'")) return { rows: [{ upstream_id: "pkg-B", author_id: "a", note: "", files: [{ path: "study-guide/a.md", baseVersion: "1".repeat(64), text: "x" }] }] };
+      // (audit round 6 E: it is read before anything is decided, and the course is checked first.)
+      if ((text.includes("suggestion_decide") && text.includes("'accepted'")) || text.includes("from public.course_suggestions")) return { rows: [{ upstream_id: "pkg-B", author_id: "a", note: "", files: [{ path: "study-guide/a.md", baseVersion: "1".repeat(64), text: "x" }] }] };
       return { rows: [] };
     };
     const d = await acceptSuggestion("pkg-A", "owner-of-both", "11111111-1111-4111-8111-111111111111");
     expect(d.ok).toBe(false);
-    expect(queries.some((q) => q.text.includes("suggestion_decide") && q.text.includes("'open'")), "left accepted with no write").toBe(true);
+    const accepted = queries.some((q) => q.text.includes("suggestion_decide") && q.text.includes("'accepted'"));
+    const reopened = queries.some((q) => q.text.includes("suggestion_decide") && q.text.includes("'open'"));
+    expect(!accepted || reopened, "left accepted with no write").toBe(true);
   });
 });

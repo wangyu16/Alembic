@@ -338,3 +338,23 @@ describe("[0083] a course's own site files are never linked (audit round 4 A3)",
     expect((await svc(`select 1 from public.upstream_files where package_id = $1 and upstream_path = 'README.md'`, [mine])).rows).toEqual([]);
   });
 });
+
+describe("[0085] the offer baseline's blob for older Keep mine answers (audit round 6 G)", () => {
+  it("records the published blob where the version declined is still published; anything else is untouched", async () => {
+    const orig = await seedPackage(db, { owner });
+    const mine = await seedPackage(db, { owner: adopter });
+    await link(mine, adopter, [entry("uid:k", "study-guide/k.md", V("5")), entry("uid:g", "study-guide/g.md", V("6"))], orig);
+    const run = (await svc<{ id: string }>(`insert into public.publish_runs (package_id, by_user, working_sha, status) values ($1, $2, $3, 'committed') returning id`, [orig, owner, "d".repeat(40)])).rows[0]!.id;
+    await svc(`insert into public.published_files (package_id, path, unit, blob_sha, version, run_id) values ($1, 'study-guide/k.md', 'k', $2, $3, $4), ($1, 'study-guide/g.md', 'g', $5, $6, $4)`,
+      [orig, "5".repeat(40), V("5"), run, "7".repeat(40), V("7")]);
+    // Keep mine before 6139cf6: the version moved, the blob stayed the earlier one's.
+    await svc(`update public.upstream_files set upstream_blob = $2 where package_id = $1`, [mine, "0".repeat(40)]);
+    const { readFileSync } = await import("node:fs");
+    const sql = readFileSync(new URL("../../../../supabase/migrations/0085_v3_upstream_offer_blob_backfill.sql", import.meta.url), "utf8");
+    await svc(sql);
+    await svc(sql); // safe to run again
+    const rows = (await svc<{ file_key: string; upstream_blob: string }>(`select file_key, upstream_blob from public.upstream_files where package_id = $1 order by file_key`, [mine])).rows;
+    expect(rows).toEqual([{ file_key: "uid:g", upstream_blob: "0".repeat(40) }, { file_key: "uid:k", upstream_blob: "5".repeat(40) }]);
+  });
+});
+

@@ -17,3 +17,14 @@ describe("adding chapters (RC.26)", () => {
     expect(() => addChapters(m, Array.from({ length: MAX_NEW_CHAPTERS + 1 }, (_, i) => `Chapter ${i}`))).toThrow(RangeError);
   });
 });
+
+describe("adding a chapter at a given place (audit round 6 C, D)", () => {
+  it("the place is used as given (an original's chapter keeps its own); a place already used adds nothing; a reserved or bad one is refused", () => {
+    expect(addChapters(m, ["Chemical Kinetics"], { slugs: ["kinetics"] }).added).toEqual([{ slug: "kinetics", title: "Chemical Kinetics" }]);
+    expect(addChapters(m, ["Gases"], { slugs: ["gases"] }).added).toEqual([]);
+    expect(() => addChapters(m, ["Course"], { slugs: ["course"] })).toThrow(RangeError);
+    expect(() => addChapters(m, ["X"], { slugs: ["Not A Slug"] })).toThrow(RangeError);
+    expect(() => addChapters(m, ["X", "Y"], { slugs: ["x"] })).toThrow(RangeError);
+  });
+});
+

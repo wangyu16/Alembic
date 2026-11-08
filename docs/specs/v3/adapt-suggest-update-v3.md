@@ -150,7 +150,8 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
    its chapter (then it is new and ticked, blind round 3 P3). A chapter the copy
    doesn't have is offered in one click, "Add the chapter “<original's title>” with
    its N pages": the pages are written first, then the chapter is added under that
-   title (refused if that title would give it another place in the copy). A path-keyed file (no uid) the original
+   title at the original's own place (audit round 6 D); a repeat or retry finds the
+   same rows (audit round 6 B, C). A path-keyed file (no uid) the original
    moved shows as removed plus new.
 9. **Muting is silent** to the sender, and kept suggestions stay listed for the owner.
 10. **The adopter is not notified** of a decision by a Needs-you item; it shows on
@@ -322,4 +323,21 @@ written (marked "Superseded by blind round 3 P1" in `upstream.audit5.test.ts`).
 
 Not changed (recorded): muting stays untested live (an owner action is pending); the editor's nyml header is an
 orz-editor matter; the leftover "[bot]" items are old test data.
+
+**Audit round 6 (on 6139cf6): no HIGH (stop rule met); 2 MEDIUM, 6 LOW; fixed. Migration 0085 (to apply).** Probes adopted:
+`apps/web/src/lib/upstream.audit6.test.ts` (9, one per finding) and `packages/package-ops/src/three-way.audit6.test.ts`
+(property searches); all pass. Three audit6 probes asserted the buggy outcome literally and were changed to the fixed
+behaviour (C2: the op's place is given; D: added at the original's place, no advice; H: the version shown is posted, a
+newer one asks again); the audit round 1 "Accept for the wrong course" probe now also accepts "never decided".
+
+| Finding | Fix | Test |
+|---|---|---|
+| A (MEDIUM) a new page taken over this course's own page (an empty started page included) ignored the version previewed | over an existing page, the version shown (posted by the list, `v:new:<path>`, or by "see the difference") must still be the page now; otherwise nothing is written for it and it asks again | `upstream.audit6.test.ts` A; `upstream.test.ts` [audit round 6 A] |
+| B (MEDIUM) "Add the chapter" could leave pages queued and linked in a chapter the course doesn't list, never offered again | every step has a fixed key (the chapter and the original's published state): the pages' write, then the chapter op (waiting for it), then the links last. A partial run is still offered, and the retry finds the same rows (a write already done included) and finishes | `upstream.audit6.test.ts` B; `upstream.test.ts` [audit round 6 B, C] |
+| C (LOW) a second click queued the chapter twice ("kinetics-2") | the op carries the chapter's place (`slugs`); already there, it adds nothing (refused as "already in the course"); a click while one runs gets the same answer; the fixed keys dedupe across servers | `upstream.audit6.test.ts` C; `chapter-parts.test.ts`, `course-ops.test.ts` [audit round 6 C] |
+| D (LOW) the mismatched-place refusal advised a step that can't work | the chapter is added at the original's own place under its title; no refusal, no advice | `upstream.audit6.test.ts` D; `upstream.test.ts` [audit round 6 D] |
+| E (LOW) Accept recorded "accepted" before its checks | the suggestion is read, every check made (pages as previewed, choices, hashes), and only then decided, right before it is queued; a failed queue reopens it (tried twice), and if that fails too the message says so | `upstream.audit6.test.ts` E; `upstream.test.ts` (asks first) |
+| F (LOW) Accept put back a page deleted since the preview | a page seen and deleted since is "changed since you looked" | `upstream.audit6.test.ts` F |
+| G (LOW) a Keep mine from before 6139cf6 (no blob for the version declined) turned passage choices into a whole page | an offer baseline that can't be proven falls back to the proven merge base (passage by passage); 0085 records the blob where the declined version is still published, so its passage stays declined | `upstream.audit6.test.ts` G; `upstream.sql.test.ts` [0085] |
+| H (LOW) Keep mine declined the version current at the click | the list posts the original's version each update showed (`u:<key>`); only that is declined; a newer one is left offered with "the original changed it again since you looked". The blob recorded is only that version's (also for the assistant's combine) | `upstream.audit6.test.ts` H; `upstream.audit3.test.ts`, `upstream.test.ts` |
 

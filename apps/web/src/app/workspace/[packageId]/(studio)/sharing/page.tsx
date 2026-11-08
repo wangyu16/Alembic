@@ -113,6 +113,9 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                                 {/* A page this course already has at that place on its own: a change to it, not ticked. */}
                                 {/* New pages start ticked, also over the empty page started for a chapter added by hand (P3). */}
                                 <input type="checkbox" name="key" value={newKey(p.upstream_path)} defaultChecked={!p.exists || p.starter === true} />
+                                {/* What was shown (audit round 6 A, H): the original's version, and this course's page it would replace. */}
+                                <input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} />
+                                {p.mineVersion && diffKey !== newKey(p.upstream_path) ? <input type="hidden" name={`v:${newKey(p.upstream_path)}`} value={p.mineVersion} /> : null}
                                 <span>{pageName(p.upstream_path)}{p.exists && !p.starter ? " (your copy has its own page here: taking replaces it, yours stays in History)" : " — add to my copy"}</span>
                               </label>
                               <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(newKey(p.upstream_path))}#updates`}>{p.exists ? "see the difference" : "see it"}</Link>
@@ -129,6 +132,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                             <label className="flex items-center gap-2">
                               {/* Only pages with new text start ticked (blind round A M4); a figure can't be taken here. */}
                               <input type="checkbox" name="key" value={r.file_key} defaultChecked={!r.is_binary} />
+                              {r.upstream_version ? <input type="hidden" name={`u:${r.file_key}`} value={r.upstream_version} /> : null}
                               <span>{pageName(r.local_path)}</span>
                             </label>
                             {r.is_binary ? <span className="text-xs text-muted">(a figure: see it on the original&apos;s website)</span>
@@ -163,7 +167,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                     <p className="text-muted">Also new in the original: figures, which can&apos;t be taken here (see them on its website).</p>
                     <ul className="space-y-0.5">
                       {notAddable.map((p) => (
-                        <li key={p.upstream_path}>{pageName(p.upstream_path)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /></li>
+                        <li key={p.upstream_path}>{pageName(p.upstream_path)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /><input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} /></li>
                       ))}
                     </ul>
                     <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>

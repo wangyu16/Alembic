@@ -203,14 +203,14 @@ describe("accepting a suggestion (§3)", () => {
   const reopened = () => queries.some((q) => q.text.includes("suggestion_decide") && q.text.includes("'open'"));
 
   it("[L3] decides for this course only (the course is passed to the database)", async () => {
-    answer = (text) => (text.includes("'accepted'") ? { rows: [decided] } : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] } : { rows: [] });
+    answer = (text) => ((text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [decided] } : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] } : { rows: [] });
     expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs")).ok).toBe(true);
     expect(queries.find((q) => q.text.includes("'accepted'"))!.params).toContain("pkg-A");
     expect(reopened()).toBe(false);
   });
 
   it("[L4] reopened only when the change couldn't be queued, not when recording the queue id failed", async () => {
-    answer = (text) => (text.includes("'accepted'") ? { rows: [decided] } : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] } : { rows: [] });
+    answer = (text) => ((text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [decided] } : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] } : { rows: [] });
     failOn = /suggestion_accepted_queued/;
     expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111", "theirs")).ok).toBe(true);
     expect(reopened()).toBe(false);
@@ -264,7 +264,7 @@ describe("blind round A: accepting combines with the page now (H2)", () => {
   const ownerNow = "# Introduction\n\nThe owner's opening.\n\nStart writing here.\n\nSome test message.\n";
   const theirs = "# Introduction\n\nStart writing here.\n\nSome test message.\n\nTheir closing line.\n";
   function accepting(current: string, files: Array<Record<string, unknown>>) {
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "closing line", files }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "closing line", files }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     pageNow = { "study-guide/introduction.md": current };
@@ -353,13 +353,22 @@ describe("blind re-check A2: the original's new pages (R1)", () => {
 
   it("a page the copy made on its own at the same place is taken as a change to it (on the page now), never a second page", async () => {
     original(true);
-    expect((await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`])).ok).toBe(true);
+    // Posted with the version of the page the list showed (audit round 6 A).
+    expect((await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my own slides\n") })).ok).toBe(true);
     expect(queued()[0]!.files[0]).toMatchObject({ path: SLIDES, baseVersion: sha256Text("my own slides\n") });
+  });
+
+  it("[audit round 6 A] over a page of this course's own: without the version shown, or with an older one, nothing is written", async () => {
+    original(true);
+    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my slides as they were\n") });
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
+    expect(await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`])).toMatchObject({ ok: false });
+    expect(queued()).toEqual([]);
   });
 
   it("Keep mine for a new page: it isn't offered again until the original changes it", async () => {
     original(false);
-    expect((await keepMine("pkg-copy", "me", [`new:${SLIDES}`])).ok).toBe(true);
+    expect((await keepMine("pkg-copy", "me", [`new:${SLIDES}`], { [`new:${SLIDES}`]: sha256Text(slidesText) })).ok).toBe(true);
     const skip = queries.find((q) => q.text.includes("upstream_skip"))!;
     expect(JSON.parse(skip.params[2] as string)).toEqual([{ upstreamPath: SLIDES, version: sha256Text(slidesText) }]);
     expect(queued()).toEqual([]);
@@ -401,7 +410,7 @@ describe("blind re-check A2: no choice drops an unrelated edit (R2)", () => {
   const owner = base.replace("para one", "OWNER'S ONE").replace("para two", "owner's two");
   const theirs = base.replace("para two", "their two").replace("para three", "THEIR THREE");
   function accepting() {
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: theirs, baseText: base }] }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "", files: [{ path: "study-guide/introduction.md", baseVersion: sha256Text(base), text: theirs, baseText: base }] }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     pageNow = { "study-guide/introduction.md": owner };
@@ -413,7 +422,8 @@ describe("blind re-check A2: no choice drops an unrelated edit (R2)", () => {
     const d = await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111");
     expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/choose which to keep/) });
     expect(queries.some((q) => q.text.includes("queue_insert"))).toBe(false);
-    expect(queries.some((q) => q.text.includes("suggestion_decide") && q.text.includes("'open'"))).toBe(true);
+    // Nothing is decided before every check has passed (audit round 6 E), so there is nothing to reopen.
+    expect(queries.some((q) => q.text.includes("suggestion_decide"))).toBe(false);
   });
 
   it("keeping yours: their other changes and your other edits are all kept; History says what landed", async () => {
@@ -455,7 +465,7 @@ describe("[audit round 3 F2] after 'Keep mine', a suggestion still combines from
     // The owner's side: their page is V2; accepting combines the typo fix and keeps their paragraph.
     queries.length = 0;
     pageNow = { "study-guide/t.md": V2 };
-    answer = (text) => text.includes("'accepted'") ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "typo", files }] }
+    answer = (text) => (text.includes("'accepted'") || text.includes("from public.course_suggestions")) ? { rows: [{ upstream_id: "pkg-A", author_id: "a", note: "typo", files }] }
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     expect((await acceptSuggestion("pkg-A", "me", "11111111-1111-4111-8111-111111111111")).ok).toBe(true);
@@ -623,18 +633,31 @@ describe("[blind round 3 P3] the original's chapters, in one click, by its own t
     const [write, op] = inserts();
     expect(JSON.parse(write!.params[3] as string).files).toEqual([{ path: page, baseVersion: null, text }]);
     expect(op!.params[1]).toBe("courseop");
-    expect(JSON.parse(op!.params[3] as string).op).toEqual({ op: "addChapters", titles: ["Kinetics"], startParts: false });
+    expect(JSON.parse(op!.params[3] as string).op).toEqual({ op: "addChapters", titles: ["Kinetics"], startParts: false, slugs: ["kinetics"] });
     expect(op!.params[8]).toBe("w-9");
     const add = queries.find((q) => q.text.includes("upstream_link_add"))!;
     expect(JSON.parse(add.params[2] as string)).toEqual([expect.objectContaining({ upstreamPath: page, taking: expect.objectContaining({ writeId: "w-9" }) })]);
   });
 
-  it("refused, with nothing written, when the original's title would give the chapter another place here", async () => {
+  it("[audit round 6 D] added at the original's own place even when its title would give another one", async () => {
     const page = chapterPartPath(PART, "kinetics");
     setUp(page, "# K\n", { copyUnits: [], originalUnits: [{ slug: "kinetics", title: "Chemical Kinetics" }] });
-    const d = await addOriginalChapter("pkg-copy", "me", "kinetics");
-    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/“Chemical Kinetics” can't be added for you here/) });
-    expect(inserts()).toEqual([]);
+    expect(await addOriginalChapter("pkg-copy", "me", "kinetics")).toMatchObject({ ok: true });
+    expect(JSON.parse(inserts()[1]!.params[3] as string).op).toMatchObject({ titles: ["Chemical Kinetics"], slugs: ["kinetics"] });
+  });
+
+  it("[audit round 6 B, C] every step has a fixed key: a retry finds the same rows; the links come last", async () => {
+    const page = chapterPartPath(PART, "kinetics");
+    setUp(page, "# Kinetics\n\nRates.\n", { copyUnits: [], originalUnits: [{ slug: "kinetics", title: "Kinetics" }] });
+    failOn = /upstream_link_add/;
+    expect((await addOriginalChapter("pkg-copy", "me", "kinetics")).ok).toBe(false);
+    const first = inserts().map((q) => q.params[2]);
+    failOn = null;
+    queries.length = 0;
+    expect((await addOriginalChapter("pkg-copy", "me", "kinetics")).ok).toBe(true); // still offered: nothing was linked
+    expect(inserts().map((q) => q.params[2])).toEqual(first);
+    const order = queries.map((q) => (q.text.includes("queue_insert") ? (q.params[1] as string) : q.text.includes("upstream_link_add") ? "link" : null)).filter(Boolean);
+    expect(order).toEqual(["sync", "courseop", "link"]);
   });
 
   it("a page whose place holds only the empty page started for its chapter is offered as new (ticked); a page with writing isn't", async () => {
