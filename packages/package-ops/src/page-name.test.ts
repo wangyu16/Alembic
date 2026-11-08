@@ -11,4 +11,8 @@ describe("pageName", () => {
     expect(pageName("study-guide/ideal-gas_law.md")).toMatch(/^Ideal gas law/);
     expect(pageName("notes/extra-notes.md")).toBe("Extra notes");
   });
+  it("[blind round 4 S5] a chapter's part takes the chapter's title as written, from the course's chapter list", () => {
+    expect(pageName("study-guide/blind-a3-new-chapter.md", [{ slug: "blind-a3-new-chapter", title: "Blind A3 new chapter" }])).toBe("Blind A3 new chapter · Study guide");
+    expect(pageName("study-guide/blind-a3-new-chapter.md", [])).toBe("Blind a3 new chapter · Study guide");
+  });
 });

@@ -7,6 +7,7 @@ import { LocalTime } from "@/lib/local-time";
 import { directDb } from "@/lib/db";
 import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
+import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
 import { restoreVersionAction } from "../history/actions";
@@ -61,13 +62,22 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
   // Two-version items whose common base is unknown: "Use the other version" then replaces the whole page, and says so.
   const wholeOf = new Set<string>();
+  // The version that was put in the page when the two changes met, so "see the difference" compares the two
+  // versions that met, not the page now with its later edits (blind round 4 LOW).
+  const topCommitOf = new Map<string, string>();
   const sqlc = directDb();
   for (const i of items) {
     if (i.kind !== "both-changed" || !i.payload?.keptCommit || !i.payload.path) continue;
+    if (i.payload.topVersion && sqlc) {
+      const t = (await sqlc.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and path = $2 and version = $3 limit 1`, [packageId, i.payload.path, i.payload.topVersion])).rows[0];
+      if (t) topCommitOf.set(i.id, t.commit_sha);
+    }
     const bv = (i.payload as { baseVersion?: string | null }).baseVersion;
     const known = bv && sqlc ? (await sqlc.query<{ n: number }>(`select count(*)::int as n from public.doc_versions where package_id = $1 and path = $2 and version = $3`, [packageId, i.payload.path, bv])).rows[0]!.n > 0 : false;
     if (!known) wholeOf.add(i.id);
   }
+  // Pages named by their chapter's title as written (blind round 4 S5), read only when an item lists pages.
+  const chapters = items.some((i) => i.kind === "suggestion" && i.payload?.paths?.length) ? await chapterTitles(packageId) : [];
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -89,13 +99,15 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                 <li key={i.id} className="p-3 text-sm">
                   {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
                   {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
+                    // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
+                    : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
                     : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
                   {i.kind === "update" && i.payload?.from === "course-type"
                     ? <p className="mt-1 text-muted">The course&apos;s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
                     : i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).
-                    <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p)))}.</p>
+                    <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>
                   ) : null}
                   {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
                     <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
@@ -127,7 +139,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                               {/* Shows it is working right after the click (blind round 3 LOW). */}
                               <SubmitButton className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
                               {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
-                              <Link className="underline text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?a=${i.payload.keptCommit}&b=current`}>see the difference</Link>
+                              <Link className="underline text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=1` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
                             </>
                           ) : null}
                           <button className="underline" title="Both versions are kept.">Keep it as it is</button>

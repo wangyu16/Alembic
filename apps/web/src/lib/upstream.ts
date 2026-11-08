@@ -19,6 +19,7 @@ import { GitHubError, gitBlobSha, treeReader, TreeTooManyFilesError, type GitHub
 import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
+import { chapterTitles, chaptersFromManifest } from "@/lib/chapter-titles";
 import { courseLicences } from "@/lib/site-type-words";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
 import type { UpstreamRead } from "@/lib/adapt-course";
@@ -245,7 +246,7 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
  * repository on GitHub, an Alembic link (/p/<id>, /workspace/<id>, /e/<shared element>), or its id. Only courses that
  * can be adapted are found: v3, published, not archived (audit r1 L8). Null: not found.
  */
-export async function resolveCourseAddress(input: string): Promise<{ id: string; title: string; ownerName: string; licence: string | null } | null> {
+export async function resolveCourseAddress(input: string, depth = 0): Promise<{ id: string; title: string; ownerName: string; licence: string | null } | null> {
   const sql = directDb();
   const raw = input.trim().slice(0, 500);
   if (!sql || !raw) return null;
@@ -255,6 +256,9 @@ export async function resolveCourseAddress(input: string): Promise<{ id: string;
     let u: URL | null = null;
     try { u = new URL(raw.startsWith("/") ? `https://alembic.invalid${raw}` : /^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { u = null; }
     if (!u) return null;
+    // Alembic's own "Adapt" link (…?adapt=<course>), pasted as is (blind round 4 LOW): the course it names.
+    const named = u.searchParams.get("adapt");
+    if (named && depth === 0) return resolveCourseAddress(named, 1);
     let seg: string[];
     try { seg = u.pathname.split("/").filter(Boolean).map(decodeURIComponent); } catch { return null; }
     const host = u.hostname.toLowerCase();
@@ -349,7 +353,12 @@ export async function upstreamLink(packageId: string): Promise<UpstreamLink | nu
 }
 
 /** The course's linked files changed here since their base, with their current text: what may be suggested back. */
-export async function suggestable(packageId: string, link: UpstreamLink): Promise<Array<{ link: LineageEntry; text: string }>> {
+/**
+ * The pages carrying this course's own changes (blind round 4 S1: measured from the original's text it took in, so a
+ * Take that kept the course's own edits leaves them listed). `sent`: exactly this text was already suggested (not
+ * withdrawn), so the page starts unticked.
+ */
+export async function suggestable(packageId: string, link: UpstreamLink): Promise<Array<{ link: LineageEntry; text: string; sent: boolean }>> {
   const c = await courseRepo(packageId);
   if (!c) return [];
   const head = await c.repo.head();
@@ -358,7 +367,21 @@ export async function suggestable(packageId: string, link: UpstreamLink): Promis
   const read = courseFiles(c, want.length);
   for (const f of want) texts.set(f.localPath, await read(head, f.localPath));
   const versions = new Map([...texts].map(([p, t]) => [p, t === null ? null : textVersion(t)]));
-  return changedSinceBase(link.files, versions).map((l) => ({ link: l, text: texts.get(l.localPath)! }));
+  const changed = changedSinceBase(link.files, versions);
+  const sql = directDb();
+  const sentAt = new Set<string>();
+  if (sql && changed.length) {
+    try {
+      const { rows } = await sql.query<{ p: string; v: string }>(
+        `select f ->> 'path' as p, encode(sha256(convert_to(f ->> 'text', 'UTF8')), 'hex') as v
+           from public.course_suggestions s cross join lateral jsonb_array_elements(s.files) f
+          where s.from_package = $1 and s.state <> 'withdrawn'`, [packageId]);
+      for (const r of rows) sentAt.add(`${r.p}\0${r.v}`);
+    } catch (e) {
+      console.error("sent suggestions:", (e as Error).message); // all start ticked, as before
+    }
+  }
+  return changed.map((l) => ({ link: l, text: texts.get(l.localPath)!, sent: sentAt.has(`${l.upstreamPath}\0${versions.get(l.localPath)}`) }));
 }
 
 /* -------------------------------------------------------------------------- *
@@ -672,7 +695,12 @@ async function copyTextAt(packageId: string, path: string, version: string): Pro
 export async function takeUpdates(packageId: string, actorId: string, keys: readonly string[],
   choices: Readonly<Record<string, "ours" | "theirs">> = {}, previewed: Readonly<Record<string, string>> = {},
   /** The hash of each option's exact text as previewed, `ours:<key>` / `theirs:<key>` (audit round 5 B1). */
-  hashes: Readonly<Record<string, string>> = {}): Promise<Decision> {
+  hashes: Readonly<Record<string, string>> = {},
+  /**
+   * The original's version each listed update showed (`u:<key>`, blind round 4 S3): a new page is added only in the
+   * version shown, and a page with new text is taken only if the original hasn't published it again since.
+   */
+  shown: Readonly<Record<string, string>> = {}): Promise<Decision> {
   const sql = directDb();
   if (!sql) return { ok: false, message: "This course can't be reached right now." };
   const refused = await decider(sql, packageId, actorId);
@@ -707,13 +735,16 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   let combined = 0;
   const choseMine: string[] = [];
   const choseTheirs: string[] = [];
+  const choseMixed: string[] = [];
   const needChoice: string[] = [];
   const changedSince: string[] = [];
+  const newerUpstream: string[] = [];
   try {
     for (const r of chosen) {
       const pub = blobOf.get(r.upstream_path);
       const l = linkOf.get(r.file_key);
       if (!pub || !l) continue;
+      if (shown[r.file_key] && shown[r.file_key] !== pub.version) { newerUpstream.push(r.local_path); continue; }
       // The copy's own document must still be where it was linked: a document moved or deleted here is never
       // recreated at its old place (audit r2 LOW 2); its update is skipped and said.
       const current = await mine(head, r.local_path);
@@ -740,11 +771,13 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
         text = resolved;
         if (picks.every((x) => x === "ours")) choseMine.push(r.local_path);
         else if (picks.every((x) => x === "theirs")) choseTheirs.push(r.local_path);
-        else { choseMine.push(r.local_path); choseTheirs.push(r.local_path); }
+        else choseMixed.push(r.local_path);
       }
       items.push({ file: { path: r.local_path, baseVersion: textVersion(current), text }, bytes: Buffer.byteLength(text, "utf8"), key: r.file_key, upstreamVersion: pub.version, localVersion: sha256Text(text), upstreamBlob: pub.blob_sha });
     }
     for (const p of adding) {
+      // Only the version shown is added (blind round 4 S3): published again since, it asks again.
+      if (shown[`new:${p.upstream_path}`] !== p.version) { newerUpstream.push(p.upstream_path); continue; }
       const theirs = new TextDecoder().decode(await pubFiles.blob(publicSha, p.upstream_path, p.blob_sha));
       if (sha256Text(theirs) !== p.version) continue;
       // The same place used by this course's own page: taken as a change to that page (its version stays in History).
@@ -763,11 +796,14 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   } catch (e) {
     return { ok: false, message: githubBusyMessage(e) ?? "The original's files can't be read right now, so nothing was taken. Please try again." };
   }
-  const goneNote = gone.length ? ` Not taken, because you moved or removed ${gone.length === 1 ? "it" : "them"} here: ${gone.map((p) => pageName(p)).join(", ")}.` : "";
-  const named = (ps: string[]) => [...new Set(ps)].map((p) => pageName(p)).join(", ");
-  const changedNote = changedSince.length ? ` ${named(changedSince)} changed since you looked and ${changedSince.length === 1 ? "needs" : "need"} your choice again: look again and choose.` : "";
+  // Pages named by their chapter's title as written (blind round 4 S5).
+  const chapters = chaptersFromManifest(await c.repo.readFile(head, "alembic.json").catch(() => null));
+  const goneNote = gone.length ? ` Not taken, because you moved or removed ${gone.length === 1 ? "it" : "them"} here: ${gone.map((p) => pageName(p, chapters)).join(", ")}.` : "";
+  const named = (ps: string[]) => [...new Set(ps)].map((p) => pageName(p, chapters)).join(", ");
+  const changedNote = (changedSince.length ? ` ${named(changedSince)} changed since you looked and ${changedSince.length === 1 ? "needs" : "need"} your choice again: look again and choose.` : "")
+    + (newerUpstream.length ? ` The original changed ${named(newerUpstream)} again since you looked: look again and choose.` : "");
   const choiceNote = needChoice.length ? ` ${needChoice.length === 1 ? "One page needs" : `${needChoice.length} pages need`} your choice where you and the original changed the same passage (${named(needChoice)}): open “see the difference”, choose, and take ${needChoice.length === 1 ? "it" : "them"} again.` : "";
-  if (!items.length) return { ok: false, message: gone.length || needChoice.length || changedSince.length ? `Nothing was taken.${changedNote}${choiceNote}${goneNote}` : "The original's files can't be read right now. Please try again." };
+  if (!items.length) return { ok: false, message: gone.length || needChoice.length || changedSince.length || newerUpstream.length ? `Nothing was taken.${changedNote}${choiceNote}${goneNote}` : "The original's files can't be read right now. Please try again." };
   // One write holds at most MAX_SYNC_FILES files and MAX_SYNC_BYTES: more are taken in several (audit r2 LOW 5).
   const chunks: number[][] = [[]];
   let size = 0;
@@ -802,8 +838,10 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const rest = items.length - taken;
   // Exactly what happened (audit round 4 A1).
   const keptNote = combined ? ` Your own changes elsewhere in ${combined === 1 ? "that page are" : `${combined} of those pages are`} kept.` : "";
-  const choseNote = (choseMine.length ? ` Where you both changed the same passage you kept yours (${named(choseMine)}).` : "")
-    + (choseTheirs.length ? ` Where you both changed the same passage you took the original's (${named(choseTheirs)}).` : "");
+  // One line, each page named once (blind round 4 LOW).
+  const chose = [choseMine.length ? `you kept yours in ${named(choseMine)}` : "", choseTheirs.length ? `you took the original's in ${named(choseTheirs)}` : "",
+    choseMixed.length ? `you chose passage by passage in ${named(choseMixed)}` : ""].filter(Boolean);
+  const choseNote = chose.length ? ` Where you both changed the same passage, ${chose.join("; ")}.` : "";
   return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
 }
 
@@ -875,7 +913,8 @@ export async function keepMine(packageId: string, actorId: string, keys: readonl
   const newer: string[] = [];
   const chosen = asked.filter((r) => r.change === "removed" || shown[r.file_key] === r.upstream_version || (newer.push(r.local_path), false));
   const skipRows = askedNew.filter((r) => shown[`new:${r.upstream_path}`] === (r.version ?? r.blob_sha) || (newer.push(r.upstream_path), false));
-  const again = newer.length ? ` The original changed ${[...new Set(newer)].map((p) => pageName(p)).join(", ")} again since you looked: look again and choose.` : "";
+  const chapters = newer.length ? await chapterTitles(packageId) : [];
+  const again = newer.length ? ` The original changed ${[...new Set(newer)].map((p) => pageName(p, chapters)).join(", ")} again since you looked: look again and choose.` : "";
   if (!chosen.length && !skipRows.length) return { ok: false, message: `Nothing was kept.${again}` };
   // The version declined becomes Take's base, with its blob (blind round 3 P2), so the passage kept isn't offered again;
   // the blob only when it is that version's.
@@ -1062,7 +1101,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
     if (p.current === null && !seen) continue;
     if (!seen) { unknownSeen.add(p.file.path); continue; }
     if (p.current === null || seen !== textVersion(p.current)) {
-      return { ok: false, message: `${pageName(p.file.path)} changed since you looked, so nothing was written: look again and choose.` };
+      return { ok: false, message: `${pageName(p.file.path, await chapterTitles(upstreamId))} changed since you looked, so nothing was written: look again and choose.` };
     }
   }
   // Where both changed the same passage, the person chooses per passage (blind re-check R2): their own passage kept,
@@ -1078,7 +1117,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
       if (posted === undefined) continue;
       const now = p.plan.kind === "overlap" ? previewHash({ passages: p.plan.passages }) : previewHash({ passages: [], whole: true, keepMine: p.current ?? "", takeTheirs: p.file.text });
       if (posted !== now) {
-        return { ok: false, message: `${pageName(p.file.path)} changed since you looked, so nothing was written: look again and choose.` };
+        return { ok: false, message: `${pageName(p.file.path, await chapterTitles(upstreamId))} changed since you looked, so nothing was written: look again and choose.` };
       }
     }
   }
@@ -1092,7 +1131,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
       const picks = p.plan.passages.map((_, k) => (unknownSeen.has(p.file.path) ? "ours" : passageChoice(p.file.path, k)));
       const text = picks.every((x) => x === "ours") ? p.plan.keepOurs : picks.every((x) => x === "theirs") ? p.plan.takeTheirs
         : resolvePassages(p.base!, p.current!, p.file.text, picks, { deletionsAsk: p.current !== p.base });
-      if (text === null) { return { ok: false, message: `${pageName(p.file.path)}: choose for each passage, then accept.` }; }
+      if (text === null) { return { ok: false, message: `${pageName(p.file.path, await chapterTitles(upstreamId))}: choose for each passage, then accept.` }; }
       files.push({ path: p.file.path, baseVersion: textVersion(p.current!), text });
     }
     // No common version to combine from: theirs only when chosen (the page's own version stays in History); on a page
@@ -1124,7 +1163,7 @@ export async function acceptSuggestion(upstreamId: string, actorId: string, id: 
   const how = !overlap ? "" : asked.every((c) => c === "theirs") ? ", with their version where you had both changed the same passage"
     : asked.every((c) => c === "ours") ? ", keeping your version where you had both changed the same passage"
     : asked.every((c) => c === "kept") ? ", their page kept as the other version (the page changed since you looked)"
-    : ", choosing page by page where you had both changed the same passage";
+    : ", choosing passage by passage where you had both changed the same passage";
   const keptOther = asked.some((c) => c === "kept");
   let writeId: string;
   try {

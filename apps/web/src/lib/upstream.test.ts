@@ -55,7 +55,7 @@ let jobRefusal: string | null = null;
 vi.mock("@/lib/assistant-jobs", () => ({ queueAssistantJob: async () => jobRefusal }));
 
 let pkgRow: Record<string, unknown> = {};
-const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, sendSuggestion, previewHash, MAX_ADAPT_BYTES, newPages, addOriginalChapter } = await import("./upstream");
+const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, sendSuggestion, previewHash, MAX_ADAPT_BYTES, newPages, addOriginalChapter, suggestable, upstreamLink, resolveCourseAddress } = await import("./upstream");
 const { adaptCourse } = await import("./adapt-course");
 const { sha256Text, chapterPartPath, chapterPartText, CHAPTER_PARTS } = await import("@alembic/package-ops");
 const { gitBlobSha } = await import("@alembic/github-bridge");
@@ -341,10 +341,20 @@ describe("blind re-check A2: the original's new pages (R1)", () => {
     };
   }
   const queued = () => queries.filter((q) => q.text.includes("queue_insert")).map((q) => JSON.parse(q.params[3] as string) as { files: Array<{ path: string; baseVersion: string | null; text: string }> });
+  /** The version the list showed (blind round 4 S3). */
+  const shownNew = (text = slidesText) => ({ [`new:${SLIDES}`]: sha256Text(text) });
+
+  it("[blind round 4 S3] a new page the original changed after it was shown isn't added in its newer version: it asks again", async () => {
+    original(false);
+    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, {}, {}, shownNew("the slides as they were shown\n"));
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/The original changed .* again since you looked/) });
+    expect(queued()).toEqual([]);
+    expect(await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`])).toMatchObject({ ok: false }); // without what was shown, never
+  });
 
   it("a page new in the original is added to the copy as a new page and linked like an adapted page (once its write lands)", async () => {
     original(false);
-    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`]);
+    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, {}, {}, shownNew());
     expect(d.ok).toBe(true);
     expect(queued()[0]!.files).toEqual([{ path: SLIDES, baseVersion: null, text: slidesText }]);
     const add = queries.find((q) => q.text.includes("upstream_link_add"))!;
@@ -354,15 +364,15 @@ describe("blind re-check A2: the original's new pages (R1)", () => {
   it("a page the copy made on its own at the same place is taken as a change to it (on the page now), never a second page", async () => {
     original(true);
     // Posted with the version of the page the list showed (audit round 6 A).
-    expect((await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my own slides\n") })).ok).toBe(true);
+    expect((await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my own slides\n") }, {}, shownNew())).ok).toBe(true);
     expect(queued()[0]!.files[0]).toMatchObject({ path: SLIDES, baseVersion: sha256Text("my own slides\n") });
   });
 
   it("[audit round 6 A] over a page of this course's own: without the version shown, or with an older one, nothing is written", async () => {
     original(true);
-    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my slides as they were\n") });
+    const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, { [`new:${SLIDES}`]: sha256Text("my slides as they were\n") }, {}, shownNew());
     expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
-    expect(await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`])).toMatchObject({ ok: false });
+    expect(await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, {}, {}, shownNew())).toMatchObject({ ok: false });
     expect(queued()).toEqual([]);
   });
 
@@ -528,7 +538,7 @@ describe("[audit round 4] Take never overwrites a passage unasked; choices bind 
   it("keep mine for that passage: the original's other change comes in, mine stays; the message says so", async () => {
     setup(mine);
     const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t:0": "ours" }, { "uid:t": sha256Text(mine) }, { "uid:t": previewHash({ passages: [{ ours: "MY ONE", theirs: "THEIR ONE" }] }) });
-    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/you kept yours \(T · Study guide\)/) });
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/Where you both changed the same passage, you kept yours in T · Study guide\./) }); // one line per page (blind round 4 LOW)
     expect(written()!.files[0]).toEqual({ path: "study-guide/t.md", baseVersion: sha256Text(mine), text: "# T\n\nMY ONE\n\nTHEIR TWO\n" });
   });
 
@@ -671,3 +681,41 @@ describe("[blind round 3 P3] the original's chapters, in one click, by its own t
     expect(p!.starter).toBeUndefined();
   });
 });
+
+describe("[blind round 4 S1] suggest back after a Take", () => {
+  const V2 = "# T\n\nIntro.\n\nThe original's update.\n";
+  const combined = "# T\n\nIntro, my unsent fix.\n\nThe original's update.\n"; // the Take kept my earlier edit
+  function copy(sentText: string | null) {
+    pageNow = { "study-guide/t.md": combined, "study-guide/u.md": V2 };
+    answer = (text) => {
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      // After the Take landed: the copy's version is the combined page; the original's text it took in is V2.
+      if (text.includes("from public.upstream_files")) return { rows: [
+        { file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(V2), local_version: sha256Text(combined), is_binary: false, removed_noticed: false, merge_version: sha256Text(V2), merge_blob: "2".repeat(40) },
+        { file_key: "uid:u", upstream_path: "study-guide/u.md", local_path: "study-guide/u.md", upstream_version: sha256Text(V2), local_version: sha256Text(V2), is_binary: false, removed_noticed: false, merge_version: sha256Text(V2), merge_blob: "2".repeat(40) },
+      ] };
+      if (text.includes("from public.course_suggestions")) return { rows: sentText ? [{ p: "study-guide/t.md", v: sha256Text(sentText) }] : [] };
+      return { rows: [] };
+    };
+  }
+  it("a page that still carries the copy's earlier unsent edit is still listed; a page holding only the original's text isn't", async () => {
+    copy(null);
+    const offered = await suggestable("pkg-copy", (await upstreamLink("pkg-copy"))!);
+    expect(offered.map((o) => [o.link.key, o.sent])).toEqual([["uid:t", false]]);
+  });
+  it("a page already sent exactly as it is now is listed, marked as sent (it starts unticked)", async () => {
+    copy(combined);
+    const offered = await suggestable("pkg-copy", (await upstreamLink("pkg-copy"))!);
+    expect(offered.map((o) => [o.link.key, o.sent])).toEqual([["uid:t", true]]);
+  });
+});
+
+describe("[blind round 4 LOW] the adapt link pasted into Find it", () => {
+  it("names the course the link points to", async () => {
+    answer = (text, params) => text.includes("from public.packages p where p.id = $1") && params[0] === "pkg-gen-chem-abc"
+      ? { rows: [{ id: "pkg-gen-chem-abc", title: "General Chemistry", owner_id: null, licence: "CC-BY-4.0" }] } : { rows: [] };
+    expect(await resolveCourseAddress("https://alembic-test.orz.how/workspace?adapt=pkg-gen-chem-abc")).toMatchObject({ id: "pkg-gen-chem-abc", title: "General Chemistry" });
+    expect(await resolveCourseAddress("https://x.test/workspace?adapt=https%3A%2F%2Fx.test%2Fworkspace%3Fadapt%3Dpkg-gen-chem-abc")).toBeNull(); // one level only
+  });
+});
+

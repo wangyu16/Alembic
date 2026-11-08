@@ -27,4 +27,9 @@ describe("Needs-you items for a landed change", () => {
     expect(items[0]!.payload).toMatchObject({ title: "Two versions of “About this course”", who: "Bo", at: "2026-11-07T10:00:00Z", detail: expect.stringMatching(/^Bo's change met another change/) });
     expect(items[0]!.payload.title).not.toMatch(/README|\.md/);
   });
+  it("[blind round 4 S5] a chapter's page is named by the chapter's title as written", () => {
+    const items = itemsForLandedChange({ rowId: "r5", actorId: "u1", commits: ["k", "t"], deciders: ["o"], removed: new Map(), chapters: [{ slug: "blind-a3-new-chapter", title: "Blind A3 new chapter" }],
+      files: [{ path: "study-guide/blind-a3-new-chapter.md", outcome: "both-changed", reason: "same-block" }] });
+    expect(items[0]!.payload.title).toBe("Two versions of “Blind A3 new chapter · Study guide”");
+  });
 });

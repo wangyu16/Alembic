@@ -7,11 +7,20 @@ import { activeProfile, DEFAULT_SITE_TYPE, siteType } from "@alembic/package-con
 
 const words = (s: string) => s.replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-export function pageName(path: string): string {
+/** A course's chapters (its settings' list), so a chapter's part is named by the chapter's own title. */
+export type ChapterTitles = ReadonlyArray<{ slug: string; title: string }>;
+
+/**
+ * `chapters`: the course's chapter list (and, for pages offered from an original, the original's): a chapter's part
+ * is then named "<the chapter's title as written> · <part>" (blind round 4 S5), never re-cased from its file name.
+ */
+export function pageName(path: string, chapters?: ChapterTitles | null): string {
   const doc = siteType(DEFAULT_SITE_TYPE).definition.documents.find((d) => d.scope === "site" && d.path === path);
   if (doc) return doc.label;
   const file = path.split("/").pop() ?? path;
   const base = file.replace(/\.(slides|paged)\.md$/i, "").replace(/\.md$/i, "");
   const part = activeProfile.unitParts.find((p) => p.path(base) === path);
-  return part ? `${words(base)} · ${part.label}` : words(base);
+  if (!part) return words(base);
+  const title = chapters?.find((c) => c.slug === base)?.title.replace(/\s+/g, " ").trim();
+  return `${title || words(base)} · ${part.label}`;
 }

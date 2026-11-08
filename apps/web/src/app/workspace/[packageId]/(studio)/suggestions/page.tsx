@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
-import { diffLines, sha256Text, type SuggestionFile } from "@alembic/package-ops";
+import { sha256Text, type SuggestionFile } from "@alembic/package-ops";
 import { githubBusyMessage, manyFiles, planSuggestion, previewHash, type PlannedFile } from "@/lib/upstream";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { LocalTime } from "@/lib/local-time";
 import { pageName } from "@/lib/page-name";
+import { chapterTitles } from "@/lib/chapter-titles";
+import { CompareLines, ReadableText } from "../compare-lines";
 import { SubmitButton } from "../../../submit-button";
 import { acceptSuggestionAction, declineSuggestionAction, muteAction } from "../sharing/actions";
 
@@ -48,6 +50,8 @@ export default async function SuggestionsPage({ params, searchParams }: { params
   try { head = c ? await c.repo.head() : null; } catch (e) { busy = githubBusyMessage(e); }
   const read = c ? (rows.flatMap((r) => r.files).length <= 20 ? (sha: string, p: string) => c.repo.readFile(sha, p) : manyFiles(c.client, { owner: c.owner, repo: c.name }).text) : null;
   const plans = new Map<string, PlannedFile[]>();
+  // Pages named by their chapter's title as written (blind round 4 S5).
+  const chapters = await chapterTitles(packageId);
   let reads = 0;
   if (c && head && read) {
     for (const r of rows) {
@@ -82,25 +86,24 @@ export default async function SuggestionsPage({ params, searchParams }: { params
             {r.note ? <p className="mt-2 whitespace-pre-wrap text-sm">{r.note}</p> : null}
             {plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? (
               <p className="mt-2 text-sm font-medium text-warn">
-                A suggestion from {r.author} for {listOf(plans.get(r.id)!.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => `“${pageName(p.file.path)}”`))} touches a passage {decides ? "you" : "the owner"} also changed: {decides ? "choose which to keep" : "the owner or deputy chooses which to keep"}.
+                A suggestion from {r.author} for {listOf(plans.get(r.id)!.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => `“${pageName(p.file.path, chapters)}”`))} touches a passage {decides ? "you" : "the owner"} also changed: {decides ? "choose which to keep" : "the owner or deputy chooses which to keep"}.
               </p>
             ) : null}
             {plans.get(r.id)!.map(({ file: f, current: now, base, plan }) => {
               // What Accept will do, shown before it is done: the page now against the page after accepting.
               const after = plan.kind === "clean" || plan.kind === "add" ? plan.text : null;
-              const d = after !== null ? diffLines(now ?? "", after) : null;
-              const theirs = base !== null ? diffLines(base, f.text) : diffLines(now ?? "", f.text);
               const changedSince = now !== null && textVersion(now) !== f.baseVersion;
               return (
                 <section key={f.path} className="mt-3">
-                  <h2 className="text-sm font-medium">{pageName(f.path)}</h2>
+                  <h2 className="text-sm font-medium">{pageName(f.path, chapters)}</h2>
                   {plan.kind === "unchanged" ? <p className="mt-1 text-sm text-muted">The page already has this change.</p>
                     : plan.kind === "add" ? <p className="mt-1 text-sm text-muted">This page isn&apos;t in the course now: accepting adds it as shown.</p>
                     : plan.kind === "clean" ? <p className="mt-1 text-sm text-muted">{changedSince ? (decides ? "You changed this page since they copied it, in other places: accepting combines both, keeping your changes." : "The owner's page has changed since they copied it, in other places: accepting combines both.") : (decides ? "Accepting changes your page as shown." : "Accepting changes the page as shown.")}</p>
                     : plan.kind === "overlap" ? <p className="mt-1 text-sm text-muted">Their changes elsewhere are combined with {decides ? "yours" : "the owner's"} either way. For the {plan.overlaps === 1 ? "passage" : `${plan.overlaps} passages`} {decides ? "you both changed" : "both changed"}, {decides ? "choose" : "the owner chooses"}:</p>
                     : <p className="mt-1 text-sm text-muted">The version they started from can&apos;t be found, so their page can&apos;t be combined with {decides ? "yours" : "the owner's"}: it can only be taken as a whole ({decides ? "your" : "the"} version stays in History). Their page compared with {decides ? "yours" : "the page now"}:</p>}
-                  {d ? (d.ok ? <Diff d={d} label={decides ? "Your page after accepting" : "The page after accepting"} /> : <Whole text={after!} />) : null}
-                  {plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label="Their page compared with yours" /> : <Whole text={f.text} />) : null}
+                  {after !== null ? (now === null ? <ReadableText text={after} className="mt-1 max-h-[50vh] rounded border border-edge-soft p-2" />
+                    : <CompareLines before={now} after={after} beforeLabel={decides ? "your page now" : "the page now"} afterLabel={decides ? "your page after accepting" : "the page after accepting"} />) : null}
+                  {plan.kind === "no-base" ? <CompareLines before={now ?? ""} after={f.text} beforeLabel={decides ? "your page" : "the page now"} afterLabel="their page" /> : null}
                   {/* What is at stake, as shown (audit round 5 B2): anything else at Accept asks again. */}
                   {decides && (plan.kind === "overlap" || plan.kind === "no-base") ? (
                     <input type="hidden" form={`accept-${r.id}`} name={`h:${f.path}`}
@@ -111,9 +114,9 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                     <fieldset key={n} className="mt-2 rounded border border-edge-soft p-2 text-sm">
                       <legend className="px-1 text-xs uppercase tracking-wide text-muted">Passage {n + 1}{plan.passages.length > 1 ? ` of ${plan.passages.length}` : ""}</legend>
                       <p className="text-xs text-muted">{decides ? "Yours" : "The owner's"}</p>
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.ours || "(nothing)"}</pre>
+                      <ReadableText text={p.ours} className="max-h-48" />
                       <p className="mt-1 text-xs text-muted">Theirs</p>
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.theirs || "(nothing)"}</pre>
+                      <ReadableText text={p.theirs} className="max-h-48" />
                       {decides ? (
                         <div className="mt-1 flex flex-wrap gap-x-4">
                           <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}:${n}`} value="ours" required /> Keep mine</label>
@@ -124,7 +127,7 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                   )) : null}
                   {decides && plan.kind === "no-base" ? (
                     <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                      <legend className="sr-only">For {pageName(f.path)}</legend>
+                      <legend className="sr-only">For {pageName(f.path, chapters)}</legend>
                       <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="ours" required /> Leave my page as it is</label>
                       <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="theirs" required /> Take their whole page</label>
                     </fieldset>
@@ -166,29 +169,6 @@ export default async function SuggestionsPage({ params, searchParams }: { params
         </section>
       ) : null}
     </main>
-  );
-}
-
-/** Too large to compare: the whole page is shown, so nothing is accepted unseen (audit r1 M4). */
-function Whole({ text }: { text: string }) {
-  return (
-    <details className="mt-1 text-sm" open>
-      <summary className="cursor-pointer">Too different or too large to compare here: the whole page</summary>
-      <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap rounded border border-edge-soft p-2 text-xs leading-5">{text}</pre>
-    </details>
-  );
-}
-
-function Diff({ d, label }: { d: Extract<ReturnType<typeof diffLines>, { ok: true }>; label?: string }) {
-  return (
-    <>
-      {label ? <p className="mt-2 text-xs uppercase tracking-wide text-muted">{label}</p> : null}
-      <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap rounded border border-edge-soft p-2 text-xs leading-5">
-        {d.lines.map((l, k) => l.op === "fold"
-          ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-          : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${/^\s*<!--.*-->\s*$/.test(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
-      </pre>
-    </>
   );
 }
 

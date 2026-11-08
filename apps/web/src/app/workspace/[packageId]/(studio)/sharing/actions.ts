@@ -21,7 +21,8 @@ async function signedIn(): Promise<string> {
 const back = (to: string, d: Decision, hash = "", keep: Record<string, string> = {}): never => {
   revalidatePath(to);
   revalidatePath(to.replace(/\/[^/]+$/, "/needs-you"));
-  const q = new URLSearchParams({ m: d.message, ...keep });
+  // Shown in the section acted in (`at`), where the page lands (blind round 4 LOW: Keep mine said nothing visible).
+  const q = new URLSearchParams({ m: d.message, ...(hash ? { at: hash.slice(1) } : {}), ...keep });
   redirect(`${to}?${q}${hash}`);
 };
 
@@ -46,7 +47,7 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
     // The exact text each previewed option would write (`h:ours:<key>`, `h:theirs:<key>`, audit round 5 B1).
     if (k.startsWith("h:") && typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) hashes[k.slice(2)] = v;
   }
-  const d = what === "take" ? await takeUpdates(packageId, actor, keys, choices, previewed, hashes)
+  const d = what === "take" ? await takeUpdates(packageId, actor, keys, choices, previewed, hashes, shown)
     : what === "keep" ? await keepMine(packageId, actor, keys, shown)
     : what === "assistant" ? await combineWithAssistant(packageId, actor, keys, hold)
     : { ok: false as const, message: "Choose what to do with the updates." };

@@ -6,7 +6,7 @@
  * restore the chapter. Pure; the worker gathers the facts and raises them.
  */
 import type { FileOutcome } from "./course-committer";
-import { pageName } from "./page-name";
+import { pageName, type ChapterTitles } from "./page-name";
 
 export interface RemovedChapter {
   slug: string;
@@ -60,6 +60,8 @@ export function itemsForLandedChange(i: {
   /** Who made the change that met another, and when (blind round 3 P5: several items can be told apart). */
   who?: string | null;
   at?: string;
+  /** The course's chapters, so pages are named by their chapter's title as written (blind round 4 S5). */
+  chapters?: ChapterTitles;
 }): ItemSpec[] {
   const out: ItemSpec[] = [];
   // The commit holding the version that isn't on top: the kept-version commit, or, when the typist's text went on
@@ -90,7 +92,7 @@ export function itemsForLandedChange(i: {
     out.push({
       dedupe: `both:${i.rowId}:${f.path}`, target: f.path, chapter: null, addressed: [],
       payload: {
-        title: `Two versions of “${pageName(f.path)}”`,
+        title: `Two versions of “${pageName(f.path, i.chapters)}”`,
         detail: f.reason === "both-changed-file"
           ? `${i.who ? `${i.who}'s` : "A"} replacement met another change to it. Both are kept: one is in the page now, the other in its history.`
           : f.reason === "delete-vs-edit"

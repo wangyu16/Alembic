@@ -5,9 +5,13 @@ import { combineSize } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
-import { pageName } from "@/lib/page-name";
+import { pageName, pageName as pageNameOf } from "@/lib/page-name";
 import { newKey, newPages, pendingUpdates, rebuildLink, refreshUpstream, suggestable, updateDifference, upstreamLink, type UpdateDifference } from "@/lib/upstream";
-import { diffLines, licenceLabelOf, sha256Text } from "@alembic/package-ops";
+import { licenceLabelOf, sha256Text, type ChapterTitles } from "@alembic/package-ops";
+import { renderDocument } from "@alembic/renderer";
+import { getRenderTheme } from "@/lib/theme";
+import { chapterTitles } from "@/lib/chapter-titles";
+import { CompareLines, ReadableText } from "../compare-lines";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
 import { JOB_SIZES } from "../assistant/sizes";
@@ -21,7 +25,7 @@ const STATE: Record<string, string> = { open: "waiting for the owner", accepted:
  * Course sharing (design §6.6): where this course came from and what came of it — the original (credit, updates,
  * suggesting back, what was sent) and the copies others made of it. Suggestions received are decided on their own page.
  */
-export default async function CourseSharingPage(props: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string; diff?: string; note?: string; keys?: string; sent?: string }> }) {
+export default async function CourseSharingPage(props: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; at?: string; suggest?: string; diff?: string; note?: string; keys?: string; sent?: string }> }) {
   // GitHub busy for a moment: the calm page used elsewhere, never "Something went wrong" (blind round A LOW).
   try {
     return await CourseSharing(props);
@@ -32,9 +36,10 @@ export default async function CourseSharingPage(props: { params: Promise<{ packa
   }
 }
 
-async function CourseSharing({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; suggest?: string; diff?: string; note?: string; keys?: string; sent?: string }> }) {
+async function CourseSharing({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; at?: string; suggest?: string; diff?: string; note?: string; keys?: string; sent?: string }> }) {
   const { packageId } = await params;
-  const { m: message, suggest, diff: diffKey, note: keptNote, keys: keptKeys, sent: sentId } = await searchParams;
+  const { m: message, at, suggest, diff: diffKey, note: keptNote, keys: keptKeys, sent: sentId } = await searchParams;
+  const noticeAt = (section: string) => (message && at === section ? <p className="notice mt-2 text-sm" role="status">{message}</p> : null);
   const ticked = new Set((keptKeys ?? "").split("\n").filter(Boolean));
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
@@ -65,6 +70,11 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
   const sql = directDb();
   const difference = link && decides && diffKey ? await updateDifference(packageId, diffKey).catch(() => null) : null;
+  // Pages named by their chapter's title as written (blind round 4 S5).
+  const chapters = link ? await chapterTitles(packageId) : [];
+  // A page being added is shown as it will look, never as source (blind round 4 S4).
+  const addedHtml = difference && difference.kind === "after" && difference.mine === null
+    ? renderDocument(pageName(difference.localPath, chapters), difference.after, await getRenderTheme()).replace(/<script\b[\s\S]*?<\/script>/gi, "") : null;
   // "Accepted" only once the change landed in the original (blind round 3 P1): the write's own outcome decides.
   const sent = link && sql ? (await sql.query<{ id: string; state: string; note: string; decision_note: string | null; paths: string[]; created_at: string; author_id: string; files: Array<{ path: string; text: string; baseText?: string }>; wstatus: string | null; wfiles: Array<{ outcome: string }> | null }>(
     `select s.id, s.state, s.note, s.decision_note, s.paths, s.created_at::text, s.author_id, s.files, q.status as wstatus, q.result -> 'files' as wfiles
@@ -84,7 +94,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
     <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
       <h1 className="page-title">Course sharing</h1>
       <p className="mt-1 text-sm text-muted">Where this course came from, and the courses adapted from it.</p>
-      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+      {message && !["updates", "suggest", "sent"].includes(at ?? "") ? <p className="notice mt-4" role="status">{message}</p> : null}
 
       {link ? (
         <section className="panel mt-6 p-4" data-testid="original">
@@ -96,7 +106,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
 
           <div id="updates" className="mt-4 border-t border-edge-soft pt-3">
             <h3 className="font-medium">Updates from the original</h3>
-            {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((r) => pageName(r.local_path)).join(", ")}.</p> : null}
+            {noticeAt("updates")}
+            {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((r) => pageName(r.local_path, chapters)).join(", ")}.</p> : null}
             {pending.length + addable.length + notAddable.length + missing.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
               <p className="mt-1 text-sm text-muted">The original has {pending.length + addable.length + notAddable.length} change{pending.length + addable.length + notAddable.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
             ) : (
@@ -116,7 +127,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                                 {/* What was shown (audit round 6 A, H): the original's version, and this course's page it would replace. */}
                                 <input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} />
                                 {p.mineVersion && diffKey !== newKey(p.upstream_path) ? <input type="hidden" name={`v:${newKey(p.upstream_path)}`} value={p.mineVersion} /> : null}
-                                <span>{pageName(p.upstream_path)}{p.exists && !p.starter ? " (your copy has its own page here: taking replaces it, yours stays in History)" : " — add to my copy"}</span>
+                                <span>{pageName(p.upstream_path, chapters)}{p.exists && !p.starter ? " (your copy has its own page here: taking replaces it, yours stays in History)" : " — add to my copy"}</span>
                               </label>
                               <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(newKey(p.upstream_path))}#updates`}>{p.exists ? "see the difference" : "see it"}</Link>
                             </li>
@@ -133,7 +144,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                               {/* Only pages with new text start ticked (blind round A M4); a figure can't be taken here. */}
                               <input type="checkbox" name="key" value={r.file_key} defaultChecked={!r.is_binary} />
                               {r.upstream_version ? <input type="hidden" name={`u:${r.file_key}`} value={r.upstream_version} /> : null}
-                              <span>{pageName(r.local_path)}</span>
+                              <span>{pageName(r.local_path, chapters)}</span>
                             </label>
                             {r.is_binary ? <span className="text-xs text-muted">(a figure: see it on the original&apos;s website)</span>
                               : <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(r.file_key)}#updates`}>see the difference</Link>}
@@ -141,13 +152,13 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                         ))}
                       </ul>
                     </fieldset> : null}
-                    {difference && diffKey ? <Difference d={difference} k={diffKey} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
+                    {difference && diffKey ? <Difference d={difference} k={diffKey} chapters={chapters} addedHtml={addedHtml} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {takeable.length ? <SubmitButton className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
-                      <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
+                      {takeable.length ? <SubmitButton name="take" className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
+                      <SubmitButton name="keep" className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
                       {takeable.length ? (
                         <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
-                          <SubmitButton className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
+                          <SubmitButton name="assistant" className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
                             Let the assistant combine ({size.usually}; at most {size.hold} credits)
                           </SubmitButton>
                         </span>
@@ -167,7 +178,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                     <p className="text-muted">Also new in the original: figures, which can&apos;t be taken here (see them on its website).</p>
                     <ul className="space-y-0.5">
                       {notAddable.map((p) => (
-                        <li key={p.upstream_path}>{pageName(p.upstream_path)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /><input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} /></li>
+                        <li key={p.upstream_path}>{pageName(p.upstream_path, chapters)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /><input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} /></li>
                       ))}
                     </ul>
                     <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>
@@ -178,7 +189,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                     <p className="text-muted">No longer on the original&apos;s website (your copy keeps {removed.length === 1 ? "it" : "them"}):</p>
                     <ul className="space-y-0.5">
                       {removed.map((r) => (
-                        <li key={r.file_key}>{pageName(r.local_path)}<input type="hidden" name="key" value={r.file_key} /></li>
+                        <li key={r.file_key}>{pageName(r.local_path, chapters)}<input type="hidden" name="key" value={r.file_key} /></li>
                       ))}
                     </ul>
                     <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>
@@ -191,6 +202,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
           {!link.archived && decides ? (
             <div id="suggest" className="mt-4 border-t border-edge-soft pt-3">
               <h3 className="font-medium">Suggest back to the original</h3>
+              {noticeAt("suggest")}
               {!offered ? (
                 <p className="mt-1 text-sm">
                   <Link prefetch={false} className="underline" href={`${base}/sharing?suggest=1#suggest`}>Find what you changed</Link>
@@ -201,8 +213,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
               ) : (
                 <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
                   <ul className="space-y-1">
-                    {offered.map(({ link: l }) => (
-                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.size ? ticked.has(l.key) : true} /> {pageName(l.localPath)}</label></li>
+                    {offered.map(({ link: l, sent: already }) => (
+                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.size ? ticked.has(l.key) : !already} /> {pageName(l.localPath, chapters)}{already ? <span className="text-xs text-muted">(already sent as it is now)</span> : null}</label></li>
                     ))}
                   </ul>
                   <label className="block">
@@ -222,10 +234,11 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
           {sent.length ? (
             <div id="sent" className="mt-4 border-t border-edge-soft pt-3">
               <h3 className="font-medium">Sent to the original</h3>
+              {noticeAt("sent")}
               <ul className="mt-2 space-y-2 text-sm">
                 {sent.map((s) => (
                   <li key={s.id} className="flex flex-wrap items-baseline gap-x-2">
-                    <span>{s.paths.map((p) => pageName(p)).join(", ")}</span>
+                    <span>{s.paths.map((p) => pageName(p, chapters)).join(", ")}</span>
                     <span className="text-muted">· <LocalTime at={s.created_at} /> · {stateOf(s)}</span>
                     {s.files.length ? <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?sent=${s.id}#sent`}>see what you sent</Link> : null}
                     {s.note ? <span className="w-full text-muted">Your note: {s.note}</span> : null}
@@ -239,8 +252,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
               {/* What was sent (blind round 3 LOW): each page against the version it started from. */}
               {shown ? shown.files.map((f) => (
                 <section key={f.path} className="mt-2 rounded border border-edge-soft p-2" data-testid="sent-difference">
-                  <p className="text-xs uppercase tracking-wide text-muted">{pageName(f.path)}: {f.baseText ? "what you changed (−/+)" : "the page you sent"}</p>
-                  {f.baseText ? <Lines a={f.baseText} b={f.text} fallback={f.text} /> : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{f.text}</pre>}
+                  <p className="text-xs uppercase tracking-wide text-muted">{pageName(f.path, chapters)}: {f.baseText ? "what you changed" : "the page you sent"}</p>
+                  {f.baseText ? <CompareLines before={f.baseText} after={f.text} beforeLabel="the page as you copied it" afterLabel="what you sent" /> : <ReadableText text={f.text} className="mt-1 max-h-[50vh]" />}
                 </section>
               )) : null}
             </div>
@@ -265,40 +278,28 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   );
 }
 
-/** "See the difference": this course's page now against the page after Take (blind re-check R2), markup muted. */
-function Lines({ a, b, fallback }: { a: string; b: string; fallback: string }) {
-  const x = diffLines(a, b);
-  return x.ok ? (
-    <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
-      {x.lines.map((l, k) => l.op === "fold"
-        ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-        : <div key={k} className={`${l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""} ${isMarkup(l.text) ? "opacity-50" : ""}`}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
-    </pre>
-  ) : <pre className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap text-xs leading-5">{fallback}</pre>;
-}
-
 /**
  * "See the difference" before Take (audit round 4 A1/A2): the page after taking, or, where you and the original
  * changed the same passage, both results and a choice; the version seen is sent with it, so a newer save is kept.
  */
-function Difference({ d, k }: { d: UpdateDifference; k: string }) {
+function Difference({ d, k, chapters, addedHtml }: { d: UpdateDifference; k: string; chapters: ChapterTitles; addedHtml: string | null }) {
+  const pageName = (p: string) => pageNameOf(p, chapters);
   return (
     <section className="rounded border border-edge-soft p-2" data-testid="update-difference">
       {d.version ? <input type="hidden" name={`v:${k}`} value={d.version} /> : null}
       {d.kind === "after" ? (
         <>
-          <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "your page now (−) and after taking (+)"}</p>
+          <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "what taking changes"}</p>
           {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept, combined with the original&apos;s.</p> : null}
           {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original&apos;s (your version stays in History).</p> : null}
-          <Lines a={d.mine ?? ""} b={d.after} fallback={d.after} />
+          {d.mine === null
+            ? (addedHtml ? <iframe title={pageName(d.localPath)} sandbox="" srcDoc={addedHtml} className="mt-1 h-[50vh] w-full rounded border border-edge-soft bg-canvas" data-testid="added-preview" /> : <ReadableText text={d.after} className="mt-1 max-h-[50vh]" />)
+            : <CompareLines before={d.mine} after={d.after} beforeLabel="your page now" afterLabel="your page after taking" />}
         </>
       ) : d.whole ? (
         <>
           <p className="text-xs font-medium text-warn">Your page and the original&apos;s can&apos;t be combined passage by passage: choose which page to keep.</p>
-          <p className="mt-2 text-xs uppercase tracking-wide text-muted">Keeping your page</p>
-          <Lines a={d.mine ?? ""} b={d.keepMine} fallback={d.keepMine} />
-          <p className="mt-2 text-xs uppercase tracking-wide text-muted">Taking the original&apos;s page (yours stays in History)</p>
-          <Lines a={d.mine ?? ""} b={d.takeTheirs} fallback={d.takeTheirs} />
+          <CompareLines before={d.keepMine} after={d.takeTheirs} beforeLabel="your page" afterLabel="the original's page (yours stays in History)" />
           {/* What the options write, exactly as shown (audit round 5 B1): anything else at Take asks again. */}
           <input type="hidden" name={`h:${k}`} value={d.hash} />
           <fieldset className="mt-2 flex flex-wrap gap-x-4 text-sm">
@@ -317,9 +318,9 @@ function Difference({ d, k }: { d: UpdateDifference; k: string }) {
             <fieldset key={n} className="mt-2 rounded border border-edge-soft p-2 text-sm">
               <legend className="px-1 text-xs uppercase tracking-wide text-muted">Passage {n + 1}</legend>
               <p className="text-xs text-muted">Yours</p>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.ours || "(nothing)"}</pre>
+              <ReadableText text={p.ours} className="max-h-48" />
               <p className="mt-1 text-xs text-muted">The original&apos;s</p>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.theirs || "(nothing)"}</pre>
+              <ReadableText text={p.theirs} className="max-h-48" />
               <div className="mt-1 flex flex-wrap gap-x-4">
                 <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:${n}`} value="ours" defaultChecked /> Keep mine</label>
                 <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:${n}`} value="theirs" /> Take the original&apos;s</label>
@@ -332,6 +333,3 @@ function Difference({ d, k }: { d: UpdateDifference; k: string }) {
     </section>
   );
 }
-
-/** Page markup (slide breaks, comments) is shown muted in comparisons (blind re-check LOW). */
-const isMarkup = (line: string) => /^\s*<!--.*-->\s*$/.test(line);

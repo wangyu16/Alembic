@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { canWritePath, fileKind, normalizePath, type Role } from "@alembic/package-contract";
-import { diffLines } from "@alembic/package-ops";
+import { CompareLines } from "../../compare-lines";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -12,9 +12,9 @@ import { restoreVersionAction } from "../actions";
 export const dynamic = "force-dynamic";
 
 /** A document's History (history-v3 §1–§3): its last 50 versions, compare any two, restore one as the newest. */
-async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string }> }) {
+async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string }> }) {
   const { packageId, path: parts } = await params;
-  const { a, b, m } = await searchParams;
+  const { a, b, m, met } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   let path: string;
   try { path = normalizePath(parts.map(decodeURIComponent).join("/")); } catch { redirect(`/workspace/${packageId}/course`); }
@@ -35,11 +35,15 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   const valid = (x?: string) => (x && /^[0-9a-f]{40}$/.test(x) && h.entries.some((e) => e.sha === x) ? x : null);
   const ca = valid(a);
   const cb = b === "current" ? "current" : valid(b);
-  let diff: ReturnType<typeof diffLines> | null = null;
+  let texts: { a: string; b: string } | null = null;
   if (isText && c && ca && cb) {
     const [ta, tb] = await Promise.all([c.repo.readFile(ca, path), cb === "current" ? Promise.resolve(current) : c.repo.readFile(cb, path)]);
-    diff = diffLines(ta ?? "", tb ?? "");
+    texts = { a: ta ?? "", b: tb ?? "" };
   }
+  // The two sides in words (blind round 4 S4); from "Use the other version": the two versions that met (LOW).
+  const labels = met === "1" && cb !== "current"
+    ? { a: "the version in the page when the two changes met", b: "the other version" }
+    : { a: "the version marked “from”", b: cb === "current" ? "the current text" : "the version marked “to”" };
   const docHref = `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
   const who = (w: (typeof h.entries)[number]["who"]) =>
     w.kind === "member" ? w.name : w.kind === "assistant" ? `the assistant, for ${w.forName}` : w.kind === "github" ? `edited on GitHub${w.login ? ` (${w.login})` : ""}` : "Alembic";
@@ -50,16 +54,11 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
       <h1 className="page-title mt-2">History</h1>
       <p className="mt-1 text-sm text-muted">{pageTitle(current, path)}: the last {h.entries.length} versions, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
       {m ? <p className="mt-3 notice" role="status">{m}</p> : null}
-      {diff ? (
+      {texts ? (
         <section className="panel mt-4 p-4" data-testid="diff">
-          <h2 className="font-medium">Compared{diff.ok ? `: ${diff.added} lines added, ${diff.removed} removed` : ""}</h2>
-          {!diff.ok ? <p className="mt-1 text-sm">These versions are too different or too large to compare here.</p> : (
-            <pre className="mt-2 max-h-[60vh] overflow-auto whitespace-pre-wrap text-xs leading-5">
-              {diff.lines.map((l, k) => l.op === "fold"
-                ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
-                : <div key={k} className={l.op === "add" ? "bg-[color-mix(in_oklab,var(--ok)_14%,transparent)] text-ink" : l.op === "remove" ? "bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-ink line-through" : ""}>{l.op === "add" ? "+ " : l.op === "remove" ? "− " : "  "}{l.text}</div>)}
-            </pre>
-          )}
+          <h2 className="font-medium">{met === "1" ? "The two versions that met" : "Compared"}</h2>
+          {met === "1" ? <p className="mt-1 text-sm text-muted">“Use the other version” brings the other version in only where the two changes met; everything else in the page now stays.</p> : null}
+          <CompareLines before={texts.a} after={texts.b} beforeLabel={labels.a} afterLabel={labels.b} tall />
         </section>
       ) : null}
       <form className="mt-4" method="get">
@@ -75,7 +74,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
                 <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
-                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : plainSummary(e.summary)}{e.published ? <>{" "}<span className="ml-1 badge badge-ok">on the website</span></> : null}</td>
+                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : plainSummary(e.summary)}{e.published ? <>{" "}<span className="ml-1 badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
                 <td className="py-2">{k > 0 && mayRestore ? <button className="btn btn-ghost btn-sm" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>

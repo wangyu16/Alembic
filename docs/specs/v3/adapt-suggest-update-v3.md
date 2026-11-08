@@ -341,3 +341,26 @@ newer one asks again); the audit round 1 "Accept for the wrong course" probe now
 | G (LOW) a Keep mine from before 6139cf6 (no blob for the version declined) turned passage choices into a whole page | an offer baseline that can't be proven falls back to the proven merge base (passage by passage); 0085 records the blob where the declined version is still published, so its passage stays declined | `upstream.audit6.test.ts` G; `upstream.sql.test.ts` [0085] |
 | H (LOW) Keep mine declined the version current at the click | the list posts the original's version each update showed (`u:<key>`); only that is declined; a newer one is left offered with "the original changed it again since you looked". The blob recorded is only that version's (also for the assistant's combine) | `upstream.audit6.test.ts` H; `upstream.audit3.test.ts`, `upstream.test.ts` |
 
+**Blind round 4 (Block A, on f11549c): the core passed; 1 HIGH, 4 MEDIUM, 9 LOW; fixed. No new migration.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| S1 (HIGH) after a Take, suggest back stopped listing pages that still carried the copy's own unsent edits | a page is suggestable when it differs from the original's text it last took in (the merge base), not from the copy's version at the Take; only what came from the original is left out | `upstream-v3.test.ts` [blind round 4 S1]; `upstream.test.ts` [blind round 4 S1] |
+| S2 (MEDIUM) "That rename didn't complete" | cause: the workspace card renamed through the older manifest path, whose manifest check refuses every v3 course settings file, so it failed for every v3 course, adapted or not. A v3 course is renamed by a course operation (its own settings file; the worker re-checks the right) and the workspace's copy of the title is updated at once | `rename-course-v3.test.ts` |
+| S3 (MEDIUM) a new page was added in its newest version even if the original changed it after it was shown | Take posts the original's version each listed update showed (`u:<key>`); a new page is added only in that version, and a page with new text is taken only if the original hasn't published it again since; otherwise "the original changed it again since you looked" | `upstream.test.ts` [blind round 4 S3] |
+| S4 (MEDIUM) raw source shown: the header and slide markup in the preview of a page being added and in comparisons | a page being added is shown rendered; comparisons (Course sharing, Suggestions received, History, what was sent) hide the settings header and markup-only lines and name both sides in words ("struck through: your page now · highlighted: your page after taking"); passages are shown the same way | `readable-text.test.ts` |
+| S5 (MEDIUM) page names re-cased from file names ("Blind a3 new chapter") | `pageName(path, chapters)` takes the chapter's title as written from the course's chapter list; used on Course sharing, Suggestions received, Needs you, History, in Take/Keep/Accept messages and in the worker's two-version items | `page-name.test.ts`, `both-changed-items.test.ts` [blind round 4 S5] |
+| LOW the site's own adapt link wasn't accepted in "Find it" | `…?adapt=<course>` names that course (one level) | `upstream.test.ts` |
+| LOW already-sent pages started ticked | a page sent exactly as it is now is marked "already sent as it is now" and starts unticked | `upstream.test.ts` [S1]; `upstream.sql.test.ts` |
+| LOW History said "choosing page by page" | "choosing passage by passage" | |
+| LOW "Two versions to choose between: Two versions of …" | the item's own title only | |
+| LOW "Use the other version" compared with the page now | "see the two versions" compares the two versions that met, says what will change ("only where the two changes met") | |
+| LOW all three update buttons switched to busy words | only the button pressed does (`SubmitButton name`) | |
+| LOW Keep mine gave no visible confirmation | a section's messages show in that section, where the page lands | |
+| LOW the success message named a page twice | one line: "you kept yours in A; you took the original's in B; you chose passage by passage in C" | `upstream.test.ts` |
+| LOW "Saved on the website" in History | the badge reads "the version on the website" (this version is the one people see) | |
+
+Not changed (recorded): Mute isn't findable on one's own suggestions (by design); live testing waits for a second teacher's
+GitHub. An unpublished course's refusal without a reason is deliberate non-disclosure. Leftover file-named items are
+old data (the coordinator cleans them). The original's About wording is that course's own text (content).
+

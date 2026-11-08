@@ -8,6 +8,7 @@ import { combineThreeWay, pageName, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
+import { chapterTitles } from "@/lib/chapter-titles";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -87,6 +88,8 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
   }
   // The item was answered first (its lock decides between two clicks); a change that can't be queued opens it again
   // (audit round 3 LOW), so the choice is never lost.
+  // History names the page by its chapter's title as written (blind round 4 S5).
+  const chapters = await chapterTitles(packageId);
   const queue = async (row: Parameters<SqlQueueStore["insert"]>[0]) => {
     try {
       await new SqlQueueStore(sql!).insert(row);
@@ -97,10 +100,10 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
   };
   if (combined !== null) {
     await queue({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
-      summary: `Used the other version of ${pageName(path)} where the two changes met (other changes kept)` } });
+      summary: `Used the other version of ${pageName(path, chapters)} where the two changes met (other changes kept)` } });
     back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.");
   }
-  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path)} (the whole page)` : `Restored the version of ${pageName(path)}` } });
+  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path, chapters)} (the whole page)` : `Restored the version of ${pageName(path, chapters)}` } });
   back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.");
 }
 

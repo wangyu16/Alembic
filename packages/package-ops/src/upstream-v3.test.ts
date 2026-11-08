@@ -113,6 +113,15 @@ describe("suggest back (§3)", () => {
     expect(changedSinceBase([a, b, c], now).map((l) => l.key)).toEqual(["uid:doc-a-0001"]);
   });
 
+  it("[blind round 4 S1] after a Take that kept this course's own edits, the page is still offered; a page that took only the original's text isn't", () => {
+    // Took V2 in (merge base), combined with its own earlier unsent edit: the page differs from V2 → still offered,
+    // although it equals the copy's version at the Take (localVersion).
+    const kept = link({ localVersion: sha256Text("V2 + my edit"), mergeVersion: sha256Text("V2") });
+    const plain = link({ key: "uid:p", localPath: "study-guide/p.md", localVersion: sha256Text("V2"), mergeVersion: sha256Text("V2") });
+    const now = new Map<string, string | null>([["study-guide/a.md", sha256Text("V2 + my edit")], ["study-guide/p.md", sha256Text("V2")]]);
+    expect(changedSinceBase([kept, plain], now).map((l) => l.key)).toEqual(["uid:doc-a-0001"]);
+  });
+
   it("carries the original's path and base version; refuses unchanged, doubled, too many, too large", () => {
     const ok = buildSuggestion([{ link: link({ localPath: "study-guide/renamed.md" }), text: "new" }], "  Fixed a sign error.\r\n ");
     expect(ok).toEqual({ ok: true, files: [{ path: "study-guide/a.md", baseVersion: "1".repeat(64), text: "new" }], paths: ["study-guide/a.md"], note: "Fixed a sign error." });

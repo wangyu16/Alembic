@@ -358,3 +358,15 @@ describe("[0085] the offer baseline's blob for older Keep mine answers (audit ro
   });
 });
 
+describe("[blind round 4 LOW] pages already sent", () => {
+  it("the sent pages' texts are fingerprinted in the database the way the course's own versions are", async () => {
+    const id = await send(adopter, copy, ["study-guide/a.md"], "for the fingerprint");
+    const { rows } = await svc<{ p: string; v: string }>(
+      `select f ->> 'path' as p, encode(sha256(convert_to(f ->> 'text', 'UTF8')), 'hex') as v
+         from public.course_suggestions s cross join lateral jsonb_array_elements(s.files) f
+        where s.from_package = $1 and s.state <> 'withdrawn' and s.id = $2`, [copy, id]);
+    const { createHash } = await import("node:crypto");
+    expect(rows).toEqual([{ p: "study-guide/a.md", v: createHash("sha256").update("new study-guide/a.md", "utf8").digest("hex") }]);
+  });
+});
+

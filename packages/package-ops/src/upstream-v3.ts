@@ -240,9 +240,13 @@ export function suggestablePlace(link: Pick<LineageEntry, "upstreamPath" | "loca
   return [link.upstreamPath, link.localPath].every((p) => !notCopied(p));
 }
 
-/** The linked files changed in this course since they were copied or last updated (version now ≠ local base). */
-export function changedSinceBase<L extends Pick<LineageEntry, "localPath" | "localVersion" | "binary" | "upstreamPath">>(links: readonly L[], current: ReadonlyMap<string, string | null>): L[] {
-  return links.filter((l) => suggestablePlace(l) && current.has(l.localPath) && current.get(l.localPath) !== null && current.get(l.localPath) !== l.localVersion);
+/**
+ * The linked files that carry this course's own changes: the page now differs from the original's text it last took
+ * in (the merge base), so a Take that combined the original's update with the course's own edits leaves the page
+ * listed (blind round 4 S1). Without a proven merge base, from the version it was copied or last updated at.
+ */
+export function changedSinceBase<L extends Pick<LineageEntry, "localPath" | "localVersion" | "binary" | "upstreamPath" | "mergeVersion">>(links: readonly L[], current: ReadonlyMap<string, string | null>): L[] {
+  return links.filter((l) => suggestablePlace(l) && current.has(l.localPath) && current.get(l.localPath) !== null && current.get(l.localPath) !== (l.mergeVersion ?? l.localVersion));
 }
 
 /**
