@@ -30,6 +30,10 @@ export async function answerItemAction(formData: FormData): Promise<void> {
     answer = { decision: "dismissed" };
   } else if (kind === "both-changed") {
     answer = { decision: "seen" }; // both versions are already kept; "Restore the chapter" has its own action
+  } else if (kind === "review") {
+    answer = { decision: "checked" }; // "I checked it": the pages that came back late were looked at (cleanup K2)
+  } else if (kind === "edited-elsewhere") {
+    answer = { decision: "kept" }; // "Keep it as it is": the change made outside Alembic stays (cleanup K3)
   } else {
     return; // decided elsewhere (approvals, conflicts…), not from this page
   }

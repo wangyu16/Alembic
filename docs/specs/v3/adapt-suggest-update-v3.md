@@ -394,3 +394,12 @@ old data (the coordinator cleans them). The original's About wording is that cou
 | 5 adding a new page said "Your earlier versions are in History" | said only when a page had earlier versions | `upstream.test.ts` |
 | 6 an older item read "alembic.json was added on GitHub by alembic-testing[bot]" | when shown: "The course settings were added on GitHub by an automated tool" (Door C already skips Alembic's own pushes and never names an automated account; the old items are test data) | `item-text.test.ts` |
 
+**Cleanup run on testing (on 97b845a): 1 HIGH, 3 MEDIUM; fixed. No migration.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| K1 (HIGH) Archive from the workspace menu: a server error on every v3 course | the class: the older store's `getPackage` parses a course's settings with the older schema, which refuses every v3 course. Archive and Delete now read only the row's storage; the older store returns "not found" for a v3 course, so every older-model path (exports, staging, publishing, the older pages) refuses in plain words instead of failing. Rename was fixed in S2; Restore never read settings. The older pages already send a v3 course to its own home | `lifecycle-actions.v3.test.ts` (archive, restore, delete, rename on a v3 course; the store) |
+| K2 (MEDIUM) "I checked it" on late-return review items didn't stay answered | the answer action had no case for "review" items and returned without answering; it now records "checked" (an answered item never comes back for the same pages) | `needs-you/actions.test.ts` [K2] |
+| K3 (MEDIUM) "Changed outside Alembic" items could only open the course overview | decided where they sit: "Keep it as it is" (the change stays) and "See what changed" (that page's History); items without one page (several files, the course settings, reports) have "OK". Door C raises all its items as this one kind, so all are covered | `needs-you/actions.test.ts` [K3] |
+| K4 (MEDIUM) "Keep it as it is" showed "Using the other version…" | named buttons (as T2): each shows its own busy words | |
+

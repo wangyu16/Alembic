@@ -40,6 +40,12 @@ async function requireUser() {
   return { supabase, user };
 }
 
+/** A package's storage, read from its row without parsing its settings (older model or v3 alike). */
+async function packageStorage(supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>, packageId: string): Promise<{ storage: string } | null> {
+  const { data } = await supabase.from("packages").select("storage").eq("id", packageId).maybeSingle();
+  return data ? { storage: String((data as { storage: unknown }).storage) } : null;
+}
+
 /**
  * Rename a package's display title. The title lives in the manifest
  * (`alembic.json`, the source of truth), so the rename goes through
@@ -131,8 +137,8 @@ export async function deletePackageAction(
   packageId: string,
 ): Promise<LifecycleResult> {
   const { supabase, user } = await requireUser();
-  const store = new SupabaseSandboxStore(supabase);
-  const record = await store.getPackage(packageId);
+  // The row's storage only, never its settings through the older schema (cleanup K1: every v3 course failed there).
+  const record = await packageStorage(supabase, packageId);
   if (!record) return { ok: false, error: "That package no longer exists." };
   if (record.storage === "github") {
     return {
@@ -164,8 +170,8 @@ export async function archivePackageAction(
   packageId: string,
 ): Promise<LifecycleResult> {
   const { supabase, user } = await requireUser();
-  const store = new SupabaseSandboxStore(supabase);
-  const record = await store.getPackage(packageId);
+  // The row's storage only, never its settings through the older schema (cleanup K1: every v3 course failed here).
+  const record = await packageStorage(supabase, packageId);
   if (!record) return { ok: false, error: "That package no longer exists." };
   if (record.storage !== "github") {
     return {

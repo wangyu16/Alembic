@@ -30,9 +30,9 @@ const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.le
 /** Kinds only the owner (or deputy) decides — mirrors needs_you_answer. */
 const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "method-version", "reconnect", "ready"]);
 /** Kinds this page answers itself; the rest open where they are decided. */
-const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed"]);
+const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed", "edited-elsewhere"]);
 
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: NeedsYouKind; chapter: string | null; target_path?: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -51,7 +51,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   if (decides) await refreshUpstream(packageId, user.id).catch((e) => console.error("upstream:", (e as Error).message));
   const { data } = await supabase
     .from("needs_you")
-    .select("id, kind, chapter, payload, answer, created_at, addressed_to")
+    .select("id, kind, chapter, payload, answer, created_at, addressed_to, target_path")
     .eq("package_id", packageId)
     .in("state", ["waiting", "shown"]);
   // An update already waiting or running: the offer points to it instead of starting another (round U, 2).
@@ -183,13 +183,25 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                           {i.payload?.keptCommit && i.payload.path ? (
                             <>
                               {/* Shows it is working right after the click (blind round 3 LOW). */}
-                              <SubmitButton className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
+                              <SubmitButton name="use-other" className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
                               {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
                               <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=${wholeOf.has(i.id) ? "whole" : "1"}` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
                             </>
                           ) : null}
-                          <button className="link-action" title="Both versions are kept.">Keep it as it is</button>
+                          {/* Its own busy words, never the other button's (cleanup K4, as T2). */}
+                          <span title="Both versions are kept."><SubmitButton name="keep" className="link-action" pending="Keeping it…">Keep it as it is</SubmitButton></span>
                         </>
+                      ) : i.kind === "edited-elsewhere" ? (
+                        // Changed outside Alembic (cleanup K3): decided here, in one click; the page's History shows what changed.
+                        (() => {
+                          const page = (typeof (i.payload as { path?: unknown } | null)?.path === "string" ? (i.payload as { path: string }).path : null) ?? i.target_path ?? null;
+                          return page && page !== "alembic.json" ? (
+                            <>
+                              <SubmitButton name="keep" className="btn btn-primary btn-sm" pending="Keeping it…">Keep it as it is</SubmitButton>
+                              <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${page.split("/").map(encodeURIComponent).join("/")}`}>See what changed</Link>
+                            </>
+                          ) : <SubmitButton name="ok" className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>;
+                        })()
                       ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
                         <>
                           <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
