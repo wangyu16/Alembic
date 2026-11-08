@@ -573,7 +573,9 @@ describe("blind round H2 fixes", () => {
       { path: "practice/extra.md", why: 'belongs to a chapter "extra" the course doesn\'t list' },
       { path: "assets/gases/huge.png", why: "larger than 4 MB" },
     ], UNITS);
-    expect(t[0]).toBe("2 pages for a chapter this course doesn't have (extra) were left out: add the chapter in Alembic first, then bring it back.");
+    expect(t[0]).toBe("2 pages for a chapter called “extra” that this course doesn't have were left out: add the chapter in Alembic first, then bring it back.");
+    expect(plainLeftOut([{ path: "study-guide/chapter-nine.md", why: 'belongs to a chapter "chapter-nine" the course doesn\'t list' }], UNITS)[0])
+      .toBe("A page for a chapter called “chapter nine” that this course doesn't have was left out: add the chapter in Alembic first, then bring it back.");
     expect(t[1]).toBe("“huge.png” was left out: larger than 4 MB.");
     expect(t.join(" ")).not.toMatch(/study-guide\/|practice\//);
   });

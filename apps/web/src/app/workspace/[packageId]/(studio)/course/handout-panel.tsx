@@ -18,7 +18,9 @@ type Line =
   | { done: true; ok: false; message: string; problems?: string[] };
 
 /** What the panel says after an action (it stays when the page refreshes underneath). */
-export type Notice = { text: string; link?: { href: string; label: string }; tone: "ok" | "danger" };
+type CourseState = "in" | "out" | "returning";
+/** `forState`: the course's state the note was written for; when the page reads another (another tab acted), it goes. */
+export type Notice = { text: string; link?: { href: string; label: string }; tone: "ok" | "danger"; forState?: CourseState };
 
 type State =
   | { at: "idle" }
@@ -63,7 +65,7 @@ function PageList({ list }: { list: Page[] }) {
  * would do; one click on "Bring it back" does it (the zip isn't sent twice unless the server lost it). What happened
  * is said by the panel (`onDone`), so it stays when the page refreshes to its new state.
  */
-function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId: string; maxBytes: number; maxLabel: string; late: boolean; onDone: (n: Notice, back?: boolean) => void }) {
+function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId: string; maxBytes: number; maxLabel: string; late: boolean; onDone: (n: Notice, expect?: CourseState) => void }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<State>({ at: "idle" });
@@ -92,7 +94,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
           : { href: `/workspace/${packageId}/needs-you`, label: "Choose for each" };
       }
     }
-    onDone({ text, ...(link ? { link } : {}), tone: "ok" }, line.status === "done");
+    onDone({ text, ...(link ? { link } : {}), tone: "ok" }, line.status === "done" ? "in" : "returning");
     reset();
     router.refresh();
   };
@@ -209,6 +211,11 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // The course's state as the page reads it; a note written for another state is gone (another tab brought the course
+  // back or took it back, and this one re-read it on refocus).
+  const serverState: CourseState = out ? (out.returning ? "returning" : "out") : "in";
+  const say = (n: Notice, forState: CourseState = serverState) => setNotice({ ...n, forState });
+  useEffect(() => { setNotice((n) => (n?.forState && n.forState !== serverState ? null : n)); }, [serverState]);
   // What the page will say after its refresh, shown at once: handed out just now / taken back just now.
   const [local, setLocal] = useState<{ out: { at: string; returning: boolean } | null; since: number } | null>(null);
   const [taking, startTaking] = useTransition();
@@ -240,7 +247,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       if (!again) setLocal({ out: { at: new Date().toISOString(), returning: false }, since: Date.now() });
-      setNotice({ text: again ? `Downloaded again: ${name}, the same folder as before.` : `The course is on your computer now: ${name} is in your downloads. Unzip it and work on it there; bring it back here when you're done.`, tone: "ok" });
+      say({ text: again ? `Downloaded again: ${name}, the same folder as before.` : `The course is on your computer now: ${name} is in your downloads. Unzip it and work on it there; bring it back here when you're done.`, tone: "ok" }, "out");
       router.refresh();
     } catch {
       setError("Couldn't reach Alembic. Try again.");
@@ -252,8 +259,8 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
   const doTakeBack = () => startTaking(async () => {
     setError(null);
     const r = await takeBack();
-    if (r.ok) { setLocal({ out: null, since: Date.now() }); setNotice({ text: r.message, tone: "ok" }); }
-    else setNotice({ text: r.message, tone: "danger" });
+    if (r.ok) { setLocal({ out: null, since: Date.now() }); say({ text: r.message, tone: "ok" }, "in"); }
+    else say({ text: r.message, tone: "danger" });
     router.refresh();
   });
 
@@ -291,7 +298,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       ) : (
         <>
           <p className="mt-1 text-sm text-muted">When you&apos;re done there, bring it back: what changed only on your computer comes in; a page changed in both places keeps both versions for you to choose.</p>
-          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late={false} onDone={(n, back) => { setNotice(n); if (back) setLocal({ out: null, since: Date.now() }); }} />
+          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late={false} onDone={(n, expect) => { say(n, expect); if (expect === "in") setLocal({ out: null, since: Date.now() }); }} />
           <div className="mt-4 flex min-w-0 flex-wrap items-start gap-3 border-t border-edge-soft pt-3 text-sm">
             <button type="button" className="btn btn-ghost btn-sm" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out-again">{busy ? "Preparing the folder…" : "Download the folder again"}</button>
             {takeBackBox(false)}
@@ -303,7 +310,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
         <details className="mt-4 min-w-0 border-t border-edge-soft pt-3 text-sm">
           <summary className={`${TAP} text-muted`}>Bring in a folder you took back without the computer</summary>
           <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course&apos;s review history stays as it is.</p>
-          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late onDone={setNotice} />
+          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late onDone={(n) => say(n, "in")} />
         </details>
       ) : null}
     </section>

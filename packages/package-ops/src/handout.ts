@@ -462,7 +462,10 @@ export function plainLeftOut(left: ReadonlyArray<{ path: string; why: string }>,
     out.push(`“${title}” was left out: ${x.why.replace(/^this file /, "it ")}.`);
   }
   for (const [ch, n] of byChapter) {
-    out.unshift(`${n === 1 ? "A page" : `${n} pages`} for a chapter this course doesn't have (${ch}) ${n === 1 ? "was" : "were"} left out: add the chapter in Alembic first, then bring it back.`);
+    // The chapter as the folder names it, in words ("chapter-nine" → "chapter nine"); never a file's name or path.
+    const words = ch.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+    const called = words ? ` called “${words}”` : "";
+    out.unshift(`${n === 1 ? "A page" : `${n} pages`} for a chapter${called} that this course doesn't have ${n === 1 ? "was" : "were"} left out: add the chapter in Alembic first, then bring it back.`);
   }
   return out;
 }
