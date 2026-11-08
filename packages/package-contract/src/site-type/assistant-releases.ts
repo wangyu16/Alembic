@@ -13,12 +13,12 @@ export interface AssistantRelease {
 
 /** Pinned releases by site type key (`type@major`). */
 export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
-  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.4: v1.0.3 (the update
-  // task) with the narrow framing rule and the reference box at the end of each chapter (two audit rounds).
+  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.5: v1.0.4 with compact
+  // review records (shared prompt parts stored once) and the record-history chain check (scripts/records_check.mjs).
   "oer-course@1": {
-    version: "coursewerk-1.0.4",
-    sha256: "43983972069e90af0705b23ed075a86e8e04c9efe5e09ccfa6964098efe68cfc",
-    bytes: 8964916,
+    version: "coursewerk-1.0.5",
+    sha256: "04e164d631c69765d554669827680ec413980655f75d65be2252fffc6fa52441",
+    bytes: 8973596,
   },
 };
 

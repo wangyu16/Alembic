@@ -313,10 +313,10 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.4",
-      "commit": "cb4d7ed933fb33d01f01371193fa4669d919e226",
+      "tag": "v1.0.5",
+      "commit": "75e808f2a9649de609ad9bac69400f102f172f6d",
       "version": "1.0.0-dev.1",
-      "copiedAt": "2026-11-07T14:35:17.027Z",
+      "copiedAt": "2026-11-08T01:30:47.779Z",
       "checksum": "dded25bdf15b11a07767867247554c0f02214444b12fb9390e902c865b116ea4"
     }
   }
