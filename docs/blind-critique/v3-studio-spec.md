@@ -227,14 +227,16 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
   computer and since when. Editing works as usual for everyone, and Publish still works. Asking the assistant for
   something says, in plain words, that it waits until the course comes back; nothing is lost.
 - **H3** The owner can download the same folder again while it is out.
-- **H4** The owner brings it back by dropping the zipped course folder on the course page. The page says honestly
-  what is happening. Pages changed only on the computer arrive; a page changed both on the computer and in Alembic
+- **H4** The owner brings it back by choosing the zipped course folder on the course page. Before anything changes,
+  the page says what bringing it back would change, and one click brings it back; the page says honestly what is
+  happening. Pages changed only on the computer arrive; a page changed both on the computer and in Alembic
   keeps both versions, and the owner is asked which to keep; History says the changes were brought back from the
   owner's computer. Afterwards the course no longer says it is on the computer, and the assistant works again.
 - **H5** A folder that isn't this course's, or whose course records were damaged or cut short on the computer, is
   refused with the reasons in plain words, and nothing in the course changes. Bringing the same folder back twice
   changes nothing the second time and says it was already brought back.
-- **H6** The owner can take the course back without the computer (one confirmation). If that folder is brought
+- **H6** The owner can take the course back without the computer (one confirmation), also while it is being brought
+  back. If that folder is brought
   back later, only its page changes arrive, as changes made elsewhere, and the owner is offered a check of them.
 - **H7** A course left on the computer for a month brings a reminder in Needs you. No technical words appear
   anywhere in this; the pages fit a phone.

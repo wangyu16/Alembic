@@ -5,11 +5,14 @@ import "server-only";
  * repository, the owner's sources, and Coursewerk's pinned release.
  */
 import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gitBlobSha } from "@alembic/github-bridge";
 import { assistantReleaseFor, DEFAULT_SITE_TYPE, fileKind, WorkingManifestV3Schema } from "@alembic/package-contract";
 import { buildLogLines, bucketRelease, ensureRelease, runChainCheck } from "@alembic/package-ops/coursewerk-release";
 import {
-  appendQueuedSql, ReleaseUnavailable, runHandBack, SqlQueueStore, type HandBackDeps, type HandBackOutcome, type HandBackStage, type HandoutRow, type SqlClient,
+  appendQueuedSql, previewHandBack, ReleaseUnavailable, runHandBack, type HandBackPreview, SqlQueueStore, type HandBackDeps, type HandBackOutcome, type HandBackStage, type HandoutRow, type SqlClient,
 } from "@alembic/package-ops";
 import { directDb } from "@/lib/db";
 import { courseRepo, freshHead } from "@/lib/course-v3";
@@ -72,7 +75,6 @@ export async function takeBack(packageId: string, userId: string): Promise<{ ok:
   } catch (e) {
     const msg = (e as Error).message;
     if (/owner/.test(msg)) return { ok: false, status: 403, message: "Only the course owner can take it back." };
-    if (/returning/.test(msg)) return { ok: false, status: 409, message: "The course is being brought back from the computer now." };
     if (/not-out/.test(msg)) return { ok: false, status: 409, message: "The course isn't on a computer." };
     throw e;
   }
@@ -129,7 +131,12 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
     },
     enqueue: (i) => new SqlQueueStore(sql).insert({ packageId, kind: "system", idem: i.idem, payload: { files: i.files, summary: i.summary }, dependsOn: i.dependsOn }),
     async staged(id, rows, result) {
-      await sql.query(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb)`, [id, rows, JSON.stringify(result)]);
+      const { rows: r } = await sql.query<{ ok: boolean }>(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb) as ok`, [id, rows, JSON.stringify(result)]);
+      return r[0]?.ok !== false;
+    },
+    async known(handoutId, bundleSha) {
+      const { rows: r } = await sql.query<{ status: string }>(`select status from public.handbacks where handout_id = $1::uuid and bundle_sha256 = $2`, [handoutId, bundleSha]);
+      return r[0]?.status ?? null;
     },
     async refuse(id, status, message, problems) {
       await sql.query(`select public.handback_refuse($1::uuid, $2, $3, $4::text::jsonb)`, [id, status, message, problems ? JSON.stringify(problems) : null]);
@@ -144,7 +151,7 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
   };
 }
 
-export type { HandBackOutcome, HandBackStage };
+export type { HandBackOutcome, HandBackPreview, HandBackStage };
 
 /** Bring a returned folder back (already unpacked): runHandBack with the server's dependencies. */
 export async function handBack(packageId: string, userId: string, files: ReadonlyMap<string, Uint8Array>, zip: Uint8Array, personName: string | null, stage: (s: HandBackStage) => void): Promise<HandBackOutcome | Refusal> {
@@ -152,7 +159,61 @@ export async function handBack(packageId: string, userId: string, files: Readonl
   const c = await courseRepo(packageId);
   if (!sql || !c) return { ok: false, status: 503, message: "This course can't be reached right now. Try again in a few minutes." };
   if ((await roleOf(sql, packageId, userId)) !== "owner") return { ok: false, status: 403, message: "Only the course owner can bring it back." };
-  return runHandBack({ packageId, files, bundleSha: sha256(zip), personName }, handBackDeps(sql, packageId, userId, c), stage);
+  try {
+    return await runHandBack({ packageId, files, bundleSha: sha256(zip), personName }, handBackDeps(sql, packageId, userId, c), stage);
+  } catch (e) {
+    const plain = plainRefusal((e as Error).message);
+    if (plain) return plain;
+    throw e;
+  }
+}
+
+/** The database's refusals as the owner reads them (audit item 15). */
+function plainRefusal(msg: string): Refusal | null {
+  if (/returning/.test(msg)) return { ok: false, status: 409, message: "Another copy of the course is being brought back now. Wait for it to finish (this page shows when it's back)." };
+  if (/read-only/.test(msg)) return { ok: false, status: 409, message: "This course is read-only, so nothing can be brought back into it." };
+  if (/owner/.test(msg)) return { ok: false, status: 403, message: "Only the course owner can bring it back." };
+  return null;
+}
+
+/** What bringing the folder back would do, before anything changes (the summary the owner confirms). */
+export async function previewBack(packageId: string, userId: string, files: ReadonlyMap<string, Uint8Array>, zip: Uint8Array, stage: (s: HandBackStage) => void): Promise<HandBackPreview | Refusal> {
+  const sql = directDb();
+  const c = await courseRepo(packageId);
+  if (!sql || !c) return { ok: false, status: 503, message: "This course can't be reached right now. Try again in a few minutes." };
+  if ((await roleOf(sql, packageId, userId)) !== "owner") return { ok: false, status: 403, message: "Only the course owner can bring it back." };
+  return previewHandBack({ packageId, files, bundleSha: sha256(zip) }, handBackDeps(sql, packageId, userId, c), stage);
+}
+
+/**
+ * A checked zip kept for the confirming click (30 minutes, this server's private folder): the owner doesn't send it
+ * twice. A server that no longer has it asks the page to send it again.
+ */
+const STASH = join(tmpdir(), `alembic-handback-${typeof process.getuid === "function" ? process.getuid() : "u"}`);
+const stashName = (packageId: string, userId: string, sha: string) => join(STASH, `${createHash("sha256").update(`${packageId}\n${userId}\n${sha}`).digest("hex")}.zip`);
+export function stashBundle(packageId: string, userId: string, zip: Uint8Array): string {
+  const sha = sha256(zip);
+  try {
+    mkdirSync(STASH, { recursive: true, mode: 0o700 });
+    const now = Date.now();
+    for (const f of readdirSync(STASH)) { try { if (now - statSync(join(STASH, f)).mtimeMs > 30 * 60_000) rmSync(join(STASH, f), { force: true }); } catch { /* gone */ } }
+    writeFileSync(stashName(packageId, userId, sha), zip, { mode: 0o600 });
+  } catch (e) {
+    console.error("hand-back stash:", (e as Error).message);
+  }
+  return sha;
+}
+export function stashedBundle(packageId: string, userId: string, sha: string): Uint8Array | null {
+  if (!/^[0-9a-f]{64}$/.test(sha)) return null;
+  try {
+    const b = new Uint8Array(readFileSync(stashName(packageId, userId, sha)));
+    return sha256(b) === sha ? b : null;
+  } catch {
+    return null;
+  }
+}
+export function dropStash(packageId: string, userId: string, sha: string): void {
+  try { rmSync(stashName(packageId, userId, sha), { force: true }); } catch { /* gone */ }
 }
 
 /** Where a return stands (advancing it first: the worker does the same every half minute). */

@@ -1,7 +1,7 @@
 # Hand a course to my computer and back (Door E part b) — draft 1
 
-Status: **draft 1, 2026-11-07**, built on `phase5/workspace-v3` (not committed, not deployed; migration 0084 not
-applied). Behaviour: family design `ALEMBIC-WORKSPACE-DESIGN.md` §7.5 (b) (owner approved), with §4.2 (one writer per
+Status: **draft 2, 2026-11-07**: built (375dd19, migration 0084 live on testing); closed-loop round 1 fixes in
+migration 0086 (not applied) and §14. Behaviour: family design `ALEMBIC-WORKSPACE-DESIGN.md` §7.5 (b) (owner approved), with §4.2 (one writer per
 record), §4.5 (queued log entries), §7.6 (the version rule), §18.1 (`handouts`, `queued_log_entries`), §18.4 (Alembic
 is the only log appender), and the Appendix A/B rows "Door E forks records". Door E part (a), bring-in, is
 `apps/web/src/lib/bring-in.ts`; this reuses its unpacking, its checks and its limits.
@@ -11,7 +11,7 @@ is the only log appender), and the Appendix A/B rows "Door E forks records". Doo
 | State | Banner (everyone in the course) | Who may act |
 |---|---|---|
 | `out` | **On <owner>'s computer since <weekday or date>** | owner: Download again, Bring it back, Take it back without the computer |
-| `returning` | **Being brought back from <owner>'s computer** | nobody (it finishes by itself; the worker resumes it after a crash) |
+| `returning` | **Being brought back from <owner>'s computer** | owner: Take it back without the computer (stops the return); otherwise it finishes by itself, the worker resumes it after a crash, and it is refused after 24 hours if its changes don't go in |
 | `back` | none | — (a later different bundle of the same hand-out is a late return) |
 | `taken-back` | none | owner: a late return of that bundle (content only) |
 
@@ -73,20 +73,30 @@ gets one, `take from Alembic` can place them (Coursewerk's change, not Alembic's
 
 ## 6. Bringing it back (the return checks)
 
-The owner drops the zipped course folder on the course page (the upload path, limits and unzip of bring-in). In
-order, failing closed:
+The owner chooses the zipped course folder on the course page (the upload path, limits and unzip of bring-in). It is
+sent and checked at once (`?step=check`) and **nothing changes**: the page says what bringing it back would do ("12
+pages changed, 3 removed, 340 records, 2 left out"), with one **Bring it back** button. Only that click claims the
+return (`handback_begin`); the server keeps the checked zip for 30 minutes so it isn't sent twice (sent again
+automatically if the server lost it). The checks, in order, failing closed:
 
 1. **Which hand-out:** the folder's `.alembic/handout.json`, else the course's latest hand-out. A folder of another
-   course is refused ("This is the folder of another course").
+   course is refused ("This is the folder of another course"). A zip whose top holds neither `alembic.json` nor the
+   marker (the folder around the course folder) is refused before anything is compared. Names are compared in one
+   Unicode form (NFC), as computers spell accents differently.
 2. **Same bundle again:** a bundle's SHA-256 is recorded per hand-out; the same bundle answers with the first
    result ("Already brought back on …") and nothing happens twice.
 3. **Every file checked as a write** (bring-in's `planCourseImport`, with the course's **own** chapter list, never
    the folder's): files of chapters the course doesn't list are left out and named, as are files a course can't
-   hold. `alembic.json` (settings, statuses) and `private/sources/` are Alembic's and never taken.
+   hold. `alembic.json` (settings, statuses), `private/sources/` and the **licence files** (they follow the licence
+   setting) are Alembic's and never taken or removed; any other change the owner couldn't make in Alembic
+   (`canWritePath`) is left out and named.
 4. **The chain** (normal return only): Coursewerk's `scripts/records_check.mjs --root <returned> --extends <log at
    the hand-out>` from the **pinned job release** (§9). The earlier log is read at the hand-out commit (its parts,
-   by blob id). Truncated, forked, rewritten, reordered or empty logs, or entries deleted, are refused with
-   Coursewerk's own problems listed.
+   by blob id). Truncated, forked, rewritten, reordered or empty logs, or entries deleted, are refused; the owner
+   reads a few plain outcomes ("Part of the course's record of decisions is missing", "… was changed on the
+   computer, not only added to"), Coursewerk's own wording is kept with the return. A course handed out with no
+   log and brought back with none has no chain and skips the check; one that gained a log on the computer is
+   checked against an empty earlier log.
 5. **Wrong folder guard:** a return that would remove more than half of the handed-out pages (at least 10) is
    refused ("This zip is missing most of the course").
 6. **What lands**, each file against its **hand-out version** as base (recorded in `doc_versions` at the hand-out
@@ -94,7 +104,8 @@ order, failing closed:
    - unchanged on the computer: nothing (no write at all);
    - content changed only on the computer: lands; changed in both places: the version rule (§7.6), combined or
      Both changed with both kept in History;
-   - content deleted on the computer: deleted (edited in Alembic meanwhile: both kept, per the rule);
+   - content deleted on the computer: deleted (edited in Alembic meanwhile: both kept, per the rule), except a part
+     of a listed chapter, which is kept and named (a chapter's parts go only with the chapter);
    - **record files come from the computer**: a record changed on the computer lands on the hand-out version; a
      record that changed in Alembic meanwhile refuses the records (records are never combined; nothing in Alembic
      writes records during a hand-out, so this only happens through tampering);
@@ -106,7 +117,7 @@ order, failing closed:
    - **Decision:** a folder still in Coursewerk's working form (its `.coursewerk-host.json` says `imported`, i.e.
      `site_import` ran and `site_handback` didn't) is refused: "Ask Coursewerk to hand the course back, then zip the
      folder again." Its joined log would otherwise sit beside Alembic's parts.
-7. **Order:** content changes first, records last, as one chain of queued system changes (≤ 6 MB each, a log's
+7. **Order:** content changes first, then the other records, the log's parts last, as one chain of queued system changes (≤ 6 MB each, a log's
    parts together), each depending on the one before: if one doesn't land, none after it does ("records travel with
    their content"). History says "Brought back from <owner>'s computer".
 8. When every change has landed: the hand-out becomes `back`, the queued entries are appended (§5), the assistant
@@ -140,12 +151,22 @@ A worker schedule (hourly) raises, for a hand-out `out` for 30 days or more, a N
   re-implemented in Alembic.
 - No release pinned, a checksum mismatch, or a release without `records_check.mjs`: the return is refused ("The
   records can't be checked right now"), never let through unchecked.
+- The child process gets a minimal environment (`PATH`, `LANG`, `TZ`, a temp `HOME`): none of the server's settings
+  or secrets reach Coursewerk's scripts. The release cache is `<tmp>/alembic-coursewerk-<uid>/` (0700); a cached
+  release is used only from folders this process's user owns and nobody else may write, else it is fetched,
+  checked and unpacked again privately.
+- **The whole private records folder** is written for the check, not only the log, so a check that also verifies
+  the records the log binds can be used without changing Alembic. **Request to Coursewerk (open):** a
+  `records_check` mode that verifies the records the log binds (dispatch records, verification parts, units) besides
+  the chain; until then a rewritten dispatch record or part lands unchecked (it is Coursewerk's to catch at its next
+  run, where its own gate reads them). Alembic adds no record logic of its own.
 - The worker uses the same code (`SUPABASE_URL` / `SUPABASE_SECRET_KEY`) for the appends it resumes.
 - The runner is `@alembic/package-ops/coursewerk-release` (a subpath, never the package index: a client bundle can't
   hold child processes); the pure logic is `handout.ts`. The tar reader is the runner's own (as github-bridge's).
 
 ## 10. Sizes and limits
 
+- The hand-out is also refused for a course over **200 MB** unpacked (checked from the listing, before reading).
 - Return zip ≤ **100 MB** (the front door), ≤ **200 MB** unpacked, a file ≤ 16 MB for records, 4 MB otherwise
   (bring-in's limits). **Decision (owner flag):** at most **20,000 files** for a return (bring-in's 5,000 is too few:
   General Chemistry holds about 8,800 files, mostly records).
@@ -167,6 +188,14 @@ Every step is resumable and idempotent:
 | Return: landing → finished | `handbacks.status`, `handouts.state` changed by guarded SQL functions | the worker's pass finishes it |
 | Queued entries | `append_row` then `appended_at` | a pass checks the tied change; refused → untied and tried again |
 | Take back | `handouts.state` | appends resume in the worker's pass |
+
+Each check of a bundle is an **attempt** (`handbacks.attempt`, raised by `handback_begin`); its queued changes'
+keys are `handback:<id>:<attempt>:<k>`, so a bundle brought back again after a refused change queues new changes,
+never the old refused ones. Whenever a return stops (refused, failed, abandoned, timed out, taken back, or a new
+attempt begins), its changes that haven't started are bounced (`handback_cancel_rows`), so nothing of a stopped
+return lands later; a staging request that learns it was stopped (`handback_staged` answers false) stops what it
+queued. A change already being written can't be stopped and lands. A new hand-out waits until the last hand-out's
+queued entries are appended. A return claimed on a read-only course is refused.
 
 A return left in `checking` for 15 minutes (the web process died mid-staging) is marked failed and its hand-out goes
 back to `out`; the owner drops the same zip again.
@@ -192,7 +221,9 @@ one.
 | H.10 the same bundle twice: nothing twice | `handout.test.ts` (`runHandBack` with fakes), `handout.sql.test.ts` (unique) |
 | H.11 queued entries appended in order, exactly once, across a crash and a refused change | `handout.test.ts` (`appendQueued` with fakes), `handout-chain.test.ts` (records via Coursewerk) |
 | H.12 30-day reminder once per 30 days | `handout.sql.test.ts` (`handout_reminders`) |
-| H.13 a return of N changed records reads ≤ 50 files one by one per commit | worker `adaptive-reads.test.ts` (request count) |
+| H.13 a return of N changed records reads ≤ 50 files one by one per commit; the hand-out commit stays cached across the return's changes (least recently used dropped) | worker `adaptive-reads.test.ts`, `adaptive-reads.audit1.test.ts` |
+| H.15 nothing changes before the owner confirms the summary | `handout.test.ts` (previewHandBack), `api/hand-back` route test |
+| H.16 a stopped return leaves nothing to land; each attempt has its own keys | `handout.sql.test.ts`, `handout-sql.audit1.test.ts` |
 | H.14 no technical words in what the owner sees | review of the strings in `handout-panel.tsx` and the route messages |
 
 ## 13. Not built here (owner or other repos)
@@ -200,3 +231,15 @@ one.
 - Coursewerk's `take from Alembic` / `send to Alembic` commands (Coursewerk). Until then: download and drop.
 - A producer of queued entries (people's edits as log entries; FC-16 v1, Coursewerk's format).
 - An automatic re-check job after a late return (automatic jobs paid by the course come later).
+
+## 14. Closed-loop round 1 (2026-11-07)
+
+1 HIGH, 6 MEDIUM, 8 LOW, all fixed (migration 0086, code); probes adopted (`*.audit1.test.ts`).
+HIGH: a course without a decision log could never come back (§6.4). MEDIUM: refused changes reused (attempts, §11);
+licence files and listed chapter parts removable (§6.3, §6.6); a zip one folder too high read as "everything removed"
+(§6.1); the check's child process saw the server's secrets (§9); a return stuck landing held the course for ever
+(24-hour bound, take back while returning); only the log reached the check (whole records folder now; the rest is a
+request to Coursewerk, §9). LOW: hand-out waits for queued entries; log last; hand-out's 200 MB limit; private
+release cache; archives least-recently-used; NFC names; read-only refused at the return; plain outcomes; take-back
+checks the account. UX: the summary before anything changes, one click to confirm (§6).
+

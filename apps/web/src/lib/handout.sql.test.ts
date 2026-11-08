@@ -105,8 +105,10 @@ describe("returns (H.10)", () => {
     await db.query(`select public.handback_staged($1::uuid, $2::uuid[], '{}'::jsonb)`, [b.id, [r]]);
     await db.query(`update public.write_queue set status = 'refused', result = '{"reason":"private/coursewerk/LOG.jsonl: the record changed"}' where id = $1`, [r]);
     await db.query(`select public.handback_advance()`);
-    const row = (await db.query<{ status: string; message: string }>(`select status, message from public.handbacks where id = $1`, [b.id])).rows[0]!;
-    expect(row).toMatchObject({ status: "refused", message: expect.stringContaining("the record changed") });
+    const row = (await db.query<{ status: string; message: string; problems: string[] }>(`select status, message, problems from public.handbacks where id = $1`, [b.id])).rows[0]!;
+    // A plain outcome for the owner; the queue's own reason kept for diagnosis.
+    expect(row).toMatchObject({ status: "refused", message: expect.stringContaining("records changed in Alembic"), problems: [expect.stringContaining("the record changed")] });
+    expect(row.message).not.toMatch(/LOG\.jsonl|private\//);
     expect((await handout(h)).state).toBe("out");
     // The same folder again is checked again (not a repeat of the refusal).
     expect(await begin(h, owner, V("9"))).toMatchObject({ id: b.id, status: "checking", repeat: false });
@@ -166,5 +168,36 @@ describe("the 30-day reminder (H.12)", () => {
     await db.query(`select public.handout_take_back($1, $2::uuid)`, [p, owner]);
     expect((await db.query(`select 1 from public.needs_you where package_id = $1 and state in ('waiting', 'shown')`, [p])).rows).toHaveLength(0);
     expect((await db.query<{ n: number }>(`select public.handout_reminders() as n`)).rows[0]!.n).toBe(0);
+  });
+});
+
+describe("a return that stops leaves nothing to land later (audit round 1, items 2 and 6)", () => {
+  it("taken back while coming in: the return stops, its changes not yet started are bounced; staging after that stops too", async () => {
+    const p = await seedPackage(db, { owner });
+    const h = (await start(p, owner)).id;
+    const b = await begin(h, owner, V("5"));
+    const key = (k: number) => `handback:${b.id}:${(b as { attempt?: number }).attempt ?? 1}:${k}`;
+    const r0 = await new SqlQueueStore(sql).insert({ packageId: p, kind: "system", idem: key(0), payload: { files: [] } });
+    await db.query(`select public.handout_take_back($1, $2::uuid)`, [p, owner]);
+    expect(await handout(h)).toMatchObject({ state: "taken-back" });
+    expect((await db.query<{ status: string }>(`select status from public.write_queue where id = $1`, [r0])).rows[0]!.status).toBe("bounced");
+    // The request that was staging goes on queueing, then learns it was stopped: what it queued is bounced too.
+    const r1 = await new SqlQueueStore(sql).insert({ packageId: p, kind: "system", idem: key(1), payload: { files: [] } });
+    expect((await db.query<{ ok: boolean }>(`select public.handback_staged($1::uuid, $2::uuid[], '{}'::jsonb) as ok`, [b.id, [r0, r1]])).rows[0]!.ok).toBe(false);
+    expect((await db.query<{ status: string }>(`select status from public.write_queue where id = $1`, [r1])).rows[0]!.status).toBe("bounced");
+    expect((await db.query<{ status: string }>(`select status from public.handbacks where id = $1`, [b.id])).rows[0]!.status).toBe("refused");
+  });
+
+  it("each check of the same zip is a new attempt; a read-only course takes no return", async () => {
+    const p = await seedPackage(db, { owner });
+    const h = (await start(p, owner)).id;
+    const a1 = await begin(h, owner, V("4")) as { id: string; attempt?: number };
+    await db.query(`select public.handback_refuse($1::uuid, 'refused', 'x', null)`, [a1.id]);
+    const a2 = await begin(h, owner, V("4")) as { id: string; attempt?: number };
+    expect(a2.id).toBe(a1.id);
+    expect(a2.attempt).toBe((a1.attempt ?? 1) + 1);
+    await db.query(`select public.handback_refuse($1::uuid, 'refused', 'x', null)`, [a2.id]);
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [p]);
+    await expect(begin(h, owner, V("4"))).rejects.toThrow(/read-only/);
   });
 });

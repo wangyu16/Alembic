@@ -52,6 +52,11 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
     if (!open && (listing.truncated || blobs.length > HANDOUT_LIMITS.files)) {
       return { ok: false, status: 413, message: `This course has more than ${HANDOUT_LIMITS.files.toLocaleString("en-US")} files, too many to hand to a computer and bring back.` };
     }
+    // As large unpacked as a return may be at most (§10): checked from the listing, before anything is read.
+    const unpacked = blobs.reduce((n, e) => n + (e.size ?? 0), 0);
+    if (!open && unpacked > HANDOUT_LIMITS.unpacked) {
+      return { ok: false, status: 413, message: `This course is ${mb(unpacked)} in all; at most ${mb(HANDOUT_LIMITS.unpacked)} can be brought back, so it can't be handed to a computer.` };
+    }
     // One archive of the course at that version, never file by file past a few hundred (as the assistant's pull).
     const read = treeReader(c.client, coords, { archiveMaxBytes: 300 * 1024 * 1024, blobReadsMax: 400 });
     const tree: Array<{ path: string; bytes: Uint8Array }> = [];
@@ -78,6 +83,7 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
         started = rows[0]!.r;
       } catch (e) {
         const msg = (e as Error).message;
+        if (/entries-pending/.test(msg)) return { ok: false, status: 409, message: "The decisions made while the course was last on a computer are still going into its records. Try again in a minute." };
         if (/assistant-busy/.test(msg)) return { ok: false, status: 409, message: "The assistant is working on this course. Let it finish (or stop it on the Assistant page), then hand the course out." };
         if (/read-only/.test(msg)) return { ok: false, status: 409, message: "This course is read-only." };
         if (/owner/.test(msg)) return { ok: false, status: 403, message: "Only the course owner can hand it to a computer." };

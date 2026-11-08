@@ -5,16 +5,16 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { coursewerkCheckout } from "./test-coursewerk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildLogLines, ensureRelease, ReleaseUnavailable, runChainCheck, untarGz, type LogEntry } from "./coursewerk-release";
 import { appendToParts } from "./handout";
 
-const COURSEWERK = fileURLToPath(new URL("../../../../coursewerk", import.meta.url));
-const here = existsSync(join(COURSEWERK, "scripts", "records_check.mjs"));
+const COURSEWERK = coursewerkCheckout() ?? "";
+const here = COURSEWERK !== "";
 const P1 = "private/coursewerk/LOG.jsonl", P2 = "private/coursewerk/LOG.2.jsonl", P3 = "private/coursewerk/LOG.3.jsonl";
 const entry = (k: number, name = "Ana"): LogEntry => ({ type: "revision", party: { role: "instructor", name }, payload: { change: `edit ${k}` }, at: `2026-11-0${k}T10:00:00Z` });
 

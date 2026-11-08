@@ -13,8 +13,8 @@
  * Nothing here looks at what a course says: which files a course may hold is the site type's, the log's soundness is
  * Coursewerk's (its own check, run from its pinned release).
  */
-import { createHash } from "node:crypto";
-import { fileKind, isRecordsPath, isServerOnlyPath } from "@alembic/package-contract";
+import { createHash, randomUUID } from "node:crypto";
+import { canWritePath, fileKind, isRecordsPath, isServerOnlyPath, licenceFileNames, unitPartForPath } from "@alembic/package-contract";
 import { planCourseImport } from "./course-import";
 import type { RowFile } from "./course-committer";
 
@@ -32,6 +32,8 @@ export const HANDOUT_LIMITS = {
   files: 20_000,
   /** The owner's own source files put beside the course folder in the bundle. */
   sourcesBytes: 100 * 1024 * 1024,
+  /** All files of a course together, unpacked (bring-in's limit): a larger course can't come back. */
+  unpacked: 200 * 1024 * 1024,
   /** Text one queued change carries (the queue keeps it inline). */
   batchBytes: 6 * 1024 * 1024,
   /** A decision-log part Alembic writes when it appends (Coursewerk's site hand-back cuts at 3.5 MB). */
@@ -55,8 +57,13 @@ const gitBlob = (b: Uint8Array) => createHash("sha1").update(`blob ${b.length}\0
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const hidden = (p: string) => p.split("/").some((s) => s.startsWith("."));
-/** A file Alembic keeps for itself, never taken back from a computer (bring-in's rule). */
-const alembicOwn = (p: string) => p === "alembic.json" || p === ".gitignore" || p.startsWith(".github/") || p.startsWith(".alembic/") || p.startsWith("private/sources/");
+/**
+ * A file Alembic keeps for itself, never taken back from a computer (bring-in's rule), and the licence files, which
+ * follow the course's licence setting (audit round 1, item 3).
+ */
+const alembicOwn = (p: string) => p === "alembic.json" || p === ".gitignore" || p.startsWith(".github/") || p.startsWith(".alembic/") || p.startsWith("private/sources/") || licenceFileNames().has(p);
+/** Records handed to Coursewerk's check: the whole private records folder (the log and the records it binds). */
+const PRIVATE_RECORDS = "private/coursewerk/";
 /** Kept as text by the committer (an uploaded SVG is a picture: it goes by its blob, as an upload does). */
 const isText = (p: string) => fileKind(p) === "text";
 
@@ -147,8 +154,10 @@ export interface HandBackPlan {
   keptPictures: string[];
   /** A late return: the records it carried, not taken. */
   recordsIgnored: number;
-  /** The returned decision log's parts (path → text), for the chain check (normal returns). */
-  returnedLog: Map<string, string>;
+  /** The returned private records (path → text): the log's parts and every record it binds, for Coursewerk's check. */
+  returnedRecords: Map<string, string>;
+  /** Parts of a listed chapter missing from the folder: kept (a chapter's parts go only with the chapter). */
+  keptParts: string[];
 }
 
 export type HandBackPlanResult = { ok: true; plan: HandBackPlan } | { ok: false; message: string; problems: string[] };
@@ -163,7 +172,14 @@ export function planHandBack(i: {
   tags: Readonly<Record<string, string>>;
   late: boolean;
 }): HandBackPlanResult {
-  const host = i.files.get(COURSEWERK_HOST);
+  // Names as a computer may spell them (macOS zips decomposed accents): compared in one form (audit item 13).
+  const given = new Map<string, Uint8Array>();
+  for (const [p, b] of i.files) given.set(p.normalize("NFC"), b);
+  // The course folder itself, never the folder above it: a zip one level too high would read as "every page removed".
+  if (!given.has("alembic.json") && !given.has(HANDOUT_MARKER)) {
+    return { ok: false, message: "This zip isn't the course folder:", problems: ["Zip the course folder itself (the one with the chapters' folders and alembic.json in it), not the folder around it, and bring it back again."] };
+  }
+  const host = given.get(COURSEWERK_HOST);
   if (host) {
     let state: unknown = null;
     try { state = (JSON.parse(dec.decode(host)) as { state?: unknown }).state; } catch { /* unreadable: treated as not handed back */ }
@@ -173,23 +189,31 @@ export function planHandBack(i: {
   }
   // Every file checked as a write, with the course's own chapters (bring-in's checks; records up to 16 MB).
   const files = new Map<string, Uint8Array>();
-  for (const [p, b] of i.files) if (p !== "alembic.json" && p !== "SHA256SUMS") files.set(p, b);
+  for (const [p, b] of given) if (p !== "alembic.json" && p !== "SHA256SUMS") files.set(p, b);
   files.set("alembic.json", enc.encode(JSON.stringify({ title: i.title, units: i.units })));
   const planned = planCourseImport({ files, sums: null, packageId: i.packageId, title: i.title, ready: [], largeRecords: true });
   if (!planned.ok) return { ok: false, message: "The folder can't be brought back:", problems: planned.problems };
   const { plan } = planned;
 
   const changes: HandBackChange[] = [];
+  const leftOut = plan.leftOut.filter((x) => !hidden(x.path) && !(alembicOwn(x.path) && i.tags[x.path] === (given.get(x.path) ? versionTag(x.path, given.get(x.path)!) : undefined)));
   let unchanged = 0, recordsIgnored = 0;
-  const returnedLog = new Map<string, string>();
+  const returnedRecords = new Map<string, string>();
+  const ownerMay = (p: string) => { try { return canWritePath("owner", p); } catch { return false; } };
   for (const f of plan.files) {
     if (f.path === "alembic.json") continue;
-    if (isRecordsPath(f.path) && i.late) { recordsIgnored++; continue; }
+    const records = isRecordsPath(f.path);
+    if (records && i.late) { recordsIgnored++; continue; }
     const bytes = "text" in f ? enc.encode(f.text) : f.bytes;
-    if (isLogPart(f.path) && "text" in f) returnedLog.set(f.path, f.text);
+    if (records && f.path.startsWith(PRIVATE_RECORDS) && "text" in f) returnedRecords.set(f.path, f.text);
     const was = i.tags[f.path];
     const now = versionTag(f.path, bytes);
     if (was === now) { unchanged++; continue; }
+    // Only what the owner could change in Alembic (records are Coursewerk's, checked by its own check).
+    if (alembicOwn(f.path) || (!records && !ownerMay(f.path))) {
+      leftOut.push({ path: f.path, why: licenceFileNames().has(f.path) ? "follows the course's licence setting (change the licence in Alembic)" : "only Alembic changes this file" });
+      continue;
+    }
     const kind = was ? "change" : "add";
     if ("text" in f && isText(f.path)) changes.push({ path: f.path, kind, text: f.text, baseVersion: was?.startsWith("t:") ? was.slice(2) : null });
     else changes.push({ path: f.path, kind, bytes, baseBlob: was?.startsWith("b:") ? was.slice(2) : null });
@@ -198,35 +222,39 @@ export function planHandBack(i: {
   // What was handed out and isn't in the folder at all (a file left out for a reason is not "removed").
   const keptRecords: string[] = [];
   const keptPictures: string[] = [];
+  const keptParts: string[] = [];
   const problems: string[] = [];
+  const listed = new Set(i.units.map((u) => u.slug));
   let contentOut = 0, removed = 0;
   for (const [path, was] of Object.entries(i.tags)) {
     if (alembicOwn(path) || hidden(path) || isServerOnlyPath(path)) continue;
     const records = isRecordsPath(path);
     if (!records) contentOut++;
-    if (i.files.has(path)) continue;
+    if (given.has(path.normalize("NFC"))) continue;
     if (records) {
       if (i.late) continue;
-      if (isLogPart(path)) problems.push(`${path}: a part of the course's records log is missing`);
+      if (isLogPart(path)) problems.push("A part of the course's record of decisions is missing from the folder.");
       else keptRecords.push(path);
       continue;
     }
     if (!was.startsWith("t:")) { keptPictures.push(path); continue; }
+    const part = unitPartForPath(path);
+    if (part && listed.has(part.slug)) { keptParts.push(path); continue; }
+    if (!ownerMay(path)) continue;
     removed++;
     changes.push({ path, kind: "delete", text: null, baseVersion: was.slice(2) });
   }
-  if (problems.length) return { ok: false, message: "The course's records are incomplete in this folder:", problems };
-  if (contentOut >= HANDOUT_LIMITS.wrongFolderMin && (removed + keptPictures.length) * 2 > contentOut) {
-    return { ok: false, message: "This zip is missing most of the course:", problems: [`${removed} of the ${contentOut} files handed out aren't in it. Zip the whole course folder (the one with the chapters' folders in it) and bring it back again.`] };
+  if (problems.length) return { ok: false, message: "The course's records are incomplete in this folder:", problems: [...new Set(problems)] };
+  const gone = removed + keptPictures.length + keptParts.length;
+  if (contentOut >= HANDOUT_LIMITS.wrongFolderMin && gone * 2 > contentOut) {
+    return { ok: false, message: "This zip is missing most of the course:", problems: [`${gone} of the ${contentOut} files handed out aren't in it. Zip the whole course folder (the one with the chapters' folders in it) and bring it back again.`] };
   }
-  // Noise left out: hidden files (the computer's, Coursewerk's working notes) and Alembic's own files handed out as they were.
-  const leftOut = plan.leftOut.filter((x) => !hidden(x.path) && !(alembicOwn(x.path) && i.tags[x.path] === (i.files.get(x.path) ? versionTag(x.path, i.files.get(x.path)!) : undefined)));
-  return { ok: true, plan: { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), unchanged, leftOut, keptRecords: keptRecords.sort(), keptPictures: keptPictures.sort(), recordsIgnored, returnedLog } };
+  return { ok: true, plan: { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), unchanged, leftOut, keptRecords: keptRecords.sort(), keptPictures: keptPictures.sort(), keptParts: keptParts.sort(), recordsIgnored, returnedRecords } };
 }
 
 /**
- * The changes as queued system changes of at most `max` bytes of text each: content first, records last (records
- * travel after their content); a log's parts always together; a file larger than `max` alone.
+ * The changes as queued system changes of at most `max` bytes of text each: content first, records after it, the log's
+ * parts last and always together; a file larger than `max` alone.
  */
 export function batchChanges(files: readonly RowFile[], max: number = HANDOUT_LIMITS.batchBytes): RowFile[][] {
   const size = (f: RowFile) => (f.text?.length ?? 0) + 200;
@@ -236,7 +264,9 @@ export function batchChanges(files: readonly RowFile[], max: number = HANDOUT_LI
     const key = isLogPart(f.path) ? "private/coursewerk/LOG*" : f.path;
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
-  const ordered = [...groups.entries()].sort(([a, x], [b, y]) => Number(isRecordsPath(x[0]!.path)) - Number(isRecordsPath(y[0]!.path)) || a.localeCompare(b));
+  // Content, then the other records, then the log: a stop part-way never leaves a log naming records that didn't land.
+  const rank = (p: string) => (isLogPart(p) ? 2 : isRecordsPath(p) ? 1 : 0);
+  const ordered = [...groups.entries()].sort(([a, x], [b, y]) => rank(x[0]!.path) - rank(y[0]!.path) || a.localeCompare(b));
   const batches: RowFile[][] = [];
   let cur: RowFile[] = [], curBytes = 0, curRecords = false;
   for (const [, g] of ordered) {
@@ -275,22 +305,25 @@ export interface HandBackDeps {
   handouts(): Promise<HandoutRow[]>;
   /** The course's chapters and title now. */
   course(): Promise<{ units: Array<{ slug: string; title: string }>; title: string }>;
-  /** Claim the bundle (handback_begin): a repeat answers with the first one's row. */
-  begin(handoutId: string, bundleSha: string): Promise<{ id: string; status: string; late: boolean; repeat: boolean; result?: unknown; at?: string }>;
+  /** Claim the bundle (handback_begin): a repeat answers with the first one's row; `attempt` numbers each check. */
+  begin(handoutId: string, bundleSha: string): Promise<{ id: string; status: string; late: boolean; repeat: boolean; result?: unknown; at?: string; attempt?: number }>;
   /** The decision log as it was handed out (its parts joined, read by blob id). */
   earlierLog(h: HandoutRow): Promise<string>;
-  /** Coursewerk's chain check (from its pinned release). */
-  chainCheck(returnedLog: ReadonlyMap<string, string>, earlier: string): Promise<ChainCheck>;
+  /** Coursewerk's chain check (from its pinned release), given the returned private records. */
+  chainCheck(returnedRecords: ReadonlyMap<string, string>, earlier: string): Promise<ChainCheck>;
   /** A changed picture into the course's store (the upload path's checks and ledger). */
   storeFigure(path: string, bytes: Uint8Array): Promise<{ sha: string; size: number }>;
   /** Remember a text version at the hand-out commit (the committer's merge base). */
   rememberBase(versions: Array<{ path: string; version: string }>, commit: string): Promise<void>;
   /** Queue one system change (idempotent by key). */
   enqueue(i: { idem: string; files: RowFile[]; summary: string; dependsOn: string | null }): Promise<string>;
-  staged(id: string, rows: string[], result: Record<string, unknown>): Promise<void>;
+  /** The return now lands; false when it was stopped meanwhile (taken back): what it queued is then stopped too. */
+  staged(id: string, rows: string[], result: Record<string, unknown>): Promise<boolean | void>;
   refuse(id: string, status: "refused" | "failed", message: string, problems: string[] | null): Promise<void>;
   /** A late return: offer the assistant's check of the pages that came in (Needs you). */
   lateReview?(paths: string[]): Promise<void>;
+  /** The status of this bundle if it was brought back before (the summary says so first). */
+  known?(handoutId: string, bundleSha: string): Promise<string | null>;
 }
 
 export type HandBackOutcome =
@@ -299,53 +332,116 @@ export type HandBackOutcome =
 
 export type HandBackStage = "checking" | "records" | "saving";
 
+/**
+ * Coursewerk's problems as a few plain outcomes (audit item 15): the owner never reads a record file's name or a hash.
+ * The originals are kept with the return for diagnosis.
+ */
+export function plainChainProblems(raw: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const p of raw) {
+    if (/lost \d+ record|is missing|holds no records|no decision log|gaps|cannot be read/i.test(p)) out.add("Part of the course's record of decisions is missing from the folder.");
+    else if (/differs|rewritten|prefix|link|hash|edited|sequence|reordered|inserted|deleted/i.test(p)) out.add("The course's record of decisions was changed on the computer, not only added to.");
+    else out.add("The course's record of decisions doesn't check out.");
+  }
+  return [...out];
+}
+
+function findHandout(input: { packageId: string; files: ReadonlyMap<string, Uint8Array> }, all: HandoutRow[]): HandoutRow | { message: string; problems: string[] } {
+  const marker = readHandoutMarker(input.files);
+  if (marker && marker.course !== input.packageId) return { message: "This is the folder of another course.", problems: ["Bring it back on that course's page."] };
+  const h = marker ? all.find((x) => x.id === marker.handout) : all[0];
+  if (!h) return { message: all.length ? "This folder is from a hand-out this course no longer knows." : "This course hasn't been handed to a computer.", problems: [] };
+  return h;
+}
+
+type Checked = { ok: true; plan: HandBackPlan } | { ok: false; status: "refused" | "failed"; message: string; problems: string[]; raw?: string[] };
+
+/** The folder checked as a return of `h` (every file; the records with Coursewerk's check on a normal return). */
+async function checkBundle(input: { packageId: string; files: ReadonlyMap<string, Uint8Array> }, h: HandoutRow, late: boolean, deps: HandBackDeps, stage: (s: HandBackStage) => void): Promise<Checked> {
+  const course = await deps.course();
+  const planned = planHandBack({ files: input.files, packageId: input.packageId, units: course.units, title: course.title, tags: h.tags, late });
+  if (!planned.ok) return { ok: false, status: "refused", message: planned.message, problems: planned.problems };
+  const { plan } = planned;
+  if (late) return { ok: true, plan };
+  // A course with no decision log, handed out and brought back without one, has no chain to continue (audit item 1).
+  if (!h.logParts.length && !logPartsIn(plan.returnedRecords.keys()).length) return { ok: true, plan };
+  stage("records");
+  let check: ChainCheck;
+  try {
+    // No log handed out: the returned one continues an empty log (Coursewerk accepts that).
+    check = await deps.chainCheck(plan.returnedRecords, h.logParts.length ? await deps.earlierLog(h) : "");
+  } catch (e) {
+    if (e instanceof ReleaseUnavailable) return { ok: false, status: "failed", message: "The course's records can't be checked right now. Try again in a few minutes.", problems: [] };
+    throw e;
+  }
+  if (!check.ok) return { ok: false, status: "refused", message: "The course's records were changed on the computer in a way that can't come back:", problems: plainChainProblems(check.problems), raw: check.problems };
+  return { ok: true, plan };
+}
+
+function summaryOf(plan: HandBackPlan, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const count = (kind: string) => plan.changes.filter((c) => c.kind === kind && !isRecordsPath(c.path)).length;
+  return {
+    changed: count("change"), added: count("add"), removed: count("delete"), unchanged: plan.unchanged,
+    records: plan.changes.filter((c) => isRecordsPath(c.path)).length, recordsIgnored: plan.recordsIgnored,
+    keptRecords: plan.keptRecords.length, keptPictures: plan.keptPictures.length, keptParts: plan.keptParts.slice(0, 100),
+    leftOut: plan.leftOut.slice(0, 100), leftOutCount: plan.leftOut.length, ...extra,
+  };
+}
+
+export type HandBackPreview =
+  | { ok: true; late: boolean; repeat: boolean; summary: Record<string, unknown> }
+  | { ok: false; message: string; problems: string[] };
+
+/**
+ * What bringing the folder back would do, before anything changes (the summary the owner confirms with one click):
+ * the same checks as the return, nothing claimed, nothing queued.
+ */
+export async function previewHandBack(input: { packageId: string; files: ReadonlyMap<string, Uint8Array>; bundleSha: string }, deps: HandBackDeps, stage: (s: HandBackStage) => void = () => {}): Promise<HandBackPreview> {
+  stage("checking");
+  const h = findHandout(input, await deps.handouts());
+  if ("message" in h) return { ok: false, ...h };
+  const before = deps.known ? await deps.known(h.id, input.bundleSha) : null;
+  if (before === "done") return { ok: true, late: false, repeat: true, summary: {} };
+  const late = h.state === "back" || h.state === "taken-back";
+  const c = await checkBundle(input, h, late, deps, stage);
+  if (!c.ok) return { ok: false, message: c.message, problems: c.problems.slice(0, 100) };
+  return { ok: true, late, repeat: false, summary: summaryOf(c.plan) };
+}
+
 export async function runHandBack(
   input: { packageId: string; files: ReadonlyMap<string, Uint8Array>; bundleSha: string; personName: string | null },
   deps: HandBackDeps,
   stage: (s: HandBackStage) => void = () => {},
 ): Promise<HandBackOutcome> {
   stage("checking");
-  const marker = readHandoutMarker(input.files);
-  if (marker && marker.course !== input.packageId) return { ok: false, message: "This is the folder of another course.", problems: ["Bring it back on that course's page."] };
-  const all = await deps.handouts();
-  const h = marker ? all.find((x) => x.id === marker.handout) : all[0];
-  if (!h) return { ok: false, message: all.length ? "This folder is from a hand-out this course no longer knows." : "This course hasn't been handed to a computer.", problems: [] };
+  const h = findHandout(input, await deps.handouts());
+  if ("message" in h) return { ok: false, ...h };
 
   const claim = await deps.begin(h.id, input.bundleSha);
+  if (claim.repeat && claim.status === "checking") return { ok: false, message: "This zip is still being checked from your last try. Wait a minute, then reload the page.", problems: [], handbackId: claim.id };
   if (claim.repeat) return { ok: true, handbackId: claim.id, repeat: true, status: claim.status, late: claim.late, result: (claim.result as Record<string, unknown> | null) ?? {} };
   const id = claim.id, late = claim.late;
-  const refuse = async (status: "refused" | "failed", message: string, problems: string[]): Promise<HandBackOutcome> => {
-    await deps.refuse(id, status, `${message}${problems.length ? ` ${problems.slice(0, 3).join(" ")}` : ""}`, problems.length ? problems.slice(0, 100) : null);
+  // Each check is its own attempt: its changes get keys of their own, so a refused attempt's rows are never reused (item 2).
+  const attempt = claim.attempt ?? randomUUID().slice(0, 8);
+  const refuse = async (status: "refused" | "failed", message: string, problems: string[], raw?: string[]): Promise<HandBackOutcome> => {
+    await deps.refuse(id, status, `${message}${problems.length ? ` ${problems.slice(0, 3).join(" ")}` : ""}`, (raw ?? problems).length ? (raw ?? problems).slice(0, 100) : null);
     return { ok: false, message, problems: problems.slice(0, 100), handbackId: id };
   };
   try {
-    const course = await deps.course();
-    const planned = planHandBack({ files: input.files, packageId: input.packageId, units: course.units, title: course.title, tags: h.tags, late });
-    if (!planned.ok) return await refuse("refused", planned.message, planned.problems);
-    const { plan } = planned;
-
-    if (!late) {
-      stage("records");
-      let check: ChainCheck;
-      try {
-        check = await deps.chainCheck(plan.returnedLog, await deps.earlierLog(h));
-      } catch (e) {
-        if (e instanceof ReleaseUnavailable) return await refuse("failed", "The course's records can't be checked right now. Try again in a few minutes.", []);
-        throw e;
-      }
-      if (!check.ok) return await refuse("refused", "The course's records were changed on the computer in a way that can't come back:", check.problems);
-    }
+    const c = await checkBundle(input, h, late, deps, stage);
+    if (!c.ok) return await refuse(c.status, c.message, c.problems, c.raw);
+    const { plan } = c;
 
     stage("saving");
     const rows: RowFile[] = [];
     const bases: Array<{ path: string; version: string }> = [];
-    for (const c of plan.changes) {
-      if (c.bytes) {
-        const stored = await deps.storeFigure(c.path, c.bytes);
-        rows.push({ path: c.path, baseVersion: null, text: null, blob: stored, baseBlob: c.baseBlob ?? null });
+    for (const ch of plan.changes) {
+      if (ch.bytes) {
+        const stored = await deps.storeFigure(ch.path, ch.bytes);
+        rows.push({ path: ch.path, baseVersion: null, text: null, blob: stored, baseBlob: ch.baseBlob ?? null });
       } else {
-        if (c.baseVersion) bases.push({ path: c.path, version: c.baseVersion });
-        rows.push({ path: c.path, baseVersion: c.baseVersion ?? null, text: c.text ?? null });
+        if (ch.baseVersion) bases.push({ path: ch.path, version: ch.baseVersion });
+        rows.push({ path: ch.path, baseVersion: ch.baseVersion ?? null, text: ch.text ?? null });
       }
     }
     if (bases.length) await deps.rememberBase(bases, h.head);
@@ -354,17 +450,14 @@ export async function runHandBack(
     const queued: string[] = [];
     for (const [k, batch] of batches.entries()) {
       const part = batches.length > 1 ? ` (part ${k + 1} of ${batches.length})` : "";
-      queued.push(await deps.enqueue({ idem: `handback:${id}:${k}`, files: batch, summary: `${summary}${part}`, dependsOn: queued.at(-1) ?? null }));
+      queued.push(await deps.enqueue({ idem: `handback:${id}:${attempt}:${k}`, files: batch, summary: `${summary}${part}`, dependsOn: queued.at(-1) ?? null }));
     }
-    const count = (kind: string) => plan.changes.filter((c) => c.kind === kind && !isRecordsPath(c.path)).length;
-    const result = {
-      changed: count("change"), added: count("add"), removed: count("delete"), unchanged: plan.unchanged,
-      records: plan.changes.filter((c) => isRecordsPath(c.path)).length, recordsIgnored: plan.recordsIgnored,
-      keptRecords: plan.keptRecords.length, keptPictures: plan.keptPictures.length, leftOut: plan.leftOut.slice(0, 100), leftOutCount: plan.leftOut.length, parts: queued.length,
-    };
-    await deps.staged(id, queued, result);
+    const result = summaryOf(plan, { parts: queued.length });
+    if ((await deps.staged(id, queued, result)) === false) {
+      return { ok: false, message: "The course was taken back while it was coming in, so nothing more came in.", problems: [], handbackId: id };
+    }
     if (late && deps.lateReview) {
-      const pages = plan.changes.filter((c) => !isRecordsPath(c.path) && c.kind !== "delete").map((c) => c.path);
+      const pages = plan.changes.filter((ch) => !isRecordsPath(ch.path) && ch.kind !== "delete").map((ch) => ch.path);
       if (pages.length) await deps.lateReview(pages).catch(() => {});
     }
     return { ok: true, handbackId: id, repeat: false, status: "landing", late, result };

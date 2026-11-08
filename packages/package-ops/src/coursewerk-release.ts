@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -58,18 +58,40 @@ export function untarGz(gz: Uint8Array): Map<string, Uint8Array> {
   return out;
 }
 
+/** The default cache: a folder of this process's own user under the temp folder (audit item 11). */
+export function defaultCacheRoot(): string {
+  const uid = typeof process.getuid === "function" ? process.getuid() : "u";
+  return join(tmpdir(), `alembic-coursewerk-${uid}`);
+}
+
+/** A folder only this process's user owns and may write (no link, no group or world write). */
+function trusted(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    if (!st.isDirectory() || st.isSymbolicLink()) return false;
+    if (typeof process.getuid === "function" && st.uid !== process.getuid()) return false;
+    return (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The release unpacked in `<cacheRoot>/<sha256>/` (marked complete only once whole), fetching it when it isn't there.
  * The bytes must match the pinned checksum and size: anything else is `ReleaseUnavailable`, never a half-trusted tree.
+ * A cached release is used only from folders this process's user owns and nobody else may write; otherwise the
+ * release is fetched, checked and unpacked again into a private folder of its own.
  */
 export async function ensureRelease(
   release: { sha256: string; bytes: number },
   fetchBytes: () => Promise<Uint8Array>,
-  cacheRoot = join(tmpdir(), "alembic-coursewerk"),
+  cacheRoot = defaultCacheRoot(),
 ): Promise<string> {
   if (!/^[0-9a-f]{64}$/.test(release.sha256)) throw new ReleaseUnavailable("not a release checksum");
+  if (!existsSync(cacheRoot)) { mkdirSync(cacheRoot, { recursive: true, mode: 0o700 }); try { chmodSync(cacheRoot, 0o700); } catch { /* checked below */ } }
+  const rootOk = trusted(cacheRoot);
   const dir = join(cacheRoot, release.sha256);
-  if (existsSync(join(dir, ".complete"))) return dir;
+  if (rootOk && trusted(dir) && existsSync(join(dir, ".complete"))) return dir;
   let bytes: Uint8Array;
   try { bytes = await fetchBytes(); } catch (e) { throw new ReleaseUnavailable(`the release can't be fetched: ${(e as Error).message}`); }
   if (bytes.length !== release.bytes || createHash("sha256").update(bytes).digest("hex") !== release.sha256) {
@@ -77,21 +99,22 @@ export async function ensureRelease(
   }
   let files: Map<string, Uint8Array>;
   try { files = untarGz(bytes); } catch (e) { throw new ReleaseUnavailable(`the release can't be unpacked: ${(e as Error).message}`); }
-  mkdirSync(cacheRoot, { recursive: true });
-  const tmp = mkdtempSync(join(cacheRoot, ".unpack-"));
-  try {
-    for (const [p, b] of files) {
-      const full = join(tmp, p);
-      mkdirSync(dirname(full), { recursive: true });
-      writeFileSync(full, b);
-    }
-    writeFileSync(join(tmp, ".complete"), release.sha256);
-    try { renameSync(tmp, dir); } catch { /* another process placed it first */ }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+  // Unpacked privately (mkdtemp makes it 0700), then placed in the cache only when the cache can be trusted.
+  const tmp = mkdtempSync(join(rootOk ? cacheRoot : tmpdir(), ".unpack-"));
+  for (const [p, b] of files) {
+    const full = join(tmp, p);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, b);
   }
-  if (!existsSync(join(dir, ".complete"))) throw new ReleaseUnavailable("the release couldn't be placed");
-  return dir;
+  writeFileSync(join(tmp, ".complete"), release.sha256);
+  if (rootOk && !existsSync(dir)) {
+    try { renameSync(tmp, dir); } catch { /* another process placed it first */ }
+    if (trusted(dir) && existsSync(join(dir, ".complete"))) { rmSync(tmp, { recursive: true, force: true }); return dir; }
+  }
+  // The cache's place is taken by a folder that can't be trusted: use this private copy.
+  if (existsSync(join(tmp, ".complete"))) return tmp;
+  if (trusted(dir) && existsSync(join(dir, ".complete"))) return dir;
+  throw new ReleaseUnavailable("the release couldn't be placed");
 }
 
 /** Fetch a pinned release from the private bucket through Supabase's storage API (worker and web alike). */
@@ -108,7 +131,9 @@ export function bucketRelease(url: string, serviceKey: string, sha256: string, f
 
 function run(args: string[], input: string | null, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+    // Only what node needs: none of the server's settings or secrets reach Coursewerk's scripts (audit item 5).
+    const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", LANG: "C.UTF-8", TZ: "UTC", HOME: tmpdir() } as unknown as NodeJS.ProcessEnv;
+    const child = execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1) : 0;
       resolve({ code, stdout: String(stdout), stderr: String(stderr) });
     });
@@ -116,22 +141,27 @@ function run(args: string[], input: string | null, timeoutMs: number): Promise<{
   });
 }
 
-const LOG_PART = /^private\/coursewerk\/LOG(?:\.(\d+))?\.jsonl$/;
-
 /**
- * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log>`): the returned decision-log
- * parts (`path → text`) are written into a temporary folder in Alembic's layout, the log as it was handed out into a
- * file beside it. Only the log is read by the check, so only the log is written. Fails closed: a check that can't
+ * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log>`): the returned private records
+ * (`path → text`) are written into a temporary folder in Alembic's layout, the log as it was handed out into a file
+ * beside it. Fails closed: a check that can't
  * run, or answers with something that isn't its JSON, is a problem, never a pass.
  */
-export async function runChainCheck(releaseDir: string, returnedLog: ReadonlyMap<string, string>, earlier: string, timeoutMs = 120_000): Promise<ChainCheck> {
+export async function runChainCheck(releaseDir: string, returnedRecords: ReadonlyMap<string, string>, earlier: string, timeoutMs = 120_000): Promise<ChainCheck> {
   const script = join(releaseDir, "scripts", "records_check.mjs");
   if (!existsSync(script)) throw new ReleaseUnavailable("this release has no chain check");
   const work = mkdtempSync(join(tmpdir(), `alembic-chain-${randomBytes(4).toString("hex")}-`));
   try {
     const root = join(work, "course");
     mkdirSync(join(root, "private", "coursewerk"), { recursive: true });
-    for (const [p, t] of returnedLog) if (LOG_PART.test(p)) writeFileSync(join(root, p), t, "utf8");
+    for (const [p, t] of returnedRecords) {
+      // The whole private records folder (the log and every record it binds), so a check that verifies them too can
+      // be used without changing Alembic (hand-out-v3 §9, the request to Coursewerk). Only clean paths inside it.
+      const clean = posix.normalize(p);
+      if (clean !== p || !clean.startsWith("private/coursewerk/") || clean.split("/").includes("..")) continue;
+      mkdirSync(dirname(join(root, clean)), { recursive: true });
+      writeFileSync(join(root, clean), t, "utf8");
+    }
     const earlierFile = join(work, "earlier.jsonl");
     writeFileSync(earlierFile, earlier, "utf8");
     const r = await run([script, "--root", root, "--extends", earlierFile], null, timeoutMs);

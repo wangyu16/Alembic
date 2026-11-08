@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Role } from "@alembic/package-contract";
 import {
-  appendQueued, appendToParts, batchChanges, logPartsIn, HANDOUT_MARKER, handoutMarker, planBundle, planHandBack, readHandoutMarker, runHandBack,
+  appendQueued, appendToParts, batchChanges, logPartsIn, plainChainProblems, previewHandBack, HANDOUT_MARKER, handoutMarker, planBundle, planHandBack, readHandoutMarker, runHandBack,
   versionTag, type AppendDeps, type HandBackDeps, type HandoutRow, type QueuedEntry,
 } from "./handout";
 import { ReleaseUnavailable, type LogEntry } from "./coursewerk-release";
@@ -91,15 +91,17 @@ describe("planning a return (H.7, H.8, H.9)", () => {
     expect(by["assets/gases/fig.png"]!.baseBlob).toBe(handedOut().tags["assets/gases/fig.png"]!.slice(2));
     expect(by["practice/gases.md"]).toBeUndefined();
     expect(by["alembic.json"]).toBeUndefined(); // the course's settings are never taken from a folder
-    expect([...r.plan.returnedLog.keys()].sort()).toEqual(["private/coursewerk/LOG.2.jsonl", "private/coursewerk/LOG.3.jsonl", "private/coursewerk/LOG.jsonl"]);
+    expect([...r.plan.returnedRecords.keys()].filter((p) => p.includes("LOG")).sort()).toEqual(["private/coursewerk/LOG.2.jsonl", "private/coursewerk/LOG.3.jsonl", "private/coursewerk/LOG.jsonl"]);
+    expect([...r.plan.returnedRecords.keys()]).toContain("private/coursewerk/STEERING.json"); // the whole private records folder
     expect(r.plan.leftOut).toEqual([]); // the marker and the folder's own settings aren't listed as left out
   });
 
-  it("a page removed on the computer is removed (against its hand-out version); a picture removed there is kept and named", () => {
-    const r = plan(returned((m) => { m.delete("practice/gases.md"); m.delete("assets/gases/fig.png"); }));
+  it("a course file removed on the computer is removed (against its hand-out version); a chapter's part and a picture removed there are kept and named", () => {
+    const r = plan(returned((m) => { m.delete("README.md"); m.delete("practice/gases.md"); m.delete("assets/gases/fig.png"); }));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.changes).toContainEqual({ path: "practice/gases.md", kind: "delete", text: null, baseVersion: sha("# Practice\n") });
+    expect(r.plan.changes).toContainEqual({ path: "README.md", kind: "delete", text: null, baseVersion: sha("# Chem\n") });
+    expect(r.plan.keptParts).toEqual(["practice/gases.md"]);
     expect(r.plan.changes.some((c) => c.path === "assets/gases/fig.png")).toBe(false);
     expect(r.plan.keptPictures).toEqual(["assets/gases/fig.png"]);
   });
@@ -125,7 +127,7 @@ describe("planning a return (H.7, H.8, H.9)", () => {
     if (!r.ok) return;
     expect(r.plan.changes.map((c) => c.path)).toEqual(["study-guide/gases.md"]);
     expect(r.plan.recordsIgnored).toBeGreaterThan(0);
-    expect(r.plan.returnedLog.size).toBe(0);
+    expect(r.plan.returnedRecords.size).toBe(0);
   });
 
   it("files of a chapter the course doesn't list are left out and named; Alembic's own files are never taken", () => {
@@ -149,13 +151,13 @@ describe("planning a return (H.7, H.8, H.9)", () => {
     const big = new Map(course());
     for (let k = 0; k < 12; k++) big.set(`study-guide/atoms-extra-${k}.md`, enc(`# ${k}\n`));
     const tags = planBundle(tree(big)).tags;
-    const r = planHandBack({ files: new Map([["study-guide/gases.md", enc("# Gases\n\nPV = nRT\n")], ["private/coursewerk/LOG.jsonl", enc(LOG1)], ["private/coursewerk/LOG.2.jsonl", enc(LOG2)]]), packageId: "pkg-chem-abc123", units: UNITS, title: "Chem", tags, late: false });
+    const r = planHandBack({ files: new Map([["alembic.json", enc("{}")], ["study-guide/gases.md", enc("# Gases\n\nPV = nRT\n")], ["private/coursewerk/LOG.jsonl", enc(LOG1)], ["private/coursewerk/LOG.2.jsonl", enc(LOG2)]]), packageId: "pkg-chem-abc123", units: UNITS, title: "Chem", tags, late: false });
     expect(r).toMatchObject({ ok: false, message: "This zip is missing most of the course:" });
   });
 });
 
 describe("the changes as queued changes", () => {
-  it("content first, records last and never with content; a log's parts together; large ones split", () => {
+  it("content first, records after it and never with content, the log's parts last and together; large ones split", () => {
     const files: RowFile[] = [
       { path: "private/coursewerk/LOG.jsonl", baseVersion: null, text: "a" },
       { path: "study-guide/gases.md", baseVersion: null, text: "x".repeat(4000) },
@@ -166,7 +168,7 @@ describe("the changes as queued changes", () => {
     const b = batchChanges(files, 5000);
     expect(b.map((x) => x.map((f) => f.path))).toEqual([
       ["practice/gases.md"], ["study-guide/gases.md"],
-      ["private/coursewerk/LOG.jsonl", "private/coursewerk/LOG.2.jsonl", "private/coursewerk/STEERING.json"],
+      ["private/coursewerk/STEERING.json", "private/coursewerk/LOG.jsonl", "private/coursewerk/LOG.2.jsonl"],
     ]);
   });
 
@@ -323,7 +325,7 @@ describe("runHandBack (H.10)", () => {
     expect(f.calls.checks).toBe(1);
   });
 
-  it("re-running a return that stopped half-way queues the same changes (same keys), never new ones", async () => {
+  it("re-running a return that stopped half-way is a new attempt: new keys (the old attempt's changes are stopped by the database)", async () => {
     const f = fakeDeps();
     let fail = true;
     const enqueue = f.deps.enqueue;
@@ -331,16 +333,19 @@ describe("runHandBack (H.10)", () => {
     const folder = returned((m) => { m.set("practice/gases.md", enc("# Practice\n\nMore.\n")); m.set("private/coursewerk/LOG.2.jsonl", enc(LOG2 + '{"seq":3}\n')); });
     await expect(runHandBack(input(folder), f.deps)).rejects.toThrow("server stopped");
     expect(f.calls.refuse.at(-1)?.status).toBe("failed");
+    const first = [...f.queue.keys()];
     const r = await runHandBack(input(folder), f.deps);
     expect(r).toMatchObject({ ok: true });
-    expect([...f.queue.keys()]).toEqual(["handback:hb-1:0", "handback:hb-1:1"]);
+    const second = [...f.queue.keys()].filter((k) => !first.includes(k));
+    expect(second).toHaveLength(2);
+    expect(second.every((k) => k.startsWith("handback:hb-1:"))).toBe(true);
   });
 
   it("a broken chain is refused with Coursewerk's problems, and nothing is queued", async () => {
     const f = fakeDeps();
     const r = await runHandBack(input(returned((m) => m.set("private/coursewerk/LOG.jsonl", enc('{"forged":1}\n')))), f.deps);
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("records were changed on the computer") });
-    expect((r as { problems: string[] }).problems).toEqual(["record 1 differs from the committed log (history rewritten)"]);
+    expect((r as { problems: string[] }).problems).toEqual(["The course's record of decisions was changed on the computer, not only added to."]);
     expect(f.queue.size).toBe(0);
     expect(f.calls.refuse[0]!.status).toBe("refused");
   });
@@ -441,5 +446,38 @@ describe("queued log entries appended after the computer's, in order, exactly on
     w.land();
     await appendQueued("h1", w.deps);
     expect(w.log).toBe(`${LOG1}{"k":1}\n{"k":2}\n`);
+  });
+});
+
+describe("audit round 1 fixes", () => {
+  it("the summary before anything changes: nothing claimed or queued; a folder brought back before says so", async () => {
+    const f = fakeDeps();
+    const folder = returned((m) => { m.set("practice/gases.md", enc("# Practice\n\nMore.\n")); m.set("private/coursewerk/LOG.2.jsonl", enc(LOG2 + '{"seq":3}\n')); });
+    const p = await previewHandBack(input(folder), f.deps);
+    expect(p).toMatchObject({ ok: true, late: false, repeat: false, summary: { changed: 1, records: 1 } });
+    expect(f.claims.size).toBe(0);
+    expect(f.queue.size).toBe(0);
+    expect(f.calls.checks).toBe(1);
+    f.deps.known = async () => "done";
+    expect(await previewHandBack(input(folder), f.deps)).toMatchObject({ ok: true, repeat: true });
+  });
+
+  it("Coursewerk's problems reach the owner as a few plain outcomes, never a file name or a hash", () => {
+    const plain = plainChainProblems(["the log lost 2 record(s) since the last commit", "record 3 differs from the committed log (history rewritten)", "private/coursewerk/LOG.jsonl is missing: there is no decision log to check", "weird"]);
+    expect(plain).toHaveLength(3);
+    expect(plain.join(" ")).not.toMatch(/LOG|record \d|hash/);
+  });
+
+  it("the same zip while its first check still runs is told to wait, not answered as a failure", async () => {
+    const f = fakeDeps();
+    f.deps.begin = async () => ({ id: "hb-1", status: "checking", late: false, repeat: true });
+    expect(await runHandBack(input(returned()), f.deps)).toMatchObject({ ok: false, message: expect.stringContaining("still being checked") });
+  });
+
+  it("taken back while staging: what was queued is reported stopped", async () => {
+    const f = fakeDeps();
+    f.deps.staged = async () => false;
+    const r = await runHandBack(input(returned((m) => m.set("practice/gases.md", enc("# P2\n")))), f.deps);
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("taken back") });
   });
 });

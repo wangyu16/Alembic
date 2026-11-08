@@ -3,7 +3,7 @@ import { requestOrigin } from "@/lib/request-origin";
 import { v3Enabled } from "@/lib/db";
 import { BRING_IN_MAX_LABEL, readCourseZip } from "@/lib/course-zip";
 import { HANDOUT_LIMITS } from "@alembic/package-ops";
-import { appendNow, handBack, handBackStatus } from "@/lib/handout";
+import { appendNow, dropStash, handBack, handBackStatus, previewBack, stashBundle, stashedBundle } from "@/lib/handout";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -18,6 +18,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * the owner, same site; the size is checked before anything is read (bring-in's path and limits). The answer is a
  * stream of JSON lines: each stage as it starts ({"stage":"checking"|"records"|"saving"|"landing", …}), then the
  * result. Under /api for the same reason as bring-in (the middleware would hold the body in memory).
+ *
+ * Two steps, one click each (audit round 1): `?step=check` checks the zip and answers with what would change, nothing
+ * changed (the zip is kept here for the next step); `?step=go` with `x-alembic-bundle: <its sha-256>` and no body brings
+ * it back (409 `resend` when this server no longer has it: the page sends it again with the same request).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ packageId: string }> }) {
   const site = req.headers.get("sec-fetch-site");
@@ -25,11 +29,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
   if ((site && site !== "same-origin") || (origin && origin !== requestOrigin(req))) return json(403, { ok: false, message: "Not allowed." });
   const { packageId } = await params;
   if (!/^[a-z0-9-]{1,200}$/.test(packageId)) return json(404, { ok: false, message: "No such course." });
+  const step = new URL(req.url).searchParams.get("step") === "check" ? "check" : "go";
+  const bundle = req.headers.get("x-alembic-bundle");
   const declared = req.headers.get("content-length");
   const length = declared === null ? NaN : Number(declared);
   if (!Number.isInteger(length) || length < 0) return json(411, { ok: false, message: "The zip's size is missing." });
   if (length > HANDOUT_LIMITS.zipBytes) return json(413, { ok: false, message: `That zip is larger than ${BRING_IN_MAX_LABEL}, the most that can be brought back at once.` });
-  if (length === 0) return json(400, { ok: false, message: "That file is empty. Choose the zipped course folder." });
+  const byStash = length === 0 && step === "go" && !!bundle;
+  if (length === 0 && !byStash) return json(400, { ok: false, message: "That file is empty. Choose the zipped course folder." });
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return json(401, { ok: false, message: "Sign in again, then bring the course back." });
@@ -39,19 +46,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
   // Only the owner (checked again where it counts, in the database): a co-author's request reads nothing.
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (role !== "owner") return json(403, { ok: false, message: "Only the course owner can bring it back." });
-  if (!req.body) return json(400, { ok: false, message: "The zip didn't arrive. Try again." });
-
-  const zip = new Uint8Array(length);
-  let got = 0;
-  const reader = req.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (got + value.length > length) { await reader.cancel().catch(() => {}); return json(400, { ok: false, message: "The zip didn't arrive whole. Try again." }); }
-    zip.set(value, got);
-    got += value.length;
+  let zip: Uint8Array;
+  if (byStash) {
+    const kept = stashedBundle(packageId, user.id, bundle!);
+    if (!kept) return json(409, { ok: false, resend: true, message: "Send the zip again." });
+    zip = kept;
+  } else {
+    if (!req.body) return json(400, { ok: false, message: "The zip didn't arrive. Try again." });
+    zip = new Uint8Array(length);
+    let got = 0;
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (got + value.length > length) { await reader.cancel().catch(() => {}); return json(400, { ok: false, message: "The zip didn't arrive whole. Try again." }); }
+      zip.set(value, got);
+      got += value.length;
+    }
+    if (got !== length) return json(400, { ok: false, message: "The zip didn't arrive whole. Try again." });
   }
-  if (got !== length) return json(400, { ok: false, message: "The zip didn't arrive whole. Try again." });
 
   const enc = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -63,7 +76,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
         if (!unzipped.ok) { send({ done: true, ok: false, message: "The zip can't be brought back:", problems: unzipped.problems.slice(0, 100) }); controller.close(); return; }
         const meta = user.user_metadata as Record<string, unknown> | undefined;
         const personName = typeof meta?.["full_name"] === "string" ? meta["full_name"] : typeof meta?.["name"] === "string" ? meta["name"] : typeof meta?.["user_name"] === "string" ? meta["user_name"] : null;
+        if (step === "check") {
+          const pre = await previewBack(packageId, user.id, unzipped.files, zip, (stage) => { if (stage !== "checking") send({ stage }); });
+          if (!pre.ok) { send({ done: true, ok: false, message: pre.message, problems: "problems" in pre ? pre.problems : [] }); controller.close(); return; }
+          const sha = pre.repeat ? null : stashBundle(packageId, user.id, zip);
+          send({ done: true, ok: true, preview: true, sha, late: pre.late, repeat: pre.repeat, summary: pre.summary });
+          controller.close();
+          return;
+        }
         const out = await handBack(packageId, user.id, unzipped.files, zip, personName, (stage) => { if (stage !== "checking") send({ stage }); });
+        if (bundle) dropStash(packageId, user.id, bundle);
         if (!out.ok) { send({ done: true, ok: false, message: out.message, problems: "problems" in out ? out.problems : [] }); controller.close(); return; }
         // The changes go in one after another; wait for them (the worker finishes it if this request ends first).
         const until = Date.now() + WAIT_MS;

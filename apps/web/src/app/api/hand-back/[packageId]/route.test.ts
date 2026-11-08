@@ -9,6 +9,8 @@ const getUser = vi.fn();
 const role = vi.fn();
 const handBack = vi.fn();
 const handBackStatus = vi.fn();
+const previewBack = vi.fn();
+const stash = new Map<string, Uint8Array>();
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServerClient: async () => ({ auth: { getUser }, rpc: async (fn: string) => (fn === "course_role" ? { data: role(), error: null } : { data: true, error: null }) }),
@@ -18,13 +20,17 @@ vi.mock("@/lib/handout", () => ({
   handBack: (...a: unknown[]) => handBack(...a),
   handBackStatus: (...a: unknown[]) => handBackStatus(...a),
   appendNow: async () => {},
+  previewBack: (...a: unknown[]) => previewBack(...a),
+  stashBundle: (_p: string, _u: string, z: Uint8Array) => { stash.set("s".repeat(64), z); return "s".repeat(64); },
+  stashedBundle: (_p: string, _u: string, sha: string) => stash.get(sha) ?? null,
+  dropStash: (_p: string, _u: string, sha: string) => { stash.delete(sha); },
 }));
 const { POST } = await import("./route");
 
 const params = { params: Promise.resolve({ packageId: "pkg-chem-abc123" }) };
 const zip = zipSync({ "chem/study-guide/gases.md": new TextEncoder().encode("# Gases\n") });
-function req(headers: Record<string, string>, body: BodyInit | null = zip as Uint8Array<ArrayBuffer>) {
-  return new Request("https://alembic.example/api/hand-back/pkg-chem-abc123", { method: "POST", headers, body, duplex: "half" } as RequestInit);
+function req(headers: Record<string, string>, body: BodyInit | null = zip as Uint8Array<ArrayBuffer>, step = "") {
+  return new Request(`https://alembic.example/api/hand-back/pkg-chem-abc123${step}`, { method: "POST", headers, body, duplex: "half" } as RequestInit);
 }
 const ok = { "sec-fetch-site": "same-origin", "content-length": String(zip.length) };
 
@@ -35,6 +41,8 @@ beforeEach(() => {
     stage("records"); stage("saving");
     return { ok: true, handbackId: "hb1", repeat: false, status: "landing", late: false, result: { changed: 1 } };
   });
+  previewBack.mockReset().mockResolvedValue({ ok: true, late: false, repeat: false, summary: { changed: 2, removed: 1 } });
+  stash.clear();
   handBackStatus.mockReset().mockResolvedValue({ status: "done", message: null, done: 1, total: 1, result: { changed: 1 }, handoutId: "h1", late: false });
 });
 
@@ -75,5 +83,20 @@ describe("POST /api/hand-back/:course", () => {
     expect(last.ok).toBe(false);
     expect(last.problems[0]).toMatch(/isn't a zip archive/);
     expect(handBack).not.toHaveBeenCalled();
+  });
+
+  it("checking first changes nothing and keeps the zip; the confirming click sends no zip again (and asks for it when the server lost it)", async () => {
+    const pre = await POST(req(ok, zip as Uint8Array<ArrayBuffer>, "?step=check"), params);
+    const last = JSON.parse((await pre.text()).trim().split("\n").at(-1)!) as Record<string, unknown>;
+    expect(last).toMatchObject({ done: true, ok: true, preview: true, sha: "s".repeat(64), summary: { changed: 2, removed: 1 } });
+    expect(handBack).not.toHaveBeenCalled();
+    const go = await POST(req({ "sec-fetch-site": "same-origin", "content-length": "0", "x-alembic-bundle": "s".repeat(64) }, null, "?step=go"), params);
+    expect(go.status).toBe(200);
+    await go.text();
+    expect(handBack).toHaveBeenCalledTimes(1);
+    expect(stash.size).toBe(0);
+    const lost = await POST(req({ "sec-fetch-site": "same-origin", "content-length": "0", "x-alembic-bundle": "s".repeat(64) }, null, "?step=go"), params);
+    expect(lost.status).toBe(409);
+    expect(await lost.json()).toMatchObject({ resend: true });
   });
 });
