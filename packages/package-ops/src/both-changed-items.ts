@@ -62,6 +62,8 @@ export function itemsForLandedChange(i: {
   at?: string;
   /** The course's chapters, so pages are named by their chapter's title as written (blind round 4 S5). */
   chapters?: ChapterTitles;
+  /** A course brought back from a computer: where the change came from ("Ana's computer"), said in the item (Door E). */
+  fromComputer?: string | null;
 }): ItemSpec[] {
   const out: ItemSpec[] = [];
   // The commit holding the version that isn't on top: the kept-version commit, or, when the typist's text went on
@@ -93,7 +95,11 @@ export function itemsForLandedChange(i: {
       dedupe: `both:${i.rowId}:${f.path}`, target: f.path, chapter: null, addressed: [],
       payload: {
         title: `Two versions of “${pageName(f.path, i.chapters)}”`,
-        detail: f.reason === "both-changed-file"
+        detail: i.fromComputer
+          ? f.reason === "delete-vs-edit"
+            ? `It was removed on ${i.fromComputer} while it was changed here in Alembic. The changed version stays; nothing was lost.`
+            : `The version from ${i.fromComputer} met a change made here in Alembic. Both are kept: the version from Alembic is in the page now, the one from ${i.fromComputer} is in its history. Choose which to keep.`
+          : f.reason === "both-changed-file"
           ? `${i.who ? `${i.who}'s` : "A"} replacement met another change to it. Both are kept: one is in the page now, the other in its history.`
           : f.reason === "delete-vs-edit"
             ? `${i.who ? `${i.who} deleted it` : "It was deleted"} while it was being changed. The changed version stays; nothing was lost.`

@@ -66,7 +66,7 @@ describe("the bundle (H.5)", () => {
   });
 
   it("the marker names the course and the hand-out; anything else isn't a marker", () => {
-    expect(readHandoutMarker(returned())).toEqual({ course: "pkg-chem-abc123", handout: "h1" });
+    expect(readHandoutMarker(returned())).toEqual({ course: "pkg-chem-abc123", handout: "h1", title: "Chem" });
     expect(readHandoutMarker(new Map([[HANDOUT_MARKER, enc('{"course":"x"}')]]))).toBeNull();
     expect(readHandoutMarker(new Map([[HANDOUT_MARKER, enc("not json")]]))).toBeNull();
   });
@@ -113,7 +113,7 @@ describe("planning a return (H.7, H.8, H.9)", () => {
     expect(r.plan.keptRecords).toEqual(["private/coursewerk/STEERING.json", "private/coursewerk/units/study-guide/gases.md.json"]);
     expect(r.plan.changes.filter((c) => c.kind === "delete")).toEqual([]);
     const noPart = plan(returned((m) => m.delete("private/coursewerk/LOG.2.jsonl")));
-    expect(noPart).toMatchObject({ ok: false, message: "The course's records are incomplete in this folder:" });
+    expect(noPart).toMatchObject({ ok: false, message: "The course's review history is incomplete in this folder:" });
   });
 
   it("a late return brings content only: records and the log are not taken, missing records don't matter (H.9)", () => {
@@ -344,8 +344,8 @@ describe("runHandBack (H.10)", () => {
   it("a broken chain is refused with Coursewerk's problems, and nothing is queued", async () => {
     const f = fakeDeps();
     const r = await runHandBack(input(returned((m) => m.set("private/coursewerk/LOG.jsonl", enc('{"forged":1}\n')))), f.deps);
-    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("records were changed on the computer") });
-    expect((r as { problems: string[] }).problems).toEqual(["The course's record of decisions was changed on the computer, not only added to."]);
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("review history was changed on the computer") });
+    expect((r as { problems: string[] }).problems).toEqual(["The course's review history was changed on the computer, not only added to."]);
     expect(f.queue.size).toBe(0);
     expect(f.calls.refuse[0]!.status).toBe("refused");
   });
@@ -361,7 +361,7 @@ describe("runHandBack (H.10)", () => {
   it("another course's folder is refused before anything is claimed; a late return skips the chain and raises the review", async () => {
     const f = fakeDeps();
     const other = returned((m) => m.set(HANDOUT_MARKER, handoutMarker({ packageId: "pkg-other-xyz", handoutId: "h9", title: "Other", at: "x" })));
-    expect(await runHandBack(input(other), f.deps)).toMatchObject({ ok: false, message: "This is the folder of another course." });
+    expect(await runHandBack(input(other), f.deps)).toMatchObject({ ok: false, message: "This is the folder of another course, “Other”." });
     expect(f.claims.size).toBe(0);
 
     const late = fakeDeps();
@@ -510,5 +510,39 @@ describe("audit round 2 fixes", () => {
     expect(touched.every((a) => a === 3)).toBe(true);
     expect(refused).toEqual([3]);
     expect([...f.queue.keys()].every((k) => k.startsWith("handback:hb-1:3:"))).toBe(true);
+  });
+});
+
+describe("blind round H fixes", () => {
+  it("the summary names pages by title (never a path), flags pages also changed here, and notes changed settings", async () => {
+    const f = fakeDeps();
+    f.deps.changedSince = async () => new Set(["study-guide/gases.md"]);
+    const folder = returned((m) => {
+      m.set("study-guide/gases.md", enc("# Gases\n\nPV = nRT (computer)\n"));
+      m.set("practice/gases.md", enc("# Practice 2\n"));
+      m.set("alembic.json", enc(JSON.stringify({ schemaVersion: 3, title: "Renamed", units: [{ slug: "gases", title: "Gas laws" }] })));
+    });
+    const p = await previewHandBack(input(folder), f.deps);
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    const pages = p.summary["pages"] as Array<{ title: string; both: boolean }>;
+    expect(pages.map((x) => x.title).join(" ")).not.toMatch(/\.md|\//);
+    expect(pages.find((x) => x.both)).toBeTruthy();
+    expect(p.summary["bothCount"]).toBe(1);
+    expect(p.summary["settingsChanged"]).toBe(true);
+    // A settings file removed (the marker still there) is noted too, never a refusal.
+    const gone = await previewHandBack(input(returned((m) => m.delete("alembic.json"))), f.deps);
+    expect(gone).toMatchObject({ ok: true, summary: { settingsChanged: true } });
+  });
+
+  it("another course's folder is named; the queued changes say where the version came from and what History says if it's kept aside", async () => {
+    const f = fakeDeps();
+    const other = returned((m) => m.set(HANDOUT_MARKER, handoutMarker({ packageId: "pkg-other-xyz", handoutId: "h9", title: "Organic Chemistry", at: "x" })));
+    expect(await runHandBack(input(other), f.deps)).toMatchObject({ ok: false, message: "This is the folder of another course, “Organic Chemistry”." });
+    const seen: Array<{ keptSummary?: string; fromComputer?: string }> = [];
+    const enqueue = f.deps.enqueue;
+    f.deps.enqueue = async (i) => { seen.push(i); return enqueue(i); };
+    await runHandBack(input(returned((m) => m.set("practice/gases.md", enc("# P2\n")))), f.deps);
+    expect(seen[0]).toMatchObject({ fromComputer: "Ana’s computer", keptSummary: "The version from Ana’s computer is kept beside this one: choose in Needs you" });
   });
 });

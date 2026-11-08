@@ -21,10 +21,18 @@ export function folderName(title: string, fallback: string): string {
   return s || fallback;
 }
 
-/** A source's file name in the bundle: its id and its title, without characters a computer's file name can't hold. */
-export function sourceFileName(id: string, title: string): string {
-  const t = title.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  return t ? `${id} ${t}` : id;
+/**
+ * A source's file name in the bundle: its own name (its title, as uploaded), without characters a computer's file
+ * name can't hold; on a clash with a name already taken, " (2)", " (3)", … before the extension. Never the internal id.
+ */
+export function sourceFileName(title: string, taken: Set<string>): string {
+  const t = title.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120).replace(/^\.+/, "") || "source";
+  const dot = t.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [t.slice(0, dot), t.slice(dot)] : [t, ""];
+  let name = t;
+  for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${stem} (${k})${ext}`;
+  taken.add(name.toLowerCase());
+  return name;
 }
 
 type OpenRow = { id: string; head_sha: string; at: string; state: string };
@@ -101,6 +109,7 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
         where package_id = $1 and uploader_id = $2::uuid and kind = 'file' and removed_at is null and storage_key is not null order by created_at`,
       [packageId, userId]);
     let budget: number = HANDOUT_LIMITS.sourcesBytes;
+    const takenNames = new Set<string>(["not included.txt"]);
     const left: string[] = [];
     for (const s of srcs) {
       const size = Number(s.size_bytes ?? 0);
@@ -109,7 +118,7 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
         const r = await fetch(await store.presignGet(s.storage_key, 60), { signal: AbortSignal.timeout(120_000) });
         if (!r.ok) throw new Error(String(r.status));
         const b = new Uint8Array(await r.arrayBuffer());
-        files[`${folder} - my sources/${sourceFileName(s.id, s.title)}`] = [b, { level: 0, mtime }];
+        files[`${folder} - my sources/${sourceFileName(s.title, takenNames)}`] = [b, { level: 0, mtime }];
         budget -= b.length;
       } catch {
         left.push(s.title);

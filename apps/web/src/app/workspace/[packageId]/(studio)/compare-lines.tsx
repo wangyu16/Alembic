@@ -25,7 +25,7 @@ export function CompareLines({ before, after, beforeLabel, afterLabel, tall = fa
       {x.ok ? (
         <pre className={box}>
           {x.lines.map((l, k) => l.op === "fold"
-            ? <div key={k} className="text-muted">… {l.count} unchanged lines …</div>
+            ? <div key={k} className="text-muted">… {l.count} unchanged {l.count === 1 ? "line" : "lines"} …</div>
             : <div key={k} className={l.op === "add" ? added : l.op === "remove" ? removed : ""}>{l.op === "add" ? <span className="sr-only">{afterLabel}: </span> : l.op === "remove" ? <span className="sr-only">{beforeLabel}: </span> : null}{l.text || " "}</div>)}
         </pre>
       ) : (

@@ -102,7 +102,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
         }
         if (st?.status === "done" && !st.late) await appendNow(packageId, st.handoutId).catch((e) => console.error("hand-back append:", (e as Error).message));
         if (!st || st.status === "landing") send({ done: true, ok: true, status: "landing", late: out.late, repeat: out.repeat, result: out.result });
-        else if (st.status === "done") send({ done: true, ok: true, status: "done", late: st.late, repeat: out.repeat, result: st.result ?? out.result });
+        else if (st.status === "done") send({ done: true, ok: true, status: "done", late: st.late, repeat: out.repeat, result: st.result ?? out.result, bothChanged: st.bothChanged });
         else send({ done: true, ok: false, message: st.message ?? "It couldn't be brought back.", problems: [] });
       } catch (e) {
         console.error("hand-back:", (e as Error).message);

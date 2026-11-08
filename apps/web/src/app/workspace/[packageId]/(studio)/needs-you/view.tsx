@@ -14,7 +14,7 @@ import { restoreVersionAction } from "../history/actions";
 import { parseCourseOp } from "@alembic/package-ops";
 import { DigestItem, ProposalItem } from "./assistant-items";
 import { SubmitButton } from "../../../submit-button";
-import { startTaskAction } from "../assistant/actions";
+import { startAssistantAction, startTaskAction } from "../assistant/actions";
 import { JOB_SIZES } from "../assistant/sizes";
 
 /** What the course type's update usually costs, by its size (the hold is the ceiling). */
@@ -77,7 +77,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     if (!known) wholeOf.add(i.id);
   }
   // Pages named by their chapter's title as written (blind round 4 S5), read only when an item lists pages.
-  const chapters = items.some((i) => i.kind === "suggestion" && i.payload?.paths?.length) ? await chapterTitles(packageId) : [];
+  const chapters = items.some((i) => (i.kind === "suggestion" || i.kind === "review") && i.payload?.paths?.length) ? await chapterTitles(packageId) : [];
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -113,6 +113,38 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                     <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
                   ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
                     <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
+                  ) : i.kind === "review" && i.payload?.from === "handback-late" && i.payload.paths?.length ? (
+                    // Pages that came back after the course was taken back (Door E): each by its title, with a link, and
+                    // the assistant's check in one click, its cost shown first.
+                    (() => {
+                      const ps = i.payload!.paths!;
+                      const size = JOB_SIZES.find((x) => x.id === (ps.length === 1 ? "small" : "chapter")) ?? JOB_SIZES[0];
+                      const names = ps.map((p) => `${pageName(p, chapters)} (${p})`);
+                      const task = `Check ${ps.length === 1 ? "this page, which" : "these pages, which"} came back from my computer after I took the course back, against the rest of the course: ${names.join("; ")}. Fix only clear mistakes; ask me about anything else.`;
+                      return (
+                        <div className="mt-2 text-sm">
+                          <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                            {ps.slice(0, 20).map((p) => <li key={p}><Link prefetch={false} className="underline" href={`/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`}>{pageName(p, chapters)}</Link></li>)}
+                            {ps.length > 20 ? <li className="text-muted">and {ps.length - 20} more</li> : null}
+                          </ul>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <form action={startAssistantAction}>
+                              <input type="hidden" name="packageId" value={packageId} />
+                              <input type="hidden" name="task" value={task.slice(0, 3900)} />
+                              <input type="hidden" name="size" value={size.id} />
+                              <input type="hidden" name="scope" value="course" />
+                              <SubmitButton className="btn btn-primary btn-sm" pending="Starting…">{ps.length === 1 ? "Let the assistant check it" : "Let the assistant check them"}</SubmitButton>
+                            </form>
+                            <span className="text-xs text-muted">{size.usually}; at most {size.hold} credits</span>
+                            <form action={answerItemAction}>
+                              <input type="hidden" name="packageId" value={packageId} />
+                              <input type="hidden" name="id" value={i.id} />
+                              <button className="underline">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
+                            </form>
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : !canAct ? (
                     <p className="mt-1 text-muted">Waiting for the course owner.</p>
                   ) : HERE.has(i.kind) ? (

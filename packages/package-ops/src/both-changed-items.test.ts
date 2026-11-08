@@ -33,3 +33,10 @@ describe("Needs-you items for a landed change", () => {
     expect(items[0]!.payload.title).toBe("Two versions of “Blind A3 new chapter · Study guide”");
   });
 });
+
+describe("a course brought back from a computer (Door E, blind round H)", () => {
+  it("the two-versions item says the version came from the computer, and which is in the page", () => {
+    const items = itemsForLandedChange({ rowId: "r1", actorId: null, files: [{ path: "study-guide/gases.md", outcome: "both-changed", reason: "same-block" }], commits: ["k", "t"], removed: new Map(), deciders: ["o"], fromComputer: "Ana’s computer" });
+    expect(items[0]!.payload.detail).toBe("The version from Ana’s computer met a change made here in Alembic. Both are kept: the version from Alembic is in the page now, the one from Ana’s computer is in its history. Choose which to keep.");
+  });
+});

@@ -11,6 +11,8 @@ import { stopAssistantAction } from "./actions";
 import { AskForm } from "./ask-form";
 import { TaskShortcuts } from "./task-shortcuts";
 import { pageName } from "@/lib/page-name";
+import { openHandout } from "@/lib/handout";
+import { Since } from "../handout-banner";
 
 type Job = { id: string; task: string; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
 const STATUS: Record<string, string> = {
@@ -35,6 +37,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
   const jobs = (jobRows ?? []) as Job[];
+  // The course on its owner's computer (design §7.5 b): nothing can be asked; a request would be refused, never queued.
+  const out = await openHandout(packageId).catch(() => null);
   const live = jobs.find((j) => j.status === "starting" || j.status === "running" || (j.status === "cancelled" && !j.ended_at));
   // A request that finished in the last 15 minutes shows first, with its report (the panel would otherwise reset to
   // an empty form and leave the answer below, out of sight).
@@ -107,6 +111,12 @@ export async function AssistantView({ packageId, message, panel = false, from = 
               <SubmitButton className="btn btn-ghost btn-sm" pending="Stopping…">Stop</SubmitButton>
             </form>
           ) : null}
+        </section>
+      ) : mayAsk && out ? (
+        <section className="notice mt-6 text-sm" data-testid="assistant-handed-out">
+          <p className="font-medium">The course is on {out.name ? `${out.name}’s` : "its owner’s"} computer since <Since at={out.at} />.</p>
+          <p className="mt-1">The assistant waits until it comes back: nothing can be asked now, so nothing is started or charged. Editing works as usual.</p>
+          <p className="mt-2"><Link prefetch={false} className="underline" href={`/workspace/${packageId}/course#on-my-computer`}>See the course</Link></p>
         </section>
       ) : mayAsk ? (
         <div className="mt-6">

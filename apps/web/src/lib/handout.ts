@@ -16,6 +16,8 @@ import {
 } from "@alembic/package-ops";
 import { directDb } from "@/lib/db";
 import { courseRepo, freshHead } from "@/lib/course-v3";
+import { chapterTitles } from "@/lib/chapter-titles";
+import { pageName } from "@/lib/page-name";
 
 export type Refusal = { ok: false; status: number; message: string };
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -65,9 +67,10 @@ export async function appendNow(packageId: string, handoutId: string): Promise<v
 }
 
 /** The owner takes the course back without the computer. */
-export async function takeBack(packageId: string, userId: string): Promise<{ ok: true } | Refusal> {
+export async function takeBack(packageId: string, userId: string): Promise<{ ok: true; stopped: boolean } | Refusal> {
   const sql = directDb();
   if (!sql) return { ok: false, status: 503, message: "This course can't be reached right now." };
+  const stopped = (await openHandout(packageId).catch(() => null))?.state === "returning";
   let id: string;
   try {
     const { rows } = await sql.query<{ id: string }>(`select public.handout_take_back($1, $2::uuid)::text as id`, [packageId, userId]);
@@ -79,7 +82,7 @@ export async function takeBack(packageId: string, userId: string): Promise<{ ok:
     throw e;
   }
   await appendNow(packageId, id).catch((e) => console.error("hand-out append:", (e as Error).message));
-  return { ok: true };
+  return { ok: true, stopped };
 }
 
 /** The return's dependencies over the database, the course's repository and Coursewerk's release. */
@@ -129,7 +132,18 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
         `insert into public.doc_versions (package_id, path, version, commit_sha) select $1, p, v, $4 from unnest($2::text[], $3::text[]) as t(p, v) on conflict do nothing`,
         [packageId, versions.map((v) => v.path), versions.map((v) => v.version), commit]);
     },
-    enqueue: (i) => new SqlQueueStore(sql).insert({ packageId, kind: "system", idem: i.idem, payload: { files: i.files, summary: i.summary }, dependsOn: i.dependsOn }),
+    enqueue: (i) => new SqlQueueStore(sql).insert({
+      packageId, kind: "system", idem: i.idem, dependsOn: i.dependsOn,
+      // keptSummary: History says when the computer's version was kept aside; fromComputer: the two-versions item says where it came from.
+      payload: { files: i.files, summary: i.summary, ...(i.keptSummary ? { keptSummary: i.keptSummary } : {}), ...(i.fromComputer ? { fromComputer: i.fromComputer } : {}) } as never,
+    }),
+    async changedSince(h) {
+      // One comparison: the files changed in Alembic since the hand-out (a page changed in both places "will need your choice").
+      const head = await freshHead(packageId, c);
+      if (head === h.head) return new Set<string>();
+      const files = await c.client.compareCommits(coords, h.head, head);
+      return files.length >= 300 ? null : new Set(files.map((f) => f.path));
+    },
     async staged(id, rows, result, attempt) {
       const { rows: r } = await sql.query<{ ok: boolean }>(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb, $4::int) as ok`, [id, rows, JSON.stringify(result), attempt ?? null]);
       return r[0]?.ok !== false;
@@ -148,7 +162,7 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
       await sql.query(
         `select public.needs_you_raise($1, 'review', 'platform', $2, $3::text::jsonb, null, null, false, array[$4::uuid], false)`,
         [packageId, `handback-late:${createHash("sha256").update(paths.join("\n")).digest("hex").slice(0, 16)}`,
-          JSON.stringify({ from: "handback-late", paths: paths.slice(0, 200), title: `${paths.length} ${paths.length === 1 ? "page" : "pages"} came back from the computer after the course was taken back`, detail: "Check them, or ask the assistant to check them (Assistant: ask about the whole course)." }),
+          JSON.stringify({ from: "handback-late", paths: paths.slice(0, 200), title: `${paths.length === 1 ? "A page" : `${paths.length} pages`} came back from your computer after you took the course back`, detail: paths.length === 1 ? "Look it over, or let the assistant check it." : "Look them over, or let the assistant check them." }),
           userId]);
     },
   };
@@ -270,7 +284,7 @@ export function dropStash(packageId: string, userId: string, sha: string): void 
 }
 
 /** Where a return stands (advancing it first: the worker does the same every half minute). */
-export async function handBackStatus(handbackId: string): Promise<{ status: string; message: string | null; done: number; total: number; result: Record<string, unknown> | null; handoutId: string; late: boolean } | null> {
+export async function handBackStatus(handbackId: string): Promise<{ status: string; message: string | null; done: number; total: number; result: Record<string, unknown> | null; handoutId: string; late: boolean; bothChanged: Array<{ path: string; title: string }> } | null> {
   const sql = directDb();
   if (!sql) return null;
   await sql.query(`select public.handback_advance($1::uuid)`, [handbackId]);
@@ -279,5 +293,19 @@ export async function handBackStatus(handbackId: string): Promise<{ status: stri
             (select count(*)::int from public.write_queue q where q.id = any (b.queue_rows) and q.status = 'done') as done
        from public.handbacks b where b.id = $1::uuid`, [handbackId]);
   const r = rows[0];
-  return r ? { status: r.status, message: r.message, done: r.done, total: r.total, result: r.result, handoutId: r.handout_id, late: r.late } : null;
+  if (!r) return null;
+  // Pages whose two versions are waiting for a choice (the return's changes that met changes made in Alembic).
+  let bothChanged: Array<{ path: string; title: string }> = [];
+  if (r.status === "done") {
+    const { rows: met } = await sql.query<{ path: string }>(
+      `select distinct f->>'path' as path from public.handbacks b join public.write_queue q on q.id = any (b.queue_rows),
+              jsonb_array_elements(coalesce(q.result->'files', '[]'::jsonb)) f
+        where b.id = $1::uuid and f->>'outcome' = 'both-changed'`, [handbackId]);
+    if (met.length) {
+      const { rows: pk } = await sql.query<{ package_id: string }>(`select package_id from public.handbacks where id = $1::uuid`, [handbackId]);
+      const chapters = pk[0] ? await chapterTitles(pk[0].package_id).catch(() => []) : [];
+      bothChanged = met.filter((m) => !m.path.startsWith("private/coursewerk/")).map((m) => ({ path: m.path, title: pageName(m.path, chapters) }));
+    }
+  }
+  return { status: r.status, message: r.message, done: r.done, total: r.total, result: r.result, handoutId: r.handout_id, late: r.late, bothChanged };
 }

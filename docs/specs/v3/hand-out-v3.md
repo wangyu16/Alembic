@@ -33,8 +33,8 @@ downloading again always gives the same files:
   the records under `private/coursewerk/` and `provenance/coursewerk/`, every source **pointer**
   `private/sources/<id>.json`), and `.alembic/handout.json` (which course and which hand-out; it lets a return find
   its hand-out). Left out: `.github/` and the template's server-only notes (as the assistant's pull).
-- `<course-slug> - my sources/` — **only the source files the owner uploaded** (not removed), named
-  `<id> <title>.<ext>`. Co-authors' sources stay as pointers. This folder sits **beside** the course folder on
+- `<course-slug> - my sources/` — **only the source files the owner uploaded** (not removed), each under its own
+  name (as uploaded; " (2)" before the extension on a clash, never the internal id). Co-authors' sources stay as pointers. This folder sits **beside** the course folder on
   purpose: zipping the course folder to bring it back never sends the sources again (they are already in Alembic,
   and they would push the zip over the limit). Sources whose files don't fit the 100 MB sources budget are listed in
   `<course-slug> - my sources/NOT INCLUDED.txt`; the owner downloads them from Sources.
@@ -260,4 +260,37 @@ refusals match the attempt; long stagings touch it. M2: the committer bounces a 
 reclaimed or retried. Queued entries Coursewerk won't write are set aside (§5). LOW: the confirmed zip's hash; the kept
 zips per person and course, capped and swept; their folder checked as the release cache's; public records to the
 check; the child process in its own folder; one private release copy per process.
+
+## 16. Blind round H (2026-11-08)
+
+Block H passed on test course 1. Fixes from it:
+- **Feedback after every action** (the panel keeps its message across the page's refresh): after a bring-back,
+  "Brought back: 2 pages changed. “Gases” was changed in both places: choose which version to keep" with a link to
+  Needs you; after a hand-out the panel shows "On your computer since today" at once; after a take-back "Taken
+  back. The course stays as it is here." (during a return: "Bringing it back was stopped; what had already come in
+  stays").
+- **The summary names the pages by title** (collapsed past ten), never a file's path, and flags pages also changed in
+  Alembic since the hand-out (one comparison of the hand-out commit with the head) as "will need your choice if the
+  changes meet". Parts not removed are named by title. Changes to the course's settings file (chapters, title;
+  edited, removed or cut short) are a plain line: "Changes to the course's settings aren't brought back: make them in
+  Alembic", never a refusal.
+- **History and Needs you for a page changed in both places:** the return's changes carry `keptSummary` ("The version
+  from <owner>'s computer is kept beside this one: choose in Needs you"), which the committer already uses as History's
+  line when the incoming version is kept aside, and `fromComputer`, so the two-versions item says "The version from
+  <owner>'s computer met a change made here in Alembic …". (The item names the owner's computer rather than "your
+  computer": the deputy reads it too.)
+- **The assistant while the course is out:** the Assistant page shows the waiting message instead of the form. A
+  request is refused before any credit check, and the job is inserted only while the session isn't paused (one
+  statement), so nothing is queued to run and be charged later. A job queued *before* the hand-out still waits and
+  runs after the course comes back (the hand-out refuses only while one is running).
+- **Late-return review item:** names the pages with links; "Let the assistant check it/them" in one click with the
+  cost shown (a small job for one page, a chapter-sized one for more); "I checked it/them".
+- **Phone:** the panel no longer grows past the screen (it and the file field may shrink; long lines wrap).
+- **Words:** no change counts while changes go in; "Nothing changed on the computer"; the other course is named; "the
+  course's review history" instead of "the course's records" (also in the queue's plain reasons, migration 0088);
+  "1 unchanged line".
+
+Not changed (recorded): the damaged-records refusal wasn't tried live (test course 1 has no records; the chain tests
+cover it); a co-author's view wasn't checked (no co-author in the test courses); the adopter's silent redirect is
+general site behaviour, not Door E.
 

@@ -60,7 +60,10 @@ describe("handing out (H.1–H.4)", () => {
     expect(v.rows).toEqual([{ version: V("1"), commit_sha: HEAD }]); // the picture isn't a text version
     const b = await start(pkg, owner);
     expect(b).toMatchObject({ id: a.id, existing: true });
-    expect(await queueAssistantJob(pkg, co, "Check chapter 1", 0)).toMatch(/on its owner's computer/);
+    // A request while the course is out is refused, never queued to run (and be charged) later (blind round H, 6).
+    const jobsBefore = (await db.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where package_id = $1`, [pkg])).rows[0]!.n;
+    expect(await queueAssistantJob(pkg, co, "Check chapter 1", 40)).toMatch(/on its owner's computer.*Nothing was started or charged/);
+    expect((await db.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where package_id = $1`, [pkg])).rows[0]!.n).toBe(jobsBefore);
   });
 
   it("members see the hand-out (the banner), not its file list", async () => {
@@ -107,7 +110,7 @@ describe("returns (H.10)", () => {
     await db.query(`select public.handback_advance()`);
     const row = (await db.query<{ status: string; message: string; problems: string[] }>(`select status, message, problems from public.handbacks where id = $1`, [b.id])).rows[0]!;
     // A plain outcome for the owner; the queue's own reason kept for diagnosis.
-    expect(row).toMatchObject({ status: "refused", message: expect.stringContaining("records changed in Alembic"), problems: [expect.stringContaining("the record changed")] });
+    expect(row).toMatchObject({ status: "refused", message: expect.stringContaining("review history changed in Alembic"), problems: [expect.stringContaining("the record changed")] });
     expect(row.message).not.toMatch(/LOG\.jsonl|private\//);
     expect((await handout(h)).state).toBe("out");
     // The same folder again is checked again (not a repeat of the refusal).
