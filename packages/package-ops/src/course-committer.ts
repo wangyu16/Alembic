@@ -477,17 +477,21 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       const names = row.payload.files.map((f) => f.path.split("/").pop()).slice(0, 3).join(", ") + (row.payload.files.length > 3 ? ` and ${row.payload.files.length - 3} more` : "");
       const plain = row.kind === "sync" ? `Saved ${names}` : row.kind === "restore" ? `Restored ${names}` : row.kind === "changeset" ? `Changes by the assistant: ${names}` : row.kind === "outside" ? `Changes made on GitHub: ${names}` : `Updated ${names}`;
       // Per file (audit round 3 LOW): every file kept as the other version → the kept line; some → the summary names them.
-      const keptFiles = decisions.filter(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text).map(({ file }) => file.path.split("/").pop());
-      const allKept = keptFiles.length > 0 && keptFiles.length === decisions.length;
+      const keptPaths = decisions.filter(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text).map(({ file }) => file.path);
+      const allKept = keptPaths.length > 0 && keptPaths.length === decisions.length;
       const headline = (allKept && row.payload.keptSummary) || row.payload.summary || plain;
-      const summary = (keptFiles.length && !allKept && row.payload.keptSummary ? `${headline} (${keptFiles.slice(0, 3).join(", ")}${keptFiles.length > 3 ? " and more" : ""} kept as the other version)` : headline).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+      // Some files kept aside: the summary stays the change's own (it shows on every page of the change); which pages
+      // had this change's version kept beside them is a line per page, which only that page's History says
+      // (blind round 4 T3).
+      const summary = headline.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+      const keptLines = allKept && row.payload.keptSummary ? "" : keptPaths.map((p) => `\nAlembic-Kept-Aside: ${p.replace(/[\u0000-\u001f\u007f]+/g, "")}`).join("");
       const fileLines = files
         .filter((f) => f.outcome !== "refused")
         .map((f) => `Alembic-File: ${f.outcome}${f.reason ? ` ${f.reason}` : ""} ${f.path}`)
         .join("\n");
       const steps = [
         ...(kept.length ? [{ message: `Kept version (both changed)\n\n${trailers(row, { "Alembic-Kept": "true" })}`, files: kept }] : []),
-        ...(top.length ? [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}`, files: top }] : []),
+        ...(top.length ? [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}${keptLines}`, files: top }] : []),
       ];
       // Scan again right before moving the ref: another holder may have landed this row (G2 finding 1).
       const meanwhile = await alreadyLanded(row, repo, false);

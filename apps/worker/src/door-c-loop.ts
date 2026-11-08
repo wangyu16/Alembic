@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
-import { classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
+import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
 import { activeProfile, fileKind, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, unitPartForPath } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
@@ -196,7 +196,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
   async function raiseUndone() {
     await raise(sql, course!.id, `undo:${ev.after_sha}`, {
       title: `Changes on GitHub were undone (${verdict.undo.length} file${verdict.undo.length === 1 ? "" : "s"})`,
-      detail: verdict.undo.map((u) => `${u.path}: ${u.why}`).join("; ").slice(0, 900),
+      detail: verdict.undo.map((u) => `${u.path === "alembic.json" ? "The course settings" : pageName(u.path)}: ${u.why}`).join("; ").slice(0, 900),
       pusher: who, materials: false,
     }, null);
   }
@@ -290,10 +290,11 @@ export function editedItems(edits: readonly string[], statusOf: ReadonlyMap<stri
   if (edits.length <= EDITED_ITEMS_MAX) {
     return edits.map((path) => ({
       dedupe: `edited:${path}:${after}`, target: path,
-      payload: { title: `${path === "alembic.json" ? "The course settings" : path} ${path === "alembic.json" ? "were" : "was"} ${verb(path)} on GitHub by ${who}`, materials: editActionForPath(path) === "edit.materials" },
+      // The page by its name, never its file (blind round 4 T3); the path stays for the page's own link.
+      payload: { title: `${path === "alembic.json" ? "The course settings" : pageName(path)} ${path === "alembic.json" ? "were" : "was"} ${verb(path)} on GitHub by ${who}`, path, materials: editActionForPath(path) === "edit.materials" },
     }));
   }
-  const shown = edits.slice(0, EDITED_ITEMS_MAX).map((p) => `${p} (${verb(p)})`).join("; ");
+  const shown = edits.slice(0, EDITED_ITEMS_MAX).map((p) => `${p === "alembic.json" ? "the course settings" : pageName(p)} (${verb(p)})`).join("; ");
   return [{
     dedupe: `edited-many:${after}`, target: null,
     payload: {

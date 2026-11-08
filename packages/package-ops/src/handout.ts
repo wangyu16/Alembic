@@ -115,6 +115,28 @@ export function handoutMarker(i: { packageId: string; handoutId: string; title: 
   return enc.encode(`${JSON.stringify({ alembic: "handout", course: i.packageId, handout: i.handoutId, title: i.title, at: i.at }, null, 2)}\n`);
 }
 
+/** Said when a zip holds no course folder: one plain sentence, no file names. */
+export const NO_COURSE_FOLDER = "This zip doesn't hold the course folder. Choose the zip you downloaded from Alembic, or zip the course folder itself, and bring it back again.";
+
+/**
+ * The course folder in a returned zip (names in one Unicode form): the zip's top when the course's own files are there
+ * (the course folder zipped itself), else the one folder at the top that holds them, as when the download is sent
+ * back as it was, the course folder beside the "– my sources" folder (blind round H2, U1). Other folders at the top
+ * are left out (the sources stay as they are in Alembic). Null when no course folder is found, or more than one.
+ */
+export function courseFolderOf(files: ReadonlyMap<string, Uint8Array>): { files: Map<string, Uint8Array>; ignored: string[] } | null {
+  const given = new Map<string, Uint8Array>();
+  for (const [p, b] of files) given.set(p.normalize("NFC"), b);
+  if (given.has("alembic.json") || given.has(HANDOUT_MARKER)) return { files: given, ignored: [] };
+  const tops = new Set([...given.keys()].filter((p) => p.includes("/")).map((p) => p.split("/")[0]!));
+  const courses = [...tops].filter((t) => given.has(`${t}/alembic.json`) || given.has(`${t}/${HANDOUT_MARKER}`));
+  if (courses.length !== 1) return null;
+  const top = `${courses[0]}/`;
+  const out = new Map<string, Uint8Array>();
+  for (const [p, b] of given) if (p.startsWith(top)) out.set(p.slice(top.length), b);
+  return { files: out, ignored: [...tops].filter((t) => t !== courses[0]) };
+}
+
 export function readHandoutMarker(files: ReadonlyMap<string, Uint8Array>): { course: string; handout: string; title?: string } | null {
   const b = files.get(HANDOUT_MARKER);
   if (!b) return null;
@@ -160,6 +182,8 @@ export interface HandBackPlan {
   keptParts: string[];
   /** The course's settings file (chapters, title) was changed, removed or cut short on the computer: not brought back. */
   settingsChanged: boolean;
+  /** The zip held the sources' folder beside the course folder (the download as it was): not brought back. */
+  sourcesFolderIgnored: boolean;
 }
 
 export type HandBackPlanResult = { ok: true; plan: HandBackPlan } | { ok: false; message: string; problems: string[] };
@@ -175,12 +199,9 @@ export function planHandBack(i: {
   late: boolean;
 }): HandBackPlanResult {
   // Names as a computer may spell them (macOS zips decomposed accents): compared in one form (audit item 13).
-  const given = new Map<string, Uint8Array>();
-  for (const [p, b] of i.files) given.set(p.normalize("NFC"), b);
-  // The course folder itself, never the folder above it: a zip one level too high would read as "every page removed".
-  if (!given.has("alembic.json") && !given.has(HANDOUT_MARKER)) {
-    return { ok: false, message: "This zip isn't the course folder:", problems: ["Zip the course folder itself (the one with the chapters' folders and alembic.json in it), not the folder around it, and bring it back again."] };
-  }
+  const picked = courseFolderOf(i.files);
+  if (!picked) return { ok: false, message: NO_COURSE_FOLDER, problems: [] };
+  const given = picked.files;
   const host = given.get(COURSEWERK_HOST);
   if (host) {
     let state: unknown = null;
@@ -253,7 +274,7 @@ export function planHandBack(i: {
   }
   const settingsWas = i.tags["alembic.json"], settingsNow = given.get("alembic.json");
   const settingsChanged = settingsWas !== undefined && (settingsNow === undefined || versionTag("alembic.json", settingsNow) !== settingsWas);
-  return { ok: true, plan: { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), unchanged, leftOut, keptRecords: keptRecords.sort(), keptPictures: keptPictures.sort(), keptParts: keptParts.sort(), settingsChanged, recordsIgnored, returnedRecords } };
+  return { ok: true, plan: { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), unchanged, leftOut, keptRecords: keptRecords.sort(), keptPictures: keptPictures.sort(), keptParts: keptParts.sort(), settingsChanged, sourcesFolderIgnored: picked.ignored.length > 0, recordsIgnored, returnedRecords } };
 }
 
 /**
@@ -288,6 +309,16 @@ export function batchChanges(files: readonly RowFile[], max: number = HANDOUT_LI
 export function computerOf(name: string | null): string {
   const who = name?.trim().replace(/\s+/g, " ").slice(0, 80);
   return who ? `${who}’s computer` : "the computer";
+}
+
+/**
+ * A stored text that names the owner's computer ("Ana’s computer"), said to whoever reads it: "your computer" to the
+ * owner, the owner's name to everyone else (decided at display time; the item's payload carries both).
+ */
+export function computerForViewer(text: string, payload: { computer?: unknown; computerOwner?: unknown } | null | undefined, viewerId: string | null | undefined): string {
+  const phrase = typeof payload?.computer === "string" ? payload.computer : null;
+  if (!phrase || !viewerId || payload?.computerOwner !== viewerId) return text;
+  return text.split(phrase).join("your computer");
 }
 
 /** History's line when the computer's version of a page was kept aside (the page shows the version from Alembic). */
@@ -367,7 +398,7 @@ export function plainChainProblems(raw: readonly string[]): string[] {
 }
 
 function findHandout(input: { packageId: string; files: ReadonlyMap<string, Uint8Array> }, all: HandoutRow[]): HandoutRow | { message: string; problems: string[] } {
-  const marker = readHandoutMarker(input.files);
+  const marker = readHandoutMarker(courseFolderOf(input.files)?.files ?? input.files);
   if (marker && marker.course !== input.packageId) return { message: marker.title ? `This is the folder of another course, “${marker.title}”.` : "This is the folder of another course.", problems: ["Bring it back on that course's page."] };
   const h = marker ? all.find((x) => x.id === marker.handout) : all[0];
   if (!h) return { message: all.length ? "This folder is from a hand-out this course no longer knows." : "This course hasn't been handed to a computer.", problems: [] };
@@ -411,9 +442,29 @@ function summaryOf(plan: HandBackPlan, units: ReadonlyArray<{ slug: string; titl
     records: plan.changes.filter((c) => isRecordsPath(c.path)).length, recordsIgnored: plan.recordsIgnored,
     keptRecords: plan.keptRecords.length, keptPictures: plan.keptPictures.length,
     keptParts: plan.keptParts.slice(0, 100).map((p) => pageName(p, units)),
-    pages: pages.slice(0, 500), bothCount: pages.filter((p) => p.both).length, settingsChanged: plan.settingsChanged,
-    leftOut: plan.leftOut.slice(0, 100), leftOutCount: plan.leftOut.length, ...extra,
+    pages: pages.slice(0, 500), bothCount: pages.filter((p) => p.both).length, settingsChanged: plan.settingsChanged, sourcesFolderIgnored: plan.sourcesFolderIgnored,
+    leftOut: plan.leftOut.slice(0, 100), leftOutText: plainLeftOut(plan.leftOut, units).slice(0, 100), leftOutCount: plan.leftOut.length, ...extra,
   };
+}
+
+/**
+ * What was left out, in plain sentences, never a file's path (blind round H2, U4): pages of a chapter the course
+ * doesn't have are told together per chapter, with what to do; anything else by its name and why.
+ */
+export function plainLeftOut(left: ReadonlyArray<{ path: string; why: string }>, units: ReadonlyArray<{ slug: string; title: string }>): string[] {
+  const out: string[] = [];
+  const byChapter = new Map<string, number>();
+  for (const x of left) {
+    const ch = /belongs to a chapter "([^"]+)"/.exec(x.why)?.[1];
+    if (ch) { byChapter.set(ch, (byChapter.get(ch) ?? 0) + 1); continue; }
+    const name = x.path.split("/").pop() ?? x.path;
+    const title = /\.md$/i.test(name) ? pageName(x.path, units) : name;
+    out.push(`“${title}” was left out: ${x.why.replace(/^this file /, "it ")}.`);
+  }
+  for (const [ch, n] of byChapter) {
+    out.unshift(`${n === 1 ? "A page" : `${n} pages`} for a chapter this course doesn't have (${ch}) ${n === 1 ? "was" : "were"} left out: add the chapter in Alembic first, then bring it back.`);
+  }
+  return out;
 }
 
 async function bothPlaces(deps: HandBackDeps, h: HandoutRow): Promise<ReadonlySet<string> | null> {

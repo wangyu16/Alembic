@@ -364,3 +364,22 @@ Not changed (recorded): Mute isn't findable on one's own suggestions (by design)
 GitHub. An unpublished course's refusal without a reason is deliberate non-disclosure. Leftover file-named items are
 old data (the coordinator cleans them). The original's About wording is that course's own text (content).
 
+**Blind round 4 spot-check (on 30e1403): 1 HIGH, 2 MEDIUM, 9 LOW; fixed. No migration.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| T1 (HIGH) suggest back refused a page it had just listed ("hasn't changed since it was copied"), and that blocked the other pages | sending uses the list's rule (the page differs from the original's text it last took in); a page that can't go is named by its title and the others are sent ("Sent A to the owner of … Not sent: B has no change of yours to send.") | `upstream-v3.test.ts` [blind round 4 T1]; `upstream.test.ts` [blind round 4 T1] (Take kept the edit → listed → sent) |
+| T2 (MEDIUM) "Take the original's text" still switched all three buttons to busy words | cause: a button with its own action never reaches the form's data with its name (Next replaces it; see the RC.21 scan), so the pressed one couldn't be told. The pressed button now marks its form when clicked | scan `form-action-buttons.scan.test.ts` |
+| T3 (MEDIUM) file names and re-cased titles in Needs you and History | the lower-cased two-version title came from timing: "Add the chapter" writes its pages before the chapter is listed, so the worker named the page before its chapter existed. Needs you now names two-version items from their page and the course's chapters at display time; every other item, and History lines, say any file name in them as the page's name (`namePaths`); Door C's "changed on GitHub" items name pages when raised | `page-name.test.ts` [T3]; `door-c-loop.pusher.test.ts` [T3] |
+| LOW the Take message named only some pages | every page taken is named, added pages too; "Being taken" lists pages being added | |
+| LOW "Kept your versions." | "Kept your version of A" / "Kept your versions of A and B" | |
+| LOW "the last 1 versions" | "the last version" | |
+| LOW "touches a passage" with two passages | "touches passages" | |
+| LOW an older whole-page "Use the other version" contradicted its comparison | the comparison says the whole page is replaced for those items | |
+| LOW no way to start over after Find it | "Find a different course" | |
+| LOW blank lines carried side labels in comparisons | a run is labelled once, at its first line with writing | |
+| LOW "the page as you copied it" after a Take | "the page as it was" | |
+| LOW new typing stayed "Kept on this device — not in the course yet" about 40 s after a Take landed | not a bounce: that is the normal state before the save, which goes 30 s after the last keystroke (then a few seconds for the worker); a bounce reads "will save … when back online" or "couldn't save". Unchanged | |
+| T3 (added) a change with one page kept aside said "(introduction.md kept as the other version)" in its summary, on every page of the change | the summary stays the change's own; the committer records each page whose version was kept aside on its own line (`Alembic-Kept-Aside: <path>`), and only that page's History says so, plainly: "The version from your computer is kept beside this one: choose in Needs you" ("your" for the person it came from, their name for others, decided when shown). Older summaries' notes are removed everywhere and read for the page they named | `history.test.ts`, `course-committer.test.ts` [audit round 3 LOW, updated]; `kept-aside-note.test.ts` |
+| layout audit: tap targets under 24 px in Needs you and the assistant | a shared `link-action` style (underlined, at least 24 px high) for Needs you's underlined links and buttons; `summary-tap` for the assistant's ready-made tasks | (coordinator re-runs the audit) |
+

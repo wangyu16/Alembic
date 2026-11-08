@@ -814,6 +814,7 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
     size += t.bytes;
   });
   let taken = 0;
+  const takenPaths: string[] = [];
   for (const chunk of chunks) {
     let writeId: string;
     const part = chunk.map((k) => items[k]!);
@@ -833,6 +834,7 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
       key: x.key, upstreamPath: x.add!.upstreamPath, localPath: x.file.path, upstreamVersion: x.upstreamVersion, localVersion: x.localVersion, binary: false, upstreamBlob: x.upstreamBlob, taking: taking(x),
     })))]);
     taken += part.length;
+    takenPaths.push(...part.map((x) => x.file.path));
   }
   await refreshUpstream(packageId, actorId);
   const rest = items.length - taken;
@@ -842,7 +844,8 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
   const chose = [choseMine.length ? `you kept yours in ${named(choseMine)}` : "", choseTheirs.length ? `you took the original's in ${named(choseTheirs)}` : "",
     choseMixed.length ? `you chose passage by passage in ${named(choseMixed)}` : ""].filter(Boolean);
   const choseNote = chose.length ? ` Where you both changed the same passage, ${chose.join("; ")}.` : "";
-  return { ok: true, message: `Taking ${taken === 1 ? "the update" : `${taken} updates`}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
+  // Every page named, added pages too (blind round 4 LOW).
+  return { ok: true, message: `Taking ${listNames(takenPaths.map((p) => pageName(p, chapters)))}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
 }
 
 /**
@@ -887,6 +890,9 @@ export async function updateDifference(packageId: string, key: string): Promise<
     : { localPath: row.local_path, mine, version, kind: "choose", keepMine: t.keepMine, takeTheirs: t.takeTheirs, whole: t.whole, passages: t.passages, hash: previewHash(t) };
 }
 
+/** "A", "A and B", "A, B and C". */
+const listNames = (n: readonly string[]) => (n.length <= 2 ? n.join(" and ") : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`);
+
 /** The original's published blob of some pages (path → blob id and version), for the bases recorded when an update is answered. */
 async function publishedBlobs(sql: Sql, packageId: string, paths: readonly string[]): Promise<Map<string, { blob: string; version: string | null }>> {
   if (!paths.length) return new Map();
@@ -913,7 +919,7 @@ export async function keepMine(packageId: string, actorId: string, keys: readonl
   const newer: string[] = [];
   const chosen = asked.filter((r) => r.change === "removed" || shown[r.file_key] === r.upstream_version || (newer.push(r.local_path), false));
   const skipRows = askedNew.filter((r) => shown[`new:${r.upstream_path}`] === (r.version ?? r.blob_sha) || (newer.push(r.upstream_path), false));
-  const chapters = newer.length ? await chapterTitles(packageId) : [];
+  const chapters = await chapterTitles(packageId);
   const again = newer.length ? ` The original changed ${[...new Set(newer)].map((p) => pageName(p, chapters)).join(", ")} again since you looked: look again and choose.` : "";
   if (!chosen.length && !skipRows.length) return { ok: false, message: `Nothing was kept.${again}` };
   // The version declined becomes Take's base, with its blob (blind round 3 P2), so the passage kept isn't offered again;
@@ -925,7 +931,10 @@ export async function keepMine(packageId: string, actorId: string, keys: readonl
   // New pages not added now aren't offered again until the original changes them (blind re-check R1).
   if (skipRows.length) await sql.query(`select public.upstream_skip($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(skipRows.map((r) => ({ upstreamPath: r.upstream_path, version: r.version ?? r.blob_sha })))]);
   await refreshUpstream(packageId, actorId);
-  return { ok: true, message: `Kept your versions.${again}` };
+  // The pages named, in the right number (blind round 4 LOW).
+  const keptNames = [...chosen.map((r) => r.local_path), ...skipRows.map((r) => r.upstream_path)];
+  const names = listNames([...new Set(keptNames)].map((p) => pageName(p, chapters.length ? chapters : null)));
+  return { ok: true, message: `Kept your ${keptNames.length === 1 ? "version" : "versions"} of ${names}.${again}` };
 }
 
 /**
@@ -975,14 +984,18 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
   // Each page carries the version it started from (this course's own copy of it, from its history), so the owner's
   // Accept can combine it with their page now (blind round A H2).
   const withBase = await Promise.all(offered.map(async (o) => ({ ...o, baseText: await baseTextOf(packageId, o.link, link.upstreamId).catch(() => null) })));
-  const built = buildSuggestion(withBase, note);
+  // Pages named by their titles (blind round 4 T1); a page that can't go is named, the others still go.
+  const chapters = await chapterTitles(packageId);
+  const built = buildSuggestion(withBase, note, (p) => pageName(p, chapters));
   if (!built.ok) return { ok: false, message: built.reason };
+  const leftOut = built.refused.length ? ` Not sent: ${built.refused.map((r) => r.why).join(" ")}` : "";
   try {
     await sql.query(`select public.suggestion_send($1, $2, $3, $4::text::jsonb, $5::text[])`, [actorId, packageId, built.note, JSON.stringify(built.files), built.paths]);
   } catch (e) {
     return { ok: false, message: plain(e, "The suggestion couldn't be sent. Please try again.") };
   }
-  return { ok: true, message: `Sent to the owner of “${link.title}”. You'll see here when they decide.` };
+  const sentNames = built.files.map((f) => pageName(link.files.find((l) => l.upstreamPath === f.path)?.localPath ?? f.path, chapters));
+  return { ok: true, message: `Sent ${sentNames.join(", ")} to the owner of “${link.title}”. You'll see here when they decide.${leftOut}` };
 }
 
 /** The copy's own text of a linked page as it was when copied or last updated (its local version), or null. */

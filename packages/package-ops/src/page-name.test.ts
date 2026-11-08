@@ -1,6 +1,6 @@
 /** Pages are named by title in messages, History and Needs you (blind round 3 P5). */
 import { describe, expect, it } from "vitest";
-import { pageName } from "./page-name";
+import { namePaths, pageName } from "./page-name";
 
 describe("pageName", () => {
   it("names a site document by its label, never its file", () => {
@@ -15,4 +15,12 @@ describe("pageName", () => {
     expect(pageName("study-guide/blind-a3-new-chapter.md", [{ slug: "blind-a3-new-chapter", title: "Blind A3 new chapter" }])).toBe("Blind A3 new chapter · Study guide");
     expect(pageName("study-guide/blind-a3-new-chapter.md", [])).toBe("Blind a3 new chapter · Study guide");
   });
+  it("[blind round 4 T3] file names in stored texts are said as page names", () => {
+    const ch = [{ slug: "blind-a3-new-chapter", title: "Blind A3 new chapter" }];
+    expect(namePaths("Two changes to introduction.md met", ch)).toBe("Two changes to Introduction met");
+    expect(namePaths("Changed outside Alembic: study-guide/blind-a3-new-chapter.md was added on GitHub by bo", ch)).toBe("Changed outside Alembic: Blind A3 new chapter · Study guide was added on GitHub by bo");
+    expect(namePaths("README.md was changed")).toBe("About this course was changed");
+    expect(namePaths("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays")).toBe("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays");
+  });
 });
+

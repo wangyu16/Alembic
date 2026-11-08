@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { canWritePath, fileKind, normalizePath, type Role } from "@alembic/package-contract";
 import { CompareLines } from "../../compare-lines";
+import { namePaths, type ChapterTitles } from "@alembic/package-ops";
+import { chapterTitles } from "@/lib/chapter-titles";
+import { keptAsideNote } from "@/lib/kept-aside-note";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -41,9 +44,12 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     texts = { a: ta ?? "", b: tb ?? "" };
   }
   // The two sides in words (blind round 4 S4); from "Use the other version": the two versions that met (LOW).
-  const labels = met === "1" && cb !== "current"
+  const twoMet = (met === "1" || met === "whole") && cb !== "current";
+  const labels = twoMet
     ? { a: "the version in the page when the two changes met", b: "the other version" }
     : { a: "the version marked “from”", b: cb === "current" ? "the current text" : "the version marked “to”" };
+  // File names in stored History lines are said as page names, with the chapters' titles (blind round 4 T3).
+  const chapters = h.entries.some((e) => /\.(md|png|jpe?g|gif|svg|webp|pdf)\b/i.test(e.summary)) ? await chapterTitles(packageId) : [];
   const docHref = `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
   const who = (w: (typeof h.entries)[number]["who"]) =>
     w.kind === "member" ? w.name : w.kind === "assistant" ? `the assistant, for ${w.forName}` : w.kind === "github" ? `edited on GitHub${w.login ? ` (${w.login})` : ""}` : "Alembic";
@@ -52,12 +58,15 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     <main className="mx-auto max-w-4xl p-6">
       <p className="text-sm"><a className="underline" href={docHref}>← Back to the document</a></p>
       <h1 className="page-title mt-2">History</h1>
-      <p className="mt-1 text-sm text-muted">{pageTitle(current, path)}: the last {h.entries.length} versions, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
+      <p className="mt-1 text-sm text-muted">{pageTitle(current, path)}: the last {h.entries.length === 1 ? "version" : `${h.entries.length} versions`}, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
       {m ? <p className="mt-3 notice" role="status">{m}</p> : null}
       {texts ? (
         <section className="panel mt-4 p-4" data-testid="diff">
-          <h2 className="font-medium">{met === "1" ? "The two versions that met" : "Compared"}</h2>
-          {met === "1" ? <p className="mt-1 text-sm text-muted">“Use the other version” brings the other version in only where the two changes met; everything else in the page now stays.</p> : null}
+          <h2 className="font-medium">{twoMet ? "The two versions that met" : "Compared"}</h2>
+          {/* What the button does, said the same way as the button (blind round 4 T3 LOW: older whole-page items). */}
+          {twoMet ? <p className="mt-1 text-sm text-muted">{met === "whole"
+            ? "“Use the other version (the whole page)” replaces the whole page with the other version; the page now stays in History."
+            : "“Use the other version” brings the other version in only where the two changes met; everything else in the page now stays."}</p> : null}
           <CompareLines before={texts.a} after={texts.b} beforeLabel={labels.a} afterLabel={labels.b} tall />
         </section>
       ) : null}
@@ -74,7 +83,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
                 <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
-                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : plainSummary(e.summary)}{e.published ? <>{" "}<span className="ml-1 badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
+                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : plainSummary(e.summary, chapters)}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{keptAsideNote(e.summary, e.actorId, user.id)}</span> : null}{e.published ? <>{" "}<span className="ml-1 badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
                 <td className="py-2">{k > 0 && mayRestore ? <button className="btn btn-ghost btn-sm" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>
@@ -113,4 +122,4 @@ function pageTitle(text: string | null, path: string): string {
 }
 
 /** A saved version reads "Saved", not "Saved gases.md": the page is already named above. */
-const plainSummary = (s: string) => s.replace(/^(Saved|Restored|Updated)\s+\S+\.md\b/, "$1");
+const plainSummary = (s: string, chapters: ChapterTitles) => namePaths(s.replace(/^(Saved|Restored|Updated)\s+\S+\.md\b/, "$1"), chapters);

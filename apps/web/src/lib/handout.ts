@@ -135,7 +135,7 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
     enqueue: (i) => new SqlQueueStore(sql).insert({
       packageId, kind: "system", idem: i.idem, dependsOn: i.dependsOn,
       // keptSummary: History says when the computer's version was kept aside; fromComputer: the two-versions item says where it came from.
-      payload: { files: i.files, summary: i.summary, ...(i.keptSummary ? { keptSummary: i.keptSummary } : {}), ...(i.fromComputer ? { fromComputer: i.fromComputer } : {}) } as never,
+      payload: { files: i.files, summary: i.summary, ...(i.keptSummary ? { keptSummary: i.keptSummary } : {}), ...(i.fromComputer ? { fromComputer: i.fromComputer, fromComputerOwner: userId } : {}) } as never,
     }),
     async changedSince(h) {
       // One comparison: the files changed in Alembic since the hand-out (a page changed in both places "will need your choice").
@@ -284,7 +284,7 @@ export function dropStash(packageId: string, userId: string, sha: string): void 
 }
 
 /** Where a return stands (advancing it first: the worker does the same every half minute). */
-export async function handBackStatus(handbackId: string): Promise<{ status: string; message: string | null; done: number; total: number; result: Record<string, unknown> | null; handoutId: string; late: boolean; bothChanged: Array<{ path: string; title: string }> } | null> {
+export async function handBackStatus(handbackId: string): Promise<{ status: string; message: string | null; done: number; total: number; result: Record<string, unknown> | null; handoutId: string; late: boolean; bothChanged: Array<{ path: string; title: string; item?: string }> } | null> {
   const sql = directDb();
   if (!sql) return null;
   await sql.query(`select public.handback_advance($1::uuid)`, [handbackId]);
@@ -295,7 +295,7 @@ export async function handBackStatus(handbackId: string): Promise<{ status: stri
   const r = rows[0];
   if (!r) return null;
   // Pages whose two versions are waiting for a choice (the return's changes that met changes made in Alembic).
-  let bothChanged: Array<{ path: string; title: string }> = [];
+  let bothChanged: Array<{ path: string; title: string; item?: string }> = [];
   if (r.status === "done") {
     const { rows: met } = await sql.query<{ path: string }>(
       `select distinct f->>'path' as path from public.handbacks b join public.write_queue q on q.id = any (b.queue_rows),
@@ -304,7 +304,13 @@ export async function handBackStatus(handbackId: string): Promise<{ status: stri
     if (met.length) {
       const { rows: pk } = await sql.query<{ package_id: string }>(`select package_id from public.handbacks where id = $1::uuid`, [handbackId]);
       const chapters = pk[0] ? await chapterTitles(pk[0].package_id).catch(() => []) : [];
-      bothChanged = met.filter((m) => !m.path.startsWith("private/coursewerk/")).map((m) => ({ path: m.path, title: pageName(m.path, chapters) }));
+      // Each page's own two-versions item, so the page links straight to it (blind round H2, U2).
+      const { rows: its } = await sql.query<{ id: string; target_path: string }>(
+        `select n.id::text, n.target_path from public.handbacks b join public.write_queue q on q.id = any (b.queue_rows)
+           join public.needs_you n on n.package_id = b.package_id and n.kind = 'both-changed' and n.dedupe_key like 'both:' || q.id || ':%'
+          where b.id = $1::uuid and n.state in ('waiting', 'shown')`, [handbackId]);
+      const item = new Map(its.map((x) => [x.target_path, x.id]));
+      bothChanged = met.filter((m) => !m.path.startsWith("private/coursewerk/")).map((m) => ({ path: m.path, title: pageName(m.path, chapters), ...(item.get(m.path) ? { item: item.get(m.path)! } : {}) }));
     }
   }
   return { status: r.status, message: r.message, done: r.done, total: r.total, result: r.result, handoutId: r.handout_id, late: r.late, bothChanged };

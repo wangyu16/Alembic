@@ -86,7 +86,7 @@ export default async function SuggestionsPage({ params, searchParams }: { params
             {r.note ? <p className="mt-2 whitespace-pre-wrap text-sm">{r.note}</p> : null}
             {plans.get(r.id)!.some((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base") ? (
               <p className="mt-2 text-sm font-medium text-warn">
-                A suggestion from {r.author} for {listOf(plans.get(r.id)!.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => `“${pageName(p.file.path, chapters)}”`))} touches a passage {decides ? "you" : "the owner"} also changed: {decides ? "choose which to keep" : "the owner or deputy chooses which to keep"}.
+                A suggestion from {r.author} for {listOf(plans.get(r.id)!.filter((p) => p.plan.kind === "overlap" || p.plan.kind === "no-base").map((p) => `“${pageName(p.file.path, chapters)}”`))} touches {plans.get(r.id)!.reduce((n, p) => n + (p.plan.kind === "overlap" ? p.plan.passages.length : p.plan.kind === "no-base" ? 1 : 0), 0) === 1 ? "a passage" : "passages"} {decides ? "you" : "the owner"} also changed: {decides ? "choose which to keep" : "the owner or deputy chooses which to keep"}.
               </p>
             ) : null}
             {plans.get(r.id)!.map(({ file: f, current: now, base, plan }) => {

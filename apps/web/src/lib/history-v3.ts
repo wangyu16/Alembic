@@ -49,7 +49,7 @@ export async function documentHistory(packageId: string, path: string): Promise<
         where v.package_id = $1 and v.path = $2`, [packageId, path]);
     for (const r of rows) published.add(r.commit_sha);
   }
-  const entries = historyOf(commits, ours, (id) => names.get(id) ?? null).map((e) => ({ ...e, published: published.has(e.sha) }));
+  const entries = historyOf(commits, ours, (id) => names.get(id) ?? null, path).map((e) => ({ ...e, published: published.has(e.sha) }));
   return { entries, head };
 }
 

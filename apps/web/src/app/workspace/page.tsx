@@ -58,7 +58,7 @@ const V3_NOTICE: Record<string, string> = {
   "failed-connect": "GitHub couldn't be connected. Please try again.",
 };
 
-export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string; t?: string }> }) {
+export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string; t?: string; find?: string }> }) {
   const sp = await searchParams;
   // Back from installing the GitHub app (its callback says connected=1 / 0): the same notice as connecting here.
   const v3 = sp.v3 ?? (sp.connected === "1" ? "connected" : sp.connected === "0" ? "failed-connect" : undefined);
@@ -162,7 +162,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
             <BringInForm maxBytes={BRING_IN_MAX_BYTES} maxLabel={BRING_IN_MAX_LABEL} />
           </details>
           {/* Adapt (design §8.1 #6): someone else's published course becomes a course of your own, credited and linked. */}
-          <details id="adapt" className="mt-5 border-t border-edge pt-4" data-testid="adapt" open={Boolean(sp.adapt || sp.adaptm)}>
+          <details id="adapt" className="mt-5 border-t border-edge pt-4" data-testid="adapt" open={Boolean(sp.adapt || sp.adaptm || sp.find)}>
             <summary className="cursor-pointer text-sm font-medium text-ink">Adapt a published course</summary>
             {sp.adaptm || adaptRefusal ? <p className="mt-2 text-sm text-danger" role="alert">{sp.adaptm ?? adaptRefusal}</p> : null}
             {toAdapt ? (
@@ -174,7 +174,11 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                   <input name="title" defaultValue={keptTitle ?? toAdapt.title} maxLength={200} className="input" />
                 </label>
                 {needsGithub ? <p className="text-muted">Your course is kept in your own GitHub account. This first connects Alembic to it (GitHub may ask you to allow it), then makes the course.</p> : null}
-                <div><SubmitButton className="btn btn-primary" pending={needsGithub ? "Connecting…" : "Adapting… (up to a minute)"}>{needsGithub ? "Connect GitHub and adapt" : "Adapt this course"}</SubmitButton></div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <SubmitButton className="btn btn-primary" pending={needsGithub ? "Connecting…" : "Adapting… (up to a minute)"}>{needsGithub ? "Connect GitHub and adapt" : "Adapt this course"}</SubmitButton>
+                  {/* Start over with another address (blind round 4 LOW). */}
+                  <a className="link-action text-sm" href="/workspace?find=1#adapt">Find a different course</a>
+                </div>
               </form>
             ) : (
               <form action={findCourseToAdaptAction} className="mt-3 flex flex-col gap-2 text-sm sm:flex-row">

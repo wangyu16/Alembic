@@ -24,3 +24,12 @@ export function pageName(path: string, chapters?: ChapterTitles | null): string 
   const title = chapters?.find((c) => c.slug === base)?.title.replace(/\s+/g, " ").trim();
   return `${title || words(base)} · ${part.label}`;
 }
+
+/**
+ * A stored text (an older Needs-you item or History line) with each course file name in it said as the page's name
+ * (blind round 4 T3): "Two changes to introduction.md met" → "Two changes to Introduction met". Pure.
+ */
+export function namePaths(text: string, chapters?: ChapterTitles | null): string {
+  return text.replace(/(?<![\w@/.-])(?:[\w-]+\/)*[\w-]+\.(?:slides\.md|paged\.md|md|png|jpe?g|gif|svg|webp|pdf)(?![\w/-])/gi, (m) => pageName(m, chapters));
+}
+

@@ -211,6 +211,7 @@ async function raiseBothChanged(cfg: CommitterConfig, packageId: string, row: Qu
     who: whoName, at: new Date().toISOString(), chapters,
     // A course brought back from a computer (Door E): the item says where the version came from.
     fromComputer: row.kind === "system" && typeof (row.payload as { fromComputer?: unknown }).fromComputer === "string" ? String((row.payload as { fromComputer?: unknown }).fromComputer).slice(0, 120) : null,
+    fromComputerOwner: row.kind === "system" && typeof (row.payload as { fromComputerOwner?: unknown }).fromComputerOwner === "string" ? String((row.payload as { fromComputerOwner?: unknown }).fromComputerOwner) : null,
     bases: new Map(row.payload.files.map((f) => [f.path, f.baseVersion])) });
   for (const it of items) {
     await cfg.sql.query(`select public.needs_you_raise($1, 'both-changed', 'platform', $2, $3::text::jsonb, $4, $5, false, $6::uuid[])`,

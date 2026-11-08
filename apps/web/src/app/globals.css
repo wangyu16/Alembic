@@ -161,6 +161,16 @@ html[data-theme="light"] { color-scheme: light; }
 
   .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; border-radius: 0.4rem; }
 
+  /* An underlined link or button used as an action (Needs you and its kin): looks like underlined text, but its hit
+     area is at least 24px high on a phone (layout audit, 2026-11-08). */
+  .link-action {
+    display: inline-flex; align-items: center;
+    min-height: 1.5rem;
+    text-decoration-line: underline;
+  }
+  /* A disclosure summary used as a control: the same 24px minimum, its look unchanged. */
+  .summary-tap { min-height: 1.5rem; padding-block: 0.125rem; }
+
   .chip {
     display: inline-flex; align-items: center;
     border-radius: 999px;

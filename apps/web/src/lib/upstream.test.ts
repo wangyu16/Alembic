@@ -695,6 +695,7 @@ describe("[blind round 4 S1] suggest back after a Take", () => {
         { file_key: "uid:u", upstream_path: "study-guide/u.md", local_path: "study-guide/u.md", upstream_version: sha256Text(V2), local_version: sha256Text(V2), is_binary: false, removed_noticed: false, merge_version: sha256Text(V2), merge_blob: "2".repeat(40) },
       ] };
       if (text.includes("from public.course_suggestions")) return { rows: sentText ? [{ p: "study-guide/t.md", v: sha256Text(sentText) }] : [] };
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
       return { rows: [] };
     };
   }
@@ -703,6 +704,15 @@ describe("[blind round 4 S1] suggest back after a Take", () => {
     const offered = await suggestable("pkg-copy", (await upstreamLink("pkg-copy"))!);
     expect(offered.map((o) => [o.link.key, o.sent])).toEqual([["uid:t", false]]);
   });
+  it("[blind round 4 T1] the page listed after the Take is sent; a ticked page without a change of its own is named, never blocking it", async () => {
+    copy(null);
+    const d = await sendSuggestion("pkg-copy", "me", ["uid:t", "uid:u"], "my fix");
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/^Sent T · Study guide to the owner of “Orig”/) });
+    const files = JSON.parse(queries.find((q) => q.text.includes("suggestion_send"))!.params[3] as string) as Array<{ path: string; text: string; baseVersion: string }>;
+    expect(files).toEqual([expect.objectContaining({ path: "study-guide/t.md", text: combined, baseVersion: sha256Text(V2) })]);
+    expect(d.message).not.toMatch(/\.md/);
+  });
+
   it("a page already sent exactly as it is now is listed, marked as sent (it starts unticked)", async () => {
     copy(combined);
     const offered = await suggestable("pkg-copy", (await upstreamLink("pkg-copy"))!);

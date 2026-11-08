@@ -240,8 +240,17 @@ describe("course committer", () => {
     q.add({ ...b, payload: { ...b.payload, files: [...b.payload.files, { path: "study-guide/liquids.md", baseVersion: h(base), text: sg("L", "two", "three") }],
       summary: "Suggestion from Bo accepted", keptSummary: "Suggestion from Bo kept as the other version" } });
     await drainCourse(P, "w", q, repo);
-    const top = (await repo.recentCommits(1))[0]!.message.split("\n")[0];
-    expect(top).toBe("Suggestion from Bo accepted (gases.md kept as the other version)");
+    // Since blind round 4 T3: the summary is the change's own (it shows on every page); the page whose version was
+    // kept aside is named on a line that only that page's History reads.
+    const message = (await repo.recentCommits(1))[0]!.message;
+    expect(message.split("\n")[0]).toBe("Suggestion from Bo accepted");
+    expect(message).toContain("\nAlembic-Kept-Aside: study-guide/gases.md");
+    expect(message).not.toContain("Alembic-Kept-Aside: study-guide/liquids.md");
+    const { historyOf } = await import("./history");
+    const commit = (await repo.recentCommits(1))[0]!;
+    const info = [{ sha: "x".repeat(40), message: commit.message, date: "2026-11-08T00:00:00Z" }];
+    expect(historyOf(info, new Set(["x".repeat(40)]), () => "Bo", "study-guide/gases.md")[0]).toMatchObject({ summary: "Suggestion from Bo accepted", keptAside: true });
+    expect(historyOf(info, new Set(["x".repeat(40)]), () => "Bo", "study-guide/liquids.md")[0]!.keptAside).toBeUndefined();
   });
 
   it("A4.4 course-plan file: current stays on top even from an open editor", async () => {

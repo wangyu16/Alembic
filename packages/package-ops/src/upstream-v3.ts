@@ -9,6 +9,7 @@
  * - Whether a file may be suggested back is decided by its place (published, not records, not Alembic's), never by
  *   its text.
  */
+import { pageName } from "./page-name";
 import { createHash } from "node:crypto";
 import {
   activeProfile,
@@ -256,18 +257,24 @@ export function changedSinceBase<L extends Pick<LineageEntry, "localPath" | "loc
  */
 export interface SuggestionFile { path: string; baseVersion: string; text: string; baseText?: string; baseProof?: "record" }
 
-/** Build a suggestion's files from the chosen links and the course's current texts; or why not. */
-export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text: string; baseText?: string | null }>, note: string):
-  { ok: true; files: SuggestionFile[]; paths: string[]; note: string } | { ok: false; reason: string } {
+/**
+ * Build a suggestion's files from the chosen links and the course's current texts. A page that can't go (not at a
+ * published place, chosen twice, or carrying no change of this course's own: the same rule as the list, blind round 4
+ * T1) is left out and named in `refused`; the others still go. `name`: a page's title for those words.
+ */
+export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text: string; baseText?: string | null }>, note: string, name: (path: string) => string = (p) => pageName(p)):
+  { ok: true; files: SuggestionFile[]; paths: string[]; note: string; refused: Array<{ path: string; why: string }> } | { ok: false; reason: string } {
   if (chosen.length === 0) return { ok: false, reason: "Choose at least one changed document." };
   if (chosen.length > MAX_SUGGESTION_FILES) return { ok: false, reason: `Suggest at most ${MAX_SUGGESTION_FILES} documents at a time.` };
   const paths = new Set<string>();
   let bytes = 0;
   const files: SuggestionFile[] = [];
+  const refused: Array<{ path: string; why: string }> = [];
   for (const { link, text, baseText } of chosen) {
-    if (!suggestablePlace(link)) return { ok: false, reason: `${link.localPath} can't be suggested back: only published documents can.` };
-    if (paths.has(link.upstreamPath)) return { ok: false, reason: `${link.localPath} is chosen twice.` };
-    if (sha256Text(text) === link.localVersion) return { ok: false, reason: `${link.localPath} hasn't changed since it was copied.` };
+    if (!suggestablePlace(link)) { refused.push({ path: link.localPath, why: `${name(link.localPath)} can't be suggested back: only published documents can.` }); continue; }
+    if (paths.has(link.upstreamPath)) { refused.push({ path: link.localPath, why: `${name(link.localPath)} is chosen twice.` }); continue; }
+    // The list's rule (changedSinceBase): the page differs from the original's text it last took in.
+    if (sha256Text(text) === (link.mergeVersion ?? link.localVersion)) { refused.push({ path: link.localPath, why: `${name(link.localPath)} has no change of yours to send.` }); continue; }
     paths.add(link.upstreamPath);
     bytes += Buffer.byteLength(text, "utf8");
     // The merge base when known (null: none provable); older callers' links carry only the offer baseline.
@@ -276,9 +283,10 @@ export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text
     files.push({ path: link.upstreamPath, baseVersion, text, ...(proven ? { baseProof: "record" as const } : {}),
       ...(baseVersion !== NO_BASE && typeof baseText === "string" && sha256Text(baseText) === baseVersion ? { baseText } : {}) });
   }
+  if (!files.length) return { ok: false, reason: refused.map((r) => r.why).join(" ") || "Choose at least one changed document." };
   // What is stored is the JSON of the files (escapes included): that is what the limit counts (audit r1 L10).
   if (bytes > MAX_SUGGESTION_BYTES || Buffer.byteLength(JSON.stringify(files), "utf8") > MAX_SUGGESTION_BYTES) return { ok: false, reason: "That's too much text for one suggestion (1 MB): suggest fewer documents at a time." };
-  return { ok: true, files, paths: [...paths].sort(), note: note.replace(/\r\n/g, "\n").trim().slice(0, MAX_NOTE) };
+  return { ok: true, files, paths: [...paths].sort(), note: note.replace(/\r\n/g, "\n").trim().slice(0, MAX_NOTE), refused };
 }
 
 /** History's line for an accepted suggestion (credited to its author). */

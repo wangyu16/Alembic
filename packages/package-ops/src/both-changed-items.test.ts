@@ -40,3 +40,10 @@ describe("a course brought back from a computer (Door E, blind round H)", () => 
     expect(items[0]!.payload.detail).toBe("The version from Ana’s computer met a change made here in Alembic. Both are kept: the version from Alembic is in the page now, the one from Ana’s computer is in its history. Choose which to keep.");
   });
 });
+
+describe("whose computer, for display time (blind round H2, U3)", () => {
+  it("the item carries the phrase and the owner's id", () => {
+    const items = itemsForLandedChange({ rowId: "r1", actorId: null, files: [{ path: "study-guide/gases.md", outcome: "both-changed", reason: "same-block" }], commits: ["k", "t"], removed: new Map(), deciders: ["o"], fromComputer: "Ana’s computer", fromComputerOwner: "u-owner" });
+    expect(items[0]!.payload).toMatchObject({ computer: "Ana’s computer", computerOwner: "u-owner" });
+  });
+});

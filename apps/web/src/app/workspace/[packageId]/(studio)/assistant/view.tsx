@@ -114,7 +114,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         </section>
       ) : mayAsk && out ? (
         <section className="notice mt-6 text-sm" data-testid="assistant-handed-out">
-          <p className="font-medium">The course is on {out.name ? `${out.name}’s` : "its owner’s"} computer since <Since at={out.at} />.</p>
+          <p className="font-medium">The course is on {out.by === user!.id ? "your" : out.name ? `${out.name}’s` : "its owner’s"} computer since <Since at={out.at} />.</p>
           <p className="mt-1">The assistant waits until it comes back: nothing can be asked now, so nothing is started or charged. Editing works as usual.</p>
           <p className="mt-2"><Link prefetch={false} className="underline" href={`/workspace/${packageId}/course#on-my-computer`}>See the course</Link></p>
         </section>

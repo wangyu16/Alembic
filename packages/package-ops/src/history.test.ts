@@ -41,3 +41,15 @@ describe("historyOf: older summaries", () => {
     expect(theirs!.summary).toBe("sync 1 file(s)");
   });
 });
+
+describe("[blind round 4 T3] a version kept aside is said on its own page only", () => {
+  it("an older summary's note is removed everywhere and read for the page it named", () => {
+    const c = [{ sha: "b".repeat(40), message: "Brought back from fishdream25's computer (introduction.md kept as the other version)\n\nAlembic-Actor: u1", date: "2026-11-08T00:00:00Z" }];
+    const here = historyOf(c, new Set(["b".repeat(40)]), () => "Ann", "study-guide/introduction.md")[0]!;
+    const other = historyOf(c, new Set(["b".repeat(40)]), () => "Ann", "study-guide/gases.md")[0]!;
+    expect(here).toMatchObject({ summary: "Brought back from fishdream25's computer", keptAside: true });
+    expect(other.summary).toBe("Brought back from fishdream25's computer");
+    expect(other.keptAside).toBeUndefined();
+  });
+});
+

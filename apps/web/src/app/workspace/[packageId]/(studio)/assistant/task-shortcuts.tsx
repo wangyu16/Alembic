@@ -11,7 +11,7 @@ export function TaskShortcuts({ packageId, from, tasks, balance, open = false }:
   if (!tasks.length) return null;
   return (
     <details className="panel mt-4 p-3 text-sm" open={open} data-testid="assistant-tasks">
-      <summary className="cursor-pointer font-medium">Ready-made tasks <span className="text-muted">({tasks.length})</span></summary>
+      <summary className="summary-tap cursor-pointer font-medium">Ready-made tasks <span className="text-muted">({tasks.length})</span></summary>
       <ul className="mt-3 grid gap-3">
         {tasks.map((t) => {
           const size = JOB_SIZES.find((s) => s.id === t.size) ?? JOB_SIZES[0];

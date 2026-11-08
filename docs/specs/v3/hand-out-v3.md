@@ -294,3 +294,15 @@ Not changed (recorded): the damaged-records refusal wasn't tried live (test cour
 cover it); a co-author's view wasn't checked (no co-author in the test courses); the adopter's silent redirect is
 general site behaviour, not Door E.
 
+## 17. Blind spot-check H2 (2026-11-08)
+
+Passed; fixes: the zip exactly as downloaded (the course folder beside "– my sources") comes back: the one folder at
+the top holding the course is used, other folders are left alone, and the summary says "Your sources folder isn't
+brought back: sources stay as they are"; a zip with no course folder (or two) is refused with one plain sentence
+(`courseFolderOf`, `NO_COURSE_FOLDER`). "Choose" links straight to the page's own two-versions item
+(`needs-you#item-<id>`). "Your computer" for the owner and the owner's name for others, decided at display time: the
+Assistant page does it; two-versions items carry `computer` and `computerOwner`, and `computerForViewer` turns the
+phrase into "your computer" for the owner (Needs you's rendering is being reworked by the adapt builder, who wires
+it). Left out, in plain words without paths (`plainLeftOut`). A tab coming back into view reads the course's state
+again; the panel's links and toggles are at least 24 px tall; the first step reads "Sending the folder…".
+

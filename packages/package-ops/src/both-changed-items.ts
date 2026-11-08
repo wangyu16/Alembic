@@ -64,6 +64,8 @@ export function itemsForLandedChange(i: {
   chapters?: ChapterTitles;
   /** A course brought back from a computer: where the change came from ("Ana's computer"), said in the item (Door E). */
   fromComputer?: string | null;
+  /** …and whose computer (the owner's id), so a page can say "your computer" to them (decided at display time). */
+  fromComputerOwner?: string | null;
 }): ItemSpec[] {
   const out: ItemSpec[] = [];
   // The commit holding the version that isn't on top: the kept-version commit, or, when the typist's text went on
@@ -105,6 +107,7 @@ export function itemsForLandedChange(i: {
             ? `${i.who ? `${i.who} deleted it` : "It was deleted"} while it was being changed. The changed version stays; nothing was lost.`
             : `${i.who ? `${i.who}'s` : "A"} change met another change to the same passage. Both versions are kept: one is in the page now, the other in its history.`,
         ...(i.who ? { who: i.who } : {}), ...(i.at ? { at: i.at } : {}),
+        ...(i.fromComputer ? { computer: i.fromComputer, ...(i.fromComputerOwner ? { computerOwner: i.fromComputerOwner } : {}) } : {}),
         path: f.path, keptCommit, topVersion: i.tops?.get(f.path) ?? null, baseVersion: i.bases?.get(f.path) ?? null,
       },
     });

@@ -17,6 +17,17 @@ export function CompareLines({ before, after, beforeLabel, afterLabel, tall = fa
   const box = `mt-1 ${tall ? "max-h-[60vh]" : "max-h-[50vh]"} overflow-auto whitespace-pre-wrap text-xs leading-5`;
   if (a === b) return <p className="mt-1 text-xs text-muted">{before === after ? "No difference." : "Only the page's settings differ; nothing a reader sees changes."}</p>;
   const x = diffLines(a, b);
+  // A run of added or removed lines is named once, at its first line with writing; blank lines carry no label.
+  const labelled = new Set<number>();
+  if (x.ok) {
+    let run: string | null = null;
+    let named = false;
+    x.lines.forEach((l, k) => {
+      const op = l.op === "add" || l.op === "remove" ? l.op : null;
+      if (op !== run) { run = op; named = false; }
+      if (op && !named && "text" in l && l.text.trim()) { labelled.add(k); named = true; }
+    });
+  }
   return (
     <>
       <p className="mt-1 text-xs text-muted">
@@ -26,7 +37,7 @@ export function CompareLines({ before, after, beforeLabel, afterLabel, tall = fa
         <pre className={box}>
           {x.lines.map((l, k) => l.op === "fold"
             ? <div key={k} className="text-muted">… {l.count} unchanged {l.count === 1 ? "line" : "lines"} …</div>
-            : <div key={k} className={l.op === "add" ? added : l.op === "remove" ? removed : ""}>{l.op === "add" ? <span className="sr-only">{afterLabel}: </span> : l.op === "remove" ? <span className="sr-only">{beforeLabel}: </span> : null}{l.text || " "}</div>)}
+            : <div key={k} className={l.op === "add" ? added : l.op === "remove" ? removed : ""}>{labelled.has(k) ? <span className="sr-only">{l.op === "add" ? afterLabel : beforeLabel}: </span> : null}{l.text || " "}</div>)}
         </pre>
       ) : (
         <>

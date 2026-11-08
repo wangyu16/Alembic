@@ -27,7 +27,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
           {q.refs?.length ? (
             <p className="text-sm">
               {q.refs.map((r, i) => (
-                <span key={r}>{i ? " · " : ""}<a className="underline" href={`/workspace/${packageId}/doc/${r.split("/").map(encodeURIComponent).join("/")}`}>{pageName(r)}</a></span>
+                <span key={r}>{i ? " · " : ""}<a className="link-action" href={`/workspace/${packageId}/doc/${r.split("/").map(encodeURIComponent).join("/")}`}>{pageName(r)}</a></span>
               ))}
             </p>
           ) : null}

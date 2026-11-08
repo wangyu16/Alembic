@@ -61,7 +61,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   const addable = (fresh?.addable ?? []).filter((p) => !p.is_binary);
   const missing = fresh?.missing ?? [];
   const notAddable = (fresh?.addable ?? []).filter((p) => p.is_binary);
-  const beingTaken = all.filter((r) => r.taking);
+  const beingTakenRows = all.filter((r) => r.taking);
   const pending = all.filter((r) => !r.taking);
   const changed = pending.filter((r) => r.change === "changed");
   const removed = pending.filter((r) => r.change === "removed");
@@ -69,6 +69,10 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   const size = JOB_SIZES.find((s) => s.id === combineSize(takeable.length)) ?? JOB_SIZES[0];
   const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
   const sql = directDb();
+  // Every page being taken, pages being added included (blind round 4 LOW).
+  const beingTaken = link && sql
+    ? (await sql.query<{ p: string }>(`select local_path as p from public.upstream_files where package_id = $1 and taking is not null order by local_path`, [packageId]).catch(() => ({ rows: [] as Array<{ p: string }> }))).rows.map((r) => r.p)
+    : beingTakenRows.map((r) => r.local_path);
   const difference = link && decides && diffKey ? await updateDifference(packageId, diffKey).catch(() => null) : null;
   // Pages named by their chapter's title as written (blind round 4 S5).
   const chapters = link ? await chapterTitles(packageId) : [];
@@ -107,7 +111,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
           <div id="updates" className="mt-4 border-t border-edge-soft pt-3">
             <h3 className="font-medium">Updates from the original</h3>
             {noticeAt("updates")}
-            {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((r) => pageName(r.local_path, chapters)).join(", ")}.</p> : null}
+            {beingTaken.length ? <p className="mt-1 text-sm text-muted" role="status">Being taken: {beingTaken.map((p) => pageName(p, chapters)).join(", ")}.</p> : null}
             {pending.length + addable.length + notAddable.length + missing.length === 0 ? <p className="mt-1 text-sm text-muted">Nothing new since you adapted it or last took its updates.</p> : !decides ? (
               <p className="mt-1 text-sm text-muted">The original has {pending.length + addable.length + notAddable.length} change{pending.length + addable.length + notAddable.length === 1 ? "" : "s"}; the owner or deputy decides what to take.</p>
             ) : (
@@ -253,7 +257,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
               {shown ? shown.files.map((f) => (
                 <section key={f.path} className="mt-2 rounded border border-edge-soft p-2" data-testid="sent-difference">
                   <p className="text-xs uppercase tracking-wide text-muted">{pageName(f.path, chapters)}: {f.baseText ? "what you changed" : "the page you sent"}</p>
-                  {f.baseText ? <CompareLines before={f.baseText} after={f.text} beforeLabel="the page as you copied it" afterLabel="what you sent" /> : <ReadableText text={f.text} className="mt-1 max-h-[50vh]" />}
+                  {f.baseText ? <CompareLines before={f.baseText} after={f.text} beforeLabel="the page as it was" afterLabel="what you sent" /> : <ReadableText text={f.text} className="mt-1 max-h-[50vh]" />}
                 </section>
               )) : null}
             </div>

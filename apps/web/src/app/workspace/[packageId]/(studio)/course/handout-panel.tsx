@@ -1,19 +1,20 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Since } from "../handout-banner";
 
 type Page = { title: string; path: string; kind: "add" | "change" | "delete"; both: boolean };
 type Result = {
   changed?: number; added?: number; removed?: number; records?: number; keptPictures?: number; keptParts?: string[];
-  pages?: Page[]; bothCount?: number; settingsChanged?: boolean; leftOut?: Array<{ path: string; why: string }>; leftOutCount?: number;
+  pages?: Page[]; bothCount?: number; settingsChanged?: boolean; sourcesFolderIgnored?: boolean;
+  leftOut?: Array<{ path: string; why: string }>; leftOutText?: string[]; leftOutCount?: number;
 };
 type Line =
   | { stage: "checking" | "records" | "saving" }
   | { stage: "landing"; done: number; total: number }
   | { done: true; ok: true; preview: true; sha: string | null; late: boolean; repeat: boolean; summary: Result }
-  | { done: true; ok: true; preview?: undefined; status: "done" | "landing"; late: boolean; repeat: boolean; result: Result; bothChanged?: Array<{ path: string; title: string }> }
+  | { done: true; ok: true; preview?: undefined; status: "done" | "landing"; late: boolean; repeat: boolean; result: Result; bothChanged?: Array<{ path: string; title: string; item?: string }> }
   | { done: true; ok: false; message: string; problems?: string[] };
 
 /** What the panel says after an action (it stays when the page refreshes underneath). */
@@ -22,11 +23,13 @@ export type Notice = { text: string; link?: { href: string; label: string }; ton
 type State =
   | { at: "idle" }
   | { at: "uploading"; percent: number | null }
-  | { at: "checking" | "records" | "saving" | "landing" }
+  | { at: "sending" | "checking" | "records" | "saving" | "landing" }
   | { at: "failed"; message: string; problems: string[] }
   | { at: "ready"; sha: string; late: boolean; summary: Result };
 
-const NOW = { checking: "Checking the folder…", records: "Checking the course's review history…", saving: "Saving the changes…", landing: "Putting the changes in…" } as const;
+const NOW = { sending: "Sending the folder…", checking: "Checking the folder…", records: "Checking the course's review history…", saving: "Saving the changes…", landing: "Putting the changes in…" } as const;
+/** Links, toggles and small buttons in the panel: at least 24 px tall, a comfortable tap on a phone. */
+const TAP = "cursor-pointer min-h-6 py-0.5";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const pages = (n: number) => plural(n, "page", "pages");
 
@@ -51,7 +54,7 @@ function PageList({ list }: { list: Page[] }) {
   return list.length <= 10
     ? <ul className="list-disc pl-5">{list.map(item)}</ul>
     : (
-      <details><summary className="cursor-pointer">{list.length} pages</summary><ul className="list-disc pl-5">{list.map(item)}</ul></details>
+      <details><summary className={TAP}>{list.length} pages</summary><ul className="list-disc pl-5">{list.map(item)}</ul></details>
     );
 }
 
@@ -65,7 +68,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<State>({ at: "idle" });
   const input = useRef<HTMLInputElement | null>(null);
-  const busy = state.at === "uploading" || state.at === "checking" || state.at === "records" || state.at === "saving" || state.at === "landing";
+  const busy = state.at === "uploading" || state.at === "sending" || state.at === "checking" || state.at === "records" || state.at === "saving" || state.at === "landing";
   const reset = () => { setFile(null); setState({ at: "idle" }); if (input.current) input.current.value = ""; };
 
   const finished = (line: Extract<Line, { ok: true; preview?: undefined }>) => {
@@ -83,7 +86,10 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
       if (r.keptPictures) text += ` ${plural(r.keptPictures, "picture", "pictures")} removed on the computer ${r.keptPictures === 1 ? "is" : "are"} still here: remove ${r.keptPictures === 1 ? "it" : "them"} in Alembic if you meant to.`;
       if (both.length) {
         text += ` ${both.length === 1 ? `“${both[0]!.title}” was` : `${both.length} pages were`} changed in both places: choose which version to keep.`;
-        link = { href: `/workspace/${packageId}/needs-you`, label: both.length === 1 ? "Choose" : "Choose for each" };
+        // Straight to the page's own item when there is one; the list otherwise (blind round H2, U2).
+        link = both.length === 1 && both[0]!.item
+          ? { href: `/workspace/${packageId}/needs-you#item-${both[0]!.item}`, label: "Choose" }
+          : { href: `/workspace/${packageId}/needs-you`, label: "Choose for each" };
       }
     }
     onDone({ text, ...(link ? { link } : {}), tone: "ok" }, line.status === "done");
@@ -92,7 +98,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
   };
 
   const post = (step: "check" | "go", body: File | null, sha: string | null) => {
-    setState(body ? { at: "uploading", percent: 0 } : { at: "saving" });
+    setState(body ? { at: "uploading", percent: 0 } : { at: "sending" });
     const r = new XMLHttpRequest();
     let read = 0, done = false;
     const take = () => {
@@ -114,6 +120,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
         } else {
           done = true;
           setState({ at: "failed", message: line.message, problems: line.problems ?? [] });
+          router.refresh(); // another tab may have changed the course meanwhile (taken it back): the panel says so
         }
       }
     };
@@ -154,7 +161,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
       </label>
       {busy ? (
         <span role="status" className="text-sm text-muted">
-          {state.at === "uploading" ? `Sending the zip…${state.percent !== null ? ` ${state.percent}%` : ""}` : NOW[state.at as keyof typeof NOW]}
+          {state.at === "uploading" ? `Sending the folder…${state.percent !== null ? ` ${state.percent}%` : ""}` : NOW[state.at as keyof typeof NOW]}
         </span>
       ) : null}
       {summary && state.at === "ready" ? (
@@ -164,14 +171,15 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
           {summary.bothCount ? <p>{summary.bothCount === 1 ? "One page was" : `${summary.bothCount} pages were`} also changed here since you handed the course out: where the changes meet, both versions are kept and you choose.</p> : null}
           {summary.keptParts?.length ? <p className="text-muted">Not removed (a chapter&apos;s pages go only with the chapter): {summary.keptParts.slice(0, 5).join(", ")}{summary.keptParts.length > 5 ? ", …" : ""}</p> : null}
           {summary.settingsChanged ? <p className="text-muted">Changes to the course&apos;s settings (chapters, title) aren&apos;t brought back: make them in Alembic.</p> : null}
-          {summary.leftOut?.length ? (
-            <details className="text-muted"><summary className="cursor-pointer">Left out ({summary.leftOutCount})</summary>
-              <ul className="list-disc pl-5">{summary.leftOut.map((x) => <li key={x.path} className="break-all">{x.path}: {x.why}</li>)}</ul>
+          {summary.sourcesFolderIgnored ? <p className="text-muted">Your sources folder isn&apos;t brought back: sources stay as they are.</p> : null}
+          {summary.leftOutText?.length ? (
+            <details className="text-muted"><summary className={TAP}>Left out ({summary.leftOutCount})</summary>
+              <ul className="list-disc pl-5">{summary.leftOutText.map((t, k) => <li key={k} className="break-words">{t}</li>)}</ul>
             </details>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className="btn btn-primary btn-sm" onClick={() => post("go", null, state.sha)} data-testid="hand-back-confirm">{late ? "Bring in its page changes" : "Bring it back"}</button>
-            <button type="button" className="underline" onClick={reset}>Choose another zip</button>
+            <button type="button" className={`underline ${TAP}`} onClick={reset}>Choose another zip</button>
           </div>
         </div>
       ) : null}
@@ -205,6 +213,12 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
   const [local, setLocal] = useState<{ out: { at: string; returning: boolean } | null; since: number } | null>(null);
   const [taking, startTaking] = useTransition();
   const shown = local && Date.now() - local.since < 60_000 ? local.out : out;
+  // Back to this tab: read the course's state again (it may have been taken back or brought back elsewhere).
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === "visible") { setLocal(null); router.refresh(); } };
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, [router]);
 
   const download = async () => {
     setBusy(true);
@@ -245,7 +259,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
 
   const takeBackBox = (returning: boolean) => (
     <details className={returning ? "mt-3 min-w-0 text-sm" : "min-w-0 flex-1 basis-56"}>
-      <summary className="cursor-pointer text-muted">{returning ? "Taking too long? Take it back without the computer…" : "Take it back without the computer…"}</summary>
+      <summary className={`${TAP} text-muted`}>{returning ? "Taking too long? Take it back without the computer…" : "Take it back without the computer…"}</summary>
       <div className="mt-2">
         <p>{returning ? "Bringing it back stops; what already came in stays, and the assistant can work on the course again." : "The course stays as it is here, and the assistant can work on it again. If you bring the folder back later, only its page changes come in."}</p>
         <button type="button" className="btn btn-ghost btn-sm mt-2" onClick={doTakeBack} disabled={taking} aria-busy={taking} data-testid={returning ? "take-back-returning" : "take-back"}>{taking ? "Taking it back…" : "Take it back"}</button>
@@ -287,7 +301,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       {error ? <p role="alert" className="mt-2 break-words text-sm text-danger">{error}</p> : null}
       {!shown && lateOk ? (
         <details className="mt-4 min-w-0 border-t border-edge-soft pt-3 text-sm">
-          <summary className="cursor-pointer text-muted">Bring in a folder you took back without the computer</summary>
+          <summary className={`${TAP} text-muted`}>Bring in a folder you took back without the computer</summary>
           <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course&apos;s review history stays as it is.</p>
           <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late onDone={setNotice} />
         </details>

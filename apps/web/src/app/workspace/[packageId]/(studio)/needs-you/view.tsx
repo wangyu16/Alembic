@@ -7,6 +7,7 @@ import { LocalTime } from "@/lib/local-time";
 import { directDb } from "@/lib/db";
 import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
+import { computerForViewer, namePaths } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
@@ -77,7 +78,9 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     if (!known) wholeOf.add(i.id);
   }
   // Pages named by their chapter's title as written (blind round 4 S5), read only when an item lists pages.
-  const chapters = items.some((i) => (i.kind === "suggestion" || i.kind === "review") && i.payload?.paths?.length) ? await chapterTitles(packageId) : [];
+  // Also for texts stored with file names (older items, blind round 4 T3): said as page names at display time.
+  const FILE_NAME = /[\w-]+\.(?:md|png|jpe?g|gif|svg|webp|pdf)\b/i;
+  const chapters = items.some((i) => i.payload?.paths?.length || i.kind === "both-changed" || FILE_NAME.test(`${i.payload?.title ?? ""} ${i.payload?.detail ?? ""}`)) ? await chapterTitles(packageId) : [];
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -85,7 +88,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-2xl p-6"}>
       <p className="studio-hide text-sm"><Link href="/workspace">← Your courses</Link></p>
       {panel ? null : <h1 className="page-title mt-2">Needs you</h1>}
-      <p className="studio-hide mt-1 text-sm"><Link className="underline" href={`/workspace/${packageId}/people`}>People</Link></p>
+      <p className="studio-hide mt-1 text-sm"><Link className="link-action" href={`/workspace/${packageId}/people`}>People</Link></p>
       {message ? <p className="notice mt-4" role="status">{message.slice(0, 300)}</p> : null}
       {items.length === 0 ? <p className="mt-4">Nothing needs you right now.</p> : null}
       {[...groups].map(([chapter, list]) => (
@@ -93,10 +96,16 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
           <h2 className="font-medium">{chapter}</h2>
           <ul className="mt-2 divide-y rounded border">
             {list.map((i) => {
-              const title = i.payload?.title;
+              // A two-version item is named from its page and the course's chapters as they are now (blind round 4 T3:
+              // a title stored before its chapter was listed, or an older "Two changes to x.md met"); others say
+              // any file name in them as the page's name.
+              const stored = i.payload?.title;
+              const title = stored === undefined ? undefined
+                : i.kind === "both-changed" && i.payload?.path && /^Two (versions of|changes to)\b/.test(stored) ? `Two versions of “${pageName(i.payload.path, chapters)}”`
+                : namePaths(stored, chapters);
               const canAct = decides || !OWNER_KINDS.has(i.kind);
               return (
-                <li key={i.id} className="p-3 text-sm">
+                <li key={i.id} id={`item-${i.id}`} className="scroll-mt-20 p-3 text-sm target:bg-elevated">
                   {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
                   {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
                     // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
@@ -104,7 +113,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                     : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
                   {i.kind === "update" && i.payload?.from === "course-type"
                     ? <p className="mt-1 text-muted">The course&apos;s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
-                    : i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
+                    : i.payload?.detail ? <p className="mt-1 text-muted">{i.kind === "both-changed" ? computerForViewer(namePaths(i.payload.detail, chapters), i.payload as { computer?: unknown; computerOwner?: unknown }, user.id) : namePaths(i.payload.detail, chapters)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).
                     <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>
@@ -124,7 +133,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                       return (
                         <div className="mt-2 text-sm">
                           <ul className="flex flex-wrap gap-x-3 gap-y-1">
-                            {ps.slice(0, 20).map((p) => <li key={p}><Link prefetch={false} className="underline" href={`/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`}>{pageName(p, chapters)}</Link></li>)}
+                            {ps.slice(0, 20).map((p) => <li key={p}><Link prefetch={false} className="link-action" href={`/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`}>{pageName(p, chapters)}</Link></li>)}
                             {ps.length > 20 ? <li className="text-muted">and {ps.length - 20} more</li> : null}
                           </ul>
                           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -139,7 +148,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                             <form action={answerItemAction}>
                               <input type="hidden" name="packageId" value={packageId} />
                               <input type="hidden" name="id" value={i.id} />
-                              <button className="underline">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
+                              <button className="link-action">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
                             </form>
                           </div>
                         </div>
@@ -162,7 +171,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                       ) : i.kind === "both-changed" && i.payload?.action?.op === "restoreChapter" ? (
                         <>
                           {decides ? <button className="btn btn-primary btn-sm" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</button> : null}
-                          <button className="underline">Leave it removed</button>
+                          <button className="link-action">Leave it removed</button>
                         </>
                       ) : i.kind === "both-changed" ? (
                         <>
@@ -171,15 +180,15 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                               {/* Shows it is working right after the click (blind round 3 LOW). */}
                               <SubmitButton className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
                               {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
-                              <Link className="underline text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=1` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
+                              <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=${wholeOf.has(i.id) ? "whole" : "1"}` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
                             </>
                           ) : null}
-                          <button className="underline" title="Both versions are kept.">Keep it as it is</button>
+                          <button className="link-action" title="Both versions are kept.">Keep it as it is</button>
                         </>
                       ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
                         <>
                           <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
-                          <button className="underline" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+                          <button className="link-action" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
                         </>
                       ) : i.kind === "suggestion" && i.payload?.from === "adopter" ? (
                         // Suggest back (§8.6 #29): opened and decided on its own page; nothing reads it before.
@@ -188,21 +197,21 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                         // Update available (§8.6 #30): take, keep mine, or let the assistant combine (its cost shown there).
                         <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/sharing#updates`}>Review</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
-                        <Link className="underline" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
+                        <Link className="link-action" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
                       ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
                         <>
                           {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
                           <input type="hidden" name="task" value={i.payload.task} />
                           <SubmitButton className="btn btn-primary btn-sm" pending="Starting…" formAction={startTaskAction}>Start the update</SubmitButton>
                           <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
-                          <button className="underline" title="It comes back with the next release.">Not now</button>
+                          <button className="link-action" title="It comes back with the next release.">Not now</button>
                         </>
                       ) : (
-                        <button className="underline" title="It won't come back unless it changes.">Dismiss</button>
+                        <button className="link-action" title="It won't come back unless it changes.">Dismiss</button>
                       )}
                     </form>
                   ) : (
-                    <p className="mt-1"><Link className="underline" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
+                    <p className="mt-1"><Link className="link-action" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
                   )}
                 </li>
               );

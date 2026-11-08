@@ -124,15 +124,24 @@ describe("suggest back (§3)", () => {
 
   it("carries the original's path and base version; refuses unchanged, doubled, too many, too large", () => {
     const ok = buildSuggestion([{ link: link({ localPath: "study-guide/renamed.md" }), text: "new" }], "  Fixed a sign error.\r\n ");
-    expect(ok).toEqual({ ok: true, files: [{ path: "study-guide/a.md", baseVersion: "1".repeat(64), text: "new" }], paths: ["study-guide/a.md"], note: "Fixed a sign error." });
+    expect(ok).toEqual({ ok: true, files: [{ path: "study-guide/a.md", baseVersion: "1".repeat(64), text: "new" }], paths: ["study-guide/a.md"], note: "Fixed a sign error.", refused: [] });
     expect(buildSuggestion([], "").ok).toBe(false);
     expect(buildSuggestion([{ link: link(), text: "old" }], "").ok).toBe(false);
-    expect(buildSuggestion([{ link: link(), text: "x" }, { link: link(), text: "y" }], "").ok).toBe(false);
+    // Chosen twice: the first goes, the second is named (blind round 4 T1: one page never blocks the others).
+    expect(buildSuggestion([{ link: link(), text: "x" }, { link: link(), text: "y" }], "")).toMatchObject({ ok: true, files: [{ text: "x" }], refused: [{ why: "A · Study guide is chosen twice." }] });
     expect(buildSuggestion([{ link: link({ binary: true }), text: "x" }], "").ok).toBe(false);
     expect(buildSuggestion(Array.from({ length: 21 }, (_, k) => ({ link: link({ upstreamPath: `study-guide/${k}.md` }), text: "x" })), "").ok).toBe(false);
     expect(buildSuggestion([{ link: link(), text: "x".repeat(1_000_001) }], "").ok).toBe(false);
     const long = buildSuggestion([{ link: link(), text: "new" }], "n".repeat(5000));
     expect(long.ok && long.note.length).toBe(2000);
+  });
+
+  it("[blind round 4 T1] the same rule as the list: after a Take that kept this course's edit the page goes; a page with none is named, never blocking the others", () => {
+    const kept = link({ localVersion: sha256Text("V2 + my edit"), mergeVersion: sha256Text("V2") }); // equals its version at the Take
+    const none = link({ key: "uid:n", localPath: "study-guide/n.md", upstreamPath: "study-guide/n.md", localVersion: sha256Text("V2"), mergeVersion: sha256Text("V2") });
+    const r = buildSuggestion([{ link: kept, text: "V2 + my edit" }, { link: none, text: "V2" }], "", (p) => (p.endsWith("n.md") ? "Notes · Study guide" : "Introduction · Study guide"));
+    expect(r).toMatchObject({ ok: true, files: [{ path: "study-guide/a.md", text: "V2 + my edit" }], refused: [{ path: "study-guide/n.md", why: "Notes · Study guide has no change of yours to send." }] });
+    expect(buildSuggestion([{ link: none, text: "V2" }], "", () => "Notes · Study guide")).toEqual({ ok: false, reason: "Notes · Study guide has no change of yours to send." });
   });
 
   it("groups suggestions that share a file, transitively; separate files stay separate", () => {

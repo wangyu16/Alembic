@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Role } from "@alembic/package-contract";
 import {
-  appendQueued, appendToParts, batchChanges, logPartsIn, plainChainProblems, previewHandBack, HANDOUT_MARKER, handoutMarker, planBundle, planHandBack, readHandoutMarker, runHandBack,
+  appendQueued, appendToParts, batchChanges, computerForViewer, courseFolderOf, logPartsIn, NO_COURSE_FOLDER, plainChainProblems, plainLeftOut, previewHandBack, HANDOUT_MARKER, handoutMarker, planBundle, planHandBack, readHandoutMarker, runHandBack,
   versionTag, type AppendDeps, type HandBackDeps, type HandoutRow, type QueuedEntry,
 } from "./handout";
 import { ReleaseUnavailable, type LogEntry } from "./coursewerk-release";
@@ -544,5 +544,45 @@ describe("blind round H fixes", () => {
     f.deps.enqueue = async (i) => { seen.push(i); return enqueue(i); };
     await runHandBack(input(returned((m) => m.set("practice/gases.md", enc("# P2\n")))), f.deps);
     expect(seen[0]).toMatchObject({ fromComputer: "Ana’s computer", keptSummary: "The version from Ana’s computer is kept beside this one: choose in Needs you" });
+  });
+});
+
+describe("blind round H2 fixes", () => {
+  it("the zip exactly as downloaded (course folder beside the sources folder) comes back; the sources folder is left alone", async () => {
+    const f = fakeDeps();
+    const download = new Map<string, Uint8Array>();
+    for (const [p, b] of returned((m) => m.set("practice/gases.md", enc("# Practice 2\n")))) download.set(`chem/${p}`, b);
+    download.set("chem - my sources/Textbook.pdf", enc("%PDF-1.4\n"));
+    const p = await previewHandBack(input(download), f.deps);
+    expect(p).toMatchObject({ ok: true, summary: { changed: 1, sourcesFolderIgnored: true } });
+    expect(await runHandBack(input(download), f.deps)).toMatchObject({ ok: true });
+    expect([...f.queue.values()].flatMap((q) => q.files.map((x) => x.path))).toEqual(["practice/gases.md"]);
+  });
+
+  it("no course folder, or two: one plain sentence, no file names", () => {
+    const none = planHandBack({ files: new Map([["notes/a.md", enc("x")]]), packageId: "pkg-chem-abc123", units: UNITS, title: "Chem", tags: handedOut().tags, late: false });
+    expect(none).toEqual({ ok: false, message: NO_COURSE_FOLDER, problems: [] });
+    expect(NO_COURSE_FOLDER).not.toMatch(/alembic\.json|:$/);
+    const two = new Map<string, Uint8Array>([["a/alembic.json", enc("{}")], ["b/alembic.json", enc("{}")]]);
+    expect(courseFolderOf(two)).toBeNull();
+  });
+
+  it("left out, in plain words: a chapter the course doesn't have is told once with what to do; no paths", () => {
+    const t = plainLeftOut([
+      { path: "study-guide/extra.md", why: 'belongs to a chapter "extra" the course doesn\'t list' },
+      { path: "practice/extra.md", why: 'belongs to a chapter "extra" the course doesn\'t list' },
+      { path: "assets/gases/huge.png", why: "larger than 4 MB" },
+    ], UNITS);
+    expect(t[0]).toBe("2 pages for a chapter this course doesn't have (extra) were left out: add the chapter in Alembic first, then bring it back.");
+    expect(t[1]).toBe("“huge.png” was left out: larger than 4 MB.");
+    expect(t.join(" ")).not.toMatch(/study-guide\/|practice\//);
+  });
+
+  it("the owner reads \"your computer\", everyone else the owner's name (decided at display time)", () => {
+    const payload = { computer: "Ana’s computer", computerOwner: "u-owner" };
+    const text = "The version from Ana’s computer met a change made here in Alembic.";
+    expect(computerForViewer(text, payload, "u-owner")).toBe("The version from your computer met a change made here in Alembic.");
+    expect(computerForViewer(text, payload, "u-deputy")).toBe(text);
+    expect(computerForViewer(text, null, "u-owner")).toBe(text);
   });
 });
