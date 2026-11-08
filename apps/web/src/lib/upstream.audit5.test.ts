@@ -131,8 +131,10 @@ describe("audit5 B3 (LOW): Accept's message says their version was taken when it
       : text.includes("queue_insert") ? { rows: [{ id: "w-1" }] } : text.includes("course_role_of") ? { rows: [{ r: "owner" }] }
       : text.includes("from public.profiles") ? { rows: [{ n: "Bo" }] } : { rows: [] };
     const d = await acceptSuggestion("pkg-A", "me", ID, { [PATH]: "theirs" }, { [PATH]: V(seen) });
-    const f = queued()!.files[0]!;
-    expect(f.baseVersion).toBe("0".repeat(64)); // the committer keeps the page and stores theirs as the other version
+    // Superseded by blind round 3 P1 (2026-11-07): a page changed since it was seen is never queued at all; nothing is
+    // written and the person looks again, so nothing can claim their version was taken.
+    expect(queued()).toBeNull();
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
     expect(d.message).not.toMatch(/with their version/);
   });
 });
@@ -152,21 +154,20 @@ describe("audit5 verified sound: a posted page version can't make Accept or Take
     pageNow = { [PATH]: P2 };
     atCommit = { c1: { [PATH]: P1 } };
     answer = acceptAnswer({ [`${PATH}@${V(P1)}`]: "c1" });
-    await acceptSuggestion("pkg-A", "me", ID, { [PATH]: "theirs" }, { [PATH]: V(P1) });
-    expect(queued()!.files[0]!.baseVersion).toBe(V(P1));
-    const { decideFile } = await import("@alembic/package-ops");
-    const d = await decideFile({ path: PATH, kind: "markdown" as never, baseVersion: V(P1), baseText: P1, currentText: P2, incomingText: queued()!.files[0]!.text, fromOpenEditor: false });
-    expect(d.outcome === "both-changed" ? d.top : d.outcome === "combined" ? d.write : "").toContain("CO-AUTHOR TWO");
+    // Superseded by blind round 3 P1: instead of being queued on P1 (and kept beside the newer save), the Accept
+    // writes nothing and asks again; the newer save is untouched either way.
+    const d = await acceptSuggestion("pkg-A", "me", ID, { [PATH]: "theirs" }, { [PATH]: V(P1) });
+    expect(queued()).toBeNull();
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
   });
 
   it("Accept: a version of another page, or not in history, plans on the page now and never takes theirs for a passage", async () => {
     pageNow = { [PATH]: P2 };
     atCommit = { c9: { "study-guide/other.md": P1 } };
     answer = acceptAnswer({ [`study-guide/other.md@${V(P1)}`]: "c9" });
+    // Superseded by blind round 3 P1: a seen version that isn't the page now writes nothing (the newer text stays).
     await acceptSuggestion("pkg-A", "me", ID, { [PATH]: "theirs" }, { [PATH]: V(P1) });
-    const f = queued()!.files[0]!;
-    expect(f.text).toContain("CO-AUTHOR TWO");
-    expect(f.baseVersion).toBe(V(P2));
+    expect(queued()).toBeNull();
   });
 
   it("Take: a version not in this page's history leaves the page asking, nothing written", async () => {

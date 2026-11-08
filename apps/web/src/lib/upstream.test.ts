@@ -19,12 +19,14 @@ vi.mock("@/lib/db", () => ({ directDb: () => fakeSql, v3Enabled: () => true }));
 let ownerInstallationUsed = 0;
 /** The original's public tree as the copy's installation reads it (many files come as one archive). */
 let publicTree = new Map<string, Uint8Array>();
+/** The original's published settings (its chapters and their titles). */
+let originalManifest = JSON.stringify({ license: "CC-BY-4.0" });
 /** Blobs of the original's public repository by id (older versions included). */
 const blobs = new Map<string, Uint8Array>();
 let treeCalls = 0;
 const copyClient = {
   getBlob: async (_c: unknown, sha: string) => blobs.get(sha) ?? new TextEncoder().encode(NEW),
-  getFileAtRef: async () => JSON.stringify({ license: "CC-BY-4.0" }),
+  getFileAtRef: async () => originalManifest,
   listTreeEntries: async () => { treeCalls++; const { gitBlobSha } = await import("@alembic/github-bridge"); return { entries: [...publicTree].map(([path, b]) => ({ path, mode: "100644", type: "blob", sha: gitBlobSha(b), size: b.length })), truncated: false }; },
   getTreeArchive: async () => { treeCalls++; return new Map(publicTree); },
 };
@@ -53,9 +55,9 @@ let jobRefusal: string | null = null;
 vi.mock("@/lib/assistant-jobs", () => ({ queueAssistantJob: async () => jobRefusal }));
 
 let pkgRow: Record<string, unknown> = {};
-const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, sendSuggestion, MAX_ADAPT_BYTES } = await import("./upstream");
+const { takeUpdates, keepMine, combineWithAssistant, readUpstream, acceptSuggestion, refreshUpstream, sendSuggestion, previewHash, MAX_ADAPT_BYTES, newPages, addOriginalChapter } = await import("./upstream");
 const { adaptCourse } = await import("./adapt-course");
-const { sha256Text } = await import("@alembic/package-ops");
+const { sha256Text, chapterPartPath, chapterPartText, CHAPTER_PARTS } = await import("@alembic/package-ops");
 const { gitBlobSha } = await import("@alembic/github-bridge");
 
 const NEW = "the original's new text\n";
@@ -77,6 +79,7 @@ const baselineSets = () => queries.filter((q) => q.text.includes("upstream_basel
 beforeEach(() => {
   queries.length = 0; failOn = null; jobRefusal = null; ownerInstallationUsed = 0;
   copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
+  originalManifest = JSON.stringify({ license: "CC-BY-4.0" });
   pkgRow = { public_repo: { owner: "orig", name: "orig-pub" } };
 });
 
@@ -111,7 +114,7 @@ describe("Take and the assistant's combine (§4)", () => {
     expect(baselineSets()).toEqual([]);
     jobRefusal = null;
     expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"], () => 40)).ok).toBe(true);
-    expect(baselineSets()).toEqual([[{ key: "uid:doc-a-0001", upstreamVersion: sha256Text(NEW) }]]);
+    expect(baselineSets()).toEqual([[{ key: "uid:doc-a-0001", upstreamVersion: sha256Text(NEW), upstreamBlob: "b".repeat(40) }]]); // with its blob: Take's next base (P2)
   });
 });
 
@@ -460,10 +463,11 @@ describe("[audit round 3 F2] after 'Keep mine', a suggestion still combines from
     expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nThe owner's new paragraph.\n\nBody.\n");
   });
 
-  it("Take after 'Keep mine' combines from the merge base: the copy's own edit stays", async () => {
+  it("[P2] Take after 'Keep mine' combines from the version declined: the copy's own edit stays, the declined paragraph doesn't come back", async () => {
     const V3 = V2.replace("Body.", "Body, updated.");
     blobs.set("1".repeat(40), new TextEncoder().encode(V1));
     blobs.set("3".repeat(40), new TextEncoder().encode(V3));
+    blobs.set("2".repeat(40), new TextEncoder().encode(V2)); // the version declined with Keep mine (Take's base, P2)
     copyManifest = JSON.stringify({ license: "CC-BY-4.0" });
     pageNow = { "study-guide/t.md": copyNow };
     answer = (text) => {
@@ -478,7 +482,7 @@ describe("[audit round 3 F2] after 'Keep mine', a suggestion still combines from
     };
     expect((await takeUpdates("pkg-copy", "me", ["uid:t"])).ok).toBe(true);
     const written = (JSON.parse(queries.find((q) => q.text.includes("queue_insert"))!.params[3] as string) as { files: Array<{ text: string }> }).files[0]!.text;
-    expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nThe owner's new paragraph.\n\nBody, updated.\n");
+    expect(written).toBe("# Topic\n\nIntro, fixed typo.\n\nBody, updated.\n");
   });
 });
 
@@ -494,7 +498,7 @@ describe("[audit round 4] Take never overwrites a passage unasked; choices bind 
     answer = (text) => {
       if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
       if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
-      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, upstream_blob: "7".repeat(40), merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
       if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
       if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
       if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "8".repeat(40), version: sha256Text(theirs) }] };
@@ -507,15 +511,14 @@ describe("[audit round 4] Take never overwrites a passage unasked; choices bind 
   it("a passage both changed: Take without a choice writes nothing and says which page needs one", async () => {
     setup(mine);
     const d = await takeUpdates("pkg-copy", "me", ["uid:t"]);
-    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/needs your choice.*t\.md/) });
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/needs your choice.*T · Study guide/) });
     expect(written()).toBeNull();
   });
 
   it("keep mine for that passage: the original's other change comes in, mine stays; the message says so", async () => {
     setup(mine);
-    const shown = "# T\n\nMY ONE\n\nTHEIR TWO\n";
-    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "ours" }, { "uid:t": sha256Text(mine) }, { "ours:uid:t": sha256Text(shown) });
-    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/you kept yours \(t\.md\)/) });
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t:0": "ours" }, { "uid:t": sha256Text(mine) }, { "uid:t": previewHash({ passages: [{ ours: "MY ONE", theirs: "THEIR ONE" }] }) });
+    expect(d).toMatchObject({ ok: true, message: expect.stringMatching(/you kept yours \(T · Study guide\)/) });
     expect(written()!.files[0]).toEqual({ path: "study-guide/t.md", baseVersion: sha256Text(mine), text: "# T\n\nMY ONE\n\nTHEIR TWO\n" });
   });
 
@@ -542,16 +545,106 @@ describe("[audit round 5 B1] Take writes only what was previewed", () => {
     answer = (text) => {
       if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
       if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
-      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, upstream_blob: "7".repeat(40), merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
       if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
       if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
       if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "9".repeat(40), version: sha256Text(theirs) }] };
       return { rows: [] };
     };
     // What was shown for "theirs" before the original published again.
-    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(mine) }, { "theirs:uid:t": sha256Text("# T\n\nTHEIR ONE\n\npara two\n") });
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(mine) }, { "uid:t": previewHash({ passages: [{ ours: "MY ONE", theirs: "THEIR ONE, as it read before" }] }) });
     expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
     expect(queries.some((q) => q.text.includes("queue_insert"))).toBe(false);
   });
 });
 
+describe("[blind round 3 P1] a page changed since it was previewed: nothing is written", () => {
+  it("Take with the exact preview, but the page was saved since: nothing queued, nothing recorded as taken, it asks again", async () => {
+    const base = "# T\n\npara one\n\npara two\n";
+    const seen = "# T\n\nMY ONE\n\npara two\n";
+    const now = "# T\n\nMY ONE\n\npara two, saved since\n";
+    const theirs = "# T\n\nTHEIR ONE\n\npara two\n";
+    blobs.set("7".repeat(40), new TextEncoder().encode(base));
+    blobs.set("9".repeat(40), new TextEncoder().encode(theirs));
+    pageNow = { "study-guide/t.md": now };
+    answer = (text) => {
+      if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      if (text.includes("from public.upstream_files")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(base), local_version: sha256Text(base), is_binary: false, removed_noticed: false, upstream_blob: "7".repeat(40), merge_version: sha256Text(base), merge_blob: "7".repeat(40) }] };
+      if (text.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+      if (text.includes("upstream_pending")) return { rows: [{ file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", is_binary: false, change: "changed", upstream_version: sha256Text(theirs), taking: false }] };
+      if (text.includes("from public.published_files")) return { rows: [{ path: "study-guide/t.md", blob_sha: "9".repeat(40), version: sha256Text(theirs) }] };
+      return { rows: [] };
+    };
+    // Exactly what the preview showed (the one passage), but posted with the version seen, not the page now.
+    const shown = previewHash({ passages: [{ ours: "MY ONE", theirs: "THEIR ONE" }] });
+    const d = await takeUpdates("pkg-copy", "me", ["uid:t"], { "uid:t": "theirs" }, { "uid:t": sha256Text(seen) }, { "uid:t": shown });
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you looked/) });
+    expect(d.message).toMatch(/^Nothing was taken\./);
+    expect(queries.some((q) => q.text.includes("queue_insert") || q.text.includes("upstream_takes_start") || q.text.includes("upstream_baseline_set"))).toBe(false);
+  });
+});
+
+describe("[blind round 3 P3] the original's chapters, in one click, by its own titles", () => {
+  const PART = CHAPTER_PARTS[0]!.part;
+  const manifest = (units: Array<{ slug: string; title: string }>) => JSON.stringify({ schemaVersion: 3, packageId: "pkg-copy", title: "Copy", license: "CC-BY-4.0", createdAt: "2026-10-27T00:00:00Z",
+    publicRepo: { owner: "me", name: "copy-pub" }, privateRepo: { owner: "me", name: "mine" }, chapters: units });
+  function setUp(page: string, text: string, opts: { copyUnits: Array<{ slug: string; title: string }>; originalUnits: Array<{ slug: string; title: string }>; copyHas?: string }) {
+    const blob = gitBlobSha(new TextEncoder().encode(text));
+    blobs.set(blob, new TextEncoder().encode(text));
+    copyManifest = manifest(opts.copyUnits);
+    originalManifest = JSON.stringify({ license: "CC-BY-4.0", chapters: opts.originalUnits });
+    copyTree = new Map(opts.copyHas !== undefined ? [[page, new TextEncoder().encode(opts.copyHas)]] : []);
+    pageNow = opts.copyHas !== undefined ? { [page]: opts.copyHas } : {};
+    answer = (q) => {
+      if (q.includes("course_role_of")) return { rows: [{ r: "owner" }] };
+      if (q.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
+      if (q.includes("from public.publish_runs")) return { rows: [{ s: "a".repeat(40) }] };
+      if (q.includes("upstream_new_pages")) return { rows: [{ upstream_path: page, blob_sha: blob, version: sha256Text(text), is_binary: false }] };
+      if (q.includes("queue_insert")) return { rows: [{ id: q.includes("courseop") ? "w-op" : "w-9" }] };
+      return { rows: [] };
+    };
+  }
+  const inserts = () => queries.filter((q) => q.text.includes("queue_insert"));
+
+  it("a missing chapter is offered under the original's title as written, with its pages", async () => {
+    const page = chapterPartPath(PART, "kinetics");
+    setUp(page, "# Kinetics\n\nRates.\n", { copyUnits: [{ slug: "gases", title: "Gases" }], originalUnits: [{ slug: "kinetics", title: "Kinetics" }] });
+    const r = await newPages("pkg-copy");
+    expect(r!.missing).toEqual([{ slug: "kinetics", title: "Kinetics", pages: [expect.objectContaining({ upstream_path: page })] }]);
+  });
+
+  it("one click writes the pages first, then adds the chapter under that title (waiting for the pages); the pages are linked", async () => {
+    const page = chapterPartPath(PART, "kinetics");
+    const text = "# Kinetics\n\nRates.\n";
+    setUp(page, text, { copyUnits: [{ slug: "gases", title: "Gases" }], originalUnits: [{ slug: "kinetics", title: "Kinetics" }] });
+    const d = await addOriginalChapter("pkg-copy", "me", "kinetics");
+    expect(d).toMatchObject({ ok: true, message: "Adding the chapter “Kinetics” with its page, as drafts; it shows in a few seconds." });
+    const [write, op] = inserts();
+    expect(JSON.parse(write!.params[3] as string).files).toEqual([{ path: page, baseVersion: null, text }]);
+    expect(op!.params[1]).toBe("courseop");
+    expect(JSON.parse(op!.params[3] as string).op).toEqual({ op: "addChapters", titles: ["Kinetics"], startParts: false });
+    expect(op!.params[8]).toBe("w-9");
+    const add = queries.find((q) => q.text.includes("upstream_link_add"))!;
+    expect(JSON.parse(add.params[2] as string)).toEqual([expect.objectContaining({ upstreamPath: page, taking: expect.objectContaining({ writeId: "w-9" }) })]);
+  });
+
+  it("refused, with nothing written, when the original's title would give the chapter another place here", async () => {
+    const page = chapterPartPath(PART, "kinetics");
+    setUp(page, "# K\n", { copyUnits: [], originalUnits: [{ slug: "kinetics", title: "Chemical Kinetics" }] });
+    const d = await addOriginalChapter("pkg-copy", "me", "kinetics");
+    expect(d).toMatchObject({ ok: false, message: expect.stringMatching(/“Chemical Kinetics” can't be added for you here/) });
+    expect(inserts()).toEqual([]);
+  });
+
+  it("a page whose place holds only the empty page started for its chapter is offered as new (ticked); a page with writing isn't", async () => {
+    const page = chapterPartPath(PART, "gases");
+    const starter = chapterPartText(PART, "Gases", "doc-gases-0001");
+    setUp(page, "# Gases\n\nTheirs.\n", { copyUnits: [{ slug: "gases", title: "Gases" }], originalUnits: [], copyHas: starter });
+    expect((await newPages("pkg-copy"))!.addable).toEqual([expect.objectContaining({ upstream_path: page, exists: true, starter: true })]);
+    setUp(page, "# Gases\n\nTheirs.\n", { copyUnits: [{ slug: "gases", title: "Gases" }], originalUnits: [], copyHas: starter.replace(/\n*$/, "\n\nMy notes.\n") });
+    const [p] = (await newPages("pkg-copy"))!.addable;
+    expect(p).toMatchObject({ exists: true });
+    expect(p!.starter).toBeUndefined();
+  });
+});

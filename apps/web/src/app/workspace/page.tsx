@@ -5,6 +5,7 @@ import { createPackageAction } from "./actions";
 import { connectGithubAction, createCourseV3Action } from "./v3-actions";
 import { adaptCourseV3Action, connectAndAdaptAction, findCourseToAdaptAction } from "./adapt-v3-actions";
 import { resolveCourseAddress } from "@/lib/upstream";
+import { licenceLabelOf } from "@alembic/package-ops";
 import { cookies } from "next/headers";
 import { pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { SubmitButton } from "./submit-button";
@@ -98,7 +99,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   let adaptRefusal: string | null = null;
   if (v3On && sp.adapt && !toAdapt && !sp.adaptm) {
     const { data: mine } = /^pkg-[a-z0-9-]{1,60}$/.test(sp.adapt) ? await supabase.rpc("course_role", { p: sp.adapt }) : { data: null };
-    adaptRefusal = mine ? "This course isn't published yet: publish it first, then it can be adapted." : "No published course was found at that address.";
+    adaptRefusal = mine ? "This course isn't published yet: publish it first, then it can be adapted." : "No published course was found.";
   }
   // Back by the Adapt link while an adaptation waits for GitHub: the title typed then (blind re-check LOW).
   const waiting = toAdapt && !sp.t ? pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value, user.id) : null;
@@ -167,7 +168,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
             {toAdapt ? (
               <form action={(needsGithub ? connectAndAdaptAction : adaptCourseV3Action).bind(null, toAdapt.id)} className="mt-3 flex flex-col gap-3 text-sm">
                 {v3 === "connected" ? <p className="text-ok" role="status">GitHub is connected. Adapt the course to finish.</p> : null}
-                <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
+                <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence{toAdapt.licence ? `, ${licenceLabelOf(toAdapt.licence)}` : ""}. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
                 <label className="flex flex-col gap-1">
                   <span className="text-muted">Your course&apos;s title</span>
                   <input name="title" defaultValue={keptTitle ?? toAdapt.title} maxLength={200} className="input" />

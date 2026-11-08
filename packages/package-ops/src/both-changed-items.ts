@@ -6,6 +6,7 @@
  * restore the chapter. Pure; the worker gathers the facts and raises them.
  */
 import type { FileOutcome } from "./course-committer";
+import { pageName } from "./page-name";
 
 export interface RemovedChapter {
   slug: string;
@@ -31,12 +32,14 @@ export interface ItemSpec {
     /** The version both changes started from (their common base): "Use the other version" then takes the other
      *  version's passage only where they met, keeping every other change (blind re-check R2). */
     baseVersion?: string | null;
+    /** Who made the change, and when (shown with the item). */
+    who?: string;
+    at?: string;
     /** What the item offers to do (the page runs it after checking the person's right). */
     action?: { op: "restoreChapter"; slug: string; fromCommit: string };
   };
 }
 
-const nameOf = (path: string) => path.split("/").pop() ?? path;
 
 export function itemsForLandedChange(i: {
   rowId: string;
@@ -54,6 +57,9 @@ export function itemsForLandedChange(i: {
   tops?: ReadonlyMap<string, string | null>;
   /** The version each file's change started from. */
   bases?: ReadonlyMap<string, string | null>;
+  /** Who made the change that met another, and when (blind round 3 P5: several items can be told apart). */
+  who?: string | null;
+  at?: string;
 }): ItemSpec[] {
   const out: ItemSpec[] = [];
   // The commit holding the version that isn't on top: the kept-version commit, or, when the typist's text went on
@@ -84,12 +90,13 @@ export function itemsForLandedChange(i: {
     out.push({
       dedupe: `both:${i.rowId}:${f.path}`, target: f.path, chapter: null, addressed: [],
       payload: {
-        title: `Two changes to ${nameOf(f.path)} met`,
+        title: `Two versions of “${pageName(f.path)}”`,
         detail: f.reason === "both-changed-file"
-          ? "Two people replaced this file at nearly the same time. Both are kept: one is in the course now, the other in its history."
+          ? `${i.who ? `${i.who}'s` : "A"} replacement met another change to it. Both are kept: one is in the page now, the other in its history.`
           : f.reason === "delete-vs-edit"
-            ? "Someone deleted this while another person was changing it. The changed version stays; nothing was lost."
-            : "Two people changed the same place at nearly the same time. Both versions are kept: one is in the course now, the other in its history.",
+            ? `${i.who ? `${i.who} deleted it` : "It was deleted"} while it was being changed. The changed version stays; nothing was lost.`
+            : `${i.who ? `${i.who}'s` : "A"} change met another change to the same passage. Both versions are kept: one is in the page now, the other in its history.`,
+        ...(i.who ? { who: i.who } : {}), ...(i.at ? { at: i.at } : {}),
         path: f.path, keptCommit, topVersion: i.tops?.get(f.path) ?? null, baseVersion: i.bases?.get(f.path) ?? null,
       },
     });

@@ -195,7 +195,15 @@ async function raiseBothChanged(cfg: CommitterConfig, packageId: string, row: Qu
     if (fileKind(f.path) === "text") { const t = await repo.readFile(res.head, f.path); tops.set(f.path, t === null ? null : sha256(t)); }
     else { tree ??= repo.treeAt ? await repo.treeAt(res.head) : new Map(); tops.set(f.path, tree.get(f.path)?.sha ?? null); }
   }
+  // Who made the change, for the item (a person's name, or the assistant), and when.
+  let whoName: string | null = null;
+  if (row.kind === "changeset") whoName = "The assistant";
+  else if (row.actorId) {
+    const { rows: pr } = await cfg.sql.query<{ n: string | null }>(`select coalesce(display_name, github_username) as n from public.profiles where id = $1`, [row.actorId]).catch(() => ({ rows: [] as Array<{ n: string | null }> }));
+    whoName = pr[0]?.n ?? null;
+  }
   const items = itemsForLandedChange({ tops, rowId: row.id, actorId: row.actorId ?? null, files: both, commits: res.commits ?? [], removed, deciders: who.map((w) => w.user_id), base: res.base ?? null,
+    who: whoName, at: new Date().toISOString(),
     bases: new Map(row.payload.files.map((f) => [f.path, f.baseVersion])) });
   for (const it of items) {
     await cfg.sql.query(`select public.needs_you_raise($1, 'both-changed', 'platform', $2, $3::text::jsonb, $4, $5, false, $6::uuid[])`,

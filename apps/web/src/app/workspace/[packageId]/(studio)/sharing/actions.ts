@@ -7,7 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { acceptSuggestion, combineWithAssistant, declineSuggestion, keepMine, muteSuggestions, sendSuggestion, takeUpdates, withdrawSuggestion, type Decision } from "@/lib/upstream";
+import { addOriginalChapter, acceptSuggestion, combineWithAssistant, declineSuggestion, keepMine, muteSuggestions, sendSuggestion, takeUpdates, withdrawSuggestion, type Decision } from "@/lib/upstream";
 import { JOB_SIZES } from "../assistant/sizes";
 import { checkUserRateLimit } from "@/lib/rate-limit-server";
 
@@ -48,6 +48,12 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
     : what === "assistant" ? await combineWithAssistant(packageId, actor, keys, hold)
     : { ok: false as const, message: "Choose what to do with the updates." };
   back(to, d, "#updates");
+}
+
+/** A chapter the original added, with its pages, in one click (blind round 3 P3). */
+export async function addChapterAction(packageId: string, slug: string): Promise<void> {
+  const actor = await signedIn();
+  back(`/workspace/${packageId}/sharing`, await addOriginalChapter(packageId, actor, slug), "#updates");
 }
 
 /** Suggest back to the original: the ticked changed documents, with a note; confirmed on the form. */

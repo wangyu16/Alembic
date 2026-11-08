@@ -6,7 +6,7 @@ describe("Needs-you items for a landed change", () => {
     const items = itemsForLandedChange({ rowId: "r1", actorId: "u1", commits: ["kept1", "top1"], deciders: ["o"], removed: new Map(),
       files: [{ path: "assets/a.png", outcome: "both-changed", reason: "both-changed-file" }, { path: "study-guide/x.md", outcome: "landed" }] });
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ dedupe: "both:r1:assets/a.png", addressed: [], payload: { keptCommit: "kept1", detail: expect.stringMatching(/replaced this file/) } });
+    expect(items[0]).toMatchObject({ dedupe: "both:r1:assets/a.png", addressed: [], payload: { keptCommit: "kept1", detail: expect.stringMatching(/replacement met another change/) } });
   });
   it("[K1.16] typing that arrives for a removed chapter: its author is told the text is kept, and the owner and deputy are offered Restore (once per removal)", () => {
     const removed = new Map([["study-guide/gases.md", { slug: "gases", title: "Gases", fromCommit: "b".repeat(40) }]]);
@@ -20,5 +20,11 @@ describe("Needs-you items for a landed change", () => {
     const items = itemsForLandedChange({ rowId: "r3", actorId: "u1", commits: ["k", "t"], deciders: ["o"], removed: new Map(),
       files: [{ path: "study-guide/x.md", outcome: "both-changed", reason: "same-block" }], bases: new Map([["study-guide/x.md", "a".repeat(64)]]) });
     expect(items[0]!.payload.baseVersion).toBe("a".repeat(64));
+  });
+  it("[blind round 3 P5] the item names the page by its title, says who changed it and when (several items can be told apart)", () => {
+    const items = itemsForLandedChange({ rowId: "r4", actorId: "u1", commits: ["k", "t"], deciders: ["o"], removed: new Map(), who: "Bo", at: "2026-11-07T10:00:00Z",
+      files: [{ path: "README.md", outcome: "both-changed", reason: "same-block" }] });
+    expect(items[0]!.payload).toMatchObject({ title: "Two versions of “About this course”", who: "Bo", at: "2026-11-07T10:00:00Z", detail: expect.stringMatching(/^Bo's change met another change/) });
+    expect(items[0]!.payload.title).not.toMatch(/README|\.md/);
   });
 });

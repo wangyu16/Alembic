@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { can, canWritePath, fileKind, MAX_UPLOAD_BYTES, normalizePath, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { combineThreeWay, SqlQueueStore } from "@alembic/package-ops";
+import { combineThreeWay, pageName, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -97,10 +97,10 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
   };
   if (combined !== null) {
     await queue({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
-      summary: `Used the other version of ${path.split("/").pop()} where the two changes met (other changes kept)` } });
+      summary: `Used the other version of ${pageName(path)} where the two changes met (other changes kept)` } });
     back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.");
   }
-  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${path.split("/").pop()} (the whole page)` : `Restored the version of ${path.split("/").pop()}` } });
+  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path)} (the whole page)` : `Restored the version of ${pageName(path)}` } });
   back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.");
 }
 

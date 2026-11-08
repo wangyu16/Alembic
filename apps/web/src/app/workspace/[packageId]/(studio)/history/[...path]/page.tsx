@@ -74,7 +74,8 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
               <tr key={e.sha} className="align-middle">
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
-                <td className="py-2 pr-2">{plainSummary(e.summary)}{e.kept ? <>{" "}<span className="ml-1 badge badge-warn">kept version</span></> : null}{e.published ? <>{" "}<span className="ml-1 badge badge-ok">on the website</span></> : null}</td>
+                <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
+                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : plainSummary(e.summary)}{e.published ? <>{" "}<span className="ml-1 badge badge-ok">on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
                 <td className="py-2">{k > 0 && mayRestore ? <button className="btn btn-ghost btn-sm" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>

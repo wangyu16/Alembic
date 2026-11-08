@@ -1,6 +1,6 @@
 /** The three-way combine Accept uses (blind round A H2). */
 import { describe, expect, it } from "vitest";
-import { combineThreeWay, planAccept } from "./three-way";
+import { combineThreeWay, planAccept, resolvePassages, type Passage } from "./three-way";
 
 const base = "# Introduction\n\nStart writing here.\n\nSome test message. something new.\n";
 
@@ -109,5 +109,21 @@ describe("[audit round 3 F1] properties of the region merge", () => {
       const r = combineThreeWay(base, [...a2, S, ...b].join("\n"), [...a2, S, ...b2].join("\n"));
       if (r.ok) expect(r.text).toBe([...a2, S, ...b2].join("\n"));
     }
+  });
+});
+
+describe("[blind round 3 P2] one choice per conflicting passage", () => {
+  const b = "# T\n\nOne.\n\nMiddle.\n\nTwo.\n";
+  const ours = "# T\n\nOne, mine.\n\nMiddle.\n\nTwo, mine.\n";
+  const theirs = "# T\n\nOne, theirs.\n\nMiddle.\n\nTwo, theirs.\n";
+  it("lists each passage on both sides, in page order", () => {
+    const passages: Passage[] = [];
+    expect(combineThreeWay(b, ours, theirs, undefined, { passages }).ok).toBe(false);
+    expect(passages).toEqual([{ ours: "One, mine.", theirs: "One, theirs." }, { ours: "Two, mine.", theirs: "Two, theirs." }]);
+  });
+  it("mixed picks take each passage from its own side; a missing pick resolves nothing", () => {
+    expect(resolvePassages(b, ours, theirs, ["theirs", "ours"])).toBe("# T\n\nOne, theirs.\n\nMiddle.\n\nTwo, mine.\n");
+    expect(resolvePassages(b, ours, theirs, ["ours", "theirs"])).toBe("# T\n\nOne, mine.\n\nMiddle.\n\nTwo, theirs.\n");
+    expect(resolvePassages(b, ours, theirs, ["ours", undefined])).toBeNull();
   });
 });

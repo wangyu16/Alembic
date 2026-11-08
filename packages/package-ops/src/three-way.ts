@@ -103,7 +103,15 @@ const eq = (a: readonly string[], b: readonly string[]) => a.length === b.length
  * `deletionsAsk`: a passage only `theirs` removes counts as a conflict too (audit round 3 F2: a suggestion's removal of
  * text from a page the owner has changed since is confirmed, never taken silently).
  */
-export function combineThreeWay(base: string, ours: string, theirs: string, onOverlap?: "ours" | "theirs", opts: { deletionsAsk?: boolean } = {}): Combined {
+/** One conflicting passage (blind round 3 P2: the person chooses each on its own): its text on each side. */
+export interface Passage { ours: string; theirs: string }
+
+/**
+ * `onOverlap` picks the side of every conflicting passage, or of each one by its index (in page order) when a
+ * function is given. `passages`, when given, receives each conflicting passage's text on both sides.
+ */
+export function combineThreeWay(base: string, ours: string, theirs: string, onOverlap?: "ours" | "theirs" | ((index: number) => "ours" | "theirs"),
+  opts: { deletionsAsk?: boolean; passages?: Passage[] } = {}): Combined {
   if (theirs === base || theirs === ours) return { ok: true, text: ours };
   if (ours === base && !opts.deletionsAsk) return { ok: true, text: theirs };
   const o0 = lineHunks(base, ours);
@@ -169,8 +177,10 @@ export function combineThreeWay(base: string, ours: string, theirs: string, onOv
       const composable = !removes && onlyO.every((a) => onlyT.every((b) => !strictOverlap(a, b))) && !onlyT.some((h) => h.lines.some((l) => insertedO.has(l)));
       if (composable) out.push(...apply(slice, rs, r));
       else {
+        const side = typeof onOverlap === "function" ? onOverlap(overlaps) : onOverlap;
+        opts.passages?.push({ ours: oursVer.join("\n"), theirs: theirsVer.join("\n") });
         overlaps++;
-        out.push(...(onOverlap === "theirs" ? theirsVer : oursVer));
+        out.push(...(side === "theirs" ? theirsVer : oursVer));
       }
     }
     at = re;
@@ -186,7 +196,7 @@ export type AcceptPlan =
   | { kind: "add"; text: string }    // the page isn't in the course now: accepting adds it
   | { kind: "clean"; text: string }  // combined with the page now; nothing of either side is lost
   /** Both changed the same passage: the person chooses per passage; everything else is combined in both results. */
-  | { kind: "overlap"; overlaps: number; keepOurs: string; takeTheirs: string }
+  | { kind: "overlap"; overlaps: number; keepOurs: string; takeTheirs: string; passages: Passage[] }
   | { kind: "no-base" };             // the version they started from can't be found: both versions are kept
 
 export function planAccept(i: { base: string | null; current: string | null; theirs: string }): AcceptPlan {
@@ -197,11 +207,19 @@ export function planAccept(i: { base: string | null; current: string | null; the
   const opts = { deletionsAsk: i.current !== i.base };
   const c = combineThreeWay(i.base, i.current, i.theirs, undefined, opts);
   if (!c.ok && c.reason === "overlap") {
-    const ours = combineThreeWay(i.base, i.current, i.theirs, "ours", opts);
+    const passages: Passage[] = [];
+    const ours = combineThreeWay(i.base, i.current, i.theirs, "ours", { ...opts, passages });
     const theirs = combineThreeWay(i.base, i.current, i.theirs, "theirs", opts);
-    if (ours.ok && theirs.ok) return { kind: "overlap", overlaps: c.overlaps, keepOurs: ours.text, takeTheirs: theirs.text };
+    if (ours.ok && theirs.ok) return { kind: "overlap", overlaps: c.overlaps, keepOurs: ours.text, takeTheirs: theirs.text, passages };
     return { kind: "no-base" };
   }
   if (!c.ok) return { kind: "no-base" };
   return c.text === i.current ? { kind: "unchanged" } : { kind: "clean", text: c.text };
+}
+
+/** The page with each conflicting passage resolved as chosen (in page order); null when a choice is missing. */
+export function resolvePassages(base: string, ours: string, theirs: string, picks: readonly ("ours" | "theirs" | undefined)[], opts: { deletionsAsk?: boolean } = {}): string | null {
+  if (picks.some((p) => p === undefined)) return null;
+  const r = combineThreeWay(base, ours, theirs, (k) => picks[k] ?? "ours", opts);
+  return r.ok ? r.text : null;
 }

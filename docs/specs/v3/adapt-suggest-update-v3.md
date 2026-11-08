@@ -131,11 +131,14 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
    must pass `canAdapt`.
 5. **Who suggests back:** owner or deputy of the adapted course (co-authors ask them).
 6. **Take combines** (since the blind re-check, R2; audit round 4 A1): the original's new
-   text comes in combined with the copy's own edits by lines, from the page's merge
-   base. Only a combine without conflict is automatic. Where both changed the same
-   passage, or there is no base while the copy has its own edits, the person chooses
-   in "see the difference" (keep mine / take the original's, for that passage or the
-   page), both results previewed; nothing of theirs is overwritten unasked. After an
+   text comes in combined with the copy's own edits by lines, from the offer baseline:
+   the last version of the original the page considered, taken or declined with Keep
+   mine (blind round 3 P2; suggestions keep the merge base). Only a combine without
+   conflict is automatic. Where both changed the same passage, or there is no base
+   while the copy has its own edits, the person chooses in "see the difference", one
+   choice per conflicting passage (or the whole page), each previewed; nothing of
+   theirs is overwritten unasked, and a page changed since it was previewed writes
+   nothing (blind round 3 P1). After an
    assistant combine the merge base stays where it was, so its passages differ from
    both sides and the next Take asks for them. The assistant's combine stays an option.
 7. **Figures:** copied on adapt; their upstream changes are listed but not taken
@@ -143,8 +146,11 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
 8. **New pages upstream** (since the blind re-check, R1) are offered for the chapters
    the copy has (and course-wide pages), ticked, added as drafts and linked like
    adapted pages; a page at a place the copy already uses on its own is offered as a
-   change to it (not ticked). Pages of chapters the copy doesn't have are only listed
-   (adding chapters is a course operation). A path-keyed file (no uid) the original
+   change to it (not ticked), unless the place holds only the empty page started for
+   its chapter (then it is new and ticked, blind round 3 P3). A chapter the copy
+   doesn't have is offered in one click, "Add the chapter “<original's title>” with
+   its N pages": the pages are written first, then the chapter is added under that
+   title (refused if that title would give it another place in the copy). A path-keyed file (no uid) the original
    moved shows as removed plus new.
 9. **Muting is silent** to the sender, and kept suggestions stay listed for the owner.
 10. **The adopter is not notified** of a decision by a Needs-you item; it shows on
@@ -300,4 +306,20 @@ when Course sharing lists new pages: one listing and one settings read).
 | B3 (LOW) a whole page queued against no version was reported as taken | counted as "kept as the other version", and the message says so | `upstream.audit5.test.ts` B3 |
 | B4 (LOW) moveClear treated any two blank lines as equal | a pure insertion or deletion slides only over an exactly equal line (insertions rotate); a blank-line change with a single possible place is exact and combines as any other; only one whose place was ambiguous and every place touched the other side's text yields | `three-way.audit5.test.ts` B4 and its property searches (20 000 cases each) |
 | residue "Use the other version" with a known base that reads null or doesn't match | refused with a plain message, the item stays open; never a whole-page restore | `history/actions.ts` |
+
+**Blind round 3 (Block A, 2026-11-07): 2 HIGH, 3 MEDIUM, 2 LOW; fixed. No new migration.** The audit round 5 probes
+still pass; three of its cases asserted the queueing that P1 now forbids and were changed to assert that nothing is
+written (marked "Superseded by blind round 3 P1" in `upstream.audit5.test.ts`).
+
+| Finding | Fix | Test |
+|---|---|---|
+| P1 (HIGH) a choice made on an older preview was queued against that version, and the sent list / History could say "accepted" or "took" though the change was kept aside | if the page's version at the click isn't the one previewed, nothing is written: "<page> changed since you looked, so nothing was written: look again and choose" (Accept reopens; Take leaves the page asking). The sent list reads the write's outcome: "accepted" only when the change landed, otherwise "being brought in", "kept beside the owner's newer version" or "couldn't be brought in"; "see what you sent" shows each page against its starting text | `upstream.test.ts` [audit round 5 B1], P1 cases; `upstream.audit5.test.ts` (superseded cases) |
+| P2 (HIGH) after Keep mine, the next update offered the declined passage again as a conflict; one choice covered every passage | Take and the update preview combine from the offer baseline (`upstream_version` + `upstream_blob`); Keep mine and the assistant's combine record that blob. Suggestions keep the merge base (F2). One choice per conflicting passage (`c:<key>:<n>`), each previewed; the posted hash covers the passages shown (`previewHash`); `resolvePassages` applies the picks | `upstream.test.ts` [P2] (Keep mine then an unrelated update: no conflict, the declined paragraph doesn't return); `three-way.test.ts` [blind round 3 P2] (mixed picks); audit3–5 F2 probes |
+| P3 (MEDIUM) an original's chapter couldn't be taken; a hand-added chapter's empty page blocked the original's | `addOriginalChapter`: one click, pages first (drafts, linked), then `addChapters` under the original's title, waiting for the write; pages over an empty started page are new and ticked | `upstream.test.ts` [blind round 3 P3] ×4 |
+| P4 (MEDIUM) an "update available" appeared after a Take and both update items had the same title | a Take never carries the course release record or any server file (`notCopied`, unchanged; verified). The course-type offer comes from the copy's recorded release differing from the pinned one, not from the Take. The two items now have distinct titles; the type offer reads "Course checks can be brought up to date", in plain words | `update-offer.ts`; needs-you view |
+| P5 (MEDIUM) wording: file names in messages and Needs you, the Suggestions heading, a garbled History label, the adapt offer, the refusal, "README.md" as a page | `pageName` (package-ops) names every page by title (a site document by its label: "About this course"); two-version items "Two versions of “<page>”" with who and when; heading "…where you both changed the same passage, you choose which to keep"; History badge "The other version, kept when two changes met"; the adapt offer names the licence; "No published course was found." | `page-name.test.ts`; `both-changed-items.test.ts` [blind round 3 P5] |
+| LOW "Use the other version" had no pending state; no way to see what was sent | a pending button ("Using the other version…"); "see what you sent" in the sent list | page |
+
+Not changed (recorded): muting stays untested live (an owner action is pending); the editor's nyml header is an
+orz-editor matter; the leftover "[bot]" items are old test data.
 

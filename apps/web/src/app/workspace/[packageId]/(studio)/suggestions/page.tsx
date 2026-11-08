@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
 import { diffLines, sha256Text, type SuggestionFile } from "@alembic/package-ops";
-import { githubBusyMessage, manyFiles, planSuggestion, type PlannedFile } from "@/lib/upstream";
+import { githubBusyMessage, manyFiles, planSuggestion, previewHash, type PlannedFile } from "@/lib/upstream";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -69,7 +69,7 @@ export default async function SuggestionsPage({ params, searchParams }: { params
     <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
       <h1 className="page-title">Suggestions received</h1>
       <p className="mt-1 text-sm text-muted">{decides
-        ? "Changes suggested back by people who adapted this course. Accepting one brings it in as your change, credited to them, combined with any changes you made since; where you both changed the same passage, both versions are kept."
+        ? "Changes suggested back by people who adapted this course. Accepting one brings it in as your change, credited to them, combined with any changes you made since; where you both changed the same passage, you choose which to keep."
         : "Changes suggested back by people who adapted this course. The owner or deputy decides whether to bring them in."}</p>
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
       {unreachable ? <p className="notice mt-4" role="alert">{busy ?? "This course can't be reached right now, so the suggestions can't be compared with it. Please try again in a moment."}</p> : null}
@@ -100,23 +100,33 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                     : plan.kind === "overlap" ? <p className="mt-1 text-sm text-muted">Their changes elsewhere are combined with {decides ? "yours" : "the owner's"} either way. For the {plan.overlaps === 1 ? "passage" : `${plan.overlaps} passages`} {decides ? "you both changed" : "both changed"}, {decides ? "choose" : "the owner chooses"}:</p>
                     : <p className="mt-1 text-sm text-muted">The version they started from can&apos;t be found, so their page can&apos;t be combined with {decides ? "yours" : "the owner's"}: it can only be taken as a whole ({decides ? "your" : "the"} version stays in History). Their page compared with {decides ? "yours" : "the page now"}:</p>}
                   {d ? (d.ok ? <Diff d={d} label={decides ? "Your page after accepting" : "The page after accepting"} /> : <Whole text={after!} />) : null}
-                  {plan.kind === "overlap" ? (
-                    <>
-                      {(() => { const x = diffLines(now ?? "", plan.keepOurs); return x.ok ? <Diff d={x} label={decides ? "Keeping your version of that passage" : "Keeping the owner's version of that passage"} /> : <Whole text={plan.keepOurs} />; })()}
-                      {(() => { const x = diffLines(now ?? "", plan.takeTheirs); return x.ok ? <Diff d={x} label="Taking their version of that passage" /> : <Whole text={plan.takeTheirs} />; })()}
-                    </>
-                  ) : plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label="Their page compared with yours" /> : <Whole text={f.text} />) : null}
-                  {/* A choice per page that needs one (audit round 3 LOW), all sent with this suggestion's Accept. */}
+                  {plan.kind === "no-base" ? (theirs.ok ? <Diff d={theirs} label="Their page compared with yours" /> : <Whole text={f.text} />) : null}
+                  {/* What is at stake, as shown (audit round 5 B2): anything else at Accept asks again. */}
                   {decides && (plan.kind === "overlap" || plan.kind === "no-base") ? (
+                    <input type="hidden" form={`accept-${r.id}`} name={`h:${f.path}`}
+                      value={plan.kind === "overlap" ? previewHash({ passages: plan.passages }) : previewHash({ passages: [], whole: true, keepMine: now ?? "", takeTheirs: f.text })} />
+                  ) : null}
+                  {/* One choice per passage both changed (blind round 3 P2), each shown; everything else is combined. */}
+                  {plan.kind === "overlap" ? plan.passages.map((p, n) => (
+                    <fieldset key={n} className="mt-2 rounded border border-edge-soft p-2 text-sm">
+                      <legend className="px-1 text-xs uppercase tracking-wide text-muted">Passage {n + 1}{plan.passages.length > 1 ? ` of ${plan.passages.length}` : ""}</legend>
+                      <p className="text-xs text-muted">{decides ? "Yours" : "The owner's"}</p>
+                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.ours || "(nothing)"}</pre>
+                      <p className="mt-1 text-xs text-muted">Theirs</p>
+                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5">{p.theirs || "(nothing)"}</pre>
+                      {decides ? (
+                        <div className="mt-1 flex flex-wrap gap-x-4">
+                          <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}:${n}`} value="ours" required /> Keep mine</label>
+                          <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}:${n}`} value="theirs" required /> Take theirs</label>
+                        </div>
+                      ) : null}
+                    </fieldset>
+                  )) : null}
+                  {decides && plan.kind === "no-base" ? (
                     <fieldset className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
                       <legend className="sr-only">For {pageName(f.path)}</legend>
-                      {/* What each option writes, exactly as shown (audit round 5 B2). */}
-                      <input type="hidden" form={`accept-${r.id}`} name={`h:ours:${f.path}`} value={sha256Text(plan.kind === "overlap" ? plan.keepOurs : now ?? "")} />
-                      <input type="hidden" form={`accept-${r.id}`} name={`h:theirs:${f.path}`} value={sha256Text(plan.kind === "overlap" ? plan.takeTheirs : f.text)} />
-                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="ours" required />
-                        {plan.kind === "overlap" ? "Keep my version of that passage" : "Leave my page as it is"}</label>
-                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="theirs" required />
-                        {plan.kind === "overlap" ? "Take theirs for that passage" : "Take their whole page"}</label>
+                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="ours" required /> Leave my page as it is</label>
+                      <label className="flex items-center gap-2"><input type="radio" form={`accept-${r.id}`} name={`c:${f.path}`} value="theirs" required /> Take their whole page</label>
                     </fieldset>
                   ) : null}
                 </section>

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
 import { readyTaskTitle } from "@alembic/package-contract";
 import { retireOldOffers } from "@/lib/update-offer";
+import { LocalTime } from "@/lib/local-time";
 import { directDb } from "@/lib/db";
 import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
@@ -86,8 +87,12 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
               const canAct = decides || !OWNER_KINDS.has(i.kind);
               return (
                 <li key={i.id} className="p-3 text-sm">
-                  <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>
-                  {i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}</p> : null}
+                  {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
+                  {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
+                    : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
+                  {i.kind === "update" && i.payload?.from === "course-type"
+                    ? <p className="mt-1 text-muted">The course&apos;s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
+                    : i.payload?.detail ? <p className="mt-1 text-muted">{i.payload.detail}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).
                     <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p)))}.</p>
@@ -119,7 +124,8 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                         <>
                           {i.payload?.keptCommit && i.payload.path ? (
                             <>
-                              <button className="btn btn-primary btn-sm" title={wholeOf.has(i.id) ? "The other version replaces the whole page; the page as it is stays in History" : "The other version where the two changes met; every other change stays"} formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</button>
+                              {/* Shows it is working right after the click (blind round 3 LOW). */}
+                              <SubmitButton className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
                               {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
                               <Link className="underline text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?a=${i.payload.keptCommit}&b=current`}>see the difference</Link>
                             </>
