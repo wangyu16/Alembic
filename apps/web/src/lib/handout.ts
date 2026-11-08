@@ -1,0 +1,169 @@
+import "server-only";
+/**
+ * Hand a course to my computer and back (Door E part b; docs/specs/v3/hand-out-v3.md): the server's side. The logic
+ * is package-ops' (planBundle, runHandBack, appendQueued); this joins it to the database (migration 0084), the course's
+ * repository, the owner's sources, and Coursewerk's pinned release.
+ */
+import { createHash } from "node:crypto";
+import { gitBlobSha } from "@alembic/github-bridge";
+import { assistantReleaseFor, DEFAULT_SITE_TYPE, fileKind, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { buildLogLines, bucketRelease, ensureRelease, runChainCheck } from "@alembic/package-ops/coursewerk-release";
+import {
+  appendQueuedSql, ReleaseUnavailable, runHandBack, SqlQueueStore, type HandBackDeps, type HandBackOutcome, type HandBackStage, type HandoutRow, type SqlClient,
+} from "@alembic/package-ops";
+import { directDb } from "@/lib/db";
+import { courseRepo, freshHead } from "@/lib/course-v3";
+
+export type Refusal = { ok: false; status: number; message: string };
+const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+/** Coursewerk's pinned job release, unpacked once on this server (hand-out-v3 §9). */
+export async function coursewerkDir(): Promise<string> {
+  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const url = process.env["SUPABASE_URL"] ?? process.env["NEXT_PUBLIC_SUPABASE_URL"], key = process.env["SUPABASE_SECRET_KEY"];
+  if (!release || !url || !key) throw new ReleaseUnavailable("no release is pinned here");
+  return ensureRelease(release, bucketRelease(url, key, release.sha256));
+}
+
+export async function roleOf(sql: SqlClient, packageId: string, userId: string): Promise<string | null> {
+  const { rows } = await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [packageId, userId]);
+  return rows[0]?.r ?? null;
+}
+
+/** The open hand-out of a course and who has it, for the banner (any member). */
+export async function openHandout(packageId: string): Promise<{ id: string; at: string; by: string; name: string | null; state: string } | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  const { rows } = await sql.query<{ id: string; at: string; by: string; name: string | null; state: string }>(
+    `select h.id::text, h.at::text, h.by_user::text as by, coalesce(p.display_name, p.github_username) as name, h.state
+       from public.handouts h left join public.profiles p on p.id = h.by_user
+      where h.package_id = $1 and h.state in ('out', 'returning')`, [packageId]);
+  return rows[0] ?? null;
+}
+
+/** The course's last ended hand-out (a late return of its folder brings content only). */
+export async function lastHandout(packageId: string): Promise<{ id: string; state: string; ended_at: string | null } | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  const { rows } = await sql.query<{ id: string; state: string; ended_at: string | null }>(
+    `select id::text, state, ended_at::text from public.handouts where package_id = $1 order by at desc limit 1`, [packageId]);
+  return rows[0] ?? null;
+}
+
+/** Append whatever queued entries are left now (best effort; the worker's pass does it otherwise). */
+export async function appendNow(packageId: string, handoutId: string): Promise<void> {
+  const sql = directDb();
+  const c = await courseRepo(packageId);
+  if (!sql || !c) return;
+  const { rows } = await sql.query<{ n: number }>(`select count(*)::int as n from public.queued_log_entries where handout_id = $1::uuid and appended_at is null`, [handoutId]);
+  if (!rows[0]?.n) return;
+  const dir = await coursewerkDir();
+  await appendQueuedSql(sql, handoutId, packageId, c.repo, (log, entries) => buildLogLines(dir, log, entries));
+}
+
+/** The owner takes the course back without the computer. */
+export async function takeBack(packageId: string, userId: string): Promise<{ ok: true } | Refusal> {
+  const sql = directDb();
+  if (!sql) return { ok: false, status: 503, message: "This course can't be reached right now." };
+  let id: string;
+  try {
+    const { rows } = await sql.query<{ id: string }>(`select public.handout_take_back($1, $2::uuid)::text as id`, [packageId, userId]);
+    id = rows[0]!.id;
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (/owner/.test(msg)) return { ok: false, status: 403, message: "Only the course owner can take it back." };
+    if (/returning/.test(msg)) return { ok: false, status: 409, message: "The course is being brought back from the computer now." };
+    if (/not-out/.test(msg)) return { ok: false, status: 409, message: "The course isn't on a computer." };
+    throw e;
+  }
+  await appendNow(packageId, id).catch((e) => console.error("hand-out append:", (e as Error).message));
+  return { ok: true };
+}
+
+/** The return's dependencies over the database, the course's repository and Coursewerk's release. */
+export function handBackDeps(sql: SqlClient, packageId: string, userId: string, c: NonNullable<Awaited<ReturnType<typeof courseRepo>>>): HandBackDeps {
+  const coords = { owner: c.owner, repo: c.name };
+  return {
+    async handouts() {
+      const { rows } = await sql.query<{ id: string; state: HandoutRow["state"]; head_sha: string; at: string; files: unknown; log_parts: unknown }>(
+        `select id::text, state, head_sha, at::text, files, log_parts from public.handouts where package_id = $1 order by at desc limit 20`, [packageId]);
+      const j = <T,>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as T) : (v as T));
+      return rows.map((r) => ({ id: r.id, packageId, state: r.state, head: r.head_sha, at: r.at, tags: j<Record<string, string>>(r.files), logParts: j<Array<{ path: string; blob: string }>>(r.log_parts) }));
+    },
+    async course() {
+      const head = await freshHead(packageId, c);
+      const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
+      if (!m.success) throw new Error("the course's settings can't be read");
+      return { units: m.data.units.map((u) => ({ slug: u.slug, title: u.title })), title: m.data.title };
+    },
+    async begin(handoutId, bundleSha) {
+      const { rows } = await sql.query<{ r: { id: string; status: string; late: boolean; repeat: boolean; result?: unknown; at?: string } }>(
+        `select public.handback_begin($1::uuid, $2::uuid, $3) as r`, [handoutId, userId, bundleSha]);
+      return rows[0]!.r;
+    },
+    async earlierLog(h) {
+      // The log as handed out, part by part by blob id (a handful of reads, never the whole course).
+      const parts: string[] = [];
+      for (const p of h.logParts) parts.push(new TextDecoder().decode(await c.client.getBlob(coords, p.blob)));
+      return parts.join("");
+    },
+    async chainCheck(returned, earlier) {
+      return runChainCheck(await coursewerkDir(), returned, earlier);
+    },
+    async storeFigure(path, bytes) {
+      // The upload path's ledger (the committer takes a blob only from it); the bytes were checked as an upload is.
+      const sha = gitBlobSha(bytes);
+      const known = await sql.query<{ n: number }>(`select count(*)::int as n from public.course_blobs where package_id = $1 and sha = $2`, [packageId, sha]);
+      if (!known.rows[0]?.n) {
+        const made = await c.client.uploadBlob(coords, bytes);
+        if (made !== sha) throw new Error(`${path}: the upload didn't arrive whole`);
+      }
+      await sql.query(`insert into public.course_blobs (package_id, sha, size, kind, path, uploaded_by) values ($1, $2, $3, $4, $5, $6::uuid) on conflict do nothing`,
+        [packageId, sha, bytes.length, String(fileKind(path)), path, userId]);
+      return { sha, size: bytes.length };
+    },
+    async rememberBase(versions, commit) {
+      await sql.query(
+        `insert into public.doc_versions (package_id, path, version, commit_sha) select $1, p, v, $4 from unnest($2::text[], $3::text[]) as t(p, v) on conflict do nothing`,
+        [packageId, versions.map((v) => v.path), versions.map((v) => v.version), commit]);
+    },
+    enqueue: (i) => new SqlQueueStore(sql).insert({ packageId, kind: "system", idem: i.idem, payload: { files: i.files, summary: i.summary }, dependsOn: i.dependsOn }),
+    async staged(id, rows, result) {
+      await sql.query(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb)`, [id, rows, JSON.stringify(result)]);
+    },
+    async refuse(id, status, message, problems) {
+      await sql.query(`select public.handback_refuse($1::uuid, $2, $3, $4::text::jsonb)`, [id, status, message, problems ? JSON.stringify(problems) : null]);
+    },
+    async lateReview(paths) {
+      await sql.query(
+        `select public.needs_you_raise($1, 'review', 'platform', $2, $3::text::jsonb, null, null, false, array[$4::uuid], false)`,
+        [packageId, `handback-late:${createHash("sha256").update(paths.join("\n")).digest("hex").slice(0, 16)}`,
+          JSON.stringify({ from: "handback-late", paths: paths.slice(0, 200), title: `${paths.length} ${paths.length === 1 ? "page" : "pages"} came back from the computer after the course was taken back`, detail: "Check them, or ask the assistant to check them (Assistant: ask about the whole course)." }),
+          userId]);
+    },
+  };
+}
+
+export type { HandBackOutcome, HandBackStage };
+
+/** Bring a returned folder back (already unpacked): runHandBack with the server's dependencies. */
+export async function handBack(packageId: string, userId: string, files: ReadonlyMap<string, Uint8Array>, zip: Uint8Array, personName: string | null, stage: (s: HandBackStage) => void): Promise<HandBackOutcome | Refusal> {
+  const sql = directDb();
+  const c = await courseRepo(packageId);
+  if (!sql || !c) return { ok: false, status: 503, message: "This course can't be reached right now. Try again in a few minutes." };
+  if ((await roleOf(sql, packageId, userId)) !== "owner") return { ok: false, status: 403, message: "Only the course owner can bring it back." };
+  return runHandBack({ packageId, files, bundleSha: sha256(zip), personName }, handBackDeps(sql, packageId, userId, c), stage);
+}
+
+/** Where a return stands (advancing it first: the worker does the same every half minute). */
+export async function handBackStatus(handbackId: string): Promise<{ status: string; message: string | null; done: number; total: number; result: Record<string, unknown> | null; handoutId: string; late: boolean } | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  await sql.query(`select public.handback_advance($1::uuid)`, [handbackId]);
+  const { rows } = await sql.query<{ status: string; message: string | null; result: Record<string, unknown> | null; handout_id: string; late: boolean; total: number; done: number }>(
+    `select b.status, b.message, b.result, b.handout_id::text, b.late, cardinality(b.queue_rows) as total,
+            (select count(*)::int from public.write_queue q where q.id = any (b.queue_rows) and q.status = 'done') as done
+       from public.handbacks b where b.id = $1::uuid`, [handbackId]);
+  const r = rows[0];
+  return r ? { status: r.status, message: r.message, done: r.done, total: r.total, result: r.result, handoutId: r.handout_id, late: r.late } : null;
+}

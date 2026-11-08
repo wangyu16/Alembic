@@ -18,6 +18,7 @@ import { doorCPass } from "./door-c-loop";
 import { publishPass } from "./publish-loop";
 import { siteBuildPass } from "./site-build-loop";
 import { agentKeysFromEnv, agentPass, instaboxSandbox } from "./agent-loop";
+import { handoutLogPass } from "./handout-loop";
 import { childProcessBuilder } from "./orz-site-builder";
 import { fileURLToPath } from "node:url";
 
@@ -74,6 +75,8 @@ if (databaseUrl && appId && appKey) {
         : []),
       // Each website build runs in its own child process (bundled next to this file as site-child.mjs).
       { name: "site-build", everyMs: 10_000, run: () => siteBuildPass({ sql, appId, privateKey: appKey, log, site }) },
+      // Alembic's own log entries queued while a course was on a computer, appended after the computer's (hand-out-v3 §5).
+      { name: "handout-log", everyMs: 60_000, run: () => handoutLogPass({ sql, appId, privateKey: appKey, log }) },
       // The course assistant (C4): on only where a sandbox, the agent keys and the public host are set.
       ...(agentSandbox && agentKeys.length && agentHost
         ? [{ name: "agent", everyMs: 15_000, run: () => agentPass({ sql, sandbox: agentSandbox, keys: agentKeys, host: agentHost, holder, log }) }]

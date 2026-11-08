@@ -59,7 +59,9 @@ function safeName(raw: string): { path: string } | { why: string } {
   return { path: segs.filter((s) => s !== "" && s !== ".").join("/") };
 }
 
-export function readCourseZip(zip: Uint8Array): CourseZip {
+/** `maxFiles`: a course brought back from a computer may hold more files than one brought in (hand-out-v3 §10). */
+export function readCourseZip(zip: Uint8Array, opts: { maxFiles?: number } = {}): CourseZip {
+  const maxFiles = opts.maxFiles ?? BRING_IN_MAX_FILES;
   const fail = (...problems: string[]): CourseZip => ({ ok: false, problems });
   if (zip.length > BRING_IN_MAX_BYTES) return fail(`The zip is larger than ${BRING_IN_MAX_LABEL}, the most that can be brought in at once.`);
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -72,8 +74,8 @@ export function readCourseZip(zip: Uint8Array): CourseZip {
   const count = v.getUint16(eocd + 10, true);
   const cdSize = v.getUint32(eocd + 12, true);
   const cdStart = v.getUint32(eocd + 16, true);
-  if (count === 0xffff || cdStart === 0xffffffff) return fail(`The zip holds more than ${BRING_IN_MAX_FILES} files, the most a course can bring in.`);
-  if (count > BRING_IN_MAX_FILES) return fail(`The zip holds ${count} files; at most ${BRING_IN_MAX_FILES} can be brought in.`);
+  if (count === 0xffff || cdStart === 0xffffffff) return fail(`The zip holds more than ${maxFiles} files, the most a course can bring in.`);
+  if (count > maxFiles) return fail(`The zip holds ${count} files; at most ${maxFiles} can be brought in.`);
   if (cdStart + cdSize > eocd) return fail("The zip is damaged (its list of files is cut short). Zip the course folder again.");
 
   type Entry = { name: string; method: number; packed: number; size: number; crc: number; local: number };

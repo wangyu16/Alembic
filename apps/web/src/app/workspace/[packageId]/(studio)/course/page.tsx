@@ -20,6 +20,10 @@ import { LocalTime } from "@/lib/local-time";
 import { pageName as readyName } from "@/lib/page-name";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { withWaitingStatus } from "@/lib/pending-status-map";
+import { lastHandout, openHandout } from "@/lib/handout";
+import { HANDOUT_LIMITS } from "@alembic/package-ops";
+import { HandoutPanel } from "./handout-panel";
+import { takeBackAction } from "./handout-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -85,6 +89,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const readyOffer = offerRow && Array.isArray(offerPaths) && offerPaths.length
     ? { id: offerRow.id as string, count: offerPaths.length, names: (offerPaths as unknown[]).filter((p): p is string => typeof p === "string").slice(0, 6).map((p) => readyName(p)) }
     : null;
+  // Hand to my computer and back (design §7.5 b): the owner's only.
+  const handout = role === "owner" ? await openHandout(packageId).catch(() => null) : null;
+  const lastOut = role === "owner" && !handout ? await lastHandout(packageId).catch(() => null) : null;
   const partOf = new Map(CHAPTER_PARTS.map((x) => [x.label, x.part]));
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
@@ -211,6 +218,11 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       </ol>
       {o.chapters.length === 0 && docs.length === 0 ? <p className="mt-6 text-muted">No documents yet.</p> : null}
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
+      {role === "owner" ? (
+        <HandoutPanel packageId={packageId} out={handout ? { at: handout.at, returning: handout.state === "returning" } : null}
+          lateOk={lastOut?.state === "taken-back" || lastOut?.state === "back"} maxBytes={HANDOUT_LIMITS.zipBytes} maxLabel="100 MB"
+          takeBack={takeBackAction.bind(null, packageId)} />
+      ) : null}
       {mayAddChapters ? (
         <details className="panel p-4" data-testid="add-chapters" open={o.chapters.length <= 1}>
           <summary className="cursor-pointer font-medium">Add chapters</summary>

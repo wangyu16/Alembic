@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { GitHubClient, installationTokenSource, workingRepo } from "@alembic/github-bridge";
 import { drainCourse, itemsForLandedChange, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
 import { fileKind, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { adaptiveReads } from "./adaptive-reads";
 
 export interface CommitterConfig {
   sql: SqlClient;
@@ -55,7 +56,8 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
   const client = new GitHubClient(installationTokenSource({
     appId: cfg.appId, privateKey: cfg.privateKey, installationId: Number(c!.installation_id), repositories: [coords.repo],
   }));
-  const repo = workingRepo(client, coords);
+  // A change of thousands of files (a course brought back from a computer) reads each commit whole (hand-out-v3 §11).
+  const repo = adaptiveReads(workingRepo(client, coords), client, coords);
   const raw = new SqlQueueStore(cfg.sql);
   const payloads = new Map<string, QueueRow>();
   // Every method of the SQL store passes through (blobKnown went missing once: uploads were all refused live);

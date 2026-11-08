@@ -6,6 +6,8 @@ import { githubBusy } from "@/lib/github-busy";
 import { StudioShell } from "./studio-shell";
 import { raiseUpdateOffer, retireOldOffers } from "@/lib/update-offer";
 import { refreshUpstream } from "@/lib/upstream";
+import { openHandout } from "@/lib/handout";
+import { HandoutBanner } from "./handout-banner";
 
 /**
  * A v3 course's studio (workspace UI v3): the pages of this route group live inside one full-screen shell (a compact
@@ -34,6 +36,8 @@ export default async function CourseLayout({ children, panel, params }: { childr
   // each Publish of the original.
   if (role === "owner" || role === "deputy") await refreshUpstream(packageId, user.id).catch((e) => console.error("upstream:", (e as Error).message));
   await retireOldOffers(packageId);
+  // A course handed to a computer says so on every page (design §7.5 b).
+  const handout = await openHandout(packageId).catch(() => null);
   const [{ data: course }, { data: needs }, theme] = await Promise.all([
     supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
     supabase.from("needs_you").select("addressed_to, payload, answer").eq("package_id", packageId).in("state", ["waiting", "shown"]),
@@ -47,6 +51,7 @@ export default async function CourseLayout({ children, panel, params }: { childr
   const handle = (user.user_metadata?.["user_name"] as string | undefined) ?? (user.user_metadata?.["full_name"] as string | undefined) ?? null;
   return (
     <StudioShell packageId={packageId} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>
+      {handout ? <HandoutBanner packageId={packageId} name={handout.name} at={handout.at} mine={handout.by === user.id} returning={handout.state === "returning"} /> : null}
       {children}
       {/* The side panel (assistant, Needs you) opened from a course page; the page stays beneath it. */}
       {panel}

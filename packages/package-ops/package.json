@@ -5,7 +5,8 @@
   "description": "UI-independent package operations (create/save/etc.) over a pluggable PackageStore. The editor UI is a replaceable client of this API.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./coursewerk-release": "./src/coursewerk-release.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

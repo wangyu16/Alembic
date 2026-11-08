@@ -25,6 +25,11 @@ export const SCHEDULES: readonly Schedule[] = [
   { name: "gateway-capture-retry", everyMs: 5 * 60_000, rpc: "gateway_capture_pending" },
   // Granted credit past its date, recorded as expired (§1, L.2).
   { name: "ledger-expire-lots", everyMs: 60 * 60_000, rpc: "ledger_expire_lots" },
+  // A course brought back from a computer: finished once its changes landed, refused if one didn't, failed when a
+  // return was abandoned half-way (hand-out-v3 §11).
+  { name: "handback-advance", everyMs: 30_000, rpc: "handback_advance" },
+  // A course on a computer for 30 days or more reminds its owner in Needs you (hand-out-v3 §8).
+  { name: "handout-reminders", everyMs: 60 * 60_000, rpc: "handout_reminders" },
 ];
 
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<unknown>;

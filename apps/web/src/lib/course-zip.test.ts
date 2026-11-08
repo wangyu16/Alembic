@@ -96,3 +96,14 @@ describe("readCourseZip (bring in from my computer)", () => {
     expect(problems.some((p) => /b\.md.*doesn't unpack to what the zip says/.test(p))).toBe(true);
   });
 });
+
+describe("readCourseZip for a course brought back from a computer (hand-out-v3 §10)", () => {
+  it("takes a larger file count when asked, and still refuses past it", () => {
+    const files: Zippable = {};
+    for (let i = 0; i <= BRING_IN_MAX_FILES; i++) files[`f/${i}.md`] = new TextEncoder().encode("x");
+    const z = zipSync(files);
+    expect(readCourseZip(z).ok).toBe(false);
+    expect(readCourseZip(z, { maxFiles: BRING_IN_MAX_FILES + 1 }).ok).toBe(true);
+    expect(readCourseZip(z, { maxFiles: BRING_IN_MAX_FILES })).toMatchObject({ ok: false, problems: [`The zip holds ${BRING_IN_MAX_FILES + 1} files; at most ${BRING_IN_MAX_FILES} can be brought in.`] });
+  });
+});

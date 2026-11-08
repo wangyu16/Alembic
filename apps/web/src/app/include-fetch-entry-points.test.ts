@@ -146,6 +146,8 @@ describe("entry points that make the server fetch (security loop r1, M5)", () =>
   it("[P5.S.6.b] the inventory of such entry points is pinned (a new one needs review)", () => {
     expect(REACHING).toEqual([
       "app/api/agent/ai/v1/messages/route.ts",
+      // Hand to my computer (hand-out-v3 §3): the owner's own sources, by 60-second links the server makes itself.
+      "app/api/hand-out/[packageId]/route.ts",
       "app/api/preview/route.ts",
       "app/api/try/route.ts",
       "app/workspace/[packageId]/collection-actions.ts",

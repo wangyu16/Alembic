@@ -1,0 +1,175 @@
+/**
+ * Running the course type's own record tools from its pinned job release (hand-out-v3 §9). Alembic keeps no copy of
+ * Coursewerk's chain logic: the hand-back's chain check is Coursewerk's `scripts/records_check.mjs`, and a queued log
+ * entry's record is built by Coursewerk's `nextRecord` (`scripts/lib/records/log.mjs`), both from the same release the
+ * job sandbox gets (by checksum), unpacked once into a local cache and run with node in a child process.
+ *
+ * Node only (file system, child processes): imported as `@alembic/package-ops/coursewerk-release`, never through the
+ * package's index (a client bundle can't hold child processes). The caller supplies the release's bytes (the bucket).
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { ReleaseUnavailable, type ChainCheck, type LogEntry } from "./handout";
+
+export { ReleaseUnavailable, type ChainCheck, type LogEntry };
+
+/** The most a release may unpack to (the archive is at most 200 MB). */
+const MAX_UNPACKED = 600 * 1024 * 1024;
+
+function field(b: Uint8Array, at: number, len: number): string {
+  const s = b.subarray(at, at + len);
+  const end = s.indexOf(0);
+  return new TextDecoder().decode(end >= 0 ? s.subarray(0, end) : s);
+}
+const octal = (b: Uint8Array, at: number, len: number) => parseInt(field(b, at, len).trim() || "0", 8);
+
+/** Regular files of a .tar.gz (pax and GNU long names; links and folders skipped), paths cleaned of "./". */
+export function untarGz(gz: Uint8Array): Map<string, Uint8Array> {
+  const tar = gunzipSync(gz, { maxOutputLength: MAX_UNPACKED });
+  const out = new Map<string, Uint8Array>();
+  let off = 0;
+  let next: string | null = null;
+  while (off + 512 <= tar.length) {
+    const h = tar.subarray(off, off + 512);
+    if (h.every((x) => x === 0)) break;
+    const size = octal(h, 124, 12);
+    const type = String.fromCharCode(h[156] || 48);
+    const data = tar.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === "x") {
+      const m = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(new TextDecoder().decode(data));
+      next = m ? m[1]! : null;
+      continue;
+    }
+    if (type === "g") continue;
+    if (type === "L") { next = field(data, 0, data.length); continue; }
+    const prefix = field(h, 345, 155);
+    const name = next ?? (prefix ? `${prefix}/${field(h, 0, 100)}` : field(h, 0, 100));
+    next = null;
+    if (type !== "0" && type !== "\0") continue;
+    const clean = posix.normalize(name).replace(/^(\.\/)+/, "");
+    if (!clean || clean.startsWith("/") || clean.split("/").includes("..")) continue;
+    out.set(clean, data);
+  }
+  return out;
+}
+
+/**
+ * The release unpacked in `<cacheRoot>/<sha256>/` (marked complete only once whole), fetching it when it isn't there.
+ * The bytes must match the pinned checksum and size: anything else is `ReleaseUnavailable`, never a half-trusted tree.
+ */
+export async function ensureRelease(
+  release: { sha256: string; bytes: number },
+  fetchBytes: () => Promise<Uint8Array>,
+  cacheRoot = join(tmpdir(), "alembic-coursewerk"),
+): Promise<string> {
+  if (!/^[0-9a-f]{64}$/.test(release.sha256)) throw new ReleaseUnavailable("not a release checksum");
+  const dir = join(cacheRoot, release.sha256);
+  if (existsSync(join(dir, ".complete"))) return dir;
+  let bytes: Uint8Array;
+  try { bytes = await fetchBytes(); } catch (e) { throw new ReleaseUnavailable(`the release can't be fetched: ${(e as Error).message}`); }
+  if (bytes.length !== release.bytes || createHash("sha256").update(bytes).digest("hex") !== release.sha256) {
+    throw new ReleaseUnavailable("the release doesn't match its checksum");
+  }
+  let files: Map<string, Uint8Array>;
+  try { files = untarGz(bytes); } catch (e) { throw new ReleaseUnavailable(`the release can't be unpacked: ${(e as Error).message}`); }
+  mkdirSync(cacheRoot, { recursive: true });
+  const tmp = mkdtempSync(join(cacheRoot, ".unpack-"));
+  try {
+    for (const [p, b] of files) {
+      const full = join(tmp, p);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, b);
+    }
+    writeFileSync(join(tmp, ".complete"), release.sha256);
+    try { renameSync(tmp, dir); } catch { /* another process placed it first */ }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  if (!existsSync(join(dir, ".complete"))) throw new ReleaseUnavailable("the release couldn't be placed");
+  return dir;
+}
+
+/** Fetch a pinned release from the private bucket through Supabase's storage API (worker and web alike). */
+export function bucketRelease(url: string, serviceKey: string, sha256: string, fetchImpl: typeof fetch = fetch): () => Promise<Uint8Array> {
+  return async () => {
+    const r = await fetchImpl(`${url.replace(/\/+$/, "")}/storage/v1/object/assistant-releases/${sha256}.tar.gz`, {
+      headers: { authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!r.ok) throw new Error(`the bucket answered ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+}
+
+function run(args: string[], input: string | null, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+      const code = err ? (typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1) : 0;
+      resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+    });
+    if (input !== null) child.stdin?.end(input);
+  });
+}
+
+const LOG_PART = /^private\/coursewerk\/LOG(?:\.(\d+))?\.jsonl$/;
+
+/**
+ * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log>`): the returned decision-log
+ * parts (`path → text`) are written into a temporary folder in Alembic's layout, the log as it was handed out into a
+ * file beside it. Only the log is read by the check, so only the log is written. Fails closed: a check that can't
+ * run, or answers with something that isn't its JSON, is a problem, never a pass.
+ */
+export async function runChainCheck(releaseDir: string, returnedLog: ReadonlyMap<string, string>, earlier: string, timeoutMs = 120_000): Promise<ChainCheck> {
+  const script = join(releaseDir, "scripts", "records_check.mjs");
+  if (!existsSync(script)) throw new ReleaseUnavailable("this release has no chain check");
+  const work = mkdtempSync(join(tmpdir(), `alembic-chain-${randomBytes(4).toString("hex")}-`));
+  try {
+    const root = join(work, "course");
+    mkdirSync(join(root, "private", "coursewerk"), { recursive: true });
+    for (const [p, t] of returnedLog) if (LOG_PART.test(p)) writeFileSync(join(root, p), t, "utf8");
+    const earlierFile = join(work, "earlier.jsonl");
+    writeFileSync(earlierFile, earlier, "utf8");
+    const r = await run([script, "--root", root, "--extends", earlierFile], null, timeoutMs);
+    let out: { ok?: unknown; problems?: unknown; log?: { records?: unknown; head?: unknown } };
+    try { out = JSON.parse(r.stdout) as typeof out; } catch { return { ok: false, problems: [`the records check didn't answer (${(r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.code}`})`], records: null, head: null }; }
+    const problems = Array.isArray(out.problems) ? out.problems.map(String) : [];
+    const ok = out.ok === true && r.code === 0 && problems.length === 0;
+    return { ok, problems: ok ? [] : problems.length ? problems : ["the records check refused the log"], records: typeof out.log?.records === "number" ? out.log.records : null, head: typeof out.log?.head === "string" ? out.log.head : null };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const DRIVER = `
+import { pathToFileURL } from "node:url";
+const lib = process.argv[1];
+const { nextRecord } = await import(pathToFileURL(lib).href);
+let raw = ""; for await (const c of process.stdin) raw += c;
+const { log, entries } = JSON.parse(raw);
+let text = log; const lines = [];
+for (const e of entries) {
+  const r = nextRecord(text, e);
+  const line = JSON.stringify(r) + "\\n";
+  text += line; lines.push(line);
+}
+process.stdout.write(JSON.stringify({ lines }));
+`;
+
+/**
+ * The records for `entries`, appended in order after `log` (the whole log, its parts joined), built by Coursewerk's
+ * own `nextRecord` (it verifies the log first and refuses an entry it wouldn't write). Returns the new lines.
+ */
+export async function buildLogLines(releaseDir: string, log: string, entries: readonly LogEntry[], timeoutMs = 120_000): Promise<string[]> {
+  const lib = join(releaseDir, "scripts", "lib", "records", "log.mjs");
+  if (!existsSync(lib)) throw new ReleaseUnavailable("this release has no log writer");
+  const r = await run(["--input-type=module", "-e", DRIVER, lib], JSON.stringify({ log, entries }), timeoutMs);
+  if (r.code !== 0) throw new Error(`the log entries can't be written: ${(r.stderr || r.stdout).trim().split("\n").slice(-1)[0]?.slice(0, 300) ?? `exit ${r.code}`}`);
+  const out = JSON.parse(r.stdout) as { lines?: unknown };
+  if (!Array.isArray(out.lines) || out.lines.length !== entries.length || !out.lines.every((l) => typeof l === "string" && l.endsWith("\n"))) throw new Error("the log writer answered with something else");
+  return out.lines as string[];
+}

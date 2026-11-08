@@ -64,3 +64,5 @@ export { writeTarGz } from "./tar-write";
 export * from "./course-update";
 export * from "./upstream-v3";
 export * from "./page-name";
+export * from "./handout";
+export * from "./handout-sql";

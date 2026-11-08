@@ -1,0 +1,203 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Since } from "../handout-banner";
+
+type Result = { changed?: number; added?: number; removed?: number; records?: number; keptPictures?: number; leftOut?: Array<{ path: string; why: string }>; leftOutCount?: number };
+type Line =
+  | { stage: "checking" | "records" | "saving" }
+  | { stage: "landing"; done: number; total: number }
+  | { done: true; ok: true; status: "done" | "landing"; late: boolean; repeat: boolean; result: Result }
+  | { done: true; ok: false; message: string; problems?: string[] };
+
+type State =
+  | { at: "idle" }
+  | { at: "uploading"; percent: number | null }
+  | { at: "checking" | "records" | "saving" }
+  | { at: "landing"; done: number; total: number }
+  | { at: "failed"; message: string; problems: string[] }
+  | { at: "back"; text: string; leftOut: Array<{ path: string; why: string }>; more: number };
+
+const NOW = { checking: "Checking the folder…", records: "Checking the course's records…", saving: "Saving the changes…" } as const;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function describe(r: Result, late: boolean, repeat: boolean, landing: boolean): string {
+  if (repeat && !landing) return "This folder was already brought back; nothing changed.";
+  const parts = [r.changed ? plural(r.changed, "page changed", "pages changed") : "", r.added ? `${r.added} added` : "", r.removed ? `${r.removed} removed` : ""].filter(Boolean);
+  const pages = parts.length ? parts.join(", ") : "no page changed";
+  if (landing) return `It is going in (${pages}). It finishes by itself; this page shows when it's back.`;
+  if (late) return `The page changes came in (${pages}), as changes made elsewhere. The course's records stay as they were.`;
+  return `The course is back in Alembic: ${pages}${r.records ? `, and its records` : ""}.${r.keptPictures ? ` ${plural(r.keptPictures, "picture", "pictures")} removed on the computer ${r.keptPictures === 1 ? "is" : "are"} still here: remove ${r.keptPictures === 1 ? "it" : "them"} in Alembic if you meant to.` : ""}`;
+}
+
+/** Choose the zipped folder and send it, each stage shown as it happens (bring-in's way). */
+function BringBack({ packageId, maxBytes, maxLabel, late }: { packageId: string; maxBytes: number; maxLabel: string; late: boolean }) {
+  const router = useRouter();
+  const [file, setFile] = useState<File | null>(null);
+  const [state, setState] = useState<State>({ at: "idle" });
+  const input = useRef<HTMLInputElement | null>(null);
+  const busy = state.at === "uploading" || state.at === "checking" || state.at === "records" || state.at === "saving" || state.at === "landing";
+  const tooLarge = !!file && file.size > maxBytes;
+
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file || tooLarge || busy) return;
+    setState({ at: "uploading", percent: 0 });
+    const r = new XMLHttpRequest();
+    let read = 0, finished = false;
+    const take = () => {
+      const text = r.responseText;
+      let nl: number;
+      while ((nl = text.indexOf("\n", read)) >= 0) {
+        const raw = text.slice(read, nl);
+        read = nl + 1;
+        let line: Line;
+        try { line = JSON.parse(raw) as Line; } catch { continue; }
+        if ("stage" in line) setState(line.stage === "landing" ? { at: "landing", done: line.done, total: line.total } : { at: line.stage });
+        else if (line.ok) {
+          finished = true;
+          const leftOut = line.result.leftOut ?? [];
+          setState({ at: "back", text: describe(line.result, line.late, line.repeat, line.status === "landing"), leftOut, more: Math.max(0, (line.result.leftOutCount ?? leftOut.length) - leftOut.length) });
+          setFile(null);
+          if (input.current) input.current.value = "";
+          router.refresh();
+        } else {
+          finished = true;
+          setState({ at: "failed", message: line.message, problems: line.problems ?? [] });
+        }
+      }
+    };
+    r.open("POST", `/api/hand-back/${encodeURIComponent(packageId)}`);
+    r.setRequestHeader("content-type", "application/zip");
+    r.upload.onprogress = (ev) => setState({ at: "uploading", percent: ev.lengthComputable ? Math.round((ev.loaded / ev.total) * 100) : null });
+    r.upload.onload = () => setState((s) => (s.at === "uploading" ? { at: "checking" } : s));
+    r.onprogress = () => { if (r.status === 200) take(); };
+    r.onload = () => {
+      if (r.status === 200) { take(); if (!finished) setState({ at: "failed", message: "The answer was cut short. Reload the page to see whether the course is back; if not, send the same zip again.", problems: [] }); return; }
+      let message = r.status === 413 ? `That zip is larger than ${maxLabel}, the most that can be brought back at once.` : "The course couldn't be brought back. Please try again.";
+      try { message = (JSON.parse(r.responseText) as { message?: string }).message ?? message; } catch { /* a front-door page */ }
+      setState({ at: "failed", message, problems: [] });
+    };
+    r.onerror = () => setState({ at: "failed", message: "Couldn't reach Alembic. You still have the zip; try again.", problems: [] });
+    r.send(file);
+  };
+
+  return (
+    <form onSubmit={send} className="mt-3 flex flex-col gap-2" data-testid={late ? "hand-back-late-form" : "hand-back-form"}>
+      <label className="flex min-w-0 flex-col gap-1 text-sm">
+        The zipped course folder <span className="text-muted">(zip the course folder itself; your sources&apos; folder beside it isn&apos;t needed; at most {maxLabel})</span>
+        <input ref={input} type="file" accept=".zip,application/zip" required disabled={busy} className="input"
+          onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setState(f && f.size > maxBytes ? { at: "failed", message: `That zip is ${(f.size / (1024 * 1024)).toFixed(1)} MB; at most ${maxLabel} can be brought back at once.`, problems: [] } : { at: "idle" }); }} />
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !file || tooLarge} aria-busy={busy}>{busy ? "Bringing it back…" : late ? "Bring in its page changes" : "Bring it back"}</button>
+        {busy ? (
+          <span role="status" className="text-sm text-muted">
+            {state.at === "uploading" ? `Sending the zip…${state.percent !== null ? ` ${state.percent}%` : ""}` : state.at === "landing" ? `Putting the changes in… (${state.done} of ${state.total})` : NOW[state.at as keyof typeof NOW]}
+          </span>
+        ) : null}
+      </div>
+      {state.at === "failed" ? (
+        <div role="alert" className="text-sm text-danger">
+          <p>{state.message}</p>
+          {state.problems.length ? <ul className="mt-1 list-disc pl-5">{state.problems.map((p, k) => <li key={k}>{p}</li>)}</ul> : null}
+        </div>
+      ) : null}
+      {state.at === "back" ? (
+        <div role="status" className="text-sm">
+          <p className="text-ok">{state.text}</p>
+          {state.leftOut.length ? (
+            <>
+              <p className="mt-1 text-muted">Left out:</p>
+              <ul className="list-disc pl-5 text-muted">{state.leftOut.map((x) => <li key={x.path} className="break-all">{x.path}: {x.why}</li>)}</ul>
+              {state.more ? <p className="text-muted">…and {state.more} more.</p> : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </form>
+  );
+}
+
+/**
+ * Work on the course on my computer (design §7.5 b), for the owner: hand it out (one click: the folder downloads),
+ * download it again, bring it back, or take it back without the computer.
+ */
+export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeBack }: {
+  packageId: string;
+  out: { at: string; returning: boolean } | null;
+  lateOk: boolean;
+  maxBytes: number;
+  maxLabel: string;
+  takeBack: () => Promise<void>;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const download = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/hand-out/${encodeURIComponent(packageId)}`, { method: "POST" });
+      if (!r.ok || !(r.headers.get("content-type") ?? "").includes("zip")) {
+        let message = "The course couldn't be handed out. Please try again.";
+        try { message = ((await r.json()) as { message?: string }).message ?? message; } catch { /* not ours */ }
+        setError(message);
+        return;
+      }
+      const blob = await r.blob();
+      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? "course.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      router.refresh();
+    } catch {
+      setError("Couldn't reach Alembic. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section id="on-my-computer" className="panel p-4 lg:col-span-2" data-testid="handout-panel">
+      <h2 className="font-medium">{out ? (out.returning ? "Being brought back from your computer" : <>On your computer since <Since at={out.at} /></>) : "Work on it on your computer"}</h2>
+      {!out ? (
+        <>
+          <p className="mt-1 text-sm text-muted">
+            Hand the course to your computer to work on it there with Coursewerk. You get one zipped folder, with the
+            sources you uploaded beside it. Everyone can keep editing here; the assistant waits until the course comes back.
+          </p>
+          <button type="button" className="btn btn-primary btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>
+        </>
+      ) : out.returning ? (
+        <p className="mt-1 text-sm text-muted">Its changes are going in. This finishes by itself.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-muted">When you&apos;re done there, bring it back: what changed only on your computer comes in; a page changed in both places keeps both versions for you to choose.</p>
+          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late={false} />
+          <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-edge-soft pt-3 text-sm">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out-again">{busy ? "Preparing the folder…" : "Download the folder again"}</button>
+            <details className="min-w-0 flex-1">
+              <summary className="cursor-pointer text-muted">Take it back without the computer…</summary>
+              <form action={takeBack} className="mt-2">
+                <p>The course stays as it is here, and the assistant can work on it again. If you bring the folder back later, only its page changes come in.</p>
+                <button className="btn btn-ghost btn-sm mt-2" data-testid="take-back">Take it back</button>
+              </form>
+            </details>
+          </div>
+        </>
+      )}
+      {error ? <p role="alert" className="mt-2 text-sm text-danger">{error}</p> : null}
+      {!out && lateOk ? (
+        <details className="mt-4 border-t border-edge-soft pt-3 text-sm">
+          <summary className="cursor-pointer text-muted">Bring in a folder you took back without the computer</summary>
+          <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course&apos;s records stay as they are.</p>
+          <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late />
+        </details>
+      ) : null}
+    </section>
+  );
+}
