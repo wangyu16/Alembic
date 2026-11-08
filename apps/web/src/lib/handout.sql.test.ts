@@ -25,7 +25,7 @@ async function start(p: string, by: string, files: Record<string, string> = { "s
 }
 const state = async (p: string) => (await db.query<{ state: string }>(`select state from public.agent_sessions where package_id = $1`, [p])).rows[0]?.state;
 const handout = async (id: string) => (await db.query<{ state: string; ended_how: string | null }>(`select state, ended_how from public.handouts where id = $1`, [id])).rows[0]!;
-const begin = async (h: string, by: string, s: string) => (await db.query<{ r: { id: string; status: string; late: boolean; repeat: boolean } }>(`select public.handback_begin($1::uuid, $2::uuid, $3) as r`, [h, by, s])).rows[0]!.r;
+const begin = async (h: string, by: string, s: string) => (await db.query<{ r: { id: string; status: string; late: boolean; repeat: boolean; attempt: number } }>(`select public.handback_begin($1::uuid, $2::uuid, $3) as r`, [h, by, s])).rows[0]!.r;
 const queueRow = (p: string, idem: string) => new SqlQueueStore(sql).insert({ packageId: p, kind: "system", idem, payload: { files: [] } });
 
 beforeAll(async () => {
@@ -84,7 +84,7 @@ describe("returns (H.10)", () => {
   it("finished only when every change landed: the hand-out is back and the assistant goes on; the same folder again is a repeat", async () => {
     const h = (await db.query<{ id: string }>(`select id::text from public.handouts where package_id = $1 and state = 'returning'`, [pkg])).rows[0]!.id;
     const b = await begin(h, owner, V("f"));
-    const r1 = await queueRow(pkg, "hb-test-1"), r2 = await queueRow(pkg, "hb-test-2");
+    const r1 = await queueRow(pkg, `handback:${b.id}:${b.attempt}:0`), r2 = await queueRow(pkg, `handback:${b.id}:${b.attempt}:1`);
     await db.query(`select public.handback_staged($1::uuid, $2::uuid[], '{"changed":1}'::jsonb)`, [b.id, [r1, r2]]);
     await db.query(`update public.write_queue set status = 'done' where id = $1`, [r1]);
     expect((await db.query<{ n: number }>(`select public.handback_advance() as n`)).rows[0]!.n).toBe(0);
@@ -101,7 +101,7 @@ describe("returns (H.10)", () => {
   it("a change that didn't land refuses the return with its reason, and the course is out again", async () => {
     const h = (await start(pkg, owner)).id;
     const b = await begin(h, owner, V("9"));
-    const r = await queueRow(pkg, "hb-test-3");
+    const r = await queueRow(pkg, `handback:${b.id}:${b.attempt}:0`);
     await db.query(`select public.handback_staged($1::uuid, $2::uuid[], '{}'::jsonb)`, [b.id, [r]]);
     await db.query(`update public.write_queue set status = 'refused', result = '{"reason":"private/coursewerk/LOG.jsonl: the record changed"}' where id = $1`, [r]);
     await db.query(`select public.handback_advance()`);
@@ -199,5 +199,21 @@ describe("a return that stops leaves nothing to land later (audit round 1, items
     await db.query(`select public.handback_refuse($1::uuid, 'refused', 'x', null)`, [a2.id]);
     await db.query(`update public.packages set archived_at = now() where id = $1`, [p]);
     await expect(begin(h, owner, V("4"))).rejects.toThrow(/read-only/);
+  });
+});
+
+describe("an entry Coursewerk won't write never blocks (audit round 2)", () => {
+  it("set aside with its reason: the next hand-out may start and the assistant goes on", async () => {
+    const p = await seedPackage(db, { owner });
+    const h = (await start(p, owner)).id;
+    const seq = (await db.query<{ s: string }>(`select public.handout_queue_log_entry($1, '{"type":"nope","party":{},"payload":{}}'::jsonb)::text as s`, [p])).rows[0]!.s;
+    await db.query(`select public.handout_take_back($1, $2::uuid)`, [p, owner]);
+    await expect(start(p, owner)).rejects.toThrow(/entries-pending/);
+    expect(await state(p)).toBe("paused:handout");
+    await db.query(`select public.queued_log_set_aside($1::uuid, $2::bigint, 'refusing log record: unknown log record type')`, [h, seq]);
+    expect(await state(p)).toBe("idle");
+    const row = (await db.query<{ failure: string; appended_at: string | null }>(`select failure, appended_at from public.queued_log_entries where handout_id = $1`, [h])).rows[0]!;
+    expect(row).toMatchObject({ failure: expect.stringContaining("unknown log record type"), appended_at: null });
+    expect((await start(p, owner)).existing).toBe(false);
   });
 });

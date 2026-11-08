@@ -5,7 +5,7 @@ import "server-only";
  * repository, the owner's sources, and Coursewerk's pinned release.
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitBlobSha } from "@alembic/github-bridge";
@@ -130,16 +130,19 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
         [packageId, versions.map((v) => v.path), versions.map((v) => v.version), commit]);
     },
     enqueue: (i) => new SqlQueueStore(sql).insert({ packageId, kind: "system", idem: i.idem, payload: { files: i.files, summary: i.summary }, dependsOn: i.dependsOn }),
-    async staged(id, rows, result) {
-      const { rows: r } = await sql.query<{ ok: boolean }>(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb) as ok`, [id, rows, JSON.stringify(result)]);
+    async staged(id, rows, result, attempt) {
+      const { rows: r } = await sql.query<{ ok: boolean }>(`select public.handback_staged($1::uuid, $2::uuid[], $3::text::jsonb, $4::int) as ok`, [id, rows, JSON.stringify(result), attempt ?? null]);
       return r[0]?.ok !== false;
+    },
+    async touch(id, attempt) {
+      await sql.query(`select public.handback_touch($1::uuid, $2::int)`, [id, attempt]);
     },
     async known(handoutId, bundleSha) {
       const { rows: r } = await sql.query<{ status: string }>(`select status from public.handbacks where handout_id = $1::uuid and bundle_sha256 = $2`, [handoutId, bundleSha]);
       return r[0]?.status ?? null;
     },
-    async refuse(id, status, message, problems) {
-      await sql.query(`select public.handback_refuse($1::uuid, $2, $3, $4::text::jsonb)`, [id, status, message, problems ? JSON.stringify(problems) : null]);
+    async refuse(id, status, message, problems, attempt) {
+      await sql.query(`select public.handback_refuse($1::uuid, $2, $3, $4::text::jsonb, $5::int)`, [id, status, message, problems ? JSON.stringify(problems) : null, attempt ?? null]);
     },
     async lateReview(paths) {
       await sql.query(
@@ -186,18 +189,67 @@ export async function previewBack(packageId: string, userId: string, files: Read
 }
 
 /**
- * A checked zip kept for the confirming click (30 minutes, this server's private folder): the owner doesn't send it
- * twice. A server that no longer has it asks the page to send it again.
+ * A checked zip kept for the confirming click (30 minutes): the owner doesn't send it twice. A server that no longer
+ * has it asks the page to send it again. One per person and course (a new one replaces it), the folder this server's
+ * own (0700, owned by this process's user; else a private folder of this process), at most 1 GB in all (the oldest
+ * go first), swept on every keep and every ten minutes (audit round 2, L2, L3).
  */
-const STASH = join(tmpdir(), `alembic-handback-${typeof process.getuid === "function" ? process.getuid() : "u"}`);
-const stashName = (packageId: string, userId: string, sha: string) => join(STASH, `${createHash("sha256").update(`${packageId}\n${userId}\n${sha}`).digest("hex")}.zip`);
+const STASH_MAX_BYTES = 1024 * 1024 * 1024;
+const STASH_TTL_MS = 30 * 60_000;
+let privateStash: string | null = null;
+function trustedDir(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    if (!st.isDirectory() || st.isSymbolicLink()) return false;
+    if (typeof process.getuid === "function" && st.uid !== process.getuid()) return false;
+    return (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+function stashDir(): string {
+  const dir = join(tmpdir(), `alembic-handback-${typeof process.getuid === "function" ? process.getuid() : "u"}`);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!trustedDir(dir)) {
+    // Ours but too open: close it; someone else's: use a private folder of this process instead.
+    try { if (typeof process.getuid !== "function" || lstatSync(dir).uid === process.getuid()) chmodSync(dir, 0o700); } catch { /* checked below */ }
+  }
+  if (trustedDir(dir)) return dir;
+  if (!privateStash || !trustedDir(privateStash)) privateStash = mkdtempSync(join(tmpdir(), "alembic-handback-"));
+  return privateStash;
+}
+const owner = (packageId: string, userId: string) => createHash("sha256").update(`${packageId}\n${userId}`).digest("hex").slice(0, 32);
+const stashName = (dir: string, packageId: string, userId: string, sha: string) => join(dir, `${owner(packageId, userId)}-${sha}.zip`);
+
+/** Remove kept zips past their time, then the oldest while the folder holds more than its cap. */
+export function sweepStash(): void {
+  try {
+    const dir = stashDir();
+    const now = Date.now();
+    const files = readdirSync(dir).flatMap((f) => { try { const st = statSync(join(dir, f)); return [{ f, at: st.mtimeMs, size: st.size }]; } catch { return []; } });
+    let total = 0;
+    for (const x of files.sort((a, b) => b.at - a.at)) {
+      if (now - x.at > STASH_TTL_MS || total + x.size > STASH_MAX_BYTES) { rmSync(join(dir, x.f), { force: true }); continue; }
+      total += x.size;
+    }
+  } catch (e) {
+    console.error("hand-back stash sweep:", (e as Error).message);
+  }
+}
+const g = globalThis as { __alembicStashSweep?: boolean };
+if (!g.__alembicStashSweep) {
+  g.__alembicStashSweep = true;
+  setInterval(sweepStash, 10 * 60_000).unref?.();
+}
+
 export function stashBundle(packageId: string, userId: string, zip: Uint8Array): string {
   const sha = sha256(zip);
   try {
-    mkdirSync(STASH, { recursive: true, mode: 0o700 });
-    const now = Date.now();
-    for (const f of readdirSync(STASH)) { try { if (now - statSync(join(STASH, f)).mtimeMs > 30 * 60_000) rmSync(join(STASH, f), { force: true }); } catch { /* gone */ } }
-    writeFileSync(stashName(packageId, userId, sha), zip, { mode: 0o600 });
+    const dir = stashDir();
+    const mine = `${owner(packageId, userId)}-`;
+    for (const f of readdirSync(dir)) if (f.startsWith(mine) && f !== `${mine}${sha}.zip`) rmSync(join(dir, f), { force: true });
+    writeFileSync(stashName(dir, packageId, userId, sha), zip, { mode: 0o600 });
+    sweepStash();
   } catch (e) {
     console.error("hand-back stash:", (e as Error).message);
   }
@@ -206,14 +258,15 @@ export function stashBundle(packageId: string, userId: string, zip: Uint8Array):
 export function stashedBundle(packageId: string, userId: string, sha: string): Uint8Array | null {
   if (!/^[0-9a-f]{64}$/.test(sha)) return null;
   try {
-    const b = new Uint8Array(readFileSync(stashName(packageId, userId, sha)));
+    const b = new Uint8Array(readFileSync(stashName(stashDir(), packageId, userId, sha)));
     return sha256(b) === sha ? b : null;
   } catch {
     return null;
   }
 }
 export function dropStash(packageId: string, userId: string, sha: string): void {
-  try { rmSync(stashName(packageId, userId, sha), { force: true }); } catch { /* gone */ }
+  if (!/^[0-9a-f]{64}$/.test(sha)) return;
+  try { rmSync(stashName(stashDir(), packageId, userId, sha), { force: true }); } catch { /* gone */ }
 }
 
 /** Where a return stands (advancing it first: the worker does the same every half minute). */

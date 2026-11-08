@@ -481,3 +481,34 @@ describe("audit round 1 fixes", () => {
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("taken back") });
   });
 });
+
+describe("audit round 2 fixes", () => {
+  it("an entry Coursewerk won't write is set aside with its reason; the others are appended in order, and nothing blocks", async () => {
+    const w = appendWorld(3);
+    const aside: Array<{ seq: number; reason: string }> = [];
+    const build = w.deps.build;
+    w.deps.build = async (log, es) => { if (es.some((e) => (e.payload as { k: number }).k === 2)) throw new Error("the log entries can't be written: unknown log record type"); return build(log, es); };
+    const open = w.deps.open;
+    w.deps.open = async () => { const o = await open(); return { ...o, entries: o.entries.filter((e) => !aside.some((a) => a.seq === e.seq)) }; };
+    w.deps.setAside = async (seq, reason) => { aside.push({ seq, reason }); };
+    expect(await appendQueued("h1", w.deps)).toBe("queued");
+    expect(aside).toEqual([{ seq: 2, reason: expect.stringContaining("can't be written") }]);
+    w.land();
+    expect(await appendQueued("h1", w.deps)).toBe("done");
+    expect(w.log).toBe(`${LOG1}{"k":1}\n{"k":3}\n`);
+  });
+
+  it("a staging that takes long keeps its attempt alive (touched after each picture and each queued change); stops pass the attempt", async () => {
+    const f = fakeDeps();
+    const touched: number[] = [];
+    const refused: Array<number | undefined> = [];
+    f.deps.begin = async () => ({ id: "hb-1", status: "checking", late: false, repeat: false, attempt: 3 });
+    f.deps.touch = async (_id, a) => { touched.push(a); };
+    f.deps.staged = async (_id, _r, _res, a) => { refused.push(a); return true; };
+    await runHandBack(input(returned((m) => { m.set("assets/gases/fig.png", PNG2); m.set("practice/gases.md", enc("# P2\n")); })), f.deps);
+    expect(touched.length).toBeGreaterThanOrEqual(2);
+    expect(touched.every((a) => a === 3)).toBe(true);
+    expect(refused).toEqual([3]);
+    expect([...f.queue.keys()].every((k) => k.startsWith("handback:hb-1:3:"))).toBe(true);
+  });
+});

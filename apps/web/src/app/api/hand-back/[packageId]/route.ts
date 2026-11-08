@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requestOrigin } from "@/lib/request-origin";
 import { v3Enabled } from "@/lib/db";
@@ -64,6 +65,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
       got += value.length;
     }
     if (got !== length) return json(400, { ok: false, message: "The zip didn't arrive whole. Try again." });
+    // The confirming click brings back exactly the zip that was summarised (audit round 2, L1).
+    if (bundle && createHash("sha256").update(zip).digest("hex") !== bundle) {
+      return json(409, { ok: false, message: "That isn't the zip you checked. Choose it again and look at the summary before bringing it back." });
+    }
   }
 
   const enc = new TextEncoder();

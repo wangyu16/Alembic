@@ -13,6 +13,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, r
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { isRecordsPath } from "@alembic/package-contract";
 import { ReleaseUnavailable, type ChainCheck, type LogEntry } from "./handout";
 
 export { ReleaseUnavailable, type ChainCheck, type LogEntry };
@@ -82,6 +83,9 @@ function trusted(path: string): boolean {
  * A cached release is used only from folders this process's user owns and nobody else may write; otherwise the
  * release is fetched, checked and unpacked again into a private folder of its own.
  */
+/** Private copies made because the cache couldn't be trusted: one per release per process, reused (audit round 2). */
+const privateCopies = new Map<string, string>();
+
 export async function ensureRelease(
   release: { sha256: string; bytes: number },
   fetchBytes: () => Promise<Uint8Array>,
@@ -92,6 +96,8 @@ export async function ensureRelease(
   const rootOk = trusted(cacheRoot);
   const dir = join(cacheRoot, release.sha256);
   if (rootOk && trusted(dir) && existsSync(join(dir, ".complete"))) return dir;
+  const mine = privateCopies.get(release.sha256);
+  if (mine && trusted(mine) && existsSync(join(mine, ".complete"))) return mine;
   let bytes: Uint8Array;
   try { bytes = await fetchBytes(); } catch (e) { throw new ReleaseUnavailable(`the release can't be fetched: ${(e as Error).message}`); }
   if (bytes.length !== release.bytes || createHash("sha256").update(bytes).digest("hex") !== release.sha256) {
@@ -111,8 +117,8 @@ export async function ensureRelease(
     try { renameSync(tmp, dir); } catch { /* another process placed it first */ }
     if (trusted(dir) && existsSync(join(dir, ".complete"))) { rmSync(tmp, { recursive: true, force: true }); return dir; }
   }
-  // The cache's place is taken by a folder that can't be trusted: use this private copy.
-  if (existsSync(join(tmp, ".complete"))) return tmp;
+  // The cache's place is taken by a folder that can't be trusted: use this private copy (kept for this process).
+  if (existsSync(join(tmp, ".complete"))) { privateCopies.set(release.sha256, tmp); return tmp; }
   if (trusted(dir) && existsSync(join(dir, ".complete"))) return dir;
   throw new ReleaseUnavailable("the release couldn't be placed");
 }
@@ -129,11 +135,11 @@ export function bucketRelease(url: string, serviceKey: string, sha256: string, f
   };
 }
 
-function run(args: string[], input: string | null, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(args: string[], input: string | null, timeoutMs: number, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     // Only what node needs: none of the server's settings or secrets reach Coursewerk's scripts (audit item 5).
     const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", LANG: "C.UTF-8", TZ: "UTC", HOME: tmpdir() } as unknown as NodeJS.ProcessEnv;
-    const child = execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env }, (err, stdout, stderr) => {
+    const child = execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", env, cwd }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1) : 0;
       resolve({ code, stdout: String(stdout), stderr: String(stderr) });
     });
@@ -155,16 +161,16 @@ export async function runChainCheck(releaseDir: string, returnedRecords: Readonl
     const root = join(work, "course");
     mkdirSync(join(root, "private", "coursewerk"), { recursive: true });
     for (const [p, t] of returnedRecords) {
-      // The whole private records folder (the log and every record it binds), so a check that verifies them too can
+      // Every record, private and public (the log and every record it binds), so a check that verifies them too can
       // be used without changing Alembic (hand-out-v3 §9, the request to Coursewerk). Only clean paths inside it.
       const clean = posix.normalize(p);
-      if (clean !== p || !clean.startsWith("private/coursewerk/") || clean.split("/").includes("..")) continue;
+      if (clean !== p || clean.split("/").includes("..") || !isRecordsPath(clean)) continue;
       mkdirSync(dirname(join(root, clean)), { recursive: true });
       writeFileSync(join(root, clean), t, "utf8");
     }
     const earlierFile = join(work, "earlier.jsonl");
     writeFileSync(earlierFile, earlier, "utf8");
-    const r = await run([script, "--root", root, "--extends", earlierFile], null, timeoutMs);
+    const r = await run([script, "--root", root, "--extends", earlierFile], null, timeoutMs, work);
     let out: { ok?: unknown; problems?: unknown; log?: { records?: unknown; head?: unknown } };
     try { out = JSON.parse(r.stdout) as typeof out; } catch { return { ok: false, problems: [`the records check didn't answer (${(r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.code}`})`], records: null, head: null }; }
     const problems = Array.isArray(out.problems) ? out.problems.map(String) : [];
@@ -197,7 +203,9 @@ process.stdout.write(JSON.stringify({ lines }));
 export async function buildLogLines(releaseDir: string, log: string, entries: readonly LogEntry[], timeoutMs = 120_000): Promise<string[]> {
   const lib = join(releaseDir, "scripts", "lib", "records", "log.mjs");
   if (!existsSync(lib)) throw new ReleaseUnavailable("this release has no log writer");
-  const r = await run(["--input-type=module", "-e", DRIVER, lib], JSON.stringify({ log, entries }), timeoutMs);
+  const work = mkdtempSync(join(tmpdir(), "alembic-log-"));
+  let r: Awaited<ReturnType<typeof run>>;
+  try { r = await run(["--input-type=module", "-e", DRIVER, lib], JSON.stringify({ log, entries }), timeoutMs, work); } finally { rmSync(work, { recursive: true, force: true }); }
   if (r.code !== 0) throw new Error(`the log entries can't be written: ${(r.stderr || r.stdout).trim().split("\n").slice(-1)[0]?.slice(0, 300) ?? `exit ${r.code}`}`);
   const out = JSON.parse(r.stdout) as { lines?: unknown };
   if (!Array.isArray(out.lines) || out.lines.length !== entries.length || !out.lines.every((l) => typeof l === "string" && l.endsWith("\n"))) throw new Error("the log writer answered with something else");

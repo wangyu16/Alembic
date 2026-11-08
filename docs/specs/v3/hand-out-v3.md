@@ -67,6 +67,9 @@ gets one, `take from Alembic` can place them (Coursewerk's change, not Alembic's
   entries appended when that change has landed. Each entry is appended exactly once: the entries are tied to the one
   queued change (`append_row`) before it runs; a refused change unties them.
 - The assistant resumes only when the hand-out has ended **and** no queued entry is left.
+- An entry Coursewerk's `nextRecord` refuses to write (a malformed producer's entry) is **set aside**
+  (`queued_log_entries.failed_at`, with Coursewerk's reason): found one by one when a batch is refused, never appended,
+  and it no longer blocks the assistant or a later hand-out. It stays in the table for diagnosis.
 - **Owner flag:** Alembic writes no log entries for people's edits yet (§18.4: "until FC-16 v1, Alembic writes no
   log"; the entry format for "edits by named people" is Coursewerk's, charter D20). So today the queue is built,
   tested and wired, but has no producer: `handout_queue_log_entry` is the one call a producer makes.
@@ -77,7 +80,9 @@ The owner chooses the zipped course folder on the course page (the upload path, 
 sent and checked at once (`?step=check`) and **nothing changes**: the page says what bringing it back would do ("12
 pages changed, 3 removed, 340 records, 2 left out"), with one **Bring it back** button. Only that click claims the
 return (`handback_begin`); the server keeps the checked zip for 30 minutes so it isn't sent twice (sent again
-automatically if the server lost it). The checks, in order, failing closed:
+automatically if the server lost it). The kept zip is one per person and course (a new check replaces it), in a
+folder of this server's own (0700, owned by its user, else a private folder of the process), at most 1 GB in all,
+swept on every keep and every ten minutes; a confirming click with a zip of another hash is refused. The checks, in order, failing closed:
 
 1. **Which hand-out:** the folder's `.alembic/handout.json`, else the course's latest hand-out. A folder of another
    course is refused ("This is the folder of another course"). A zip whose top holds neither `alembic.json` nor the
@@ -154,8 +159,9 @@ A worker schedule (hourly) raises, for a hand-out `out` for 30 days or more, a N
 - The child process gets a minimal environment (`PATH`, `LANG`, `TZ`, a temp `HOME`): none of the server's settings
   or secrets reach Coursewerk's scripts. The release cache is `<tmp>/alembic-coursewerk-<uid>/` (0700); a cached
   release is used only from folders this process's user owns and nobody else may write, else it is fetched,
-  checked and unpacked again privately.
-- **The whole private records folder** is written for the check, not only the log, so a check that also verifies
+  checked and unpacked again privately, once per process (reused after).
+- The child process runs in its own temporary folder (never the server's, which holds its settings).
+- **Every record, private and public** (`private/coursewerk/`, `provenance/coursewerk/`) is written for the check, not only the log, so a check that also verifies
   the records the log binds can be used without changing Alembic. **Request to Coursewerk (open):** a
   `records_check` mode that verifies the records the log binds (dispatch records, verification parts, units) besides
   the chain; until then a rewritten dispatch record or part lands unchecked (it is Coursewerk's to catch at its next
@@ -194,7 +200,11 @@ keys are `handback:<id>:<attempt>:<k>`, so a bundle brought back again after a r
 never the old refused ones. Whenever a return stops (refused, failed, abandoned, timed out, taken back, or a new
 attempt begins), its changes that haven't started are bounced (`handback_cancel_rows`), so nothing of a stopped
 return lands later; a staging request that learns it was stopped (`handback_staged` answers false) stops what it
-queued. A change already being written can't be stopped and lands. A new hand-out waits until the last hand-out's
+queued. Every queue key names its attempt, and `handback_staged` / `handback_refuse` act only on the attempt that is
+live (a stopped attempt's staging can't become the next one's); a long staging touches its attempt after each picture
+and each queued change. The committer bounces a return's change whose attempt is no longer checking or landing, also
+one that was being written when the return stopped and came back to retry or was reclaimed (`committer_next`), so
+nothing of a stopped return is written later. A new hand-out waits until the last hand-out's
 queued entries are appended. A return claimed on a read-only course is refused.
 
 A return left in `checking` for 15 minutes (the web process died mid-staging) is marked failed and its hand-out goes
@@ -242,4 +252,12 @@ licence files and listed chapter parts removable (§6.3, §6.6); a zip one folde
 request to Coursewerk, §9). LOW: hand-out waits for queued entries; log last; hand-out's 200 MB limit; private
 release cache; archives least-recently-used; NFC names; read-only refused at the return; plain outcomes; take-back
 checks the account. UX: the summary before anything changes, one click to confirm (§6).
+
+## 15. Closed-loop round 2 (2026-11-07)
+
+No HIGH; 3 MEDIUM, 6 LOW, all fixed (migration 0087, code); probes adopted (`*.audit2.test.ts`). M1: staging and
+refusals match the attempt; long stagings touch it. M2: the committer bounces a stopped return's change, also one
+reclaimed or retried. Queued entries Coursewerk won't write are set aside (§5). LOW: the confirmed zip's hash; the kept
+zips per person and course, capped and swept; their folder checked as the release cache's; public records to the
+check; the child process in its own folder; one private release copy per process.
 

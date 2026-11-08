@@ -62,8 +62,6 @@ const hidden = (p: string) => p.split("/").some((s) => s.startsWith("."));
  * follow the course's licence setting (audit round 1, item 3).
  */
 const alembicOwn = (p: string) => p === "alembic.json" || p === ".gitignore" || p.startsWith(".github/") || p.startsWith(".alembic/") || p.startsWith("private/sources/") || licenceFileNames().has(p);
-/** Records handed to Coursewerk's check: the whole private records folder (the log and the records it binds). */
-const PRIVATE_RECORDS = "private/coursewerk/";
 /** Kept as text by the committer (an uploaded SVG is a picture: it goes by its blob, as an upload does). */
 const isText = (p: string) => fileKind(p) === "text";
 
@@ -154,7 +152,7 @@ export interface HandBackPlan {
   keptPictures: string[];
   /** A late return: the records it carried, not taken. */
   recordsIgnored: number;
-  /** The returned private records (path → text): the log's parts and every record it binds, for Coursewerk's check. */
+  /** The returned records, private and public (path → text): the log's parts and every record, for Coursewerk's check. */
   returnedRecords: Map<string, string>;
   /** Parts of a listed chapter missing from the folder: kept (a chapter's parts go only with the chapter). */
   keptParts: string[];
@@ -205,7 +203,7 @@ export function planHandBack(i: {
     const records = isRecordsPath(f.path);
     if (records && i.late) { recordsIgnored++; continue; }
     const bytes = "text" in f ? enc.encode(f.text) : f.bytes;
-    if (records && f.path.startsWith(PRIVATE_RECORDS) && "text" in f) returnedRecords.set(f.path, f.text);
+    if (records && "text" in f) returnedRecords.set(f.path, f.text);
     const was = i.tags[f.path];
     const now = versionTag(f.path, bytes);
     if (was === now) { unchanged++; continue; }
@@ -318,8 +316,11 @@ export interface HandBackDeps {
   /** Queue one system change (idempotent by key). */
   enqueue(i: { idem: string; files: RowFile[]; summary: string; dependsOn: string | null }): Promise<string>;
   /** The return now lands; false when it was stopped meanwhile (taken back): what it queued is then stopped too. */
-  staged(id: string, rows: string[], result: Record<string, unknown>): Promise<boolean | void>;
-  refuse(id: string, status: "refused" | "failed", message: string, problems: string[] | null): Promise<void>;
+  staged(id: string, rows: string[], result: Record<string, unknown>, attempt?: number): Promise<boolean | void>;
+  /** `attempt`: only that attempt is refused (a replaced one stops only its own changes). */
+  refuse(id: string, status: "refused" | "failed", message: string, problems: string[] | null, attempt?: number): Promise<void>;
+  /** Still staging (pictures uploading, changes queueing): keeps the attempt from being taken for abandoned. */
+  touch?(id: string, attempt: number): Promise<void>;
   /** A late return: offer the assistant's check of the pages that came in (Needs you). */
   lateReview?(paths: string[]): Promise<void>;
   /** The status of this bundle if it was brought back before (the summary says so first). */
@@ -423,8 +424,10 @@ export async function runHandBack(
   const id = claim.id, late = claim.late;
   // Each check is its own attempt: its changes get keys of their own, so a refused attempt's rows are never reused (item 2).
   const attempt = claim.attempt ?? randomUUID().slice(0, 8);
+  const n = typeof claim.attempt === "number" ? claim.attempt : undefined;
+  const touch = async () => { if (n !== undefined && deps.touch) await deps.touch(id, n); };
   const refuse = async (status: "refused" | "failed", message: string, problems: string[], raw?: string[]): Promise<HandBackOutcome> => {
-    await deps.refuse(id, status, `${message}${problems.length ? ` ${problems.slice(0, 3).join(" ")}` : ""}`, (raw ?? problems).length ? (raw ?? problems).slice(0, 100) : null);
+    await deps.refuse(id, status, `${message}${problems.length ? ` ${problems.slice(0, 3).join(" ")}` : ""}`, (raw ?? problems).length ? (raw ?? problems).slice(0, 100) : null, n);
     return { ok: false, message, problems: problems.slice(0, 100), handbackId: id };
   };
   try {
@@ -439,6 +442,7 @@ export async function runHandBack(
       if (ch.bytes) {
         const stored = await deps.storeFigure(ch.path, ch.bytes);
         rows.push({ path: ch.path, baseVersion: null, text: null, blob: stored, baseBlob: ch.baseBlob ?? null });
+        await touch();
       } else {
         if (ch.baseVersion) bases.push({ path: ch.path, version: ch.baseVersion });
         rows.push({ path: ch.path, baseVersion: ch.baseVersion ?? null, text: ch.text ?? null });
@@ -451,9 +455,10 @@ export async function runHandBack(
     for (const [k, batch] of batches.entries()) {
       const part = batches.length > 1 ? ` (part ${k + 1} of ${batches.length})` : "";
       queued.push(await deps.enqueue({ idem: `handback:${id}:${attempt}:${k}`, files: batch, summary: `${summary}${part}`, dependsOn: queued.at(-1) ?? null }));
+      await touch();
     }
     const result = summaryOf(plan, { parts: queued.length });
-    if ((await deps.staged(id, queued, result)) === false) {
+    if ((await deps.staged(id, queued, result, n)) === false) {
       return { ok: false, message: "The course was taken back while it was coming in, so nothing more came in.", problems: [], handbackId: id };
     }
     if (late && deps.lateReview) {
@@ -462,7 +467,7 @@ export async function runHandBack(
     }
     return { ok: true, handbackId: id, repeat: false, status: "landing", late, result };
   } catch (e) {
-    await deps.refuse(id, "failed", "Something went wrong while bringing it back. Drop the same zip again.", null).catch(() => {});
+    await deps.refuse(id, "failed", "Something went wrong while bringing it back. Drop the same zip again.", null, n).catch(() => {});
     throw e;
   }
 }
@@ -504,6 +509,8 @@ export interface AppendDeps {
   /** Coursewerk's records for the entries (nextRecord, from its pinned release). */
   build(log: string, entries: LogEntry[]): Promise<string[]>;
   enqueue(i: { idem: string; files: RowFile[]; summary: string }): Promise<string>;
+  /** Set aside an entry Coursewerk won't write (kept with its reason, never appended, blocking nothing). */
+  setAside?(seq: number, reason: string): Promise<void>;
   /** Tie entries `from`..`to` to the change that appends them (queued_log_tie): how many were tied. */
   tie(from: number, to: number, row: string): Promise<number>;
 }
@@ -513,13 +520,32 @@ export interface AppendDeps {
  * run from several places at once: entries tied to a change wait for it; the change's key names the entries and the
  * try, so two runs queue the same change; the change lands only on the log it was built from.
  */
-export async function appendQueued(handoutId: string, deps: AppendDeps): Promise<"done" | "waiting" | "queued"> {
+export async function appendQueued(handoutId: string, deps: AppendDeps, retried = false): Promise<"done" | "waiting" | "queued"> {
   await deps.settle();
   const { entries, attempts } = await deps.open();
   if (!entries.length) return "done";
   if (entries.some((e) => e.appendRow)) return "waiting";
   const parts = await deps.logParts();
-  const lines = await deps.build(parts.map((p) => p.text).join(""), entries.map((e) => e.entry));
+  const log = parts.map((p) => p.text).join("");
+  let lines: string[];
+  try {
+    lines = await deps.build(log, entries.map((e) => e.entry));
+  } catch (e) {
+    if (e instanceof ReleaseUnavailable || !deps.setAside || retried) throw e;
+    // One of them Coursewerk won't write: find it, one by one, and set it aside (kept with Coursewerk's reason, never
+    // appended), so it never blocks the rest or a later hand-out (audit round 2). Then the rest, in their order.
+    let probe = log;
+    for (const q of entries) {
+      try {
+        const [line] = await deps.build(probe, [q.entry]);
+        probe += line!;
+      } catch (err) {
+        if (err instanceof ReleaseUnavailable) throw err;
+        await deps.setAside(q.seq, (err as Error).message);
+      }
+    }
+    return appendQueued(handoutId, deps, true);
+  }
   const writes = appendToParts(parts, lines);
   const from = entries[0]!.seq, to = entries.at(-1)!.seq;
   const row = await deps.enqueue({
