@@ -358,7 +358,7 @@ export async function upstreamLink(packageId: string): Promise<UpstreamLink | nu
  * Take that kept the course's own edits leaves them listed). `sent`: exactly this text was already suggested (not
  * withdrawn), so the page starts unticked.
  */
-export async function suggestable(packageId: string, link: UpstreamLink): Promise<Array<{ link: LineageEntry; text: string; sent: boolean }>> {
+export async function suggestable(packageId: string, link: UpstreamLink): Promise<Array<{ link: LineageEntry; text: string; sent: boolean; waiting: boolean }>> {
   const c = await courseRepo(packageId);
   if (!c) return [];
   const head = await c.repo.head();
@@ -370,18 +370,20 @@ export async function suggestable(packageId: string, link: UpstreamLink): Promis
   const changed = changedSinceBase(link.files, versions);
   const sql = directDb();
   const sentAt = new Set<string>();
+  const waitingAt = new Set<string>();
   if (sql && changed.length) {
     try {
-      const { rows } = await sql.query<{ p: string; v: string }>(
-        `select f ->> 'path' as p, encode(sha256(convert_to(f ->> 'text', 'UTF8')), 'hex') as v
+      const { rows } = await sql.query<{ p: string; v: string; state?: string }>(
+        `select f ->> 'path' as p, encode(sha256(convert_to(f ->> 'text', 'UTF8')), 'hex') as v, s.state
            from public.course_suggestions s cross join lateral jsonb_array_elements(s.files) f
           where s.from_package = $1 and s.state <> 'withdrawn'`, [packageId]);
-      for (const r of rows) sentAt.add(`${r.p}\0${r.v}`);
+      for (const r of rows) { sentAt.add(`${r.p}\0${r.v}`); if (r.state === "open") waitingAt.add(`${r.p}\0${r.v}`); }
     } catch (e) {
       console.error("sent suggestions:", (e as Error).message); // all start ticked, as before
     }
   }
-  return changed.map((l) => ({ link: l, text: texts.get(l.localPath)!, sent: sentAt.has(`${l.upstreamPath}\0${versions.get(l.localPath)}`) }));
+  return changed.map((l) => ({ link: l, text: texts.get(l.localPath)!, sent: sentAt.has(`${l.upstreamPath}\0${versions.get(l.localPath)}`),
+    waiting: waitingAt.has(`${l.upstreamPath}\0${versions.get(l.localPath)}`) }));
 }
 
 /* -------------------------------------------------------------------------- *
@@ -845,7 +847,7 @@ export async function takeUpdates(packageId: string, actorId: string, keys: read
     choseMixed.length ? `you chose passage by passage in ${named(choseMixed)}` : ""].filter(Boolean);
   const choseNote = chose.length ? ` Where you both changed the same passage, ${chose.join("; ")}.` : "";
   // Every page named, added pages too (blind round 4 LOW).
-  return { ok: true, message: `Taking ${listNames(takenPaths.map((p) => pageName(p, chapters)))}; ${taken === 1 ? "it shows" : "they show"} in a few seconds. Your earlier versions are in History.${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
+  return { ok: true, message: `Taking ${listNames(takenPaths.map((p) => pageName(p, chapters)))}; ${taken === 1 ? "it shows" : "they show"} in a few seconds.${items.some((x) => x.file.baseVersion !== null) ? " Your earlier versions are in History." : ""}${keptNote}${choseNote}${rest ? ` ${rest} more couldn't be queued now: take ${rest === 1 ? "it" : "them"} again.` : ""}${changedNote}${choiceNote}${goneNote}` };
 }
 
 /**
@@ -981,11 +983,16 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
   } catch (e) {
     return { ok: false, message: githubBusyMessage(e) ?? "This course's pages can't be read right now. Please try again in a moment." };
   }
+  // A page waiting for the owner exactly as it is now isn't sent again (final spot-check 2): no duplicate suggestions.
+  const chapters = await chapterTitles(packageId);
+  const already = offered.filter((o) => o.waiting).map((o) => pageName(o.link.localPath, chapters));
+  const alreadyNote = already.length ? ` Not sent again: ${listNames(already)} ${already.length === 1 ? "is" : "are"} already waiting for the owner as ${already.length === 1 ? "it is" : "they are"} now.` : "";
+  offered = offered.filter((o) => !o.waiting);
+  if (!offered.length && already.length) return { ok: false, message: alreadyNote.trim().replace(/^Not sent again: /, "Nothing was sent: ") };
   // Each page carries the version it started from (this course's own copy of it, from its history), so the owner's
   // Accept can combine it with their page now (blind round A H2).
   const withBase = await Promise.all(offered.map(async (o) => ({ ...o, baseText: await baseTextOf(packageId, o.link, link.upstreamId).catch(() => null) })));
   // Pages named by their titles (blind round 4 T1); a page that can't go is named, the others still go.
-  const chapters = await chapterTitles(packageId);
   const built = buildSuggestion(withBase, note, (p) => pageName(p, chapters));
   if (!built.ok) return { ok: false, message: built.reason };
   const leftOut = built.refused.length ? ` Not sent: ${built.refused.map((r) => r.why).join(" ")}` : "";
@@ -995,7 +1002,7 @@ export async function sendSuggestion(packageId: string, actorId: string, keys: r
     return { ok: false, message: plain(e, "The suggestion couldn't be sent. Please try again.") };
   }
   const sentNames = built.files.map((f) => pageName(link.files.find((l) => l.upstreamPath === f.path)?.localPath ?? f.path, chapters));
-  return { ok: true, message: `Sent ${sentNames.join(", ")} to the owner of “${link.title}”. You'll see here when they decide.${leftOut}` };
+  return { ok: true, message: `Sent ${sentNames.join(", ")} to the owner of “${link.title}”. You'll see here when they decide.${leftOut}${alreadyNote}` };
 }
 
 /** The copy's own text of a linked page as it was when copied or last updated (its local version), or null. */

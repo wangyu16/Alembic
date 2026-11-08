@@ -72,3 +72,20 @@ export async function inCourseHistory(packageId: string, sha: string, atHead?: s
 }
 
 export { snapshotSlug } from "./snapshot-slug";
+
+/**
+ * The people who handed this course out, by the names texts use for them (final spot-check 1): whose computer a
+ * hand-back's History line or item means, so its owner reads "your computer". Empty when it can't be read.
+ */
+export async function computerOwners(packageId: string): Promise<Array<{ name: string; userId: string }>> {
+  const sql = directDb();
+  if (!sql) return [];
+  try {
+    const { rows } = await sql.query<{ by_user: string; display_name: string | null; github_username: string | null }>(
+      `select distinct h.by_user, p.display_name, p.github_username from public.handouts h join public.profiles p on p.id = h.by_user where h.package_id = $1`, [packageId]);
+    return rows.flatMap((r) => [r.display_name, r.github_username].filter((n): n is string => !!n && !!n.trim()).map((name) => ({ name, userId: r.by_user })));
+  } catch {
+    return [];
+  }
+}
+

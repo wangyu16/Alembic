@@ -7,7 +7,9 @@ import { LocalTime } from "@/lib/local-time";
 import { directDb } from "@/lib/db";
 import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
-import { computerForViewer, namePaths } from "@alembic/package-ops";
+import { computerForViewer } from "@alembic/package-ops";
+import { itemText } from "@/lib/item-text";
+import { computerOwners } from "@/lib/history-v3";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemAction } from "./actions";
@@ -81,6 +83,9 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   // Also for texts stored with file names (older items, blind round 4 T3): said as page names at display time.
   const FILE_NAME = /[\w-]+\.(?:md|png|jpe?g|gif|svg|webp|pdf)\b/i;
   const chapters = items.some((i) => i.payload?.paths?.length || i.kind === "both-changed" || FILE_NAME.test(`${i.payload?.title ?? ""} ${i.payload?.detail ?? ""}`)) ? await chapterTitles(packageId) : [];
+  // Stored texts read plainly when shown (final spot-check 1, 6): "your computer" for its owner, old items included.
+  const owners = items.some((i) => /computer/i.test(`${i.payload?.title ?? ""} ${i.payload?.detail ?? ""}`)) ? await computerOwners(packageId) : [];
+  const shownAs = { chapters, owners, viewerId: user.id };
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -102,7 +107,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
               const stored = i.payload?.title;
               const title = stored === undefined ? undefined
                 : i.kind === "both-changed" && i.payload?.path && /^Two (versions of|changes to)\b/.test(stored) ? `Two versions of “${pageName(i.payload.path, chapters)}”`
-                : namePaths(stored, chapters);
+                : itemText(computerForViewer(stored, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs);
               const canAct = decides || !OWNER_KINDS.has(i.kind);
               return (
                 <li key={i.id} id={`item-${i.id}`} className="scroll-mt-20 p-3 text-sm target:bg-elevated">
@@ -113,7 +118,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                     : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
                   {i.kind === "update" && i.payload?.from === "course-type"
                     ? <p className="mt-1 text-muted">The course&apos;s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
-                    : i.payload?.detail ? <p className="mt-1 text-muted">{i.kind === "both-changed" ? computerForViewer(namePaths(i.payload.detail, chapters), i.payload as { computer?: unknown; computerOwner?: unknown }, user.id) : namePaths(i.payload.detail, chapters)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
+                    : i.payload?.detail ? <p className="mt-1 text-muted">{itemText(computerForViewer(i.payload.detail, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).
                     <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>

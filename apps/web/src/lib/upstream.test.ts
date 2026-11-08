@@ -357,6 +357,7 @@ describe("blind re-check A2: the original's new pages (R1)", () => {
     const d = await takeUpdates("pkg-copy", "me", [`new:${SLIDES}`], {}, {}, {}, shownNew());
     expect(d.ok).toBe(true);
     expect(queued()[0]!.files).toEqual([{ path: SLIDES, baseVersion: null, text: slidesText }]);
+    expect(d.message).not.toMatch(/earlier versions/); // a new page had none (final spot-check 5)
     const add = queries.find((q) => q.text.includes("upstream_link_add"))!;
     expect(JSON.parse(add.params[2] as string)).toEqual([expect.objectContaining({ key: "uid:doc-slides-0001", upstreamPath: SLIDES, localPath: SLIDES, upstreamVersion: sha256Text(slidesText), taking: expect.objectContaining({ writeId: "w-9" }) })]);
   });
@@ -685,7 +686,7 @@ describe("[blind round 3 P3] the original's chapters, in one click, by its own t
 describe("[blind round 4 S1] suggest back after a Take", () => {
   const V2 = "# T\n\nIntro.\n\nThe original's update.\n";
   const combined = "# T\n\nIntro, my unsent fix.\n\nThe original's update.\n"; // the Take kept my earlier edit
-  function copy(sentText: string | null) {
+  function copy(sentText: string | null, state = "accepted") {
     pageNow = { "study-guide/t.md": combined, "study-guide/u.md": V2 };
     answer = (text) => {
       if (text.includes("from public.course_upstreams u left join")) return { rows: [linkRow()] };
@@ -694,7 +695,7 @@ describe("[blind round 4 S1] suggest back after a Take", () => {
         { file_key: "uid:t", upstream_path: "study-guide/t.md", local_path: "study-guide/t.md", upstream_version: sha256Text(V2), local_version: sha256Text(combined), is_binary: false, removed_noticed: false, merge_version: sha256Text(V2), merge_blob: "2".repeat(40) },
         { file_key: "uid:u", upstream_path: "study-guide/u.md", local_path: "study-guide/u.md", upstream_version: sha256Text(V2), local_version: sha256Text(V2), is_binary: false, removed_noticed: false, merge_version: sha256Text(V2), merge_blob: "2".repeat(40) },
       ] };
-      if (text.includes("from public.course_suggestions")) return { rows: sentText ? [{ p: "study-guide/t.md", v: sha256Text(sentText) }] : [] };
+      if (text.includes("from public.course_suggestions")) return { rows: sentText ? [{ p: "study-guide/t.md", v: sha256Text(sentText), state }] : [] };
       if (text.includes("course_role_of")) return { rows: [{ r: "owner" }] };
       return { rows: [] };
     };
@@ -711,6 +712,13 @@ describe("[blind round 4 S1] suggest back after a Take", () => {
     const files = JSON.parse(queries.find((q) => q.text.includes("suggestion_send"))!.params[3] as string) as Array<{ path: string; text: string; baseVersion: string }>;
     expect(files).toEqual([expect.objectContaining({ path: "study-guide/t.md", text: combined, baseVersion: sha256Text(V2) })]);
     expect(d.message).not.toMatch(/\.md/);
+  });
+
+  it("[final spot-check 2] a page waiting for the owner exactly as it is now isn't sent again; said by its title", async () => {
+    copy(combined, "open");
+    const d = await sendSuggestion("pkg-copy", "me", ["uid:t"], "again");
+    expect(d).toEqual({ ok: false, message: "Nothing was sent: T · Study guide is already waiting for the owner as it is now." });
+    expect(queries.some((q) => q.text.includes("suggestion_send"))).toBe(false);
   });
 
   it("a page already sent exactly as it is now is listed, marked as sent (it starts unticked)", async () => {

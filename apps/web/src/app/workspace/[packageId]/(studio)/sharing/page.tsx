@@ -217,8 +217,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
               ) : (
                 <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
                   <ul className="space-y-1">
-                    {offered.map(({ link: l, sent: already }) => (
-                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.size ? ticked.has(l.key) : !already} /> {pageName(l.localPath, chapters)}{already ? <span className="text-xs text-muted">(already sent as it is now)</span> : null}</label></li>
+                    {offered.map(({ link: l, sent: already, waiting }) => (
+                      <li key={l.key}><label className="flex items-center gap-2"><input type="checkbox" name="key" value={l.key} defaultChecked={ticked.size ? ticked.has(l.key) : !already} /> {pageName(l.localPath, chapters)}{already ? <span className="text-xs text-muted">{waiting ? "(already sent as it is now, waiting for the owner: it isn't sent again)" : "(already sent as it is now)"}</span> : null}</label></li>
                     ))}
                   </ul>
                   <label className="block">

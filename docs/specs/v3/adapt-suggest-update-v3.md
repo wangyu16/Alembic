@@ -383,3 +383,14 @@ old data (the coordinator cleans them). The original's About wording is that cou
 | T3 (added) a change with one page kept aside said "(introduction.md kept as the other version)" in its summary, on every page of the change | the summary stays the change's own; the committer records each page whose version was kept aside on its own line (`Alembic-Kept-Aside: <path>`), and only that page's History says so, plainly: "The version from your computer is kept beside this one: choose in Needs you" ("your" for the person it came from, their name for others, decided when shown). Older summaries' notes are removed everywhere and read for the page they named | `history.test.ts`, `course-committer.test.ts` [audit round 3 LOW, updated]; `kept-aside-note.test.ts` |
 | layout audit: tap targets under 24 px in Needs you and the assistant | a shared `link-action` style (underlined, at least 24 px high) for Needs you's underlined links and buttons; `summary-tap` for the assistant's ready-made tasks | (coordinator re-runs the audit) |
 
+**Final spot-check (on 4ab3131): 6 small items; fixed. No migration.**
+
+| Finding | Fix | Test |
+|---|---|---|
+| 1 History and older Needs-you items said "fishdream25's computer" to its owner | hand-backs are Alembic's own changes, so their History lines carry no person; the computer's owner is whoever handed the course out (`computerOwners`, by the names texts use). Every History line and note, and every Needs-you title and detail, goes through `yourComputer` (and `computerForViewer` where the item carries its owner) when shown, old ones included | `computer-owner.test.ts`, `item-text.test.ts` |
+| 2 pages marked as already sent could be sent again | a page waiting for the owner exactly as it is now isn't sent again and is named ("Nothing was sent: X is already waiting for the owner as it is now"); its line says so. Existing duplicates are left | `upstream.test.ts` [final spot-check 2] |
+| 3 the History heading named only the chapter | a chapter's page is named "Introduction · Study guide" | |
+| 4 a History line ran into its badge | a separator before the badge | |
+| 5 adding a new page said "Your earlier versions are in History" | said only when a page had earlier versions | `upstream.test.ts` |
+| 6 an older item read "alembic.json was added on GitHub by alembic-testing[bot]" | when shown: "The course settings were added on GitHub by an automated tool" (Door C already skips Alembic's own pushes and never names an automated account; the old items are test data) | `item-text.test.ts` |
+
