@@ -561,3 +561,22 @@ gate, a badge or a warning in Alembic). Alembic shows; it interprets nothing.
 - `decisions[]` on the assistant's proposed course changes: `{item, changesetId, action, decision, by, at}`.
 
 The type package records them with its own tools (Coursewerk: `answer`, `approve`, `confirm`, `revert`, with the person's name and words). Its checks, bindings and log stay its own.
+
+## A resting sandbox (2026-11-08, found live)
+
+instabox answered every command with 409 `machine_cooldown` ("it can wake again at <time>") for 74 minutes; the
+orchestrator checked every few seconds and the waiting job failed as "past its time limit". Now (migration 0089):
+- The provider turns a "not now" answer (409/423/429/503 saying cooldown, resting, capacity, rate limit, or with a
+  Retry-After) into `SandboxResting` with its wake time (`restingFrom`); a `/wake` that says so stops there.
+- The orchestrator records `resting_until` on the sandbox and sends it nothing until then: one try at the wake time,
+  then 2, 4, 8 … minutes (at most 30). It never counts the rest as any job's failure.
+- A request meeting the rest isn't started (the sandbox is prepared before any credit is held; one that fell asleep
+  mid-start goes back to waiting, its hold released, its place in the queue kept). The person reads once per wake
+  time: "The assistant's computer is resting until 7:58 AM; your request starts then. Nothing is charged while it
+  waits." (their time zone from their push subscription, else "in about N minutes").
+- A running job's time limit waits too: at the wake time its clock moves on by the rest.
+- Bounds (`REST_LIMITS`): a waiting request that would wait more than 2 hours, or that meets the sandbox still resting
+  after 6 tries, ends as "The assistant's computer couldn't start in time, so your request didn't run. Nothing was
+  charged."; a running one after 6 tries ends as stopped (what it handed in is saved).
+- Nothing is done to dodge the provider's cooldown.
+Tests: `apps/web/src/lib/agent-orchestrator.rest.sql.test.ts`, `apps/worker/src/agent-loop.rest.test.ts`.

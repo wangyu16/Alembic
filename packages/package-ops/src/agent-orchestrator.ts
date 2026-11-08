@@ -16,6 +16,33 @@ import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
 
+/**
+ * The sandbox can't take commands yet but says when it can (its provider cooling it down: instabox's 409
+ * machine_cooldown with the time it may wake). Never a job's failure: the orchestrator waits, without hammering it.
+ */
+export class SandboxResting extends Error {
+  constructor(readonly until: Date | null, detail = "") {
+    super(`the sandbox is resting${until ? ` until ${until.toISOString()}` : ""}${detail ? ` (${detail.slice(0, 200)})` : ""}`);
+  }
+}
+
+/**
+ * A provider's answer read as "resting, until when", or null (an ordinary failure). Statuses that mean "not now"
+ * (409, 423, 429, 503) with words that say so (cooldown, cooling, resting, asleep, capacity, rate limit) or a
+ * Retry-After; the time is the first UTC time in the body, else Retry-After (seconds or a date).
+ */
+export function restingFrom(status: number, body: string, retryAfter: string | null = null, now = new Date()): SandboxResting | null {
+  if (![409, 423, 429, 503].includes(status)) return null;
+  if (!/cool(?:ing|down)|resting|asleep|sleeping|hibernat|capacity|rate.?limit|too many/i.test(body) && !retryAfter) return null;
+  const iso = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})/.exec(body)?.[0];
+  let until: Date | null = iso ? new Date(iso) : null;
+  if (!until && retryAfter) {
+    const n = Number(retryAfter);
+    until = Number.isFinite(n) && n >= 0 ? new Date(now.getTime() + n * 1000) : new Date(retryAfter);
+  }
+  return new SandboxResting(until && !Number.isNaN(until.getTime()) ? until : null, `${status} ${body}`);
+}
+
 /** A command in the sandbox, run by its login user (who has sudo). */
 export interface SandboxExec {
   ref: string;
@@ -222,7 +249,14 @@ const PLAIN = {
   failed: "The assistant stopped before it finished. What it already handed in is saved.",
   removed: "Stopped: the person who asked can no longer edit this course.",
   lost: "The assistant couldn't start this time. Please try again in a few minutes.",
+  restedTooLong: "The assistant's computer couldn't start in time, so your request didn't run. Nothing was charged. Please ask again later.",
+  restedRunning: "Stopped: the assistant's computer stayed unavailable. What it already handed in is saved.",
 };
+
+/** How long a request may wait for a resting sandbox, and how many tries meet it still resting, before it ends. */
+export const REST_LIMITS = { waitMs: 2 * 60 * 60_000, attempts: 6 } as const;
+/** The pause before trying again: the provider's own time first, then 2, 4, 8 … minutes (at most 30). */
+export const restBackoffSeconds = (attempts: number, hasUntil: boolean) => (attempts <= 1 ? (hasUntil ? 0 : 120) : Math.min(60 * 2 ** (attempts - 1), 1800));
 
 /**
  * End a job. The key is revoked at once (no further AI call can start); the hold is released later, by `settle`,
@@ -261,19 +295,20 @@ async function settle(c: OrchestratorConfig): Promise<void> {
 async function startOne(c: OrchestratorConfig): Promise<string | null> {
   const { sql, sandbox } = c;
   // The time limit runs from the start, not from the wait in the queue (attack round M1).
-  const claimed = await sql.query<JobRow>(
+  const claimed = await sql.query<JobRow & { queued: string }>(
     `with room as (
        select b.max_jobs - (select count(*) from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
                              where j.status = 'running' and s.sandbox_ref = b.ref) as free
          from public.agent_sandboxes b where b.ref = $1 and b.retired_at is null)
      , claimed as (
      update public.agent_jobs j set status = 'running', started_at = now()
-      where j.id = (select j2.id from public.agent_jobs j2 join public.agent_sessions s2 on s2.id = j2.session_id
-                     where j2.status = 'starting' and (s2.sandbox_ref is null or s2.sandbox_ref = $1)
-                       and s2.state not like 'paused%'
-                       and (select free from room) > 0
-                     order by j2.started_at limit 1 for update of j2 skip locked)
-      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user)
+       from (select j2.id, j2.started_at as queued from public.agent_jobs j2 join public.agent_sessions s2 on s2.id = j2.session_id
+              where j2.status = 'starting' and (s2.sandbox_ref is null or s2.sandbox_ref = $1)
+                and s2.state not like 'paused%'
+                and (select free from room) > 0
+              order by j2.started_at limit 1 for update of j2 skip locked) old
+      where j.id = old.id
+      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, old.queued::text as queued)
      -- The session's sandbox is set in the same statement: a crash can't leave a claim recovery doesn't see (round 2, M1).
      , sess as (update public.agent_sessions s set sandbox_ref = $1, updated_at = now(),
                         state = case when s.state like 'paused%' then s.state else 'running' end
@@ -287,6 +322,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     if (j.payer !== "invoker") throw Object.assign(new Error("automatic jobs paid by the course come later"), { plain: PLAIN.start });
     const role = (await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [j.package_id, j.invoker_id])).rows[0]?.r;
     if (role !== "owner" && role !== "deputy" && role !== "co-author") throw Object.assign(new Error("the asker is no longer an editor"), { plain: PLAIN.removed });
+    // The sandbox first (its course user and rules; idempotent): a resting sandbox is found before any credit is held.
+    const user0 = courseUser(j.package_id);
+    const prep = await sandbox.exec({ cmd: prepareScript(user0, c.host), timeoutSeconds: 300 });
+    if (prep.exitCode !== 0) throw new Error(`prepare: ${prep.stderr.slice(-300)}`);
     const acct = (await sql.query<{ a: string }>(`select public.ledger_user_account($1::uuid)::text as a`, [j.invoker_id])).rows[0]!.a;
     const ai = (await sql.query<{ id: string }>(
       `insert into public.ai_jobs (package_id, payer_account_id, invoker_id, kind) values ($1, $2::uuid, $3::uuid, 'request') returning id::text`,
@@ -300,8 +339,6 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const secret = randomBytes(32).toString("base64url");
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
       [j.id, sealForJob(gw, j.id, key), key.kid, createHash("sha256").update(secret).digest("hex")]);
-    const prep = await sandbox.exec({ cmd: prepareScript(user, c.host), timeoutSeconds: 300 });
-    if (prep.exitCode !== 0) throw new Error(`prepare: ${prep.stderr.slice(-300)}`);
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
     // The course type's own release, if it has one (agent-runtime §20).
     const release = assistantReleaseFor(DEFAULT_SITE_TYPE, c.assistantPins);
@@ -312,6 +349,11 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     c.log?.(`agent job ${j.id} started for ${j.package_id}`);
     return j.id;
   } catch (e) {
+    if (e instanceof SandboxResting) {
+      // Not started, not failed: back to waiting, nothing held (the pass records the rest and tells the person).
+      await unclaim(c, j);
+      throw e;
+    }
     const why = e instanceof Error ? e.message : String(e);
     c.log?.(`agent job ${j.id} failed to start: ${why}`);
     const plain = (e as { plain?: string }).plain ?? (/credit|balance/i.test(why) ? PLAIN.credit : PLAIN.start);
@@ -320,6 +362,20 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     await finishJob(c, j, "failed", plain);
     return null;
   }
+}
+
+/** A job claimed while the sandbox turned out to be resting: waiting again, its hold (if any) released, its key revoked. */
+async function unclaim(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id" | "ai_job_id"> & { queued: string }): Promise<void> {
+  const { sql } = c;
+  if (j.ai_job_id) {
+    await sql.query(`select public.gateway_revoke_job($1::uuid)`, [j.ai_job_id]);
+    await sql.query(`select public.ledger_release($1::uuid) where exists (select 1 from public.holds where job_id = $1::uuid and status = 'open')`, [j.ai_job_id]);
+    await sql.query(`update public.ai_jobs set status = 'done' where id = $1::uuid and status = 'running'`, [j.ai_job_id]);
+  }
+  await sql.query(
+    `update public.agent_jobs set status = 'starting', started_at = $2::timestamptz, ai_job_id = null, course_user = null, gateway_key_sealed = null, signing_kid = null, job_secret_hash = null
+      where id = $1 and status = 'running'`, [j.id, j.queued]); // its place in the queue and its wait so far kept
+  await sql.query(`update public.agent_sessions set state = 'idle', updated_at = now() where id = $1 and state = 'running'`, [j.session_id]);
 }
 
 /** Look at the jobs of this sandbox: settle stopped ones, record finished ones, stop overdue or orphaned ones. */
@@ -366,6 +422,8 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
     await end(ok ? "done" : "failed", ok ? parsed.result!.slice(0, 4000) : PLAIN.failed, { result: ok ? parsed.result : null, turns: parsed.num_turns ?? null });
     c.log?.(`agent job ${j.id} ${ok ? "done" : "failed"}`);
     } catch (e) {
+      // A resting sandbox is no job's failure: the pass stops and waits (it tries again when the sandbox may wake).
+      if (e instanceof SandboxResting) throw e;
       // One job's sandbox trouble never stops the pass for the others (round 2, H1).
       c.log?.(`agent job ${j.id}: check failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -394,11 +452,117 @@ export async function releaseAgentLeases(sql: SqlClient, holder: string): Promis
   return r.rows.length;
 }
 
+type Rest = { until: Date | null; startedAt: Date | null; attempts: number };
+
+async function restOf(c: OrchestratorConfig): Promise<Rest> {
+  const { rows } = await c.sql.query<{ until: string | null; started: string | null; attempts: number }>(
+    `select resting_until::text as until, rest_started_at::text as started, rest_attempts as attempts from public.agent_sandboxes where ref = $1`, [c.sandbox.ref]);
+  const r = rows[0];
+  return { until: r?.until ? new Date(r.until) : null, startedAt: r?.started ? new Date(r.started) : null, attempts: r?.attempts ?? 0 };
+}
+
+/** Running jobs' time limits move on by the rest so far (their clocks didn't run while the sandbox rested). */
+async function shiftClocks(c: OrchestratorConfig): Promise<void> {
+  await c.sql.query(
+    `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null)
+     update public.agent_jobs j set started_at = j.started_at + (now() - b.t)
+       from b, public.agent_sessions s
+      where s.id = j.session_id and s.sandbox_ref = $1 and j.status = 'running'`, [c.sandbox.ref]);
+  await c.sql.query(`update public.agent_sandboxes set rest_started_at = null where ref = $1`, [c.sandbox.ref]);
+}
+
+/** The sandbox is resting: when to try again (its own wake time first, then a growing pause), and since when. */
+async function markResting(c: OrchestratorConfig, e: SandboxResting): Promise<Rest> {
+  const prev = await restOf(c);
+  const attempts = prev.until ? prev.attempts + 1 : 1;
+  const wait = restBackoffSeconds(attempts, e.until !== null);
+  const next = new Date(Math.max(e.until?.getTime() ?? 0, Date.now() + wait * 1000));
+  await c.sql.query(
+    `update public.agent_sandboxes set resting_until = $2::timestamptz, rest_attempts = $3, rest_started_at = coalesce(rest_started_at, now()) where ref = $1`,
+    [c.sandbox.ref, next.toISOString(), attempts]);
+  c.log?.(`sandbox ${c.sandbox.ref} resting until ${next.toISOString()} (try ${attempts}): ${e.message}`);
+  return { until: next, startedAt: prev.startedAt ?? new Date(), attempts };
+}
+
+/** "7:58 AM" in the person's own time zone when Alembic knows it; else "in about N minutes". */
+async function whenFor(c: OrchestratorConfig, userId: string | null, until: Date | null): Promise<{ at: string } | { inMinutes: number } | null> {
+  if (!until) return null;
+  if (userId) {
+    const { rows } = await c.sql.query<{ tz: string }>(`select time_zone as tz from public.push_subscriptions where user_id = $1::uuid order by created_at desc limit 1`, [userId]).catch(() => ({ rows: [] as Array<{ tz: string }> }));
+    const tz = rows[0]?.tz;
+    if (tz && tz !== "UTC") {
+      try {
+        const far = until.getTime() - Date.now() > 20 * 60 * 60_000;
+        return { at: until.toLocaleString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz, ...(far ? { weekday: "long" } : {}) }) };
+      } catch { /* an unknown zone: minutes */ }
+    }
+  }
+  return { inMinutes: Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60_000)) };
+}
+
+/** What the person reads while their request waits for the resting sandbox (plain, once per wake time). */
+export function restMessage(when: { at: string } | { inMinutes: number } | null, running: boolean): string {
+  const then = running ? "your request goes on then, and its time limit waits too." : "your request starts then. Nothing is charged while it waits.";
+  if (when && "at" in when) return `The assistant's computer is resting until ${when.at}; ${then}`;
+  if (when) return `The assistant's computer is resting; your request ${running ? "goes on" : "starts"} in about ${when.inMinutes} ${when.inMinutes === 1 ? "minute" : "minutes"}. ${running ? "Its time limit waits too." : "Nothing is charged while it waits."}`;
+  return `The assistant's computer is resting; your request ${running ? "goes on" : "starts"} as soon as it is back. ${running ? "Its time limit waits too." : "Nothing is charged while it waits."}`;
+}
+
+/**
+ * While the sandbox rests: nothing is sent to it. Each waiting or running job hears once per wake time when it goes
+ * on; a waiting request that would wait past the bound (or meets the sandbox still resting too many times) ends as
+ * "couldn't start", with nothing charged; a running one after too many tries ends as stopped.
+ */
+async function whileResting(c: OrchestratorConfig, rest: Rest): Promise<number> {
+  const { sql } = c;
+  const { rows } = await sql.query<{ id: string; session_id: string; ai_job_id: string | null; invoker_id: string | null; status: string; queued: string }>(
+    `select j.id, j.session_id, j.ai_job_id::text, j.invoker_id::text, j.status, j.started_at::text as queued
+       from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
+      where ((j.status = 'starting' and (s.sandbox_ref is null or s.sandbox_ref = $1) and s.state not like 'paused%')
+          or (j.status = 'running' and s.sandbox_ref = $1))`, [c.sandbox.ref]);
+  let ended = 0;
+  for (const j of rows) {
+    const running = j.status === "running";
+    const waitedFrom = new Date(j.queued).getTime();
+    const tooLong = rest.attempts > REST_LIMITS.attempts
+      || (!running && ((rest.until?.getTime() ?? Date.now()) - waitedFrom > REST_LIMITS.waitMs || Date.now() - waitedFrom > REST_LIMITS.waitMs));
+    if (tooLong) {
+      await finishJob(c, j, "failed", running ? PLAIN.restedRunning : PLAIN.restedTooLong);
+      if (!running) await sql.query(`update public.agent_jobs set settled_at = now(), spent_credits = 0 where id = $1 and ai_job_id is null`, [j.id]);
+      c.log?.(`agent job ${j.id} ended: the sandbox rested too long`);
+      ended++;
+      continue;
+    }
+    const key = rest.until?.toISOString() ?? "unknown";
+    const told = await sql.query(`select 1 from public.agent_session_events where job_id = $1 and payload->>'restUntil' = $2 limit 1`, [j.id, key]);
+    if (told.rows.length) continue;
+    const text = restMessage(await whenFor(c, j.invoker_id, rest.until), running);
+    await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', $3::text::jsonb)`,
+      [j.session_id, j.id, JSON.stringify({ text, restUntil: key })]);
+  }
+  return ended;
+}
+
 /** One pass of the orchestrator. */
 export async function orchestratorPass(c: OrchestratorConfig): Promise<{ started: string | null; finished: number }> {
   if (!(await lease(c))) return { started: null, finished: 0 };
-  const finished = await checkRunning(c);
-  await settle(c);
-  const started = await startOne(c);
-  return { started, finished };
+  const rest = await restOf(c);
+  // Resting: nothing is sent to the sandbox until it may wake (no tries every few seconds).
+  if (rest.until && rest.until.getTime() > Date.now()) return { started: null, finished: await whileResting(c, rest) };
+  // Its wake time has come: running jobs' clocks move on by the rest so far, then one try.
+  if (rest.until) await shiftClocks(c);
+  let answered = false;
+  const sandbox: SandboxExec = { ref: c.sandbox.ref, exec: async (i) => { const r = await c.sandbox.exec(i); answered = true; return r; } };
+  const cc = { ...c, sandbox };
+  try {
+    const finished = await checkRunning(cc);
+    await settle(cc);
+    const started = await startOne(cc);
+    if (rest.until && answered) await c.sql.query(`update public.agent_sandboxes set resting_until = null, rest_started_at = null, rest_attempts = 0 where ref = $1`, [c.sandbox.ref]);
+    return { started, finished };
+  } catch (e) {
+    if (!(e instanceof SandboxResting)) throw e;
+    const now = await markResting(c, e);
+    return { started: null, finished: await whileResting(c, now) };
+  }
 }

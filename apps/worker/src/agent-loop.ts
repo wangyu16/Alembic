@@ -3,20 +3,28 @@
  * go through instabox's REST API with an API key that can only run commands in the sandbox (machines:*); the
  * sandbox's own key for Alembic is an instabox Secret the worker never sees.
  */
-import { orchestratorPass, promotePending, type AgentKey, type SandboxExec, type SqlClient } from "@alembic/package-ops";
+import { orchestratorPass, promotePending, restingFrom, SandboxResting, type AgentKey, type SandboxExec, type SqlClient } from "@alembic/package-ops";
 
 export function instaboxSandbox(apiKey: string, machineId: string, base = "https://api.instabox.sh"): SandboxExec {
   const call = async (path: string, body: unknown, timeoutMs: number) => {
     const r = await fetch(`${base}/v1/machines/${machineId}${path}`, {
       method: "POST", headers: { "x-api-key": apiKey, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!r.ok) throw new Error(`instabox ${path}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) {
+      const text = (await r.text()).slice(0, 2000);
+      // Cooling down (409 machine_cooldown, "it can wake again at <time>") or another "not now": the orchestrator waits
+      // until then, never counting it as a job's failure, and sends nothing meanwhile.
+      const resting = restingFrom(r.status, text, r.headers.get("retry-after"));
+      if (resting) throw resting;
+      throw new Error(`instabox ${path}: ${r.status} ${text.slice(0, 200)}`);
+    }
     return r.json() as Promise<Record<string, unknown>>;
   };
   return {
     ref: `instabox:${machineId}`,
     async exec({ cmd, stdin, timeoutSeconds = 60 }) {
-      await call("/wake", {}, 60_000).catch(() => {}); // an idle-paused sandbox comes back first
+      // An idle-paused sandbox comes back first; one that is cooling down says so here, and nothing more is sent.
+      await call("/wake", {}, 60_000).catch((e) => { if (e instanceof SandboxResting) throw e; });
       const t = Math.min(Math.max(timeoutSeconds, 1), 600);
       const r = await call("/exec", { cmd, ...(stdin !== undefined ? { stdin } : {}), timeoutSeconds: t, noHistory: true }, (t + 30) * 1000);
       return { exitCode: Number(r["exitCode"] ?? 1), stdout: String(r["stdout"] ?? ""), stderr: String(r["stderr"] ?? "") };
