@@ -2,8 +2,8 @@
  * The FC-19 hooks for a document in a course (K4 §2). Pure apart from the
  * callbacks passed in; tested without a browser.
  */
-import type { EditorHooks } from "orz-mdhtml-browser";
 import { normalizePath } from "@alembic/package-contract";
+import type { OrzHooks, SaveStatus } from "./kit";
 
 export interface HookContext {
   packageId: string;
@@ -18,6 +18,11 @@ export interface HookContext {
   uploadAsset?(file: File): Promise<string>;
   /** A fresh document id from Alembic's registry. */
   mintUid(): Promise<string>;
+  /**
+   * The editor's save words from Alembic's own saving (FC-19 2.7.0, D-131): kept on this device, saving, in the
+   * course, offline, refused. The editor asks again on `refreshSaveStatus()`.
+   */
+  saveStatus?(state: { dirty: boolean; saving: boolean }): SaveStatus | null;
 }
 
 /** Resolve `target` (as written in the document) against the document's folder; null if it leaves the course. */
@@ -39,8 +44,8 @@ export function resolveCoursePath(docPath: string, target: string): string | nul
   }
 }
 
-export function makeHooks(c: HookContext): EditorHooks {
-  const hooks: EditorHooks = {
+export function makeHooks(c: HookContext): OrzHooks {
+  const hooks: OrzHooks = {
     save: (text) => c.saveToDevice(text),
     // Course files only. Web includes wait for the fetch proxy (C6); until then they show "not available".
     fetchInclude: async (target) => {
@@ -58,5 +63,6 @@ export function makeHooks(c: HookContext): EditorHooks {
     mintUid: () => c.mintUid(),
   };
   if (c.uploadAsset) hooks.uploadAsset = c.uploadAsset;
+  if (c.saveStatus) hooks.saveStatus = c.saveStatus;
   return hooks;
 }

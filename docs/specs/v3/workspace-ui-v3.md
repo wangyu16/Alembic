@@ -40,7 +40,9 @@ Always five places, in this order, with names from the course type:
 4. **Assets** (owner: not "Figures"): see §6.
 5. **Private:** instructor-only documents, never published.
 
-Go to… (⌘K) searches every document's title and heading. Recent lists the last pages opened. The outline slides
+Go to… (⌘K) searches every document's title and heading. Recent lists the last pages opened. A section opens its
+page at that heading, the cursor in it and the preview beside it (FC-19 2.7.0 `reveal`, family D-134; on the page
+already open, without reloading). The outline slides
 over the page on small screens and can be pinned on wide ones.
 
 ## 5. The assistant

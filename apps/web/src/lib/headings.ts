@@ -31,3 +31,36 @@ export function headingsOf(text: string, max = 60): { title: string | null; sect
   }
   return { title: title ? clean(title) : null, sections };
 }
+
+/**
+ * Where a Go to… section is in a document's source text: the range of its heading's line (exact offsets, CR LF
+ * counted), matched with the same words Go to… lists (`headingsOf`), so a heading with math or markers is found
+ * too; any case; else the first heading starting with the words. Null when none. Pure.
+ */
+export function sectionRange(text: string, section: string): { from: number; to: number } | null {
+  const want = section.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!want) return null;
+  const header = /^\{\{nyml[ \t]*\r?\n([\s\S]*?)\r?\n\}\}/.exec(text);
+  let at = header ? header[0].length : 0;
+  let fence: string | null = null;
+  let prefix: { from: number; to: number } | null = null;
+  while (at <= text.length) {
+    const nl = text.indexOf("\n", at);
+    const end = nl < 0 ? text.length : nl;
+    const line = text.slice(at, end).replace(/\r$/, "");
+    const range = { from: at, to: at + line.length };
+    const f = /^\s*(```|~~~)/.exec(line);
+    if (f) fence = fence === f[1] ? null : fence ?? f[1]!;
+    else if (!fence) {
+      const m = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+      if (m) {
+        const h = clean(m[1]!).toLowerCase();
+        if (h === want) return range;
+        if (!prefix && h.startsWith(want)) prefix = range;
+      }
+    }
+    if (nl < 0) break;
+    at = nl + 1;
+  }
+  return prefix;
+}

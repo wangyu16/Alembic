@@ -63,7 +63,8 @@ function load(o: { fetch?: (req: Request | string, init?: RequestInit) => Promis
 
 const push = (data: unknown) => ({ data: { json: () => (typeof data === "string" ? JSON.parse(data) : data) } });
 const OFFLINE_HTML = `<!doctype html><script src="/_next/static/chunks/main-abc.js" nonce="n"></script><link rel="stylesheet" href="/_next/static/css/app-1.css"><script>self.__next_f.push([1,"\\"/_next/static/chunks/page-9.js\\""])</script>`;
-const CM = "https://cdn.jsdelivr.net/npm/orz-markdown@2.5.0/vendor/codemirror6.js";
+/** The editor script the worker keeps (its pinned address; checked against the installed editors below). */
+const CM = /url: "([^"]+)"/.exec(SOURCE)![1]!;
 
 /** A site that answers: the offline page, its files, and the editor's script. */
 const online = async (req: Request | string, init?: RequestInit) => {

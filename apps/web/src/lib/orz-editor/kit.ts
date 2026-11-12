@@ -17,7 +17,9 @@ export interface OrzKit {
     nonce?: string;
     includes?: Record<string, string>;
     fileName?: string;
-    hooks?: EditorHooks;
+    hooks?: OrzHooks;
+    /** FC-19 2.7.0: the {{nyml}} header shown as one folded "Document settings" line (default on). */
+    foldHeader?: boolean;
   }): OrzEditor;
   assemble(text: string, options?: Record<string, unknown>): Promise<string>;
   extract(html: string): { text: string; kind?: string } | null;
@@ -27,10 +29,27 @@ export interface OrzKit {
   version: string;
 }
 
-/** FC-19 2.4.0 additions, present at run time on all three (typings lag for md/paged). */
+/** The save words' colour (FC-19 2.7.0): saved green, pending neutral, unsaved amber, error red. */
+export type SaveTone = "saved" | "pending" | "unsaved" | "error";
+export interface SaveStatus { text: string; tone?: SaveTone }
+
+/** FC-19 hooks with the 2.7.0 `saveStatus` (the packages' typings lag; present at run time from 1.2.0). */
+export interface OrzHooks extends EditorHooks {
+  /** The words of the editor's save status. With it, the editor's Save button reads "Save now". */
+  saveStatus?(state: { dirty: boolean; saving: boolean }): SaveStatus | string | null | undefined;
+}
+
+/** A place to show: a range of the exact text, a heading's words or "#id", or { heading }. */
+export type RevealTarget = { from: number; to?: number } | string | { heading: string };
+
+/** FC-19 2.4.0 and 2.7.0 additions, present at run time on all three (typings lag); optional for older kits. */
 export interface OrzEditor extends Editor {
   applyEdits?(edits: ReadonlyArray<{ from: number; to: number; insert: string }>, options?: { label?: string }): boolean;
   flash?(ranges: ReadonlyArray<{ from: number; to: number }>, options?: { ms?: number }): void;
+  /** 2.7.0 (D-134): scroll the source to a place, put the caret there, move the preview along; null if not found. */
+  reveal?(target: RevealTarget, options?: { select?: boolean }): { from: number; to: number } | null;
+  /** 2.7.0 (D-131): ask `hooks.saveStatus` again (the host's own save state changed). */
+  refreshSaveStatus?(): void;
 }
 
 export async function loadKit(kind: OrzKind): Promise<OrzKit> {

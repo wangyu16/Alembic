@@ -120,8 +120,17 @@ export function GotoPalette({ packageId, outline, open, onClose }: { packageId: 
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-k="${active}"]`)?.scrollIntoView({ block: "nearest" }); }, [active]);
 
   if (!open) return null;
-  // A section opens its page there (the page shows that heading once it is ready).
-  const go = (e: Entry | undefined) => { if (e) window.location.assign(docHref(packageId, e.path) + (e.section ? `#goto=${encodeURIComponent(e.section)}` : "")); };
+  // A section opens its page there (the page shows that heading once it is ready). On the page already open, nothing
+  // reloads: Go to… closes and the editor shows the section, with the cursor in it (D-134).
+  const go = (e: Entry | undefined) => {
+    if (!e) return;
+    const href = docHref(packageId, e.path);
+    const here = new URL(href, window.location.href).pathname === window.location.pathname;
+    if (!here) { window.location.assign(href + (e.section ? `#goto=${encodeURIComponent(e.section)}` : "")); return; }
+    if (e.section) before.current = null; // the editor takes the cursor to the section itself
+    onClose();
+    if (e.section) window.location.assign(`#goto=${encodeURIComponent(e.section)}`); // same page: the editor follows the hash
+  };
   const onKey = (ev: React.KeyboardEvent) => {
     if (ev.key === "Escape") { ev.preventDefault(); onClose(); }
     else if (ev.key === "ArrowDown") { ev.preventDefault(); setActive((a) => Math.min(a + 1, Math.min(entries.length, SHOWN) - 1)); }

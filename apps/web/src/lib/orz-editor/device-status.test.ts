@@ -1,13 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { KEPT_LABEL, KEPT_TOAST, statusWords } from "./device-status";
+import { IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, SAVING, saveWords, type SaveWordsState } from "./device-status";
+import { makeHooks } from "./hooks";
 
-describe("the editor's own words for a change only on this device (blind re-check F3)", () => {
-  it("offline: 'Kept on this device', never 'Saved'; online: the editor's own words", () => {
-    expect(statusWords(true, false)).toBe(KEPT_LABEL);
-    expect(statusWords(true, true)).toBe(KEPT_LABEL);
-    expect(statusWords(false, true)).toBe("Unsaved changes");
-    expect(statusWords(false, false)).toBe("Saved");
-    expect(KEPT_TOAST).not.toMatch(/Saved/);
-    expect(statusWords(true, false, true)).toBe("Kept on device"); // phones: the short version
+const at = (over: Partial<SaveWordsState>): SaveWordsState => ({ sync: { kind: "synced", at: null }, offline: false, dirty: false, saving: false, ...over });
+
+describe("the editor's save words (FC-19 hooks.saveStatus, D-131)", () => {
+  it("the routine wait on this device is calm: a neutral dot, never 'Unsaved changes'", () => {
+    expect(saveWords(at({ sync: { kind: "saved" } }))).toEqual({ text: KEPT_HERE, tone: "pending" });
+    expect(saveWords(at({ dirty: true }))).toEqual({ text: KEPT_HERE, tone: "pending" }); // typed, the scheduler not told yet
+  });
+  it("says Saving… while a save is in flight (the scheduler's or the editor's Save now)", () => {
+    expect(saveWords(at({ sync: { kind: "syncing" } }))).toEqual({ text: SAVING, tone: "pending" });
+    expect(saveWords(at({ sync: { kind: "saved" }, saving: true }))).toEqual({ text: SAVING, tone: "pending" });
+  });
+  it("green only once the course has it", () => {
+    expect(saveWords(at({}))).toEqual({ text: IN_COURSE, tone: "saved" });
+    expect(saveWords(at({ sync: { kind: "synced", at: 1 } })).tone).toBe("saved");
+  });
+  it("offline with a change waiting: kept on this device, never 'Saved' (blind re-check F3)", () => {
+    expect(saveWords(at({ offline: true, sync: { kind: "saved" } }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+    expect(saveWords(at({ offline: true, dirty: true }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+    expect(saveWords(at({ sync: { kind: "retrying", reason: "offline" } }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+    // offline with nothing waiting: what is shown is in the course
+    expect(saveWords(at({ offline: true }))).toEqual({ text: IN_COURSE, tone: "saved" });
+  });
+  it("a refused save is red, in plain words, whatever else is true", () => {
+    expect(saveWords(at({ sync: { kind: "refused", reason: "x" }, offline: true, saving: true }))).toEqual({ text: REFUSED, tone: "error" });
+  });
+  it("no developer words", () => {
+    for (const w of [KEPT_HERE, SAVING, IN_COURSE, OFFLINE_KEPT, REFUSED]) expect(w).not.toMatch(/sync|commit|push|git|branch|draft/i);
+  });
+  it("makeHooks passes the words on only when given", () => {
+    const base = { packageId: "p", docPath: "a.md", saveToDevice: async () => {}, readCourseText: async () => null, assetUrls: new Map(), mintUid: async () => "doc-x" };
+    expect(makeHooks(base).saveStatus).toBeUndefined();
+    const h = makeHooks({ ...base, saveStatus: ({ dirty }) => saveWords(at({ dirty })) });
+    expect(h.saveStatus!({ dirty: true, saving: false })).toEqual({ text: KEPT_HERE, tone: "pending" });
   });
 });

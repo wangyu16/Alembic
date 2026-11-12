@@ -17,7 +17,8 @@ import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
 import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arrivalToCheck, claimDraft, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { draftLockName } from "@/lib/offline/flush";
-import { editorRoots, showKept } from "./device-status";
+import { saveWords } from "./device-status";
+import { sectionRange } from "@/lib/headings";
 import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
@@ -94,6 +95,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const [status, setStatus] = useState<SyncStatus>({ kind: "synced", at: p.savedAt ?? null });
   const [ready, setReady] = useState(false); // the editor is open (before that, say so, not "saved")
   const statusRef = useRef<SyncStatus["kind"]>("synced");
+  const syncRef = useRef<SyncStatus>({ kind: "synced", at: null }); // the whole status, for the editor's save words
   const [failed, setFailed] = useState<string | null>(null);
   const base = useRef<string | null>(p.baseVersion);
   const baseText = useRef<string>(p.text); // the text of `base`: the merge base for others' changes
@@ -110,15 +112,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // Inside the course studio, the page's controls live in its bar (workspace UI v3: no extra rows over the page).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setSlot(document.getElementById("studio-page-bar")); }, []);
-  // Arriving from Go to… at a section ("#goto=<heading>"): once the page is ready, show that heading in the preview
-  // (and the source follows when Sync scroll is on). Best effort until the editors can reveal a place themselves.
-  useEffect(() => {
-    if (!ready) return;
-    const m = /^#goto=(.+)$/.exec(window.location.hash);
-    if (!m) return;
-    let want = "";
-    try { want = decodeURIComponent(m[1]!).toLowerCase(); } catch { return; }
-    history.replaceState(history.state, "", window.location.pathname + window.location.search);
+  /** Older editors (no reveal): show the heading in the preview by scrolling the source (Sync scroll moves the preview). */
+  const scrollToHeading = (want: string) => {
     const norm = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
     let tries = 0;
     // The editor draws inside its own shadow root (and its preview may be a frame there): look through all of it.
@@ -167,6 +162,40 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       setTimeout(look, 120);
     };
     look();
+  };
+  // Go to… a section ("#goto=<heading>": arriving from another page, or set by Go to… on this page): once the page is
+  // ready, the editor shows that heading (D-134): the source scrolls to it, the caret goes there, the preview follows,
+  // and the cursor is in the text. Editors before FC-19 2.7.0 have no reveal: the source is scrolled by hand instead.
+  useEffect(() => {
+    if (!ready) return;
+    const goTo = (section: string) => {
+      const e = editor.current;
+      if (!e) return;
+      if (typeof e.reveal === "function") {
+        // Once the editing engine is final (a place shown in the stand-in text box would be lost when it is swapped).
+        void Promise.resolve(e.ready).catch(() => undefined).then(() => {
+          if (editor.current !== e) return;
+          // The range of the heading Go to… listed (its words as Alembic reads them); else the editor's own match.
+          const r = sectionRange(e.getText(), section);
+          let shown: { from: number; to: number } | null = null;
+          try { shown = e.reveal!(r ?? { heading: section }); } catch { /* not a place this editor knows */ }
+          if (shown) e.focus();
+        });
+        return;
+      }
+      scrollToHeading(section.toLowerCase());
+    };
+    const fromHash = () => {
+      const m = /^#goto=(.+)$/.exec(window.location.hash);
+      if (!m) return;
+      let want = "";
+      try { want = decodeURIComponent(m[1]!); } catch { return; }
+      history.replaceState(history.state, "", window.location.pathname + window.location.search);
+      goTo(want);
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
   }, [ready]);
   // The selected passage, for the assistant's "This selection" scope (this browser tab only; cleared when nothing is
   // selected).
@@ -217,6 +246,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   useEffect(() => {
     const on = () => {
       setOffline(!navigator.onLine);
+      editor.current?.refreshSaveStatus?.(); // offline / back online: the editor's save words follow at once
       // Back online: send what waits at once, not at the next retry (round 2: the warning stayed up ~20 s).
       if (navigator.onLine && statusRef.current !== "synced") void scheduler.current?.syncNow();
     };
@@ -225,18 +255,6 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     window.addEventListener("offline", on);
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", on); };
   }, []);
-
-  // Offline, the editor's own bar and toast say "Kept on this device" (amber), not "Saved" (blind re-check F3).
-  useEffect(() => {
-    const h = host.current;
-    if (!ready || !h) return;
-    const apply = () => showKept(h, offline, () => editor.current?.isDirty() ?? false);
-    apply();
-    if (!offline) return;
-    const mo = new MutationObserver(apply);
-    for (const r of editorRoots(h)) mo.observe(r as Node, { subtree: true, childList: true, characterData: true });
-    return () => mo.disconnect();
-  }, [ready, offline]);
 
   const handle = useRef<EmbeddedEditorHandle | null>(null);
   useImperativeHandle(ref, () => (handle.current = {
@@ -312,7 +330,12 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         if (r.ok) props.current.onLanded?.(d.text);
         return r;
       },
-      onStatus: (x) => { statusRef.current = x.kind; if (!disposed) setStatus(x); },
+      onStatus: (x) => {
+        statusRef.current = x.kind;
+        syncRef.current = x;
+        if (!disposed) setStatus(x);
+        editor.current?.refreshSaveStatus?.(); // the editor's save words follow Alembic's saving (D-131)
+      },
       onSynced: (d) => {
         lastSent.current = d.text;
         resuming.current = false;
@@ -360,8 +383,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       if (!(await stillMine())) return;
       s.edit({ text, baseVersion: base.current });
       await store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
-      // Offline, kept on this device IS what saving means for now: the editor's own bar agrees with the line above it
-      // ("Kept on this device…") instead of "Unsaved changes" (blind check F3).
+      // Offline, kept on this device IS what saving means for now (blind check F3): the editor counts it as saved; its
+      // save words (saveStatus) say "Offline: kept on this device" until the course has it.
       if (!navigator.onLine && editor.current?.getText() === text) editor.current.markSaved();
     };
 
@@ -457,6 +480,10 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
               return relativePath(c.docPath, path);
             },
             mintUid: () => props.current.mintUid(),
+            // The editor's own save words (FC-19 2.7.0, D-131), from this page's saving: kept on this device, saving,
+            // in the course, offline, refused. Its Save button then reads "Save now". The bar above stays quiet while
+            // all is well (S9).
+            saveStatus: ({ dirty, saving }) => saveWords({ sync: syncRef.current, offline: !navigator.onLine, dirty, saving }),
           }) as never,
         });
         editor.current = e;
