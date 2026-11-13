@@ -1,9 +1,11 @@
--- 0092: Monitoring after the ledger's audit fixes (0091; monitoring-v3 §2).
+-- 0092: Monitoring after the ledger's audit fixes (0091; monitoring-v3 §2). The final monitor_signals.
 --
 -- 0091 keeps a try-mode hold open until holds.release_after (~11 minutes after its job ends; ledger_sweep_orphans
 -- releases it only then). The credit_holds signal must not count such a hold as missed: it is skipped while
--- release_after is ahead, and the sweep's 15 minutes of slack count from release_after when it is set. Only
--- monitor_signals changes (create or replace: the grants of 0090 stay).
+-- release_after is ahead, and the sweep's 15 minutes of slack count from release_after when it is set.
+-- Audit round 2 (2026-11-13, edited in place: never applied): 0091's ledger_problems is a signal (any row is red, so a
+-- month-end run that couldn't finish emails the operator; LOW-4). Otherwise the same as 0090's monitor_signals.
+-- Only monitor_signals changes (create or replace: the grants of 0090 stay).
 --
 -- READ-ONLY PRE-CHECK: none. DEPLOY ORDER: after 0090 and 0091.
 
@@ -27,6 +29,10 @@ returns jsonb language sql stable security definer set search_path = '' as $$
   -- GitHub pushes that failed for their own reasons (attempts > 0: Door C counts no GitHub outage or rate limit) and
   -- are still failing, or were given up within the hour. 10 = door-c-loop.ts MAX_EVENT_ATTEMPTS: a push processed
   -- with fewer attempts went through in the end, and its stale last_error doesn't count (audit M1).
+  -- Saves that ended failed (the committer gave up on them) within the day (round 2 LOW-4).
+  qf as (
+    select count(*) as failed from public.write_queue where status = 'failed' and finished_at > now() - interval '24 hours'
+  ),
   gh as (
     select count(*) as failed
       from public.github_events
@@ -40,17 +46,25 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     select count(*) as failed
       from public.publish_requests
      where status = 'failed' and coalesce(finished_at, created_at) > now() - interval '24 hours'
-       -- GitHub limiting the course's account is not Alembic failing (publish-loop.ts marks it; audit M4).
+       -- GitHub limiting the course's account (audit M4), or failing on its side (a 5xx, round 2 LOW-5, as Door C counts
+       -- pushes), is not Alembic failing (publish-loop.ts marks both).
        and coalesce(outcome ->> 'rateLimited', '') <> 'true'
+       and coalesce(outcome ->> 'githubSide', '') <> 'true'
   ),
   -- Running past the limit, unless its sandbox is resting (the orchestrator moves the job's clock on when the rest
-  -- ends; audit L5).
+  -- ends; audit L5). Only a current rest excuses it: one whose wake time is more than 15 minutes past (an orchestrator
+  -- that died mid-rest never cleared it) doesn't (round 2 LOW-3).
   ag as (
     select count(*) as overdue, max(now() - j.started_at) as oldest
       from public.agent_jobs j
      where j.status = 'running' and j.started_at < now() - p_agent_limit
        and not exists (select 1 from public.agent_sessions s join public.agent_sandboxes b on b.ref = s.sandbox_ref
-                        where s.id = j.session_id and b.rest_started_at is not null)
+                        where s.id = j.session_id and b.rest_started_at is not null
+                          and b.resting_until > now() - interval '15 minutes')
+  ),
+  -- Requests waiting to start (round 2 LOW-4): started_at is when it was asked, until it starts.
+  st as (
+    select count(*) as waiting, max(now() - j.started_at) as oldest from public.agent_jobs j where j.status = 'starting'
   ),
   -- Holds the orphan sweep (every 5 minutes) should already have released: an ended job's after 15 minutes, a
   -- running job's after its idle time + 15 minutes (the same last-activity rule as ledger_sweep_orphans); a hold with
@@ -68,20 +82,29 @@ returns jsonb language sql stable security definer set search_path = '' as $$
          where h.status = 'open' and j.status in ('running', 'done', 'cancelled')
       ) x
      where x.last_at < now() - case when x.status = 'running' then p_hold_idle + interval '15 minutes' else interval '15 minutes' end
+  ),
+  -- Things the ledger couldn't do on its own (0091's ledger_problems, e.g. a month-end run that couldn't finish a
+  -- course): any is red, so the operator is emailed (round 2 LOW-4).
+  lp as (
+    select count(*) as problems from public.ledger_problems
   )
   select jsonb_build_object(
     'worker_age_s',           public.monitor_liveness(),
     'write_queue_waiting',    q.waiting,
     'write_queue_oldest_s',   floor(extract(epoch from q.oldest))::bigint,
+    'write_queue_failed_24h', qf.failed,
     'github_failed_1h',       gh.failed,
     'gateway_pending',        gw.pending,
     'gateway_oldest_s',       floor(extract(epoch from gw.oldest))::bigint,
     'publish_failed_24h',     pub.failed,
     'agent_overdue',          ag.overdue,
     'agent_overdue_oldest_s', floor(extract(epoch from ag.oldest))::bigint,
+    'agent_starting',         st.waiting,
+    'agent_starting_oldest_s', floor(extract(epoch from st.oldest))::bigint,
     'orphan_holds',           hl.orphans,
     'orphan_hold_oldest_s',   floor(extract(epoch from hl.oldest))::bigint,
+    'ledger_problems',        lp.problems,
     'at',                     now()
   )
-  from q, gh, gw, pub, ag, hl;
+  from q, qf, gh, gw, pub, ag, st, hl, lp;
 $$;

@@ -20,9 +20,17 @@ export interface RawSignals {
   agent_overdue_oldest_s: number | string | null;
   orphan_holds: number | string | null;
   orphan_hold_oldest_s: number | string | null;
+  /** Saves that ended failed in 24 h (audit round 2 LOW-4). */
+  write_queue_failed_24h?: number | string | null;
+  /** Assistant requests waiting to start, and the oldest's wait (LOW-4). */
+  agent_starting?: number | string | null;
+  agent_starting_oldest_s?: number | string | null;
+  /** Rows of the ledger's ledger_problems (0091; only from 0092's monitor_signals). */
+  ledger_problems?: number | string | null;
 }
 
-export type SignalName = "worker" | "save_queue" | "github_pushes" | "ai_charges" | "publish" | "assistant_jobs" | "credit_holds";
+export type SignalName = "worker" | "save_queue" | "save_failed" | "github_pushes" | "ai_charges" | "publish" | "assistant_jobs"
+  | "assistant_waiting" | "credit_holds" | "ledger";
 
 export interface SignalReading {
   signal: SignalName;
@@ -44,11 +52,18 @@ const HOUR = 3600;
 export const THRESHOLDS = {
   workerAgeS: { amber: 3 * MIN, red: 10 * MIN },
   saveQueueOldestS: { amber: 5 * MIN, red: 30 * MIN },
+  /** One failed save is one course's problem (amber); several in a day point at Alembic (red). */
+  saveFailed24h: { amber: 1, red: 3 },
   githubFailed1h: { amber: 1, red: 5 },
   gatewayOldestS: { amber: 15 * MIN, red: HOUR },
   publishFailed24h: { amber: 1, red: 3 },
   /** Any assistant job past its limit is amber; one still running this long after its start is red. */
   agentOverdueOldestS: { red: 3 * HOUR },
+  /**
+   * A request waiting to start: amber past one job's whole run (a full sandbox has turned over by then), red past the
+   * longest wait for a resting sandbox (the orchestrator's REST_LIMITS.waitMs, 2 h) + 15 min, when it should have ended.
+   */
+  agentStartingOldestS: { amber: 40 * MIN, red: 2 * HOUR + 15 * MIN },
   /** Any hold the sweep missed is amber; one missed this long is red. */
   orphanHoldOldestS: { red: 6 * HOUR },
 } as const;
@@ -90,6 +105,10 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
   const agOldest = num(raw.agent_overdue_oldest_s);
   const hlN = num(raw.orphan_holds) ?? 0;
   const hlOldest = num(raw.orphan_hold_oldest_s);
+  const qFailed = num(raw.write_queue_failed_24h) ?? 0;
+  const stN = num(raw.agent_starting) ?? 0;
+  const stOldest = num(raw.agent_starting_oldest_s);
+  const lp = num(raw.ledger_problems) ?? 0;
   const T = THRESHOLDS;
   return [
     {
@@ -106,6 +125,13 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
       value: qWaiting === 0 ? "nothing waiting" : `${qWaiting} waiting${qOldest === null ? "" : `, oldest due for ${age(qOldest)}`}`,
       state: level(qOldest, T.saveQueueOldestS),
       rule: `amber when a due change has waited ${age(T.saveQueueOldestS.amber)}, red at ${age(T.saveQueueOldestS.red)}`,
+    },
+    {
+      signal: "save_failed",
+      label: "Changes that couldn't be saved",
+      value: qFailed === 0 ? "none in 24 h" : `${qFailed} in 24 h`,
+      state: level(qFailed, T.saveFailed24h),
+      rule: `amber at ${T.saveFailed24h.amber} in 24 h, red at ${T.saveFailed24h.red}`,
     },
     {
       signal: "github_pushes",
@@ -136,11 +162,26 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
       rule: `amber when one runs past its limit, red when one started ${age(T.agentOverdueOldestS.red)} ago`,
     },
     {
+      signal: "assistant_waiting",
+      label: "Assistant requests waiting to start",
+      value: stN === 0 ? "none" : `${stN}${stOldest === null ? "" : `, oldest waiting ${age(stOldest)}`}`,
+      state: level(stN === 0 ? null : stOldest, T.agentStartingOldestS),
+      rule: `amber when one has waited ${age(T.agentStartingOldestS.amber)}, red at ${age(T.agentStartingOldestS.red)}`,
+    },
+    {
       signal: "credit_holds",
       label: "AI credit held for ended requests",
       value: hlN === 0 ? "none" : `${hlN}${hlOldest === null ? "" : `, oldest idle ${age(hlOldest)}`}`,
       state: hlN === 0 ? "green" : hlOldest !== null && hlOldest >= T.orphanHoldOldestS.red ? "red" : "amber",
       rule: `amber when the clean-up missed one, red when one is idle ${age(T.orphanHoldOldestS.red)}`,
+    },
+    {
+      signal: "ledger",
+      label: "Credit problems to look at",
+      // Things the ledger couldn't do on its own (e.g. the month-end run), listed on the credit page.
+      value: lp === 0 ? "none" : `${lp} on the credit page`,
+      state: lp > 0 ? "red" : "green",
+      rule: "red when the credit records note something they couldn't do on their own",
     },
   ];
 }
@@ -158,16 +199,23 @@ export interface EpisodeChange {
   opened_at: string;
   closed_at: string | null;
   open_value: string | null;
+  /** Who was already told of this change (audit round 2 LOW-2: each recipient is emailed once). */
+  told?: string[] | null;
+  /** Since when this change is owed: the "opened" email's first attempt, or the episode's end. */
+  attempted_at?: string | null;
 }
 
 const LABELS: Record<string, string> = {
   worker: "Background worker",
   save_queue: "Saving to courses",
+  save_failed: "Changes that couldn't be saved",
   github_pushes: "Changes made on GitHub",
   ai_charges: "AI charges waiting to be recorded",
   publish: "Publish",
   assistant_jobs: "Assistant requests past their time limit",
+  assistant_waiting: "Assistant requests waiting to start",
   credit_holds: "AI credit held for ended requests",
+  ledger: "Credit problems to look at",
   database: "Database",
   monitor: "The health check itself",
 };

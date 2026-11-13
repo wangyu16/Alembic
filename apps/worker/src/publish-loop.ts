@@ -50,8 +50,9 @@ export async function publishPass(cfg: PublishConfig): Promise<void> {
   const { rows } = await cfg.sql.query<Claimed>(`select id, package_id, by_user, choices, started_at::text as started_at from public.claim_publish_request()`);
   const req = rows[0];
   if (!req) return;
-  // rateLimited: GitHub limiting the course's account, which the health signal doesn't count as Publish failing (C9).
-  let outcome: PublishOutcome | { status: "failed"; reason: string; rateLimited?: true };
+  // rateLimited / githubSide: GitHub limiting the course's account or failing on its side, which the health signal
+  // doesn't count as Publish failing (C9).
+  let outcome: PublishOutcome | FailedOutcome;
   try {
     outcome = await publishOne(cfg, req);
   } catch (e) {
@@ -66,9 +67,18 @@ export async function publishPass(cfg: PublishConfig): Promise<void> {
   cfg.log?.(`publish ${req.id} (${req.package_id}): ${outcome.status}${"reason" in outcome ? ` — ${outcome.reason}` : ""}`);
 }
 
-/** A failed run's outcome; `rateLimited` marks GitHub limiting the account (not counted by the health signal, C9). */
-export function failedOutcome(e: unknown): { status: "failed"; reason: string; rateLimited?: true } {
-  return { status: "failed", reason: failureReason(e), ...(e instanceof GitHubError && e.rateLimited ? { rateLimited: true as const } : {}) };
+type FailedOutcome = { status: "failed"; reason: string; rateLimited?: true; githubSide?: true };
+
+/**
+ * A failed run's outcome; `rateLimited` marks GitHub limiting the account, `githubSide` GitHub failing on its side (a
+ * 5xx; monitoring round 2 LOW-5, as Door C counts pushes). Neither is counted by the health signal (C9.10).
+ */
+export function failedOutcome(e: unknown): FailedOutcome {
+  const gh = e instanceof GitHubError ? e : null;
+  return {
+    status: "failed", reason: failureReason(e),
+    ...(gh?.rateLimited ? { rateLimited: true as const } : gh && gh.status >= 500 ? { githubSide: true as const } : {}),
+  };
 }
 
 /** What the person is told when a Publish fails (RC.12: a GitHub rate limit says so, and when). */

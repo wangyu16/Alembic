@@ -41,7 +41,7 @@ describe("monitor_signals", () => {
   it("[C9.2] is quiet on an empty system, with no worker ever seen", async () => {
     const s = await signals();
     expect(s).toMatchObject({ worker_age_s: null, write_queue_waiting: 0, write_queue_oldest_s: null, github_failed_1h: 0, gateway_pending: 0,
-      publish_failed_24h: 0, agent_overdue: 0, orphan_holds: 0 });
+      publish_failed_24h: 0, agent_overdue: 0, orphan_holds: 0, write_queue_failed_24h: 0, agent_starting: 0, ledger_problems: 0 });
   });
 
   it("[C9.2] heartbeat: age of the newest worker; a worker gone a week is dropped", async () => {
@@ -125,18 +125,51 @@ describe("monitor_signals", () => {
     expect(s.agent_overdue_oldest_s).toBeGreaterThanOrEqual(50 * 60 - 2);
     expect(s.orphan_holds).toBe(2);
     expect(s.orphan_hold_oldest_s).toBeGreaterThanOrEqual(120 * 60 - 2);
+    // [C9.20] The request waiting to start (90 min) is its own signal (round 2 LOW-4).
+    expect(s.agent_starting).toBe(1);
+    expect(s.agent_starting_oldest_s).toBeGreaterThanOrEqual(90 * 60 - 2);
 
     // [C9.10] A Publish GitHub's rate limit stopped isn't Alembic failing (audit M4).
     await db.query(`insert into public.publish_requests (package_id, by_user, status, created_at, finished_at, outcome) values
       ($1, $2, 'failed', now() - interval '1 hour', now() - interval '1 hour', '{"status":"failed","reason":"r","rateLimited":true}')`, [pkg2, owner]);
     expect((await signals()).publish_failed_24h).toBe(1);
+    // [C9.10] Nor one GitHub failed on its side (a 5xx; publish-loop marks it githubSide, round 2 LOW-5).
+    await db.query(`insert into public.publish_requests (package_id, by_user, status, created_at, finished_at, outcome) values
+      ($1, $2, 'failed', now() - interval '1 hour', now() - interval '1 hour', '{"status":"failed","reason":"r","githubSide":true}')`, [pkg3, owner]);
+    expect((await signals()).publish_failed_24h).toBe(1);
 
     // [C9.18] A running job whose sandbox is resting isn't overdue: its clock moves on when the rest ends (audit L5).
-    await db.query(`insert into public.agent_sandboxes (ref, key_hash, rest_started_at) values ('instabox:m_rest', repeat('a', 64), now() - interval '20 minutes')`);
+    await db.query(`insert into public.agent_sandboxes (ref, key_hash, rest_started_at, resting_until)
+                    values ('instabox:m_rest', repeat('a', 64), now() - interval '20 minutes', now() + interval '5 minutes')`);
     await db.query(`update public.agent_sessions set sandbox_ref = 'instabox:m_rest' where id = 'as-mmmmmmmmmmm1'`);
     expect((await signals()).agent_overdue).toBe(0);
-    await db.query(`update public.agent_sandboxes set rest_started_at = null where ref = 'instabox:m_rest'`);
+    // Woken 10 minutes ago and not cleared yet (the orchestrator's next pass): still excused.
+    await db.query(`update public.agent_sandboxes set resting_until = now() - interval '10 minutes' where ref = 'instabox:m_rest'`);
+    expect((await signals()).agent_overdue).toBe(0);
+    // [C9.18] A rest whose wake time is long past (the orchestrator died mid-rest and never cleared it) excuses
+    // nothing (round 2 LOW-3).
+    await db.query(`update public.agent_sandboxes set resting_until = now() - interval '20 minutes' where ref = 'instabox:m_rest'`);
     expect((await signals()).agent_overdue).toBe(1);
+    await db.query(`update public.agent_sandboxes set rest_started_at = null, resting_until = null where ref = 'instabox:m_rest'`);
+    expect((await signals()).agent_overdue).toBe(1);
+  });
+});
+
+describe("monitor_signals: failed saves and ledger problems", () => {
+  it("[C9.20] saves that ended failed in 24 h are counted; older ones, and ones still being tried, aren't (round 2 LOW-4)", async () => {
+    await db.query(`insert into public.write_queue (package_id, kind, payload, idem_key, status, finished_at) values
+      ($1, 'system', '{}', 'f1', 'failed', now() - interval '2 hours'), ($1, 'system', '{}', 'f2', 'failed', now() - interval '23 hours'),
+      ($1, 'system', '{}', 'f3', 'failed', now() - interval '25 hours'), ($1, 'system', '{}', 'f4', 'retry', null),
+      ($1, 'system', '{}', 'f5', 'done', now())`, [pkg3]);
+    expect((await signals()).write_queue_failed_24h).toBe(2);
+    await db.query(`delete from public.write_queue where package_id = $1`, [pkg3]);
+  });
+
+  it("[C9.20] a row in the ledger's ledger_problems (0091) is counted, so a failing month-end is red (round 2 LOW-4)", async () => {
+    expect((await signals()).ledger_problems).toBe(0);
+    await db.query(`insert into public.ledger_problems (key, reason) values ('allowance:x', 'month end could not finish')`);
+    expect((await signals()).ledger_problems).toBe(1);
+    await db.query(`delete from public.ledger_problems`);
   });
 });
 
@@ -225,6 +258,40 @@ describe("monitor_record (episodes)", () => {
     expect((await record([{ signal: "gh_flap", state: "red" }])).rows.filter((r) => r.signal === "gh_flap").map((r) => r.change)).toEqual(["opened"]);
   });
 
+  it("[C9.15] the flapping wait counts from the close of an episode whose 'opened' was attempted, told or not (round 2 LOW-6)", async () => {
+    const o = (await record([{ signal: "flap2", state: "red" }])).rows.filter((r) => r.signal === "flap2");
+    await markAttempted(o.map((r) => r.id)); // the send failed: never marked told
+    expect((await record([{ signal: "flap2", state: "amber" }])).rows.filter((r) => r.signal === "flap2").map((r) => r.change)).toEqual(["closed"]);
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [o.map((r) => r.id)]);
+    await elapse("flap2", 10);
+    expect((await record([{ signal: "flap2", state: "red" }])).rows.filter((r) => r.signal === "flap2")).toEqual([]);
+    await elapse("flap2", 21);
+    expect((await record([{ signal: "flap2", state: "red" }])).rows.filter((r) => r.signal === "flap2").map((r) => r.change)).toEqual(["opened"]);
+  });
+
+  it("[C9.22] who was told is kept per change and recipient, and returned with the owed change (round 2 LOW-2)", async () => {
+    type Owed = { id: number; signal: string; change: string; told: string[]; attempted_at: string | null };
+    const owedOf = async (state: string) => (await svc<Owed>(`select * from public.monitor_record($1::jsonb)`, [JSON.stringify([{ signal: "told2", state }])])).rows.filter((r) => r.signal === "told2");
+    let o = await owedOf("red");
+    expect(o.map((r) => [r.change, r.told, r.attempted_at])).toEqual([["opened", [], null]]);
+    const id = o[0]!.id;
+    await markAttempted([id]);
+    const tell = (change: string, to: string[]) => svc(`select public.monitor_mark_told($1, $2, $3::text[])`, [id, change, to]);
+    await tell("opened", ["a@uni.edu"]);
+    await tell("opened", ["a@uni.edu", "b@uni.edu"]);
+    o = await owedOf("red");
+    expect(o[0]!.told).toEqual(["a@uni.edu", "b@uni.edu"]);
+    expect(o[0]!.attempted_at).not.toBeNull();
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'opened')`, [[id]]);
+    o = await owedOf("green");
+    expect(o.map((r) => [r.change, r.told])).toEqual([["closed", []]]);
+    expect(o[0]!.attempted_at).not.toBeNull(); // the close is owed since the episode ended
+    await tell("closed", ["b@uni.edu"]);
+    expect((await owedOf("green"))[0]!.told).toEqual(["b@uni.edu"]);
+    expect(await attempt(() => tell("sideways", ["a@uni.edu"]))).not.toBe("ok");
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [[id]]);
+  });
+
   it("[C9.3] an episode that ended before anyone was told gets no 'back to normal'", async () => {
     await record([{ signal: "worker", state: "red" }]);
     const owed = (await record([{ signal: "worker", state: "green" }])).rows;
@@ -240,7 +307,7 @@ describe("access", () => {
     for (const [role, who] of [["anon", undefined], ["authenticated", u]] as const) {
       for (const q of [`select public.monitor_signals()`, `select public.monitor_liveness()`, `select public.monitor_heartbeat('x')`,
         `select * from public.monitor_record('[]'::jsonb)`, `select public.monitor_mark_notified('{1}'::bigint[], 'opened')`,
-        `select * from public.monitor_operators()`, `select * from public.monitor_alerts`, `select * from public.worker_heartbeats`,
+        `select * from public.monitor_operators()`, `select public.monitor_mark_told(1, 'opened', '{x}'::text[])`, `select * from public.monitor_alerts`, `select * from public.worker_heartbeats`,
         `insert into public.worker_heartbeats (worker) values ('evil')`]) {
         expect(await attempt(() => asRole(db, role, () => db.query(q), who)), `${role}: ${q}`).not.toBe("ok");
       }
@@ -248,7 +315,7 @@ describe("access", () => {
     // Every monitor function is SECURITY DEFINER with an empty search_path.
     const fns = (await db.query<{ proname: string; prosecdef: boolean; proconfig: string[] | null }>(
       `select proname, prosecdef, proconfig from pg_proc where proname like 'monitor\\_%' and pronamespace = 'public'::regnamespace`)).rows;
-    expect(fns).toHaveLength(6);
+    expect(fns).toHaveLength(7);
     for (const f of fns) { expect(f.prosecdef).toBe(true); expect(f.proconfig).toContain('search_path=""'); }
   });
 

@@ -53,4 +53,13 @@ describe("a Publish stopped by GitHub's rate limit (C9.10)", () => {
     expect(failedOutcome(new Error("boom"))).not.toHaveProperty("rateLimited");
     expect(failedOutcome(new GitHubError("GitHub GET x failed", 502, "bad gateway"))).not.toHaveProperty("rateLimited");
   });
+
+  it("[C9.10] a Publish GitHub failed on its side (5xx) is marked githubSide, as Door C counts pushes; Alembic's own failures aren't (round 2 LOW-5)", () => {
+    for (const status of [500, 502, 503]) {
+      expect(failedOutcome(new GitHubError("GitHub PUT x failed", status, "server error"))).toMatchObject({ status: "failed", githubSide: true });
+    }
+    expect(failedOutcome(new GitHubError("GitHub GET x failed", 403, "API rate limit exceeded", { rateLimited: true }))).not.toHaveProperty("githubSide");
+    expect(failedOutcome(new GitHubError("GitHub PUT x failed", 422, "unprocessable"))).not.toHaveProperty("githubSide");
+    expect(failedOutcome(new Error("boom"))).not.toHaveProperty("githubSide");
+  });
 });

@@ -11,7 +11,8 @@ const stateOf = (over: Partial<RawSignals>, s: SignalName) => evaluateSignals({ 
 describe("[C9.1] evaluateSignals", () => {
   it("is all green on a calm system, one reading per signal", () => {
     const r = evaluateSignals(calm);
-    expect(r.map((x) => x.signal)).toEqual(["worker", "save_queue", "github_pushes", "ai_charges", "publish", "assistant_jobs", "credit_holds"]);
+    expect(r.map((x) => x.signal)).toEqual(["worker", "save_queue", "save_failed", "github_pushes", "ai_charges", "publish", "assistant_jobs",
+      "assistant_waiting", "credit_holds", "ledger"]);
     expect(worst(r.map((x) => x.state))).toBe("green");
   });
 
@@ -23,6 +24,8 @@ describe("[C9.1] evaluateSignals", () => {
       ["github_pushes", "github_failed_1h", T.githubFailed1h, {}],
       ["ai_charges", "gateway_oldest_s", T.gatewayOldestS, { gateway_pending: 1 }],
       ["publish", "publish_failed_24h", T.publishFailed24h, {}],
+      ["save_failed", "write_queue_failed_24h", T.saveFailed24h, {}],
+      ["assistant_waiting", "agent_starting_oldest_s", T.agentStartingOldestS, { agent_starting: 1 }],
     ];
     for (const [sig, key, t, extra] of cases) {
       expect(stateOf({ ...extra, [key]: t.amber - 1 }, sig)).toBe("green");
@@ -34,6 +37,18 @@ describe("[C9.1] evaluateSignals", () => {
     expect(stateOf({ agent_overdue: 1, agent_overdue_oldest_s: T.agentOverdueOldestS.red }, "assistant_jobs")).toBe("red");
     expect(stateOf({ orphan_holds: 2, orphan_hold_oldest_s: 1200 }, "credit_holds")).toBe("amber");
     expect(stateOf({ orphan_holds: 2, orphan_hold_oldest_s: T.orphanHoldOldestS.red }, "credit_holds")).toBe("red");
+  });
+
+  it("[C9.20] failed saves, requests waiting to start and ledger problems (round 2 LOW-4); absent from an older database: green", () => {
+    const T = THRESHOLDS;
+    expect(T.saveFailed24h).toEqual({ amber: 1, red: 3 });
+    // A request waits past one job's whole run before amber; red past the longest wait for a resting sandbox (2 h) + 15 min.
+    expect(T.agentStartingOldestS).toEqual({ amber: 40 * 60, red: 2 * 3600 + 15 * 60 });
+    expect(stateOf({ agent_starting: 0, agent_starting_oldest_s: 99_999 }, "assistant_waiting")).toBe("green");
+    expect(stateOf({ ledger_problems: 1 }, "ledger")).toBe("red");
+    expect(stateOf({ ledger_problems: "0" }, "ledger")).toBe("green");
+    const old = evaluateSignals(calm); // 0090 alone: no such keys
+    for (const s of ["save_failed", "assistant_waiting", "ledger"]) expect(old.find((x) => x.signal === s)!.state).toBe("green");
   });
 
   it("counts a worker never seen as red, reads numbers sent as strings, and agrees with /api/health's line", () => {

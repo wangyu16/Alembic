@@ -1,7 +1,7 @@
 /** The health schedule (C9.5, C9.6; monitoring-v3 §3): one email per operator when an episode opens, one when it closes. */
 import { describe, expect, it, vi } from "vitest";
 import { MemoryMailer, type Email, type EpisodeChange, type Mailer, type RawSignals } from "@alembic/notify";
-import { DB_FAILURES_TO_ALERT, createHealthCheck, isUnreachable, monitorSchedules } from "./monitor-job";
+import { DB_FAILURES_TO_ALERT, GIVE_UP_AFTER_MS, createHealthCheck, isUnreachable, monitorSchedules } from "./monitor-job";
 import { MAX_EVENT_ATTEMPTS } from "./door-c-loop";
 import { RpcHttpError, type Rpc } from "./schedules";
 
@@ -11,12 +11,15 @@ const calm: RawSignals = {
 };
 
 /** A fake database that keeps episodes like monitor_record does. */
-function fakeDb(operators = ["op@uni.edu", "two@uni.edu", "fake@x.test"]) {
+function fakeDb(operators = ["op@uni.edu", "two@uni.edu", "fake@x.test"], clock: () => Date = () => new Date()) {
   let signals: RawSignals = calm;
   let down = false;
   let queryFails = false;
+  /** monitor_record answers with this error (the database answers but won't record). */
+  let recordFails: Error | null = null;
   let nextId = 1;
-  const episodes: Array<{ id: number; signal: string; opened_at: string; closed_at: string | null; open_value: string | null; openTold: boolean; closeTold: boolean; attempted: boolean }> = [];
+  const episodes: Array<{ id: number; signal: string; opened_at: string; closed_at: string | null; open_value: string | null; openTold: boolean; closeTold: boolean;
+    attempted: string | null; toldOpen: string[]; toldClose: string[] }> = [];
   const calls: string[] = [];
   const rpc: Rpc = async (fn, args = {}) => {
     calls.push(fn);
@@ -27,19 +30,28 @@ function fakeDb(operators = ["op@uni.edu", "two@uni.edu", "fake@x.test"]) {
     }
     if (fn === "monitor_operators") return operators.map((email) => ({ user_id: "u", email }));
     if (fn === "monitor_record") {
+      if (recordFails) throw recordFails;
       for (const s of args["p_states"] as Array<{ signal: string; state: string; value: string }>) {
         const open = episodes.find((e) => e.signal === s.signal && !e.closed_at);
-        if (s.state === "red" && !open) episodes.push({ id: nextId++, signal: s.signal, opened_at: new Date().toISOString(), closed_at: null, open_value: s.value, openTold: false, closeTold: false, attempted: false });
-        if (s.state !== "red" && open) open.closed_at = new Date().toISOString();
+        if (s.state === "red" && !open) episodes.push({ id: nextId++, signal: s.signal, opened_at: clock().toISOString(), closed_at: null, open_value: s.value, openTold: false, closeTold: false,
+          attempted: null, toldOpen: [], toldClose: [] });
+        if (s.state !== "red" && open) open.closed_at = clock().toISOString();
       }
       for (const e of episodes) if (e.closed_at && !e.openTold && !e.attempted) { e.openTold = true; e.closeTold = true; }
       return episodes.filter((e) => (!e.closed_at && !e.openTold) || (e.closed_at && !e.closeTold))
-        .map((e): EpisodeChange => ({ id: e.id, signal: e.signal, change: e.closed_at ? "closed" : "opened", opened_at: e.opened_at, closed_at: e.closed_at, open_value: e.open_value }));
+        .map((e): EpisodeChange => ({ id: e.id, signal: e.signal, change: e.closed_at ? "closed" : "opened", opened_at: e.opened_at, closed_at: e.closed_at, open_value: e.open_value,
+          told: e.closed_at ? [...e.toldClose] : [...e.toldOpen], attempted_at: e.closed_at ?? e.attempted }));
+    }
+    if (fn === "monitor_mark_told") {
+      const e = episodes.find((x) => x.id === args["p_id"])!;
+      const list = args["p_change"] === "opened" ? e.toldOpen : e.toldClose;
+      for (const a of args["p_to"] as string[]) if (!list.includes(a)) list.push(a);
+      return null;
     }
     if (fn === "monitor_mark_notified") {
       if (args["p_change"] === "attempted") {
         const ok = episodes.filter((e) => (args["p_ids"] as number[]).includes(e.id) && !e.closed_at && !e.openTold);
-        for (const e of ok) e.attempted = true;
+        for (const e of ok) e.attempted ??= clock().toISOString();
         return ok.map((e) => e.id);
       }
       for (const id of args["p_ids"] as number[]) {
@@ -52,7 +64,7 @@ function fakeDb(operators = ["op@uni.edu", "two@uni.edu", "fake@x.test"]) {
     throw new Error(`unexpected ${fn}`);
   };
   return { rpc, calls, episodes, set: (s: Partial<RawSignals>) => { signals = { ...calm, ...s }; }, setDown: (d: boolean) => { down = d; },
-    setQueryFails: (f: boolean) => { queryFails = f; } };
+    setQueryFails: (f: boolean) => { queryFails = f; }, setRecordFails: (e: Error | null) => { recordFails = e; } };
 }
 
 class FlakyMailer implements Mailer {
@@ -145,9 +157,9 @@ describe("health check", () => {
     expect(db.episodes[0]!.openTold).toBe(false);
     mailer.failFor.clear();
     expect(await check(db.rpc)).toBe(1);
-    expect(mailer.tries.map((m) => m.to)).toEqual(["op@uni.edu", "two@uni.edu", "op@uni.edu", "two@uni.edu"]);
-    // The resend to op carries the same idempotency key, so the email service delivers it once.
-    expect(mailer.tries[0]!.idempotencyKey).toBe(mailer.tries[2]!.idempotencyKey);
+    // Only the operator not yet told is tried again (round 2 LOW-2); op isn't sent it twice.
+    expect(mailer.tries.map((m) => m.to)).toEqual(["op@uni.edu", "two@uni.edu", "two@uni.edu"]);
+    expect(mailer.tries[1]!.idempotencyKey).toBe(mailer.tries[2]!.idempotencyKey);
     expect(mailer.inner.sent.map((m) => m.to)).toEqual(["op@uni.edu", "two@uni.edu"]);
   });
 
@@ -215,6 +227,126 @@ describe("health check", () => {
     // Lasted from the first failure to the first answer (6 min), not to when the email finally went.
     expect(closed!.text).toContain("lasted 6 min");
     expect(recovered - firstFailure).toBe(6 * 60_000);
+  });
+
+  it("[C9.21] the database answers but won't record (401 on every call): the operators last known get one email, and one when it records again (round 2 MEDIUM-1)", async () => {
+    const db = fakeDb(["op@uni.edu"]);
+    const mailer = new MemoryMailer();
+    const logs: string[] = [];
+    let wrongKey = false;
+    const rpc: Rpc = async (fn, args) => {
+      if (wrongKey && fn !== "monitor_heartbeat") throw new RpcHttpError(`${fn} failed: 401 {"message":"Invalid API key"}`, 401);
+      return db.rpc(fn, args);
+    };
+    const check = createHealthCheck({ mailer, appUrl: "https://a.example", log: (m) => logs.push(m) });
+    await check(rpc); // learns the operators
+    wrongKey = true;
+    for (let i = 1; i < DB_FAILURES_TO_ALERT; i++) await check(rpc);
+    expect(mailer.sent).toHaveLength(0);
+    for (let i = 0; i < 3; i++) await check(rpc);
+    expect(mailer.sent.map((m) => [m.to, m.subject])).toEqual([["op@uni.edu", "Alembic: The health check itself needs attention"]]);
+    expect(mailer.sent[0]!.text).toContain("couldn't record its results");
+    expect(logs.some((l) => /couldn't record its results: .*401/.test(l))).toBe(true);
+    wrongKey = false;
+    await check(rpc);
+    await check(rpc);
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Alembic: The health check itself needs attention", "Alembic: The health check itself is back to normal"]);
+    expect(db.episodes).toEqual([]); // nothing reached the database's own record
+  });
+
+  it("[C9.21] a recording failure of any kind (500 after the numbers were read) is told; handed over to the database's episode without a second email", async () => {
+    const db = fakeDb(["op@uni.edu"]);
+    const mailer = new MemoryMailer();
+    const check = createHealthCheck({ mailer, appUrl: "https://a.example", log: () => {} });
+    await check(db.rpc);
+    db.setQueryFails(true);
+    db.setRecordFails(new RpcHttpError(`monitor_record failed: 500 {"message":"function broken"}`, 500));
+    for (let i = 0; i < DB_FAILURES_TO_ALERT; i++) await check(db.rpc);
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Alembic: The health check itself needs attention"]);
+    // It records again but its numbers still fail: the database's "monitor" episode goes on from here, no second email.
+    db.setRecordFails(null);
+    await check(db.rpc);
+    await check(db.rpc);
+    expect(mailer.sent).toHaveLength(1);
+    expect(db.episodes.map((e) => [e.signal, e.openTold])).toEqual([["monitor", true]]);
+    db.setQueryFails(false);
+    await check(db.rpc);
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Alembic: The health check itself needs attention", "Alembic: The health check itself is back to normal"]);
+  });
+
+  it("[C9.23] down again after a 'back to normal' went to some operators: a new episode, so each email key carries one body (round 2 LOW-1)", async () => {
+    let t = Date.parse("2026-11-13T10:00:00Z");
+    const db = fakeDb(["op@uni.edu", "two@uni.edu"]);
+    const mailer = new FlakyMailer();
+    const check = createHealthCheck({ mailer, appUrl: "https://a.example", now: () => new Date(t), log: () => {} });
+    const step = async () => { await check(db.rpc); t += 120_000; };
+    await step();
+    db.setDown(true);
+    for (let i = 0; i < DB_FAILURES_TO_ALERT; i++) await step(); // opened, to both
+    db.setDown(false);
+    mailer.failFor.add("two@uni.edu");
+    await step(); // back to normal: op told, two failed
+    db.setDown(true);
+    for (let i = 0; i < DB_FAILURES_TO_ALERT; i++) await step(); // down again while two's "back to normal" still fails
+    mailer.failFor.clear();
+    await step(); // still down: two now gets the first episode's end and the second's start
+    db.setDown(false);
+    await step();
+    await step();
+    const sent = mailer.inner.sent;
+    const bodies = new Map<string, Set<string>>();
+    for (const e of sent) bodies.set(e.idempotencyKey!, (bodies.get(e.idempotencyKey!) ?? new Set()).add(e.text));
+    for (const [k, b] of bodies) expect(b.size, k).toBe(1);
+    const ids = [...new Set(sent.map((e) => e.idempotencyKey!.split(":")[1]))];
+    expect(ids).toHaveLength(2);
+    // Every operator got both episodes' "needs attention" and "back to normal" once.
+    for (const to of ["op@uni.edu", "two@uni.edu"]) {
+      expect(sent.filter((e) => e.to === to).map((e) => e.subject)).toEqual([
+        "Alembic: Database needs attention", "Alembic: Database is back to normal", "Alembic: Database needs attention", "Alembic: Database is back to normal"]);
+    }
+  });
+
+  it("[C9.22] a refused address doesn't re-send the others, and is given up on (and logged) after a day (round 2 LOW-2)", async () => {
+    let t = Date.parse("2026-11-13T10:00:00Z");
+    const clock = () => new Date(t);
+    const db = fakeDb(["op@uni.edu", "gone@uni.edu"], clock);
+    const mailer = new FlakyMailer();
+    mailer.failFor.add("gone@uni.edu");
+    const logs: string[] = [];
+    const check = createHealthCheck({ mailer, appUrl: "https://a.example", now: clock, log: (m) => logs.push(m) });
+    db.set({ publish_failed_24h: 5 });
+    for (let i = 0; i < 5; i++) { await check(db.rpc); t += 120_000; }
+    expect(mailer.tries.filter((m) => m.to === "op@uni.edu")).toHaveLength(1);
+    expect(db.episodes[0]!.openTold).toBe(false);
+    t += GIVE_UP_AFTER_MS;
+    expect(await check(db.rpc)).toBe(1);
+    expect(db.episodes[0]!.openTold).toBe(true);
+    expect(logs.some((l) => /gave up emailing gone@uni\.edu that "Publish" needs attention/.test(l))).toBe(true);
+    db.set({});
+    const before = mailer.tries.length;
+    await check(db.rpc);
+    t += 120_000;
+    await check(db.rpc);
+    expect(mailer.tries.slice(before).map((m) => [m.to, m.subject])).toEqual([
+      ["op@uni.edu", "Alembic: Publish is back to normal"], ["gone@uni.edu", "Alembic: Publish is back to normal"], ["gone@uni.edu", "Alembic: Publish is back to normal"]]);
+    t += GIVE_UP_AFTER_MS;
+    expect(await check(db.rpc)).toBe(1);
+    expect(db.episodes[0]!.closeTold).toBe(true);
+
+    // The same for the in-memory database episode.
+    const mem = fakeDb(["op@uni.edu", "gone@uni.edu"], clock);
+    const m2 = new FlakyMailer();
+    m2.failFor.add("gone@uni.edu");
+    const c2 = createHealthCheck({ mailer: m2, appUrl: "https://a.example", now: clock, log: () => {} });
+    await c2(mem.rpc);
+    mem.setDown(true);
+    for (let i = 0; i < DB_FAILURES_TO_ALERT + 3; i++) { await c2(mem.rpc); t += 120_000; }
+    expect(m2.tries.filter((m) => m.to === "op@uni.edu").map((m) => m.subject)).toEqual(["Alembic: Database needs attention"]);
+    t += GIVE_UP_AFTER_MS;
+    await c2(mem.rpc);
+    const n = m2.tries.length;
+    await c2(mem.rpc);
+    expect(m2.tries.length).toBe(n); // given up: no more tries while it lasts
   });
 
   it("[C9.9] the GitHub signal's give-up count is Door C's", () => {
