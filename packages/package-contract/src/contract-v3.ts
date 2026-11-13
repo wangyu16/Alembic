@@ -116,6 +116,14 @@ export function inPrivateSpace(path: string): boolean {
 }
 
 /**
+ * The folders of the private space (Door C asks GitHub which commits touched each: G5 r2 M-B). Every path under one
+ * of them, and only those, is `inPrivateSpace`.
+ */
+export function privateSpaceFolders(): string[] {
+  return Object.keys(SPACE_DIRS_V3).filter((k) => SPACE_DIRS_V3[k] === "private").sort();
+}
+
+/**
  * Paths no user, editor or agent write may touch (rule 2, permissions §3):
  * dot-folders the server generates, and source pointers (a server-written
  * mirror of the `sources` table). The type package's records are checked

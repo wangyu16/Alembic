@@ -11,6 +11,7 @@ import {
   assertPrivatePath,
   assertRegularTree,
   inPrivateSpace,
+  privateSpaceFolders,
   isHarnessPath,
   isProjectable,
   isReservedChapterSlug,
@@ -219,5 +220,11 @@ describe("DC.12 the leak check decides by place only (door-c-v3 §3)", () => {
     expect(inPrivateSpace("private")).toBe(false); // a root file of that name: not a place
     expect(inPrivateSpace("private/")).toBe(false);
     expect(inPrivateSpace("constructor/x.md")).toBe(false);
+  });
+  it("[DC.16] the private folders are exactly the places inPrivateSpace calls private (G5 r2 M-B)", () => {
+    const folders = privateSpaceFolders();
+    expect(folders).toContain("private");
+    for (const f of folders) expect(inPrivateSpace(`${f}/x.md`)).toBe(true);
+    for (const p of ["study-guide/x.md", "assets/x.png", "concepts/x.md"]) expect(folders).not.toContain(p.split("/")[0]);
   });
 });

@@ -92,6 +92,32 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
   }
 
   /**
+   * A row waiting for Door C (door-c-v3 §2): back to wait, the attempt given back (a held cycle is not a try, and
+   * doesn't grow the back-off: G5 r2 M-C), and the course's catch-up sweep nudged so the wait is a minute or two,
+   * not up to 15 (L-C). Fenced as `release`; the outage mark is not moved (a hold is not an outage).
+   */
+  async hold(i: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }): Promise<void> {
+    const { rows } = await this.sql.query<{ package_id: string }>(
+      `update public.write_queue w set status = 'retry', attempts = greatest(w.attempts - 1, 0), last_error = $5,
+              next_attempt_at = now() + make_interval(secs => $6), finished_at = null
+        where w.id = $1 and w.status = 'processing' and w.attempts = $4
+          and public.committer_holds(w.package_id, $2, $3::bigint)
+        returning w.package_id`,
+      [i.id, i.holder, i.fence, i.attempts, i.error, i.retryAfterSeconds],
+    );
+    if (!rows[0]) return;
+    try {
+      await this.sql.query(
+        `update public.course_watch set swept_at = null
+          where package_id = $1 and swept_at is not null and swept_at < now() - interval '1 minute'`,
+        [rows[0].package_id],
+      );
+    } catch (e) {
+      if ((e as { code?: unknown })?.code !== "42P01") throw e; // before migration 0094: nothing to nudge
+    }
+  }
+
+  /**
    * Alembic's last commit on the course's working branch (Door C's force-push check): the last of the commits of
    * the newest finished row that made or found any. A row's `head` is the branch's head when it finished, which can
    * be someone else's commit (a batch's or a recovered row's), so it is used only if no row has commits at all.
@@ -138,8 +164,9 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
 
   /**
    * Where the committer may build (door-c-v3 §2, G5 r1 H1b): the branch's head must be (or descend from) every one of
-   * these. Alembic's own last commit(s), unless Door C finished handling a later push (the head it recorded was
-   * received after Alembic's last commit finished): then that head. Empty when nothing is known yet.
+   * these. Alembic's own last commit(s), unless Door C finished handling a later push (it handled the head it recorded
+   * after Alembic's last commit finished: the time it handled it, never the time the push was received, G5 r2 L-A):
+   * then that head. Empty when nothing is known yet.
    */
   async lineAnchors(packageId: string): Promise<string[]> {
     const own = await this.lastOwnCommits(packageId);
@@ -147,7 +174,7 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     try {
       const { rows } = await this.sql.query<{ head: string | null; newer: boolean | null }>(
         `select w.working_head as head,
-                w.working_seen_at >= coalesce((select max(q.finished_at) from public.write_queue q
+                coalesce(w.working_handled_at, w.working_seen_at) >= coalesce((select max(q.finished_at) from public.write_queue q
                    where q.package_id = w.package_id and q.status = 'done' and (q.result->'commits'->>-1) is not null), '-infinity'::timestamptz) as newer
            from public.course_watch w where w.package_id = $1`,
         [packageId],

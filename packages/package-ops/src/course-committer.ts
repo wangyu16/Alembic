@@ -116,6 +116,12 @@ export interface QueueStore {
    * claim already lost is left alone.
    */
   release?(rowId: string, holder: string, fence: string, attempts: number): Promise<void>;
+  /**
+   * A row waiting for Door C (door-c-v3 §2, G5 r2 M-C): back to wait `retryAfterSeconds`, the attempt given back as
+   * `release` does (held cycles are not tries and don't grow the back-off), and Door C's look at the course hurried
+   * (L-C). Fenced; a claim already lost is left alone. Not given: finished as an ordinary retry.
+   */
+  hold?(input: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }): Promise<void>;
 }
 
 export interface WorkingRepo {
@@ -285,7 +291,7 @@ export type RowResult =
       };
     }
   | { status: "refused"; reason: string }
-  | { status: "retry"; error: string; retryAfterSeconds: number; access?: boolean }
+  | { status: "retry"; error: string; retryAfterSeconds: number; access?: boolean; held?: true }
   | { status: "failed"; error: string };
 
 const RANK: Record<Role, number> = { owner: 3, deputy: 2, "co-author": 1, agent: 0, operator: 0, none: 0 };
@@ -348,7 +354,7 @@ async function offLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, head
   if (opts.lineChecked || (row.kind === "system" && row.payload.force === true) || !store.lineAnchors || !repo.isAncestor) return null;
   const anchors = await store.lineAnchors(row.packageId);
   for (const a of anchors) {
-    if (a !== head && !(await repo.isAncestor(a, head))) return { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30 };
+    if (a !== head && !(await repo.isAncestor(a, head))) return { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30, held: true };
   }
   return null;
 }
@@ -921,6 +927,8 @@ async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence
   if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
   else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
   else if (r.status === "failed") await store.finish({ id: row.id, holder, fence, status: "failed", error: r.error });
+  // Held for Door C: not a try (G5 r2 M-C).
+  else if (r.held && store.hold) await store.hold({ id: row.id, holder, fence, attempts: row.attempts, error: r.error, retryAfterSeconds: r.retryAfterSeconds });
   else await store.finish({ id: row.id, holder, fence, status: "retry", error: r.error, retryAfterSeconds: r.retryAfterSeconds, ...(r.access ? { result: { needsReconnect: true } } : {}) });
 }
 

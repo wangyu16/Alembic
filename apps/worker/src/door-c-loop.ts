@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
-import { activeProfile, fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
+import { activeProfile, fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
@@ -105,7 +105,10 @@ export async function doorCPass(cfg: DoorCConfig): Promise<number> {
                 processed_at = case when attempts + $4 >= $3 then now() else null end where delivery_id = $1 returning attempts`,
         [ev.delivery_id, msg, MAX_EVENT_ATTEMPTS, transient ? 0 : 1]).catch(() => ({ rows: [] as Array<{ attempts: number }> }));
       if (!transient && (after[0]?.attempts ?? 0) >= MAX_EVENT_ATTEMPTS) {
-        await setAside(cfg, ev, msg).catch(() => {});
+        // A rewrite set aside is never released silently (G5 r2 M-A): the owner is told the latest versions were
+        // replaced, and the lost version is listed in History when it is known.
+        const lost = (e as { doorCLost?: string | null }).doorCLost;
+        await setAside(cfg, ev, msg, ev.forced || lost !== undefined ? { lost: lost ?? null } : null).catch(() => {});
         // Set aside, the push counts as handled (the owner was told), so saves don't wait on it for ever (door-c-v3 §2).
         await recordSeen(sql, ev).catch(() => {});
       }
@@ -120,12 +123,19 @@ export async function doorCPass(cfg: DoorCConfig): Promise<number> {
  */
 async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<boolean> {
   const { sql } = cfg;
-  // A deleted branch or tag holds nothing new.
-  if (!ev.repo_full_name || !ev.ref || !ev.after_sha || ZERO.test(ev.after_sha) || !ev.before_sha) return false;
+  if (!ev.repo_full_name || !ev.ref || !ev.after_sha || !ev.before_sha) return false;
   const [owner, name] = ev.repo_full_name.split("/");
   const course = await courseOfRepo(sql, owner!, name!);
   if (!course) return false; // not a course's repo
   const coords: RepoCoords = { owner: owner!, repo: name! };
+  if (ZERO.test(ev.after_sha)) {
+    // A deleted branch or tag holds nothing new; deleting one of the public copy may be what ends a leak (G5 r2 L-D).
+    if (!course.working && /^refs\/(heads|tags)\//.test(ev.ref)) {
+      const was = await openLeakOf(sql, course.id);
+      if (was) await closeLeakIfClear(cfg, course.id, clientOf(cfg, Number(course.installation_id), [name!]), coords, was, ev, false);
+    }
+    return false;
+  }
   const main = ev.ref === "refs/heads/main";
   const ours = pushedByAlembic(ev.pusher_login, await appBot(cfg));
   if (!course.working) {
@@ -147,13 +157,16 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<boolean> {
   }
 
   const outside = outsideCommits(ev.commit_ids, await knownShas(sql, course.id));
-  if (outside.length === 0 && !ev.forced) return true; // only Alembic's own commits
-
   const client = clientOf(cfg, Number(course.installation_id), [name!]);
+  // A rewrite is judged against Alembic's own line, never only GitHub's flag (G5 r2 H-A): when Alembic's last own
+  // commit is not in the history of the new head, the push dropped it, whatever the event says.
+  const rewrite = ev.forced || (await offOwnLine(sql, course.id, ev.after_sha, (a, b) => client.isAncestor(coords, a, b))) !== null;
+  if (outside.length === 0 && !rewrite) return true; // only Alembic's own commits
+
   // A force-push that kept the last accepted version is compared with that version, never with the head it
   // replaced (which may hold what was undone, or is gone from the history).
   let before = ev.before_sha;
-  if (ev.forced) {
+  if (rewrite) {
     const r = await restoreAfterForcePush(cfg, course.id, client, coords, ev);
     if (r.handled) return true;
     if (r.base) before = r.base;
@@ -415,9 +428,11 @@ async function recordSeen(sql: SqlClient, ev: Ev): Promise<void> {
 
 async function recordHead(sql: SqlClient, packageId: string, side: "working" | "public", head: string, seenAt: string | null): Promise<void> {
   const [h, at] = side === "working" ? ["working_head", "working_seen_at"] : ["public_head", "public_seen_at"];
+  // When Door C handled it (the committer's line compares this, G5 r2 L-A); the time received only orders pushes.
+  const handled = side === "working" ? ["working_handled_at", "now()", "working_handled_at = excluded.working_handled_at, "] : ["", "", ""];
   await sql.query(
-    `insert into public.course_watch (package_id, ${h}, ${at}) values ($1, $2, coalesce($3::text::timestamptz, now()))
-     on conflict (package_id) do update set ${h} = excluded.${h}, ${at} = excluded.${at}
+    `insert into public.course_watch (package_id, ${h}, ${at}${handled[0] ? `, ${handled[0]}` : ""}) values ($1, $2, coalesce($3::text::timestamptz, now())${handled[1] ? `, ${handled[1]}` : ""})
+     on conflict (package_id) do update set ${handled[2]}${h} = excluded.${h}, ${at} = excluded.${at}
       where course_watch.${at} is null or course_watch.${at} <= excluded.${at}`, [packageId, head, seenAt]);
 }
 
@@ -434,21 +449,7 @@ const UNDONE_LOOKED_AT = 10;
  *   undo hasn't reverted (G5 r1 M5): an undone push is never put back.
  */
 export async function restoreTarget(sql: SqlClient, packageId: string, ev: { after: string; receivedAt: string }, isAncestor: (commit: string, of: string) => Promise<boolean>): Promise<string | null> {
-  const store = new SqlQueueStore(sql);
-  let first: { sha: string; recovered: boolean } | undefined;
-  let other: { sha: string; recovered: boolean } | undefined;
-  for (const c of await store.recentOwnCommits(packageId, OWN_LOOKED_AT)) {
-    if (c.sha !== ev.after && (await isAncestor(ev.after, c.sha))) continue; // built on the pushed head
-    if (!first) {
-      first = c;
-      if (!c.recovered) break;
-    } else if (!c.recovered) {
-      other = c;
-      break;
-    }
-  }
-  // As lastOwnCommits: a recovered row's commit, then the newest other one; the newer on the branch wins.
-  const own = first ? await newestOwnCommit(other && other.sha !== first.sha ? [first.sha, other.sha] : [first.sha], isAncestor) : null;
+  const own = await ownLine(sql, packageId, ev.after, isAncestor);
   const { rows } = await sql.query<{ head: string; pending: boolean }>(
     `select w.working_head as head,
             exists (select 1 from public.write_queue q where q.package_id = w.package_id and q.kind = 'system'
@@ -478,26 +479,85 @@ export async function restoreTarget(sql: SqlClient, packageId: string, ev: { aft
   return (await isAncestor(own, seen)) ? seen : own;
 }
 
+/**
+ * Alembic's own line before `head` (door-c-v3 §2): of its recent own commits, those built on `head` skipped (a save
+ * that landed on it, or a restore of it), as lastOwnCommits a recovered row's commit and the newest other one, the
+ * newer on the branch. Null when Alembic has no commit yet.
+ */
+async function ownLine(sql: SqlClient, packageId: string, head: string, isAncestor: (commit: string, of: string) => Promise<boolean>, recent?: Array<{ sha: string; recovered: boolean }>): Promise<string | null> {
+  let first: { sha: string; recovered: boolean } | undefined;
+  let other: { sha: string; recovered: boolean } | undefined;
+  for (const c of recent ?? (await new SqlQueueStore(sql).recentOwnCommits(packageId, OWN_LOOKED_AT))) {
+    if (c.sha !== head && (await isAncestor(head, c.sha))) continue; // built on the pushed head
+    if (!first) {
+      first = c;
+      if (!c.recovered) break;
+    } else if (!c.recovered) {
+      other = c;
+      break;
+    }
+  }
+  return first ? await newestOwnCommit(other && other.sha !== first.sha ? [first.sha, other.sha] : [first.sha], isAncestor) : null;
+}
+
+/**
+ * The root test of a rewrite (G5 r2 H-A, L-B): is Alembic's last own commit missing from the history of `head`? Returns
+ * that commit (what the rewrite dropped), or null. `history`: commits known to be in it (no call needed for those).
+ * The usual case (Alembic's last commit under the head) costs one call, or none when it is listed.
+ */
+export async function offOwnLine(sql: SqlClient, packageId: string, head: string, isAncestor: (commit: string, of: string) => Promise<boolean>, history?: ReadonlySet<string>): Promise<string | null> {
+  const recent = await new SqlQueueStore(sql).recentOwnCommits(packageId, OWN_LOOKED_AT);
+  const newest = recent[0];
+  if (!newest || newest.sha === head || history?.has(newest.sha)) return null;
+  if (!newest.recovered && (await isAncestor(newest.sha, head))) return null;
+  const own = await ownLine(sql, packageId, head, isAncestor, recent);
+  if (!own || own === head || history?.has(own)) return null;
+  return (await isAncestor(own, head)) ? null : own;
+}
+
 /** "Nov 13, 2026": a date as the course's people read it. */
 const dayName = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" });
 
+/** A GitHub failure worth waiting out (an outage, a rate limit, the network), never a reason to give up. */
+const passing = (e: unknown) => (e instanceof GitHubError && (e.rateLimited || e.status >= 500)) || (e instanceof TypeError && /fetch|network/i.test(e.message));
+
 /**
  * The course as it was before a rewrite, kept as a snapshot (door-c-v3 §2): every earlier version stays reachable
- * from it. Made once per lost head; handling the push again finds it. Returns its name.
+ * from it. Made once per lost head; handling the push again finds it. Its name never collides (G5 r2 M-A): a tag or
+ * a History entry of that name already elsewhere → a longer name. When GitHub refuses to keep it (a 403, a 422 that
+ * isn't ours), the lost version is still listed in History (`tagged: false`), and the caller says so plainly.
  */
-async function keepAsSnapshot(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, target: string): Promise<string> {
-  const slug = `before-github-${target.slice(0, 7)}`;
-  try {
-    await client.createTag(coords, `snapshot/${slug}`, target);
-  } catch (e) {
-    // 422: the tag is there already (this push handled before), but only if it points where it should.
-    if (!(e instanceof GitHubError && e.status === 422) || (await client.getRefSha(coords, `tags/snapshot/${slug}`)) !== target) throw e;
+async function keepAsSnapshot(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, target: string): Promise<{ name: string; tagged: boolean }> {
+  const name = `Before changes made on GitHub (${dayName(cfg.now?.() ?? new Date())})`;
+  const listed = async (slug: string) => {
+    const { rows } = await cfg.sql.query<{ name: string; commit_sha: string }>(`select name, commit_sha from public.course_snapshots where package_id = $1 and slug = $2`, [packageId, slug]);
+    return rows[0];
+  };
+  const record = async (slug: string) => {
+    await cfg.sql.query(
+      `insert into public.course_snapshots (package_id, slug, name, commit_sha) values ($1, $2, $3, $4) on conflict (package_id, slug) do nothing`,
+      [packageId, slug, name, target]);
+    return (await listed(slug))!.name;
+  };
+  for (const slug of [`before-github-${target.slice(0, 7)}`, `before-github-${target.slice(0, 12)}`]) {
+    const entry = await listed(slug);
+    if (entry && entry.commit_sha !== target) continue; // a History entry of that name, of another version
+    try {
+      await client.createTag(coords, `snapshot/${slug}`, target);
+      return { name: await record(slug), tagged: true };
+    } catch (e) {
+      if (passing(e)) throw e;
+      if (e instanceof GitHubError && e.status === 422) {
+        // The tag is there: this push handled before if it points at the lost version, else someone else's tag.
+        if ((await client.getRefSha(coords, `tags/snapshot/${slug}`)) === target) return { name: await record(slug), tagged: true };
+        continue;
+      }
+      if (e instanceof GitHubError) break; // refused (403 …): listed only
+      throw e;
+    }
   }
-  await cfg.sql.query(
-    `insert into public.course_snapshots (package_id, slug, name, commit_sha) values ($1, $2, $3, $4) on conflict (package_id, slug) do nothing`,
-    [packageId, slug, `Before changes made on GitHub (${dayName(cfg.now?.() ?? new Date())})`, target]);
-  const { rows } = await cfg.sql.query<{ name: string }>(`select name from public.course_snapshots where package_id = $1 and slug = $2`, [packageId, slug]);
-  return rows[0]!.name;
+  // Not kept on GitHub: listed in History by the full id, so it can still be found and restored while GitHub keeps it.
+  return { name: await record(`before-github-${target}`), tagged: false };
 }
 
 /**
@@ -517,6 +577,17 @@ async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client
   // finished, which can be a commit someone else made: taking it would undo a deliberate force-push).
   const target = await restoreTarget(sql, packageId, { after, receivedAt: ev.received_at }, (a, b) => client.isAncestor(coords, a, b));
   if (!target) return { handled: false };
+  try {
+    return await restoreTo(cfg, packageId, client, coords, ev, after, target);
+  } catch (e) {
+    // What the rewrite dropped, for the item if the push is set aside (G5 r2 M-A).
+    if (e && typeof e === "object") (e as { doorCLost?: string }).doorCLost = target;
+    throw e;
+  }
+}
+
+async function restoreTo(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, after: string, target: string): Promise<{ handled: boolean; base?: string }> {
+  const { sql } = cfg;
   if (target === after) return { handled: true }; // the head is the last accepted version itself: nothing changed
   const who = pusherName(ev.pusher_login);
   const title = `Changes made on GitHub by ${who} replaced the course's latest versions`;
@@ -533,8 +604,11 @@ async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client
     }
   }
   // Nothing is lost: the course as it was stays reachable, under a name the owner can find in History.
-  const snapshot = await keepAsSnapshot(cfg, packageId, client, coords, target);
-  const kept = `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”, and what ${who} changed stays in History.`;
+  const snap = await keepAsSnapshot(cfg, packageId, client, coords, target);
+  const snapshot = snap.name;
+  const kept = snap.tagged
+    ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”, and what ${who} changed stays in History.`
+    : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub, so its earlier versions may not stay there for good: ask Alembic support to keep them safe.`;
   const [mineT, theirsT] = await Promise.all([client.listTreeEntries(coords, target), client.listTreeEntries(coords, after)]);
   const entries = (t: typeof mineT) => new Map(t.entries.filter((e) => e.type !== "tree").map((e) => [e.path, e]));
   const mine = entries(mineT), theirs = entries(theirsT);
@@ -542,7 +616,9 @@ async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client
     .filter((p) => !p.startsWith(".github/"))
     .filter((p) => `${mine.get(p)?.mode}:${mine.get(p)?.sha}` !== `${theirs.get(p)?.mode}:${theirs.get(p)?.sha}`);
   if (!differ || differ.length > MAX_RESTORE_FILES) {
-    await report(title, `${differ ? `${differ.length} files differ` : "The course has too many files"}: too many to put back automatically. Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”; restore it from History to bring it back.`);
+    await report(title, `${differ ? `${differ.length} files differ` : "The course has too many files"}: too many to put back automatically. ${snap.tagged
+      ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”; restore it from History to bring it back.`
+      : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub: restore it from History soon, or ask Alembic support for help.`}`);
     return { handled: true };
   }
   if (differ.length === 0) return { handled: true }; // the same content: nothing to put back
@@ -615,9 +691,27 @@ async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: Doo
   }
   // Each commit of the push, one by one (bounded): the commit that brought each private file in.
   const introduced = new Map<string, string>();
-  for (const c of [...new Set(ev.commit_ids)].filter((x) => /^[0-9a-f]{40}$/.test(x) && x !== after).slice(0, MAX_LEAK_COMMITS)) {
+  const pushed = [...new Set(ev.commit_ids)].filter((x) => /^[0-9a-f]{40}$/.test(x) && x !== after);
+  const filesOf = async (c: string) => {
     const { files } = await client.getCommitFiles(coords, c);
     for (const f of files) if (f.status !== "removed" && inPrivateSpace(f.path) && !introduced.has(f.path)) introduced.set(f.path, c);
+  };
+  for (const c of pushed.slice(0, MAX_LEAK_COMMITS)) await filesOf(c);
+  // Past them (G5 r2 M-B): GitHub is asked, per private folder, which commits under the head touched it; any of the
+  // push's is looked at. Unanswerable: the leak opens anyway (fail closed), saying the check couldn't be finished.
+  let unchecked = false;
+  if (pushed.length > MAX_LEAK_COMMITS) {
+    const rest = new Set(pushed.slice(MAX_LEAK_COMMITS));
+    for (const folder of privateSpaceFolders()) {
+      try {
+        const hits = (await client.listCommits(coords, { sha: after, path: folder, perPage: REFS_PAGE })).map((x) => x.sha).filter((x) => rest.has(x));
+        for (const c of hits.slice(0, 5)) await filesOf(c);
+        if (hits.length && ![...introduced.values()].some((c) => hits.includes(c))) introduced.set(folder, hits[0]!);
+      } catch (e) {
+        if (passing(e)) throw e;
+        unchecked = true;
+      }
+    }
   }
   const inHead = [...new Set([
     ...tree.entries.filter((e) => e.type !== "tree" && inPrivateSpace(e.path)).map((e) => e.path),
@@ -625,9 +719,17 @@ async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: Doo
     ...(tree.truncated ? changed.filter((c) => c.status !== "removed" && inPrivateSpace(c.path)).map((c) => c.path) : []),
   ])];
   const leaked = [...new Set([...inHead, ...introduced.keys()])].sort();
-  const { rows: open } = await sql.query<{ commits: string[]; paths: string[] | null }>(
-    `select leak_commits as commits, leak_paths as paths from public.course_watch where package_id = $1 and leak_found_at is not null and leak_closed_at is null`, [packageId]);
-  const was = open[0] ?? null;
+  const was = await openLeakOf(sql, packageId);
+  if (unchecked && !leaked.length) {
+    // Fail closed: the private folders are what is looked for before it closes (any version touching them holds it).
+    await keepLeakOpen(sql, packageId, [...(was?.paths ?? []), ...privateSpaceFolders()], [...(was?.commits ?? []), after]);
+    await raise(sql, packageId, `leak-unchecked:${after}`, {
+      title: "Alembic couldn't fully check a change to the public copy of this course on GitHub for private files",
+      detail: "The change was too large to check completely. Publish and website updates are paused until it's checked: ask Alembic support to look at the public copy with you.",
+      pusher: who, materials: false, leak: true,
+    }, null, true);
+    return;
+  }
   if (leaked.length) {
     // The commits that brought the files in and the heads where they were seen (the first and the latest ones).
     const seenAt = [...new Set([...introduced.values()]), ...(inHead.length ? [after] : [])];
@@ -642,24 +744,7 @@ async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: Doo
     }, null, true);
     return;
   }
-  if (was) {
-    // Closed only when no branch or tag, and no earlier version of any, holds a private file (G5 r1 M1, M6).
-    const check = await leakStillHeld(client, coords, was.paths ?? [], was.commits);
-    if (check.more.length) await keepLeakOpen(sql, packageId, [...(was.paths ?? []), ...check.more], [...was.commits, ...check.at]);
-    if (check.held) {
-      await raise(sql, packageId, `leak-history:${after}`, {
-        title: "The private files are gone from the public copy, but its earlier versions still hold them",
-        detail: "Publish stays paused until those earlier versions, and any other copies of the course's pages kept beside them, are removed too (Alembic support can help, or replace the public copy with a clean one for you).",
-        pusher: who, materials: false, leak: true,
-      }, null, true);
-    } else {
-      await sql.query(`update public.course_watch set leak_closed_at = now() where package_id = $1 and leak_closed_at is null`, [packageId]);
-      await raise(sql, packageId, `leak-closed:${after}`, {
-        title: "The private files are gone from the public copy; Publish and website updates work again",
-        pusher: who, materials: false,
-      }, null);
-    }
-  }
+  if (was) await closeLeakIfClear(cfg, packageId, client, coords, was, ev, true);
   if (ours || !main) return;
   // A person's edits to the published copy: Publish brings them into the course first (queue-and-jobs §5 step 4).
   const edits = changed.map((c) => c.path).filter((p) => isProjectable(p));
@@ -670,6 +755,40 @@ async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: Doo
       pusher: who, materials: edits.every((p) => editActionForPath(p) === "edit.materials"),
     }, null);
   }
+}
+
+/** The course's open leak, if any. */
+async function openLeakOf(sql: SqlClient, packageId: string): Promise<{ commits: string[]; paths: string[] | null } | null> {
+  const { rows } = await sql.query<{ commits: string[]; paths: string[] | null }>(
+    `select leak_commits as commits, leak_paths as paths from public.course_watch where package_id = $1 and leak_found_at is not null and leak_closed_at is null`, [packageId]);
+  return rows[0] ?? null;
+}
+
+/**
+ * Closed only when no branch or tag, and no earlier version of any, holds a private file (G5 r1 M1, M6). After a push
+ * holding none (`sayHeld`: the owner is told what still holds it), or a branch or tag deleted (G5 r2 L-D: closes
+ * quietly if that was the last holder, says nothing new otherwise).
+ */
+async function closeLeakIfClear(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, was: { commits: string[]; paths: string[] | null }, ev: Ev, sayHeld: boolean): Promise<void> {
+  const { sql } = cfg;
+  const who = pusherName(ev.pusher_login);
+  const key = ZERO.test(ev.after_sha ?? "") ? ev.delivery_id : ev.after_sha!;
+  const check = await leakStillHeld(client, coords, was.paths ?? [], was.commits);
+  if (check.more.length) await keepLeakOpen(sql, packageId, [...(was.paths ?? []), ...check.more], [...was.commits, ...check.at]);
+  if (check.held) {
+    if (!sayHeld) return;
+    await raise(sql, packageId, `leak-history:${key}`, {
+      title: "The private files are gone from the public copy, but its earlier versions still hold them",
+      detail: "Publish stays paused until those earlier versions, and any other copies of the course's pages kept beside them, are removed too (Alembic support can help, or replace the public copy with a clean one for you).",
+      pusher: who, materials: false, leak: true,
+    }, null, true);
+    return;
+  }
+  await sql.query(`update public.course_watch set leak_closed_at = now() where package_id = $1 and leak_closed_at is null`, [packageId]);
+  await raise(sql, packageId, `leak-closed:${key}`, {
+    title: "The private files are gone from the public copy; Publish and website updates work again",
+    pusher: who, materials: false,
+  }, null);
 }
 
 /** Open (or keep open) the course's leak with these files and commits: the first commit and the latest 19 are kept. */
@@ -758,7 +877,11 @@ async function activityPusher(client: DoorCClient, coords: RepoCoords, bot: stri
   }
 }
 
-interface SweepCourse { id: string; installation_id: string; private_repo: unknown; public_repo: unknown; working_head: string | null; public_head: string | null; ack: string | null }
+interface SweepCourse {
+  id: string; installation_id: string; private_repo: unknown; public_repo: unknown; working_head: string | null; public_head: string | null; ack: string | null;
+  /** Alembic finished a commit after Door C last handled a push (a webhook may have been lost): its line is checked. */
+  own_newer: boolean | null;
+}
 
 const repoOf = (v: unknown): RepoCoords | null => {
   const r = (typeof v === "string" ? JSON.parse(v) : v) as { owner?: unknown; name?: unknown } | null;
@@ -779,8 +902,10 @@ export async function doorCSweep(cfg: DoorCConfig): Promise<number> {
   const { rows: count } = await sql.query<{ n: number }>(
     `select count(*)::int as n from public.packages p join public.course_installations i on i.package_id = p.id where ${eligible}`);
   const { rows } = await sql.query<SweepCourse>(
-    `select id, installation_id, private_repo, public_repo, working_head, public_head, ack from (
+    `select id, installation_id, private_repo, public_repo, working_head, public_head, ack, own_newer from (
        select p.id, i.installation_id::text as installation_id, p.private_repo, p.public_repo, w.working_head, w.public_head, a.public_sha as ack,
+              exists (select 1 from public.write_queue q where q.package_id = p.id and q.status = 'done' and (q.result->'commits'->>-1) is not null
+                         and q.finished_at > coalesce(w.working_handled_at, w.working_seen_at, '-infinity'::timestamptz)) as own_newer,
               w.swept_at, row_number() over (partition by i.installation_id order by w.swept_at asc nulls first, p.id) as k
          from public.packages p join public.course_installations i on i.package_id = p.id
          left join public.course_watch w on w.package_id = p.id
@@ -814,11 +939,13 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
   const client = clientOf(cfg, Number(c.installation_id), pub ? [working.repo, pub.repo] : [working.repo]);
   const bot = await appBot(cfg);
   let n = 0;
-  const record = async (coords: RepoCoords, i: { before: string; after: string; forced: boolean; pusher: string | null; commits: string[] }) => {
+  const record = async (coords: RepoCoords, i: { before: string; after: string; forced: boolean; pusher: string | null; commits: string[]; lost?: string }) => {
+    // A rewrite found by Alembic's own line names what it dropped: the same head after another lost commit is news.
+    const id = `sweep:${coords.owner}/${coords.repo}:${i.after}${i.lost ? `:${i.lost}` : ""}`;
     const { rows } = await sql.query<{ delivery_id: string }>(
       `insert into public.github_events (delivery_id, event, installation_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids, source)
        values ($1, 'push', $2, $3, 'refs/heads/main', $4, $5, $6, $7, $8::text[], 'sweep') on conflict (delivery_id) do nothing returning delivery_id`,
-      [`sweep:${coords.owner}/${coords.repo}:${i.after}`, Number(c.installation_id), `${coords.owner}/${coords.repo}`, i.before, i.after, i.forced, i.pusher, i.commits]);
+      [id, Number(c.installation_id), `${coords.owner}/${coords.repo}`, i.before, i.after, i.forced, i.pusher, i.commits]);
     n += rows.length;
   };
   const swept = async (coords: RepoCoords, head: string) => {
@@ -826,19 +953,40 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
     return (rows[0]?.n ?? 0) > 0;
   };
 
-  // The working repo.
+  // The working repo. Every rewrite is judged against Alembic's own line, never only the recorded head (G5 r2 H-A, L-B).
   const head = await client.getRefSha(working, "heads/main");
-  if (head && !c.working_head) await recordHead(sql, c.id, "working", head, null); // the baseline: nothing before it is replayed
-  else if (head && head !== c.working_head) {
+  const isAnc = (a: string, b: string) => client.isAncestor(working, a, b);
+  const lostTo = async (lost: string) => record(working, {
+    before: lost, after: head!, forced: true, lost, commits: [head!], pusher: (await activityPusher(client, working, bot, head!, true)).login,
+  });
+  if (head && (!c.working_head || head === c.working_head)) {
+    // The first look, or nothing new since the recorded head: a baseline, unless Alembic's own last commit is gone
+    // from the head's history (a rewrite before the first look, or one no webhook reported). Unchanged courses whose
+    // own commits Door C saw cost no extra call.
+    const lost = !c.working_head || c.own_newer ? await offOwnLine(sql, c.id, head, isAnc) : null;
+    if (lost) await lostTo(lost);
+    else if (!c.working_head) await recordHead(sql, c.id, "working", head, null); // the baseline: nothing before it is replayed
+  } else if (head && head !== c.working_head) {
     if (await swept(working, head)) await recordHead(sql, c.id, "working", head, null);
     else {
       const listed = await client.listCommits(working, { sha: head, perPage: 100 });
       const at = listed.findIndex((x) => x.sha === c.working_head);
       let commits = (at >= 0 ? listed.slice(0, at) : listed).map((x) => x.sha);
       let forced = false;
+      let before = c.working_head!;
+      let lost: string | undefined;
       if (at < 0) {
         forced = !(await client.isAncestor(working, c.working_head!, head));
         if (!forced) commits = [...commits, "(more)"]; // over 100 commits: the ones not listed may be anyone's
+      }
+      if (!forced) {
+        // The recorded head may be stale (webhooks lost): Alembic's own last commit decides too.
+        const off = await offOwnLine(sql, c.id, head, isAnc, new Set(listed.map((x) => x.sha)));
+        if (off) {
+          forced = true;
+          before = off;
+          lost = off;
+        }
       }
       const known = await knownShas(sql, c.id);
       if (!forced && outsideCommits(commits, known).length === 0) await recordHead(sql, c.id, "working", head, null);
@@ -853,7 +1001,7 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
             commits = commits.slice(top);
           }
         }
-        await record(working, { before: c.working_head!, after, forced, pusher: (await activityPusher(client, working, bot, after, forced)).login, commits });
+        await record(working, { before, after, forced, lost, pusher: (await activityPusher(client, working, bot, after, forced)).login, commits });
       }
     }
   }
@@ -888,12 +1036,42 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
 }
 
 /** A push Door C couldn't check after many tries: the course's owner and deputy are told (audit r3 MEDIUM-2). */
-async function setAside(cfg: DoorCConfig, ev: Ev, why: string): Promise<void> {
+async function setAside(cfg: DoorCConfig, ev: Ev, why: string, rewrite: { lost: string | null } | null): Promise<void> {
   if (!ev.repo_full_name) return;
   const [owner, name] = ev.repo_full_name.split("/");
   const { rows } = await cfg.sql.query<{ id: string }>(
     `select p.id from public.packages p where lower(p.private_repo->>'owner') = lower($1) and lower(p.private_repo->>'name') = lower($2)`, [owner, name]);
   if (!rows[0]) return;
+  if (rewrite && (ev.ref === "refs/heads/main" || ev.ref === null)) {
+    // A rewrite Alembic couldn't put back is never let go silently (G5 r2 M-A): the lost version is listed in History
+    // (so it can be found and restored while GitHub keeps it), and the owner is told plainly.
+    let listed: { name: string; tagged: boolean } | null = null;
+    if (rewrite.lost && /^[0-9a-f]{40}$/.test(rewrite.lost)) {
+      const kept = (await cfg.sql.query<{ name: string }>(
+        `select name from public.course_snapshots where package_id = $1 and commit_sha = $2 and slug in ($3, $4) limit 1`,
+        [rows[0].id, rewrite.lost, `before-github-${rewrite.lost.slice(0, 7)}`, `before-github-${rewrite.lost.slice(0, 12)}`])).rows[0];
+      if (kept) listed = { name: kept.name, tagged: true };
+      else {
+        const slug = `before-github-${rewrite.lost}`;
+        await cfg.sql.query(
+          `insert into public.course_snapshots (package_id, slug, name, commit_sha) values ($1, $2, $3, $4) on conflict (package_id, slug) do nothing`,
+          [rows[0].id, slug, `Before changes made on GitHub (${dayName(cfg.now?.() ?? new Date())})`, rewrite.lost]);
+        const n = (await cfg.sql.query<{ name: string }>(`select name from public.course_snapshots where package_id = $1 and slug = $2`, [rows[0].id, slug])).rows[0]?.name;
+        if (n) listed = { name: n, tagged: false };
+      }
+    }
+    const who = pusherName(ev.pusher_login);
+    await raise(cfg.sql, rows[0].id, `force:${ev.after_sha ?? ev.delivery_id}`, {
+      title: `Changes made on GitHub by ${who} replaced the course's latest versions, and Alembic couldn't put them back`,
+      detail: (!listed
+        ? "Look at the course's History for its latest versions, or ask Alembic support for help."
+        : listed.tagged
+          ? `Nothing is lost: the course as it was is kept as the snapshot “${listed.name}”; restore it from History to bring it back.`
+          : `The course as it was is listed in History as “${listed.name}”, but Alembic couldn't keep it as a named copy on GitHub: restore it from History soon, or ask Alembic support for help.`).slice(0, 900),
+      pusher: who, materials: false,
+    }, null, true);
+    return;
+  }
   await raise(cfg.sql, rows[0].id, `set-aside:${ev.after_sha ?? ev.delivery_id}`, {
     title: "Changes made on GitHub couldn't be checked",
     detail: `A push by ${ev.pusher_login ?? "someone"} couldn't be checked after several tries (${why.slice(0, 200)}). Look at the course's recent changes on GitHub, or ask for help.`,

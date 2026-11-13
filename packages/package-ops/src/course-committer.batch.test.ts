@@ -238,6 +238,18 @@ class MemQueue implements QueueStore {
     r.attempts--;
     this.releases.push(id);
   }
+  /** As SqlQueueStore.hold: back to wait, the attempt given back (G5 r2 M-C). */
+  held: string[] = [];
+  async hold(i: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }) {
+    if (this.dead) return;
+    const r = this.rows.find((x) => x.id === i.id)!;
+    if (r.status !== "processing" || r.attempts !== i.attempts || !this.holds(i.holder, i.fence)) return;
+    r.status = "retry";
+    r.attempts--;
+    r.error = i.error;
+    r.nextAt = Date.now() + i.retryAfterSeconds * 1000;
+    this.held.push(i.id);
+  }
   async roleOf(_p: string, user: string) { return this.roles.get(user) ?? "none"; }
   async baseText(_p: string, path: string, version: string) {
     const at = this.docVersions.get(`${path}\u0000${version}`);
@@ -801,6 +813,55 @@ describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
       expect([q.row("r2").status, q.row("r3").status]).toEqual(["done", "done"]);
       expect(repo.file("study-guide/new.md")).toBe("# New\n");
     }
+  });
+
+  it("[DC.13] a long wait for Door C uses up no tries: afterwards an ordinary error is retried, never fails the save at once (G5 r2 M-C)", async () => {
+    for (const batching of [false, true]) {
+      const { repo, q } = setup(batching);
+      q.add(sync("r0", "owner", "study-guide/p0.md", null, "x\n"));
+      await drainCourse(P, "w", q, repo);
+      const mine = repo.headSha;
+      let anchors = [mine];
+      (q as QueueStore).lineAnchors = async () => anchors;
+      repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, base]]), message: "rewrite" });
+      repo.headSha = "rw";
+      q.add(sync("r1", "owner", "study-guide/new.md", null, "# New\n"));
+      for (let n = 0; n < 30; n++) { q.due(); await drainCourse(P, "w", q, repo); } // ~15 minutes of 30 s waits
+      expect(q.row("r1")).toMatchObject({ status: "retry", attempts: 0, error: WAITING_FOR_DOOR_C });
+      expect(q.row("r1").nextAt - Date.now()).toBeLessThanOrEqual(30_000); // the wait never grows
+      expect(q.held.length).toBe(30);
+      anchors = ["rw"]; // Door C handled it
+      repo.moveError = new Error("Something unexpected");
+      q.due(); await drainCourse(P, "w", q, repo);
+      expect(q.row("r1").status).toBe("retry"); // one ordinary error: tried again, as on a first try
+      expect(q.row("r1").attempts).toBe(1);
+      repo.moveError = undefined;
+      q.due(); await drainCourse(P, "w", q, repo);
+      expect(q.row("r1").status).toBe("done");
+    }
+  });
+
+  it("[DC.13] a normal save costs no more GitHub calls with Door C's line than without it (G5 r2 T2a)", async () => {
+    const count = async (batching: boolean, anchors: boolean) => {
+      const { repo, q } = setup(batching);
+      if (anchors) {
+        (q as QueueStore).lineAnchors = async () => {
+          const done = q.rows.filter((r) => r.status === "done" && (r.result as { commits?: string[] })?.commits?.length);
+          const last = done.at(-1);
+          return last ? [(last.result as { commits: string[] }).commits.at(-1)!] : [];
+        };
+      }
+      q.add(sync("r0", "owner", "study-guide/p0.md", null, "x\n"));
+      await drainCourse(P, "w", q, repo);
+      const g0 = repo.gh;
+      for (let round = 0; round < 3; round++) {
+        for (let i = 0; i < 5; i++) q.add(sync(`r${round}-${i}`, "owner", `study-guide/p${round}${i}.md`, null, `page ${i}\n`));
+        await drainCourse(P, "w", q, repo);
+      }
+      expect(q.rows.every((r) => r.status === "done")).toBe(true);
+      return repo.gh - g0;
+    };
+    for (const batching of [false, true]) expect(await count(batching, true)).toBe(await count(batching, false));
   });
 
   it("[DC.13] an ordinary push on top of Alembic's last commit is built on as before; no anchor known: no check", async () => {

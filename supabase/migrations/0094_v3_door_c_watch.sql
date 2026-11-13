@@ -15,7 +15,8 @@
 create table public.course_watch (
   package_id      text primary key references public.packages (id) on delete cascade,
   working_head    text check (working_head ~ '^[0-9a-f]{40}$'),
-  working_seen_at timestamptz,
+  working_seen_at timestamptz,   -- when that push was received (orders pushes handled out of order)
+  working_handled_at timestamptz, -- when Door C finished handling it (the committer's line compares this: G5 r2 L-A)
   public_head     text check (public_head ~ '^[0-9a-f]{40}$'),
   public_seen_at  timestamptz,
   swept_at        timestamptz,

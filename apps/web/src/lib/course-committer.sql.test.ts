@@ -98,6 +98,36 @@ describe("committer over the real queue SQL", () => {
   });
 });
 
+describe("waiting for Door C over the real queue SQL (door-c-v3 §2, G5 r2)", () => {
+  it("[DC.13] a held save gives its attempt back, waits 30 s each time, and hurries Door C's look at the course (M-C, L-C)", async () => {
+    const pkg = await seedPackage(db, { owner });
+    const store = new SqlQueueStore(sql);
+    // Alembic's last commit is not under the head: a change made on GitHub Door C hasn't handled yet.
+    const held: QueueStore = Object.assign(Object.create(store) as SqlQueueStore, {
+      baseText: async () => undefined, lineAnchors: async () => ["alembic-last"],
+    });
+    const repo = Object.assign(fakeRepo({ "study-guide/a.md": "# A\n" }), { isAncestor: async () => false });
+    await sql.query(`insert into public.course_watch (package_id, swept_at) values ($1, now() - interval '10 minutes')`, [pkg]);
+    const id = await store.insert({ packageId: pkg, kind: "sync", idem: "held", actorId: owner, payload: { files: [{ path: "study-guide/b.md", baseVersion: null, text: "# B\n" }], fromOpenEditor: true } });
+    for (let n = 0; n < 5; n++) {
+      await sql.query(`update public.write_queue set next_attempt_at = now() where id = $1`, [id]);
+      await drainCourse(pkg, "w1", held, repo);
+    }
+    const row = (await sql.query<{ status: string; attempts: number; last_error: string; wait: number }>(
+      `select status, attempts, last_error, extract(epoch from next_attempt_at - now())::int as wait from public.write_queue where id = $1`, [id])).rows[0]!;
+    expect(row).toMatchObject({ status: "retry", attempts: 0, last_error: "waiting while changes made on GitHub are checked" });
+    expect(row.wait).toBeGreaterThan(20);
+    expect(row.wait).toBeLessThanOrEqual(30);
+    expect(repo.moves).toBe(0);
+    // The sweep looks at the course next pass (at most once a minute from holds).
+    expect((await sql.query<{ swept_at: string | null }>(`select swept_at from public.course_watch where package_id = $1`, [pkg])).rows[0]!.swept_at).toBeNull();
+    await sql.query(`update public.course_watch set swept_at = now() - interval '30 seconds' where package_id = $1`, [pkg]);
+    await sql.query(`update public.write_queue set next_attempt_at = now() where id = $1`, [id]);
+    await drainCourse(pkg, "w1", held, repo);
+    expect((await sql.query<{ swept_at: string | null }>(`select swept_at from public.course_watch where package_id = $1`, [pkg])).rows[0]!.swept_at).not.toBeNull();
+  });
+});
+
 describe("Door C undo (system rows with force)", () => {
   it("restores exactly the last accepted state, ahead of other rows; the flag does nothing on a sync row", async () => {
     const pkg = await seedPackage(db, { owner });

@@ -33,6 +33,8 @@ class FakeRepo {
   branches = new Map<string, string>();
   main: string | null = null;
   activity: Array<{ before: string; after: string; type: string; login: string | null }> = [];
+  /** GitHub refuses new tags (a 403: the App may not make them). */
+  tagsRefused = false;
   /** A commit on `parent` changing `files` (null deletes); moves main unless told not to. */
   commit(parent: string | null, files: Record<string, Content | null>, moveMain = true): string {
     const tree = new Map(parent ? this.commits.get(parent)!.files : []);
@@ -80,7 +82,8 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
       const repo = r(co.repo);
       const out = [];
       for (let x: string | null = opts.sha ?? repo.main; x && out.length < (opts.perPage ?? 20); x = repo.commits.get(x)?.parent ?? null) {
-        if (opts.path && !repo.diff(x).some((d) => d.path === opts.path)) continue; // only commits that touched it
+        // Only commits that touched it (a file, or anything under a folder, as GitHub's path filter).
+        if (opts.path && !repo.diff(x).some((d) => d.path === opts.path || d.path.startsWith(`${opts.path}/`))) continue;
         out.push({ sha: x, message: "", date: "", login: null });
       }
       return out;
@@ -129,6 +132,7 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
     async createTag(co, tag, sha) {
       calls.push("createTag");
       const repo = r(co.repo);
+      if (repo.tagsRefused) throw new GitHubError("Resource not accessible by integration", 403);
       if (repo.tags.has(tag) || !repo.commits.has(sha)) throw new GitHubError("Reference already exists", 422);
       repo.tags.set(tag, sha);
     },
@@ -673,6 +677,184 @@ describe("gate G5 round 1 (door-c-v3 §8)", () => {
       owner = (await db.query<{ id: string }>(`select id from public.profiles where github_username = 'yu'`)).rows[0]!.id;
     }
   }, 120_000);
+});
+
+describe("gate G5 round 2: a rewrite is judged against Alembic's own line (door-c-v3 §9)", () => {
+  const notDue = () => db.query(`insert into public.course_watch (package_id, swept_at) select id, now() from public.packages
+                                  on conflict (package_id) do update set swept_at = now()`);
+  const snapshots = async (pkg: string) => (await db.query<{ slug: string; commit_sha: string }>(`select slug, commit_sha from public.course_snapshots where package_id = $1 order by created_at`, [pkg])).rows;
+  const anchors = (pkg: string) => new SqlQueueStore(cfg.sql).lineAnchors(pkg);
+
+  it("[DC.22] lost webhooks: the sweep finds a rewrite of Alembic's last save although the recorded head is still in the history; the lost version is kept and put back (H-A)", async () => {
+    await notDue();
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, working_head, working_seen_at, working_handled_at, public_head, swept_at) values ($1, $2, now() - interval '1 hour', now() - interval '1 hour', $3, now() - interval '1 hour')`, [c.id, c.a0, c.p0]);
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch2.md": "# Other\n" });
+    c.working.activity = [{ before: a1, after: f, type: "force_push", login: "mallory" }];
+    expect(await anchors(c.id)).toEqual([a1]); // saves wait meanwhile
+    expect(await doorCSweep(cfg)).toBe(1);
+    const ev = (await db.query<{ before_sha: string; forced: boolean; pusher_login: string }>(`select before_sha, forced, pusher_login from public.github_events where repo_full_name = $1`, [`yu/${c.wName}`])).rows;
+    expect(ev).toEqual([{ before_sha: a1, forced: true, pusher_login: "mallory" }]);
+    await doorCPass(cfg);
+    expect((await snapshots(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+    const undo = await rows(c.id, `system:undo:${f}`);
+    expect(new Map(undo[0]!.payload.files.map((x) => [x.path, x.text]))).toEqual(new Map([["study-guide/ch1.md", "# Teacher's latest\n"], ["study-guide/ch2.md", null]]));
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+    expect(await anchors(c.id)).toEqual([f]); // the restore row is built on it next
+  });
+
+  it("[DC.22] a push GitHub doesn't call forced that drops Alembic's last save is restored all the same (H-A)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Over it\n" });
+    await push(c.wName, { before: a1, after: f, forced: false });
+    await doorCPass(cfg);
+    expect((await snapshots(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+    expect((await rows(c.id, `system:undo:${f}`))[0]!.payload.files).toEqual([{ path: "study-guide/ch1.md", baseVersion: null, text: "# Teacher's latest\n" }]);
+    // An ordinary push on top of Alembic's last save costs one more call, and is no rewrite.
+    const g = c.working.commit(f, { "study-guide/ch3.md": "# Three\n" });
+    const r = c.working.commit(g, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, r);
+    const p = c.working.commit(r, { "study-guide/ch4.md": "# Four\n" });
+    await push(c.wName, { before: r, after: p, pusher: "yu" });
+    gh.calls.length = 0;
+    await doorCPass(cfg);
+    expect(gh.calls.filter((x) => x === "isAncestor")).toHaveLength(1);
+    expect(await rows(c.id, `system:undo:${p}`)).toHaveLength(0);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toContain(`edited:study-guide/ch4.md:${p}`);
+  });
+
+  it("[DC.22] the first look at a course whose head dropped Alembic's last save records the rewrite, never a silent baseline (L-B)", async () => {
+    await notDue();
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch2.md": "# Other\n" });
+    await db.query(`insert into public.course_watch (package_id, public_head, swept_at) values ($1, $2, now() - interval '1 hour')`, [c.id, c.p0]);
+    expect(await doorCSweep(cfg)).toBe(1);
+    expect((await db.query(`select before_sha, forced from public.github_events where repo_full_name = $1`, [`yu/${c.wName}`])).rows).toEqual([{ before_sha: a1, forced: true }]);
+    await doorCPass(cfg);
+    expect((await snapshots(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+    expect(await rows(c.id, `system:undo:${f}`)).toHaveLength(1);
+    // A course whose head holds Alembic's last save: a baseline, as before.
+    const d = await course();
+    await db.query(`insert into public.course_watch (package_id, public_head, swept_at) values ($1, $2, now() - interval '1 hour')`, [d.id, d.p0]);
+    await doorCSweep(cfg);
+    expect((await watch(d.id))!.working_head).toBe(d.a0);
+    expect((await db.query(`select 1 from public.github_events where repo_full_name = $1`, [`yu/${d.wName}`])).rows).toHaveLength(0);
+  });
+
+  it("[DC.23] the snapshot's name taken by another version: a longer name, and the restore goes on (M-A)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    c.working.tags.set(`snapshot/before-github-${a1.slice(0, 7)}`, c.a0);
+    const f = c.working.commit(c.a0, { "study-guide/ch2.md": "# Other\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    expect(await snapshots(c.id)).toEqual([{ slug: `before-github-${a1.slice(0, 12)}`, commit_sha: a1 }]);
+    expect(c.working.tags.get(`snapshot/before-github-${a1.slice(0, 12)}`)).toBe(a1);
+    expect(await rows(c.id, `system:undo:${f}`)).toHaveLength(1);
+  });
+
+  it("[DC.23] GitHub refuses the snapshot: the latest versions are still put back, the lost version is listed in History, and the item says plainly it couldn't be kept (M-A)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    c.working.tagsRefused = true;
+    const f = c.working.commit(c.a0, { "study-guide/ch2.md": "# Other\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    expect(await snapshots(c.id)).toEqual([{ slug: `before-github-${a1}`, commit_sha: a1 }]);
+    expect(await rows(c.id, `system:undo:${f}`)).toHaveLength(1);
+    const it0 = (await items(c.id))[0]!;
+    expect(it0.dedupe_key).toBe(`force:${f}`);
+    expect(it0.payload.detail).toMatch(/couldn't keep it as a named copy/);
+    expect(`${it0.payload.title} ${it0.payload.detail}`).not.toMatch(GIT_WORDS);
+  });
+
+  it("[DC.23] a rewrite that can't be put back is never let go silently: set aside, it says the latest versions were replaced and names the kept version (M-A)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch2.md": "# Other\n" });
+    // The lost text can't be read back (a non-passing failure every time).
+    for (const [sha, b] of c.working.blobs) if (new TextDecoder().decode(b) === "# Teacher's latest\n") c.working.blobs.delete(sha);
+    await push(c.wName, { before: a1, after: f, forced: true });
+    for (let n = 0; n < 12; n++) await doorCPass(cfg);
+    const its = await items(c.id);
+    expect(its.map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+    expect(its[0]!.interrupt).toBe(true);
+    expect(its[0]!.payload.title).toMatch(/replaced the course's latest versions, and Alembic couldn't put them back/);
+    expect(its[0]!.payload.detail).toMatch(/kept as the snapshot/);
+    expect((await snapshots(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+  });
+
+  it("[DC.13] the committer's wait ends when Door C handled the rewrite, even when Alembic's save finished after the push arrived (L-A)", async () => {
+    const many: Record<string, Content> = { "alembic.json": "{}" };
+    for (let n = 0; n <= MAX_RESTORE_FILES; n++) many[`study-guide/p${n}.md`] = `page ${n}`;
+    const c = await course(many);
+    const a1 = c.working.commit(c.a0, { "study-guide/p0.md": "teacher" });
+    const changed: Record<string, Content> = {};
+    for (let n = 0; n <= MAX_RESTORE_FILES; n++) changed[`study-guide/p${n}.md`] = `rewritten ${n}`;
+    const f = c.working.commit(c.a0, changed);
+    const ev = await push(c.wName, { before: a1, after: f, forced: true });
+    await db.query(`update public.github_events set received_at = now() - interval '2 seconds' where delivery_id = $1`, [ev]);
+    await own(c.id, a1); // its row finished a moment after the push arrived
+    await doorCPass(cfg);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+    expect(await anchors(c.id)).toEqual([f]);
+  });
+
+  it("[DC.16] a private file added and removed past the 20th commit of a push is found (M-B)", async () => {
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, public_head) values ($1, $2)`, [c.id, c.p0]);
+    let h = c.p0; const ids: string[] = [];
+    for (let n = 0; n < 25; n++) {
+      h = c.pub.commit(h, n === 21 ? { "private/instructor/key.md": "answers" } : n === 23 ? { "private/instructor/key.md": null } : { "README.md": `r${n}` });
+      ids.push(h);
+    }
+    await push(c.pName, { before: c.p0, after: h, commits: ids });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await watch(c.id))!.leak_paths).toEqual(["private/instructor/key.md"]);
+    expect((await watch(c.id))!.leak_commits).toEqual([ids[21]]);
+  });
+
+  it("[DC.16] when GitHub can't say which commits touched the private folders, the leak opens anyway and says it couldn't be fully checked (M-B)", async () => {
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, public_head) values ($1, $2)`, [c.id, c.p0]);
+    let h = c.p0; const ids: string[] = [];
+    for (let n = 0; n < 25; n++) { h = c.pub.commit(h, { "README.md": `r${n}` }); ids.push(h); }
+    await push(c.pName, { before: c.p0, after: h, commits: ids });
+    const listCommits = gh.client.listCommits;
+    gh.client.listCommits = async (co, o) => { if (o?.path) throw new GitHubError("Validation Failed", 422); return listCommits(co, o); };
+    try {
+      await doorCPass(cfg);
+    } finally {
+      gh.client.listCommits = listCommits;
+    }
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toContain(`leak-unchecked:${h}`);
+  });
+
+  it("[DC.18] deleting the last branch that held a private file closes the leak (L-D)", async () => {
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, public_head) values ($1, $2)`, [c.id, c.p0]);
+    const b = c.pub.commit(c.p0, { "private/instructor/key.md": "answers" }, false);
+    c.pub.branches.set("draft", b);
+    await push(c.pName, { before: "0".repeat(40), after: b, ref: "refs/heads/draft", commits: [b] });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    c.pub.branches.delete("draft");
+    await push(c.pName, { before: b, after: "0".repeat(40), ref: "refs/heads/draft", commits: [] });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(false);
+    expect((await items(c.id)).map((i) => i.dedupe_key).filter((k) => k.startsWith("leak-closed:"))).toHaveLength(1);
+  });
 });
 
 describe("what the sweep leaves alone (door-c-v3 §4)", () => {
