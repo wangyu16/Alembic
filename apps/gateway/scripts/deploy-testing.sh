@@ -27,7 +27,7 @@ grep -q "^  gateway:" compose.yaml || cat >> compose.yaml <<Y
     mem_limit: 256m
     restart: unless-stopped
 Y
-# Older compose files: add the journal's volume (writable, survives restarts and re-creates).
+# Older compose files: add the volume for the journal (writable, survives restarts and re-creates).
 grep -q "./gateway-data:/data" compose.yaml || sed -i "s#    volumes: \[\"./gateway:/app:ro\"\]#    volumes: [\"./gateway:/app:ro\", \"./gateway-data:/data\"]#" compose.yaml
 grep -q "./gateway-data:/data" compose.yaml || { echo "compose.yaml: gateway journal volume missing"; exit 1; }
 sudo docker compose up -d gateway >/dev/null 2>&1; sudo docker compose restart gateway >/dev/null 2>&1; sleep 3
