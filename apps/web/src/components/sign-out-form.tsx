@@ -4,8 +4,9 @@ import { useState } from "react";
 import { clearOfflineDevice, markSigningOut, sendOwnChanges, unsentCount } from "@/lib/offline/browser";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { devicePerson } from "@/lib/device-save/store";
-import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
+import { SEND_NOW_EVENT, markReloadingSafely } from "@/lib/device-save/send-sync";
 import { clearGotoSession } from "@/lib/goto-live";
+import { forgetStoredSignIn, storedSessionUser } from "@/lib/offline/stored-session";
 
 const SEND_FOR_MS = 6000;
 
@@ -15,7 +16,9 @@ const SEND_FOR_MS = 6000;
  * - online, their changes kept on this device are sent first (for a few seconds at most);
  * - if some remain only on this device, it says so plainly and signs out on the next click: they stay on this device
  *   for this person alone and go when they sign in here again (audit round 1 H1);
- * - the courses kept for offline use are cleared, and Go to…'s lists kept in this tab.
+ * - the courses kept for offline use are cleared, and Go to…'s lists kept in this tab;
+ * - with no connection (the installed app, Door F) it signs out on this device only: the stored sign-in is removed and
+ *   the offline page opens (empty). The sign-in isn't on this device any more; on the server it simply runs out.
  */
 export function SignOutForm({ className, children }: { className?: string; children: React.ReactNode }) {
   const [left, setLeft] = useState(0);
@@ -31,9 +34,11 @@ export function SignOutForm({ className, children }: { className?: string; child
         setBusy(true);
         void (async () => {
           let remaining = 0;
+          // No connection (the installed app on a train, Door F): signing out happens on this device only (below).
+          const offline = !navigator.onLine;
           try {
-            const { data } = await browserSupabase().auth.getSession();
-            const me = data.session?.user.id;
+            // Who is signed in: offline from the stored sign-in only (asking the sign-in service would wait on the network).
+            const me = offline ? storedSessionUser() ?? undefined : (await browserSupabase().auth.getSession()).data.session?.user.id;
             // The open editor sends what it holds first (audit round 2 LOW), then the rest kept on this device.
             const waits: Promise<unknown>[] = [];
             window.dispatchEvent(new CustomEvent(SEND_NOW_EVENT, { detail: { wait: (p: Promise<unknown>) => waits.push(p.catch(() => {})) } }));
@@ -52,6 +57,14 @@ export function SignOutForm({ className, children }: { className?: string; child
           markSigningOut();
           await clearOfflineDevice();
           clearGotoSession(); // Go to…'s lists kept in this tab are this person's (audit 1 LOW-2)
+          if (offline) {
+            // Nothing to post to: the stored sign-in is removed from this device, and the offline page shows no one's
+            // courses. Changes not yet in a course stay on the device for their owner (design §7.7).
+            forgetStoredSignIn();
+            markReloadingSafely(); // every change is kept on this device: no "Leave site?" from an open editor
+            window.location.replace("/offline");
+            return;
+          }
           form.dataset["ready"] = "1";
           form.requestSubmit();
         })();

@@ -18,6 +18,9 @@ import { arrivalNotice, keptOutline, offlineHref, openKept, pageLabel, type Open
 import type { CourseSnapshot } from "@/lib/offline/policy";
 import type { OutlineItem } from "@/lib/studio-outline";
 import { storedSessionUser } from "@/lib/offline/stored-session";
+import { IndexedDbDraftStore, type DeviceDraft } from "@/lib/device-save/store";
+import { homeCourses, homeLine, waitingByCourse, waitingWords } from "@/lib/offline/home";
+import { SignOutForm } from "@/components/sign-out-form";
 import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
 /** What needs a connection (offline-v3.md): each says "offline" here. */
@@ -38,14 +41,20 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
 
   useEffect(() => { setAt(readAt()); }, []);
 
+  // The person's changes kept on this device (the home counts what waits to go to each course).
+  const [drafts, setDrafts] = useState<DeviceDraft[]>([]);
+  const [signedOut, setSignedOut] = useState(false);
   const load = useCallback(async (where: { c: string | null; p: string | null }) => {
     const store = new IndexedDbSnapshotStore();
+    const out = signingOut() || storedSessionUser() === null;
+    setSignedOut(out);
     try {
       const [all, settings] = await Promise.all([store.list(), store.settings()]);
       setOpened(openKept(all, settings, Date.now(), where, signingOut()));
     } catch {
       setOpened({ kind: "list", courses: [] });
     }
+    setDrafts(await new IndexedDbDraftStore().list("").catch(() => []));
   }, []);
   useEffect(() => { if (at && !at.warm) void load(at); }, [at, load]);
 
@@ -62,6 +71,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           if (!who) return;
           const open = at.c && at.p ? new Set([`${at.c}:${at.p}`]) : new Set<string>();
           await sendOwnChanges(who.userId, undefined, open, (pkg, id) => syncStatusAction(pkg, id)).catch(() => null);
+          setDrafts(await new IndexedDbDraftStore().list("").catch(() => []));
         })();
       }
     };
@@ -113,7 +123,8 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
         </nav>
         {/* The bar says Offline once, plainly; back online, it offers the course itself. */}
         {online ? (
-          <a href={back} className="btn btn-primary btn-sm shrink-0" data-testid="offline-back-online">Back online: open the course</a>
+          // Signed out, the page itself offers Sign in.
+          signedOut && !course ? null : <a href={back} className="btn btn-primary btn-sm shrink-0" data-testid="offline-back-online">{course ? "Back online: open the course" : "Back online: open your courses"}</a>
         ) : (
           <span className="shrink-0 text-xs font-medium text-warn" data-testid="offline-label" title="You're offline. Changes are kept on this device and go to the course when you're back online.">Offline</span>
         )}
@@ -128,6 +139,12 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
             {NEEDS_CONNECTION.map((label) => (
               <span key={label} className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>
             ))}
+            {/* The installed app on a shared device: signing out works here too; unsent changes stay for their owner. */}
+            {signedOut ? null : (
+              <SignOutForm className="border-t border-edge-soft pt-1">
+                <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" data-testid="offline-signout">Sign out</button>
+              </SignOutForm>
+            )}
           </div>
         </details>
       </header>
@@ -144,11 +161,14 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
             <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1.5 text-sm" role="status" data-testid="offline-arrival">{arrivalNotice(at.n, opened.kind === "course" && opened.page !== null)}</p>
           ) : null}
           {opened.kind === "list" || opened.kind === "not-kept" ? (
-            <CourseList opened={opened} online={online} onOpen={(c) => go(c, null)} />
+            <CourseList opened={opened} online={online} drafts={drafts} signedOut={signedOut} onOpen={(c) => go(c, null)} />
           ) : opened.page === null ? (
             <div className="mx-auto max-w-xl p-6 text-sm">
               <h1 className="font-serif text-2xl text-ink">{opened.course.title}</h1>
               <p className="mt-2 text-muted">As it was when you last opened it online, on {new Date(opened.course.savedAt).toLocaleDateString([], { month: "long", day: "numeric" })}. Choose a page from the outline: you can read it, change it and preview it here. Your changes are kept on this device and go to the course when you're back online.</p>
+              {waitingWords(waitingByCourse(drafts, opened.course.userId).get(opened.course.packageId) ?? 0) ? (
+                <p className="mt-2 text-warn" data-testid="offline-course-waiting">{waitingWords(waitingByCourse(drafts, opened.course.userId).get(opened.course.packageId) ?? 0)}.</p>
+              ) : null}
             </div>
           ) : opened.page.kept === null || !kindOfPath(opened.page.path) ? (
             <div className="mx-auto max-w-xl p-6 text-sm text-muted">
@@ -163,28 +183,39 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
   );
 }
 
-function CourseList({ opened, online, onOpen }: { opened: Extract<Opened, { kind: "list" | "not-kept" }>; online: boolean; onOpen: (c: string) => void }) {
+function CourseList({ opened, online, drafts, signedOut, onOpen }: { opened: Extract<Opened, { kind: "list" | "not-kept" }>; online: boolean; drafts: readonly DeviceDraft[]; signedOut: boolean; onOpen: (c: string) => void }) {
+  // The offline home (Door F, the installed app's cold launch): the courses kept here, what waits to be sent, plainly.
+  const courses = homeCourses(opened.courses, drafts, opened.courses[0]?.userId ?? null);
+  const waiting = courses.reduce((n, c) => n + c.waiting, 0);
+  if (signedOut && !courses.length) {
+    return (
+      <div className="mx-auto max-w-xl p-6 text-sm" data-testid="offline-home">
+        <h1 className="font-serif text-2xl text-ink">{online ? "Signed out on this device" : "You're offline and signed out"}</h1>
+        <p className="mt-2 text-muted">Sign in {online ? "" : "when you're back online "}to see your courses. Changes someone made here that haven&apos;t reached their course stay on this device for them, and go when they sign in here again.</p>
+        {online ? <a href="/signin" className="btn btn-primary btn-sm mt-4 inline-flex">Sign in</a> : null}
+      </div>
+    );
+  }
   return (
-    <div className="mx-auto max-w-xl p-6 text-sm">
+    <div className="mx-auto max-w-xl p-6 text-sm" data-testid="offline-home">
       <h1 className="font-serif text-2xl text-ink">{online ? "Courses kept on this device" : "You're offline"}</h1>
-      {opened.kind === "not-kept" ? <p className="mt-2 text-muted" role="status">That course isn't kept on this device, so it opens only with a connection.</p> : null}
-      {opened.courses.length ? (
-        <>
-          <p className="mt-2 text-muted">These courses are kept on this device. Open one to read and change its pages; changes go to the course when you're back online.</p>
-          <ul className="mt-4 flex flex-col gap-1">
-            {opened.courses.map((s) => (
-              <li key={s.packageId}>
-                <button type="button" onClick={() => onOpen(s.packageId)} className="flex w-full items-baseline justify-between gap-3 rounded-md border border-edge px-3 py-2 text-left hover:bg-elevated">
-                  <span className="truncate font-serif text-base text-ink">{s.title}</span>
-                  <span className="shrink-0 text-xs text-muted">{new Date(s.savedAt).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <p className="mt-2 text-muted">No course is kept on this device yet. The courses you open while online are kept here, so you can work on them without a connection.</p>
-      )}
+      {opened.kind === "not-kept" ? <p className="mt-2 text-muted" role="status">That course isn&apos;t kept on this device, so it opens only with a connection.</p> : null}
+      <p className="mt-2 text-muted" data-testid="offline-home-line">{homeLine({ online, courses: courses.length, waiting })}</p>
+      {courses.length ? (
+        <ul className="mt-4 flex flex-col gap-1">
+          {courses.map((s) => (
+            <li key={s.packageId}>
+              <button type="button" onClick={() => onOpen(s.packageId)} className="flex w-full items-baseline justify-between gap-3 rounded-md border border-edge px-3 py-2 text-left hover:bg-elevated">
+                <span className="min-w-0 truncate font-serif text-base text-ink">{s.title}</span>
+                <span className="shrink-0 text-xs text-muted">
+                  {s.waiting ? <span className="mr-2 text-warn">{s.waiting === 1 ? "1 change waiting" : `${s.waiting} changes waiting`}</span> : null}
+                  {new Date(s.savedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

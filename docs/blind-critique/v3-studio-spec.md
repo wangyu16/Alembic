@@ -200,6 +200,15 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
   browser never sees the first person's courses or unsent changes, and an unsent change of the first person is not
   sent under the second person's name.
 - **F6** Online, everything behaves as before; no technical words appear; the offline page fits a phone.
+- **F7** Alembic can be installed as an app from one plain place (the courses page's account links, a course's More
+  menu): one click where the browser offers it, a few short steps on an iPhone or iPad. Inside the installed app it
+  isn't offered. A suggestion to install comes at most once and never over a page being edited.
+- **F8** The installed app, closed and then opened with no connection, opens on the courses kept on this device, says
+  plainly that it is offline and how many changes wait to be sent; a page opens in the editor and an edit made there
+  is in the course after the connection comes back.
+- **F9** After a new version is deployed, the open app says a new version is ready without interrupting typing, and
+  reloading loses nothing. Signing out in the app, also with no connection, leaves no one's courses showing and an
+  unsent change still goes to its owner's course when they sign in again.
 
 ## Block A: adapting a course, suggesting back, taking updates (E4, added 2026-11-07 before it was verified)
 
@@ -265,3 +274,6 @@ course name returns to the course), **A8** (download), **A9** (no technical erro
 - **2026-11-04, S3 (after the assets round).** On a document the bar's trail keeps the page's name whole; below
   laptop width (1280 px) the course's name gives way first and then the chapter's (the course is one click away:
   the outline, the More menu, the phone's Course tab).
+- **2026-11-12, F7–F9 (the installed app, build plan B3, before it was verified).** Block F covered the course kept on
+  the device; the installed app itself (installing, a launch with no connection, updates, signing out in it) had no
+  items. Added F7–F9; F1–F6 unchanged.

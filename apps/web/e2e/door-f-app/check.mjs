@@ -1,0 +1,154 @@
+// Door F, the installed app (docs/specs/v3/offline-v3.md "The installed app"): a browser check in real Chrome.
+// Not part of CI (needs Chrome and a running build). Run against a production build (`next start`):
+//   BASE=http://localhost:3998 lockf /tmp/orz-heavy.lock node apps/web/e2e/door-f-app/check.mjs
+// It checks, with a fresh browser profile:
+//   I0  Chrome reports no installability errors for the manifest;
+//   O1  a COLD launch with no network (the browser restarted offline, the helper not running) of the app's start page
+//       lands on the offline home: the courses kept on this device, with what waits to be sent;
+//   O3  a kept page opens in the editor offline, and typing is kept on this device for its owner;
+//   S1  signing out with no connection keeps the unsent changes for their owner, clears the courses, and says so;
+//   U2  "A new version is ready" waits while typing, then shows; Reload reloads.
+// The kept courses are seeded straight into the browser's database (the same records the studio writes), so it needs
+// no account. On the testing site, the same steps by hand: open a course online, close the app, airplane mode, open it.
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const require = createRequire("/Users/C00278943/Documents/orz-family/orz-paged/package.json");
+const { chromium } = require("playwright-core");
+const BASE = process.env.BASE ?? "http://localhost:3998";
+const SHOTS = "/tmp/door-f-app";
+mkdirSync(SHOTS, { recursive: true });
+const U = "user-door-f";
+const results = [];
+const ok = (id, pass, detail = "") => { results.push({ id, pass, detail }); console.log(`${pass ? "PASS" : "FAIL"} ${id}${detail ? ` — ${detail}` : ""}`); };
+
+const profile = mkdtempSync(join(tmpdir(), "doorf-"));
+const session = Buffer.from(JSON.stringify({ access_token: "x", user: { id: U } })).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const host = new URL(BASE).hostname;
+const launch = (o = {}) => chromium.launchPersistentContext(profile, { channel: "chrome", headless: true, viewport: { width: 1280, height: 860 }, ...o });
+
+try {
+  /* ---------- Online: installability, the helper keeps the offline page, a course is kept ---------- */
+  let ctx = await launch();
+  await ctx.addCookies([{ name: "sb-doorf-auth-token", value: `base64-${session}`, domain: host, path: "/", expires: Math.floor(Date.now() / 1000) + 86400 }]); // a sign-in cookie outlives a restart
+  let page = await ctx.newPage();
+  // A plain page of the site (the offline page, online, would ask the course who is signed in and tidy up meanwhile).
+  await page.goto(`${BASE}/`, { waitUntil: "load" });
+  const cdp = await ctx.newCDPSession(page);
+  const inst = await cdp.send("Page.getInstallabilityErrors");
+  const man = await cdp.send("Page.getAppManifest");
+  ok("I0 installable", inst.installabilityErrors.length === 0 && man.errors.length === 0, JSON.stringify({ installability: inst.installabilityErrors, manifest: man.errors }));
+
+  // What a workspace page does (app-helpers.tsx / offline-line.tsx): register the helper and ask it to keep the offline page.
+  const kept = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.register("/push-sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    const active = reg.active ?? (await navigator.serviceWorker.ready).active;
+    return await new Promise((resolve) => {
+      const ch = new MessageChannel();
+      const t = setTimeout(() => resolve({ ok: false, timeout: true }), 120000);
+      ch.port1.onmessage = (e) => { clearTimeout(t); resolve(e.data); };
+      active.postMessage({ type: "offline-keep" }, [ch.port2]);
+    });
+  });
+  ok("helper keeps the offline page", kept.ok === true, JSON.stringify(kept).slice(0, 120));
+
+  // Two courses kept for U (as the studio keeps them), and one change of U's waiting to be sent.
+  await page.evaluate(async (U) => {
+    const open = (name, stores) => new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => stores(r.result); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const put = (db, store, v) => new Promise((res, rej) => { const t = db.transaction(store, "readwrite"); t.objectStore(store).put(v); t.oncomplete = res; t.onerror = () => rej(t.error); });
+    const now = Date.now();
+    const course = (packageId, title, pages, openedAt) => ({ packageId, userId: U, title, openedAt, savedAt: now, head: "h", keep: false, instructor: false, mayPrivate: false, outline: null, pages, pictures: { kept: false, paths: {}, bytes: 0 } });
+    const page = (text) => ({ blob: "b", version: "v-" + text.length, text, private: false });
+    const off = await open("alembic-offline", (db) => { db.createObjectStore("courses", { keyPath: "packageId" }); db.createObjectStore("settings", { keyPath: "id" }); });
+    await put(off, "courses", course("pkg-chem", "General Chemistry", { "study-guide/gases.md": page("# Gases\n\nPressure and volume.\n") }, now));
+    await put(off, "courses", course("pkg-bio", "Cell Biology", { "notes.md": page("# Notes\n") }, now - 1000));
+    await put(off, "settings", { id: "settings", allowance: 100 * 1024 * 1024, declinedAt: null, userId: U });
+    const dev = await open("alembic-device", (db) => { db.createObjectStore("drafts", { keyPath: "key" }); });
+    await put(dev, "drafts", { key: "pkg-bio:notes.md", text: "# Notes\n\nWritten on the train.\n", baseVersion: "v-8", savedAt: now, private: false, synced: false, userId: U });
+  }, U);
+  await ctx.close();
+
+  /* ---------- Cold launch with no network ---------- */
+  ctx = await launch({ offline: true });
+  page = await ctx.newPage();
+  const t0 = Date.now();
+  await page.goto(`${BASE}/workspace`, { waitUntil: "load" }).catch((e) => console.log("goto:", e.message));
+  await page.waitForSelector('[data-testid="offline-home"]', { timeout: 20000 }).catch(() => null);
+  const home = await page.evaluate(() => ({ url: location.pathname + location.search, h1: document.querySelector("h1")?.textContent, line: document.querySelector('[data-testid="offline-home-line"]')?.textContent, text: document.body.innerText }));
+  await page.screenshot({ path: `${SHOTS}/cold-home-desk.png` });
+  ok("O1 cold offline launch lands on the offline home", home.url.startsWith("/offline") && home.h1 === "You're offline" && /General Chemistry/.test(home.text) && /Cell Biology/.test(home.text), `${home.url} in ${Date.now() - t0} ms; "${home.h1}"`);
+  ok("O2 says what waits to be sent, plainly", /1 change waiting/.test(home.text) && /1 change is waiting on this device to go to your courses/.test(home.line ?? ""), home.line ?? "");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: `${SHOTS}/cold-home-phone.png` });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  ok("O2 the offline home fits a phone", !overflow);
+  await page.setViewportSize({ width: 1280, height: 860 });
+
+  // A kept page in the editor, offline.
+  await page.getByRole("button", { name: /General Chemistry/ }).click();
+  await page.getByRole("button", { name: /gases/ }).first().click();
+  const editor = await page.waitForSelector(".cm-content", { timeout: 30000 }).catch(() => null);
+  ok("O3 a kept page opens in the editor offline", Boolean(editor));
+  if (editor) {
+    await page.click(".cm-content");
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Kept offline.");
+    await page.waitForTimeout(2500);
+    const draft = await page.evaluate(() => new Promise((res) => { const r = indexedDB.open("alembic-device", 1); r.onsuccess = () => { const g = r.result.transaction("drafts").objectStore("drafts").get("pkg-chem:study-guide/gases.md"); g.onsuccess = () => res(g.result ?? null); }; r.onerror = () => res(null); }));
+    ok("O3 typing is kept on this device for its owner", Boolean(draft && /Kept offline\./.test(draft.text) && draft.userId === "user-door-f" && draft.synced === false), draft ? `userId=${draft.userId} synced=${draft.synced}` : "no record");
+    const words = await page.evaluate(() => document.body.innerText);
+    ok("O4 clear words offline", /Offline/.test(words) && !/sync|IndexedDB|service worker|cache/i.test(words.replace(/Offline: kept on this device/g, "")), (words.match(/Offline[^\n]*/) ?? [""])[0]);
+    await page.screenshot({ path: `${SHOTS}/cold-editor.png` });
+  }
+
+  /* ---------- Signing out with no connection ---------- */
+  await page.goto(`${BASE}/offline`, { waitUntil: "load" });
+  await page.waitForSelector('[data-testid="offline-home"]', { timeout: 20000 }).catch(() => null);
+  const signOut = async () => { await page.click('[data-testid="offline-more"] summary'); await page.click('[data-testid="offline-signout"]'); };
+  await signOut();
+  const warned = await page.waitForSelector('[data-testid="signout-unsent"]', { timeout: 15000 }).catch(() => null);
+  ok("S1 offline sign-out says changes stay on this device", Boolean(warned));
+  if (warned) {
+    await page.click('[data-testid="offline-signout"]');
+    await page.waitForFunction(() => /signed out/i.test(document.querySelector("h1")?.textContent ?? ""), null, { timeout: 15000 }).catch(() => null);
+    const after = await page.evaluate(async () => {
+      const read = (name, store) => new Promise((res) => { const r = indexedDB.open(name, 1); r.onsuccess = () => { try { const g = r.result.transaction(store).objectStore(store).getAll(); g.onsuccess = () => res(g.result); } catch { res([]); } }; r.onerror = () => res([]); });
+      return { h1: document.querySelector("h1")?.textContent, courses: (await read("alembic-offline", "courses")).length, drafts: (await read("alembic-device", "drafts")).filter((d) => d.synced === false).map((d) => d.userId), cookie: /sb-[^=]+-auth-token/.test(document.cookie) };
+    });
+    await page.screenshot({ path: `${SHOTS}/signed-out-offline.png` });
+    ok("S1 signed out offline: courses cleared, sign-in gone, unsent changes kept for their owner", after.courses === 0 && !after.cookie && after.drafts.length === 2 && after.drafts.every((u) => u === U), JSON.stringify(after));
+  }
+  await ctx.close();
+
+  /* ---------- The update notice (online; the site's version answered as a newer one) ---------- */
+  const b = await chromium.launch({ channel: "chrome", headless: true });
+  const c2 = await b.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+  await c2.route("**/api/app-version", (r) => r.fulfill({ json: { build: "a-newer-build" }, headers: { "cache-control": "no-store" } }));
+  const p2 = await c2.newPage();
+  await p2.goto(`${BASE}/offline`, { waitUntil: "load" });
+  await p2.evaluate(() => { const t = document.createElement("textarea"); t.id = "typing"; document.body.prepend(t); });
+  await p2.focus("#typing");
+  const until = Date.now() + 22000; // past the first check (15 s), typing all along
+  while (Date.now() < until) { await p2.keyboard.type("ab"); await p2.waitForTimeout(400); }
+  const duringTyping = await p2.$('[data-testid="update-notice"]');
+  ok("U2 no notice while typing", !duringTyping);
+  const shown = await p2.waitForSelector('[data-testid="update-notice"]', { timeout: 12000 }).catch(() => null);
+  const focusKept = await p2.evaluate(() => document.activeElement?.id);
+  ok("U2 the notice shows once typing pauses, and leaves the keyboard where it was", Boolean(shown) && focusKept === "typing", `focus on #${focusKept}`);
+  await p2.screenshot({ path: `${SHOTS}/update-notice-phone.png` });
+  if (shown) {
+    const nav = p2.waitForEvent("framenavigated", { timeout: 15000 }).then(() => true, () => false);
+    await p2.click('[data-testid="update-reload"]');
+    ok("U3 Reload reloads", await nav);
+  }
+  await b.close();
+} finally {
+  rmSync(profile, { recursive: true, force: true });
+}
+const failed = results.filter((r) => !r.pass);
+console.log(`\n${results.length - failed.length}/${results.length} passed; screenshots in ${SHOTS}`);
+process.exit(failed.length ? 1 : 0);

@@ -185,3 +185,107 @@ probe edits faithful; round 1's probe 1 now runs as B (it was vacuous without a 
 - The "may clear it after some days unused" note shows whenever a course is marked Keep in a browser that refused
   to keep Alembic's storage, not only right after ticking.
 
+
+## Door F: the installed app (build plan B3, 2026-11-12)
+
+Status: **built 2026-11-12** on `phase5/workspace-v3` (not committed or deployed yet). Design: family
+`ALEMBIC-WORKSPACE-DESIGN.md` §7.7. Stage 2 above already keeps courses on the device; this adds the app itself:
+installing it, opening it with no connection, its storage request, updates, and signing out in it.
+
+### What the teacher gets
+
+- **Install as an app**, in one plain place: the courses home's account links (beside AI credit and Settings) and the
+  course's More menu. Shown only where this browser can install: Chrome and Edge on a computer and Chrome on Android
+  get the browser's own install prompt (one click); an iPhone or iPad (any browser there) gets three short steps
+  (Share, Add to Home Screen, then open it and sign in, and open the courses you want with you while online); Safari
+  17+ on a Mac gets File, Add to Dock. Inside the installed app, and in browsers that can't install (Firefox on a
+  computer), nothing is offered.
+- **A gentle one-time suggestion** on the courses home, from the third day Alembic is used in this browser and only
+  where installing is possible: "Install Alembic as an app? It opens like any other app, and the courses kept on this
+  device open even without a connection." Install or Not now; either way it never comes back (the link stays). Never
+  in the studio, never over a page.
+- **Opening the app with no connection** (the app was closed, the device is offline): it opens on the offline home,
+  "You're offline", listing the courses kept on this device, each with how many changes wait to go to it ("1 change
+  waiting"), and one plain line: "You can read and change these courses here; changes are kept on this device. 1
+  change is waiting on this device to go to your courses. They go to the course on their own when you're back online."
+  A course opens its outline; a page opens in the same editor with preview; typing is kept on this device and sent
+  on its own when the connection is back (stage 2's sending, unchanged). One course kept: it opens straight on it.
+  A long press on the app icon offers "Your courses" and "Courses on this device" (the latter opens offline too).
+- **Keeping the app's storage:** when the app is installed (Chrome's `appinstalled`) and the first time it is launched
+  as the app (all platforms, iOS included), Alembic asks the browser again to keep its storage, even if a web page was
+  refused before (browsers agree far more readily for an installed app). If it still refuses, once: "This device
+  didn't agree to keep Alembic's storage for good, so it may clear the courses kept here if it runs short of room.
+  Your changes go to the course as soon as you're online; until then they stay on this device." Stage 1's amber
+  "Kept for now" stays where it was.
+- **Updates:** when a new version is deployed, an open page or the installed app shows, bottom left, "A new version is
+  ready. [Reload] [Later]". It appears only after typing has paused for 5 s, never takes the keyboard, never reloads by
+  itself. Reload first asks every open editor to send what it holds (the sign-out request), waits at most 4 s, then
+  reloads without the browser's "Leave site?" (every change is already kept on this device, and the editor resumes it
+  after the reload). Later hides it until the next load, which is the new version anyway.
+- **Signing out in the app** (design §7.7) behaves as stage 2 online. Offline it now works too, from the offline page's
+  More menu or any open page: the unsent changes are counted, the person is told once ("Some changes are still only
+  on this device; they will be sent when you sign in here again. Sign out again to continue."), then the courses kept
+  for offline use are cleared, the stored sign-in is removed from this device, and the offline page says "You're
+  offline and signed out": the unsent changes stay on the device for their owner only, as before.
+
+### How it works
+
+- **Manifest** (`src/app/manifest.ts`): id and start `/workspace`, scope `/`, standalone, the dark canvas as background
+  and theme colour, PNG icons at 192 and 512 (plain and maskable, `public/icons/`, made from the favicon's "A" mark),
+  the SVG, two shortcuts. The root layout adds the Apple touch icon (180), the Apple web-app tags, and a theme colour
+  that follows the theme chosen.
+- **Install glue** (`components/app-install.tsx`; rules in `lib/app-install/install.ts`): `beforeinstallprompt` is
+  caught when the script loads (before any component mounts) and kept for the menu item; the steps open in a small
+  dialog; the suggestion's state (days seen, answered) is in `localStorage` (`alembic.install.suggest`).
+- **The helper from the courses home** (`components/app-helpers.tsx`): on workspace pages and in the installed app, the
+  helper (`public/push-sw.js`, unchanged) is registered and asked to keep the offline page, so a cold launch works even
+  if no course page has been opened since the last update (it was only the studio before). The offline page and the
+  editors' files then come from the helper's store; the courses from the browser's database (stage 2).
+- **The cold launch** is the helper's existing rule: a workspace address with the browser offline (or a failed
+  network) is answered with the kept offline page; nothing waits on the running page.
+- **Version stamp** (`next.config.ts`): each build gets a stamp, inlined into the pages and returned by
+  `/api/app-version` (`no-store`, nothing about the person). Pages compare (`lib/app-install/update.ts`): 15 s after
+  load, every 10 minutes in view, on coming back into view and on reconnecting (never twice within a minute, never
+  hidden or offline).
+- **Storage request** (`lib/persist-storage.ts`): `ensurePersistentStorage(…, { askAgain: true })` asks past a
+  remembered refusal, once per install.
+- **Offline sign-out** (`components/sign-out-form.tsx`, `lib/offline/stored-session.ts`): who is signed in is read from
+  the stored sign-in (never the network); the `sb-…-auth-token` cookies are removed on the device; the server's
+  sign-in simply runs out (it can't be told offline, and the device no longer holds it).
+
+### Claims and test oracles
+
+| Claim | Oracle |
+|---|---|
+| **I0** The manifest makes Alembic installable on Chrome, Edge and Android. | `src/app/manifest.test.ts` (fields, 192/512 plain + maskable PNGs exist at their sizes, Apple 180, shortcuts in scope); browser check: Chrome's `Page.getInstallabilityErrors` and `Page.getAppManifest` report none. |
+| **I1** Install is offered only where possible, with the browser's prompt or short plain steps. | `lib/app-install/install.test.ts` (Chrome/Edge/Android prompt; iPhone, iPad-as-Mac, iOS Chrome steps; Mac Safari 17+; nothing in Firefox or inside the app; no technical words in the steps). Real devices: see below. |
+| **I2** The suggestion comes once, from the third day, only where installing is possible. | `install.test.ts` (days counted once per day, threshold, answered never returns, damaged state starts over). |
+| **I3** At install and first launch as the app, the browser is asked again to keep storage; a refusal is said once in plain words. | `lib/persist-storage.test.ts` (askAgain asks past a remembered refusal and records a grant; a refusal stays "refused"). The notice: by hand (a browser that refuses). |
+| **O1** A cold launch with no network lands on the offline home with the kept courses. | Browser check `e2e/door-f-app/check.mjs`: fresh profile, helper registered and offline page kept online, two courses seeded; **browser closed and relaunched offline**; `/workspace` → `/offline`, "You're offline", both courses (≈0.9 s). |
+| **O2** The offline home says what waits to be sent, in plain words, and fits a phone. | `lib/offline/home.test.ts` (own changes only, put-aside ones counted once, another person's never; the lines' words); browser check (the line and "1 change waiting"; no sideways scroll at 390 px). |
+| **O3** A kept page opens in the editor on that cold launch, and typing is kept for its owner, to be sent when online. | Browser check (CodeMirror mounts offline; the record has the new text, `userId` of the course's person, `synced: false`); sending on reconnect: stage 2's `flush.test.ts`, `audit*.test.ts`. |
+| **O4** Offline the words are plain ("Offline", "Offline: kept on this device"). | Browser check (no sync/cache/service-worker words). |
+| **U1** A new deployment is noticed; an unknown version never nags. | `lib/app-install/update.test.ts` (`newVersionReady`, `shouldCheck`). Build check: the same stamp in a client chunk and from `/api/app-version`. |
+| **U2** The notice never interrupts typing and never takes focus. | `update.test.ts` (`noticeMayShow`); browser check (typing for 22 s: no notice; then it shows and the focus stays in the text box). |
+| **U3** Reloading loses nothing. | `update.test.ts` (editors asked first and waited for, at most 4 s; the last keystroke's keeping settles first; a failing editor never blocks); the editor skips "Leave site?" only for this reload (`reloadingSafely`); browser check (Reload reloads). |
+| **S1** Signing out in the app, online or offline, keeps unsent changes for their owner and shows nobody's courses after. | Browser check (offline sign-out: told once, courses cleared, sign-in cookie gone, both unsent records still there and still the owner's, "You're offline and signed out"); stage 2's audits for online and the next person. |
+| **S2** Offline sign-out removes only the sign-in's cookies. | `lib/offline/stored-session.test.ts` (`sessionCookieNames`). |
+
+### Needs a real device (not verifiable here)
+
+- **Android:** the install prompt from the menu item and the suggestion; the maskable icon's shape; a cold launch in
+  airplane mode from the home-screen icon; the shortcuts.
+- **iPhone / iPad:** Add to Home Screen with the steps as written; the app's own storage and sign-in (a Home Screen app
+  does not share Safari's: the courses must be opened once inside the app); the storage request's answer there;
+  airplane-mode launch; the update notice after a deploy.
+- **Desktop Chrome / Edge:** the real install prompt and the installed window (the check above runs the same browser
+  headless, but not as an installed window).
+
+### Known limits (as built)
+
+- A network that neither answers nor fails (a captive portal that hangs) leaves the app waiting like any page; the
+  helper only stands in when the request fails or the browser says it is offline.
+- On a device whose offline page was never kept (the helper couldn't fetch it), a cold offline launch shows the
+  browser's own offline page. It is kept at the first visit to the courses home or a course.
+- Signed out offline, the sign-in still exists on the server until it runs out; it is no longer on the device.
+- Icons: the favicon's "A" on the dark canvas, made for now (owner to decide the artwork).

@@ -9,6 +9,15 @@ import type { SendResult } from "./scheduler";
 /** Ask every open editor to send what it holds now (sign-out); each passes its sending to `detail.wait`. */
 export const SEND_NOW_EVENT = "alembic:send-now";
 
+/**
+ * The person chose to reload into a new version (Door F, components/app-updates.tsx): editors have been asked to send,
+ * and every change is kept on this device at each keystroke, so an open editor doesn't stop the reload with the
+ * browser's "Leave site?" question. Set only for that reload.
+ */
+let reloading = false;
+export function markReloadingSafely(): void { reloading = true; }
+export function reloadingSafely(): boolean { return reloading; }
+
 export interface SyncSend { packageId: string; path: string; text: string; baseVersion: string | null; syncId: string; ownerId: string; fromOpenEditor?: boolean }
 
 /**

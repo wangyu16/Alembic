@@ -20,7 +20,7 @@ import { draftLockName } from "@/lib/offline/flush";
 import { saveWords } from "./device-status";
 import { sectionRange } from "@/lib/headings";
 import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
-import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
+import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
 import { rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
@@ -577,7 +577,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     // Leaving the page counts as leaving the document; closing it with text not yet in the course asks first.
     const onHide = () => { if (document.visibilityState === "hidden") void s.syncNow(); };
     const onLeave = (ev: BeforeUnloadEvent) => {
-      if (statusRef.current !== "synced") { void s.syncNow(); ev.preventDefault(); }
+      // A reload into a new version (app-updates.tsx) asked first and the text is kept here: no "Leave site?" then.
+      if (statusRef.current !== "synced") { void s.syncNow(); if (!reloadingSafely()) ev.preventDefault(); }
     };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("beforeunload", onLeave);

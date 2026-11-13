@@ -19,6 +19,7 @@ import { PackageSnapshots } from "./_components/package-snapshots";
 import { OpenCourseLink } from "./_components/open-course-link";
 import { LocalDate } from "@/lib/local-time";
 import { ArchivedPackages } from "./_components/archived-packages";
+import { InstallAppButton, InstallSuggestion } from "@/components/app-install";
 
 // Per-user page: never prerendered (and must not require env at build time).
 export const dynamic = "force-dynamic";
@@ -125,7 +126,10 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <nav className="flex gap-4 text-sm" aria-label="Your account">
           <Link href="/workspace/credit" className="inline-block py-1 underline">AI credit</Link>
           <Link href="/workspace/settings" className="inline-block py-1 underline">Settings</Link>
+          {/* Door F: the installed app (shown only where this browser can install it). */}
+          <InstallAppButton look="link" />
         </nav>
+        <InstallSuggestion />
       </header>
 
       {v3On ? (

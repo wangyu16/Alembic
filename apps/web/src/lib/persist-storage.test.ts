@@ -19,3 +19,24 @@ describe("asking the browser to keep changes kept on this device (Door F stage 1
     expect(await ensurePersistentStorage({ storage: { persisted: async () => { throw new Error("x"); }, persist: async () => true } } as never, store())).toBe("unsupported");
   });
 });
+
+describe("asking again when Alembic is installed as an app (Door F)", () => {
+  it("asks once more after a refusal, and remembers a grant", async () => {
+    const st = store();
+    let grant = false;
+    const persist = vi.fn(async () => grant);
+    const nav = { storage: { persisted: async () => false, persist } } as never;
+    expect(await ensurePersistentStorage(nav, st)).toBe("refused");
+    grant = true; // installed: the browser now agrees
+    expect(await ensurePersistentStorage(nav, st)).toBe("refused"); // a page visit doesn't ask again
+    expect(await ensurePersistentStorage(nav, st, { askAgain: true })).toBe("persisted");
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(st.getItem("alembic.storage.persist")).toBe("persisted");
+  });
+  it("still says refused, in words the page can show, when the installed app is refused too", async () => {
+    const st = store();
+    const nav = { storage: { persisted: async () => false, persist: async () => false } } as never;
+    expect(await ensurePersistentStorage(nav, st, { askAgain: true })).toBe("refused");
+    expect(st.getItem("alembic.storage.persist")).toBe("refused");
+  });
+});

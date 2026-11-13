@@ -17,3 +17,13 @@ describe("who is signed in, from the stored sign-in, never the network (blind ch
     expect(storedSessionUser(undefined)).toBeUndefined();
   });
 });
+
+describe("signing out with no connection removes the stored sign-in from this device (Door F, claim S2)", () => {
+  it("finds the sign-in's cookies, whole or in parts, and nothing else", async () => {
+    const { sessionCookieNames } = await import("./stored-session");
+    expect(sessionCookieNames("theme=dark; sb-abc-auth-token.0=x; sb-abc-auth-token.1=y; sb-abc-auth-token-code-verifier=z; alembic=1")).toEqual(["sb-abc-auth-token.0", "sb-abc-auth-token.1"]);
+    expect(sessionCookieNames("sb-abc-auth-token=x")).toEqual(["sb-abc-auth-token"]);
+    expect(sessionCookieNames("")).toEqual([]);
+    expect(sessionCookieNames(undefined)).toEqual([]);
+  });
+});

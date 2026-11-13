@@ -36,3 +36,23 @@ function fromBase64Url(s: string): string {
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
   return new TextDecoder().decode(bytes);
 }
+
+/**
+ * The stored sign-in's cookies on this device (`sb-…-auth-token`, whole or in parts). Signing out with no connection
+ * (the installed app, Door F) removes them here: the server can't be told until later, but this device no longer
+ * holds the sign-in, so nobody else can use it here.
+ */
+export function sessionCookieNames(cookie: string | undefined = typeof document === "undefined" ? undefined : document.cookie): string[] {
+  if (!cookie) return [];
+  const out: string[] = [];
+  for (const pair of cookie.split(/;\s*/)) {
+    const name = pair.slice(0, Math.max(0, pair.indexOf("=")));
+    if (/^sb-[^=]+-auth-token(?:\.\d+)?$/.test(name)) out.push(name);
+  }
+  return out;
+}
+
+/** Remove the stored sign-in from this device (no network). */
+export function forgetStoredSignIn(): void {
+  for (const name of sessionCookieNames()) document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
+}
