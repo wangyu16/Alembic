@@ -12,6 +12,14 @@ const svc = <T,>(sql: string, p: unknown[] = []) => asRole(db, "service_role", (
 async function attempt(fn: () => Promise<unknown>): Promise<string> { try { await fn(); return "ok"; } catch (e) { return (e as Error).message; } }
 type Signals = Record<string, number | null>;
 const signals = async () => (await svc<{ s: Signals }>(`select public.monitor_signals() as s`)).rows[0]!.s;
+const markAttempted = async (ids: Array<number | string>) =>
+  (await svc<{ id: number | string }>(`select public.monitor_mark_notified($1::bigint[], 'attempted') as id`, [ids])).rows.map((r) => r.id);
+/** Minutes pass for one signal's episodes (every timestamp moves back). */
+const elapse = (signal: string, mins: number) => db.query(
+  `update public.monitor_alerts set opened_at = opened_at - make_interval(mins => $2), closed_at = closed_at - make_interval(mins => $2),
+          notify_after = notify_after - make_interval(mins => $2), open_attempted_at = open_attempted_at - make_interval(mins => $2),
+          open_notified_at = open_notified_at - make_interval(mins => $2), close_notified_at = close_notified_at - make_interval(mins => $2)
+    where signal = $1`, [signal, mins]);
 const record = (states: Array<{ signal: string; state: string; value?: string }>) =>
   svc<{ id: number; signal: string; change: string; open_value: string | null }>(`select * from public.monitor_record($1::jsonb)`, [JSON.stringify(states)]);
 let n = 0;
@@ -67,10 +75,24 @@ describe("monitor_signals", () => {
   it("[C9.2] GitHub pushes: failing now, or given up within the hour", async () => {
     await db.query(`insert into public.github_events (delivery_id, event, attempts, last_error, processed_at, received_at) values
       ('d1', 'push', 2, 'boom', null, now()),
-      ('d2', 'push', 8, 'boom', now() - interval '10 minutes', now() - interval '2 hours'),
-      ('d3', 'push', 8, 'boom', now() - interval '3 hours', now() - interval '4 hours'),
+      ('d2', 'push', 10, 'boom', now() - interval '10 minutes', now() - interval '2 hours'),
+      ('d3', 'push', 10, 'boom', now() - interval '3 hours', now() - interval '4 hours'),
       ('d4', 'push', 0, null, null, now())`);
     expect((await signals()).github_failed_1h).toBe(2);
+  });
+
+  it("[C9.9] GitHub pushes: one that went through in the end, or failed only on GitHub's side, never counts (audit M1)", async () => {
+    // Door C: a GitHub outage or rate limit sets last_error with attempts 0 and done() never clears it; a push that
+    // failed a few times for its own reasons and then went through keeps its last_error too.
+    for (let i = 0; i < 5; i++) {
+      await db.query(`insert into public.github_events (delivery_id, event, attempts, last_error) values ($1, 'push', 0, 'GitHub 502')`, [`t${i}`]);
+      await db.query(`update public.github_events set processed_at = now() where delivery_id = $1`, [`t${i}`]);
+    }
+    await db.query(`insert into public.github_events (delivery_id, event, attempts, last_error, processed_at) values ('ok3', 'push', 3, 'boom', now())`);
+    // Still waiting after a transient failure only: not failing either.
+    await db.query(`insert into public.github_events (delivery_id, event, attempts, last_error) values ('wait0', 'push', 0, 'GitHub 503')`);
+    expect((await signals()).github_failed_1h).toBe(2);
+    await db.query(`delete from public.github_events where delivery_id in ('t0', 't1', 't2', 't3', 't4', 'ok3', 'wait0')`);
   });
 
   it("[C9.2] AI charges, failed Publish, overdue assistant jobs and holds the sweep missed", async () => {
@@ -103,26 +125,104 @@ describe("monitor_signals", () => {
     expect(s.agent_overdue_oldest_s).toBeGreaterThanOrEqual(50 * 60 - 2);
     expect(s.orphan_holds).toBe(2);
     expect(s.orphan_hold_oldest_s).toBeGreaterThanOrEqual(120 * 60 - 2);
+
+    // [C9.10] A Publish GitHub's rate limit stopped isn't Alembic failing (audit M4).
+    await db.query(`insert into public.publish_requests (package_id, by_user, status, created_at, finished_at, outcome) values
+      ($1, $2, 'failed', now() - interval '1 hour', now() - interval '1 hour', '{"status":"failed","reason":"r","rateLimited":true}')`, [pkg2, owner]);
+    expect((await signals()).publish_failed_24h).toBe(1);
+
+    // [C9.18] A running job whose sandbox is resting isn't overdue: its clock moves on when the rest ends (audit L5).
+    await db.query(`insert into public.agent_sandboxes (ref, key_hash, rest_started_at) values ('instabox:m_rest', repeat('a', 64), now() - interval '20 minutes')`);
+    await db.query(`update public.agent_sessions set sandbox_ref = 'instabox:m_rest' where id = 'as-mmmmmmmmmmm1'`);
+    expect((await signals()).agent_overdue).toBe(0);
+    await db.query(`update public.agent_sandboxes set rest_started_at = null where ref = 'instabox:m_rest'`);
+    expect((await signals()).agent_overdue).toBe(1);
+  });
+});
+
+describe("monitor_signals after 0091", () => {
+  it("[C9.19] a hold kept open until release_after (try mode) isn't missed before it; its slack counts from it", async () => {
+    const base = (await signals()).orphan_holds as number;
+    await db.query(`insert into public.ledger_accounts (id, kind) values ('00000000-0000-0000-0000-0000000000a1', 'cohort-pool')`);
+    const hold = async (releaseAfterMin: number) => {
+      const j = (await db.query<{ id: string }>(`insert into public.ai_jobs (payer_account_id, kind, status, created_at)
+        values ('00000000-0000-0000-0000-0000000000a1', 'try', 'done', now() - interval '40 minutes') returning id`)).rows[0]!.id;
+      await db.query(`insert into public.holds (job_id, account_id, margin, release_after) values ($1, '00000000-0000-0000-0000-0000000000a1', 0, now() + make_interval(mins => $2))`, [j, releaseAfterMin]);
+      return j;
+    };
+    const ahead = await hold(5);
+    expect((await signals()).orphan_holds).toBe(base);
+    const recent = await hold(-10); // the sweep's since 10 minutes: within its slack
+    expect((await signals()).orphan_holds).toBe(base);
+    const missed = await hold(-20);
+    const s = await signals();
+    expect(s.orphan_holds).toBe(base + 1);
+    await db.query(`delete from public.holds where job_id = any($1::uuid[])`, [[ahead, recent, missed]]);
+    await db.query(`delete from public.ai_jobs where id = any($1::uuid[])`, [[ahead, recent, missed]]);
   });
 });
 
 describe("monitor_record (episodes)", () => {
-  it("[C9.3] red opens once, amber keeps it, green closes it; owed emails stay owed until marked", async () => {
+  it("[C9.3] red opens once, green closes it; owed emails stay owed until marked", async () => {
     let owed = (await record([{ signal: "save_queue", state: "red", value: "3 waiting" }, { signal: "publish", state: "amber" }])).rows;
     expect(owed.map((r) => [r.signal, r.change, r.open_value])).toEqual([["save_queue", "opened", "3 waiting"]]);
     // Still owed (the email failed): returned again, no second episode.
     owed = (await record([{ signal: "save_queue", state: "red" }])).rows;
     expect(owed).toHaveLength(1);
+    await markAttempted([owed[0]!.id]);
     await svc(`select public.monitor_mark_notified($1::bigint[], 'opened')`, [[owed[0]!.id]]);
     expect((await record([{ signal: "save_queue", state: "red" }])).rows).toHaveLength(0);
-    expect((await record([{ signal: "save_queue", state: "amber" }])).rows).toHaveLength(0);
     owed = (await record([{ signal: "save_queue", state: "green" }])).rows;
     expect(owed.map((r) => [r.signal, r.change])).toEqual([["save_queue", "closed"]]);
     await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [[owed[0]!.id]]);
     expect((await record([{ signal: "save_queue", state: "green" }])).rows).toHaveLength(0);
-    // Red again: a new episode.
+    // Red again more than 30 minutes after the told close: a new episode, emailed.
+    await elapse("save_queue", 31);
     expect((await record([{ signal: "save_queue", state: "red" }])).rows.map((r) => r.change)).toEqual(["opened"]);
     expect((await db.query(`select 1 from public.monitor_alerts where signal = 'save_queue'`)).rows).toHaveLength(2);
+  });
+
+  it("[C9.11] amber closes an episode as green does (an episode is red; audit M4)", async () => {
+    let owed = (await record([{ signal: "ai_charges", state: "red", value: "1 waiting" }])).rows;
+    await markAttempted(owed.map((r) => r.id));
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'opened')`, [owed.map((r) => r.id)]);
+    owed = (await record([{ signal: "ai_charges", state: "amber" }])).rows;
+    expect(owed.filter((r) => r.signal === "ai_charges").map((r) => r.change)).toEqual(["closed"]);
+    expect((await db.query(`select 1 from public.monitor_alerts where signal = 'ai_charges' and closed_at is null`)).rows).toHaveLength(0);
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [owed.map((r) => r.id)]);
+  });
+
+  it("[C9.14] an 'opened' email attempted but never marked told is still followed by one 'back to normal' (audit M3)", async () => {
+    const owed = (await record([{ signal: "publish", state: "red", value: "3 failed" }])).rows;
+    const id = owed.find((r) => r.signal === "publish")!.id;
+    // The worker marks the attempt, sends, and dies (or its mark fails) before marking it told.
+    expect((await markAttempted([id])).map(Number)).toEqual([Number(id)]);
+    const closed = (await record([{ signal: "publish", state: "green" }])).rows.filter((r) => r.signal === "publish");
+    expect(closed.map((r) => [Number(r.id), r.change])).toEqual([[Number(id), "closed"]]);
+    // Owed until marked, then never again.
+    expect((await record([])).rows.filter((r) => r.signal === "publish")).toHaveLength(1);
+    await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [[id]]);
+    expect((await record([])).rows.filter((r) => r.signal === "publish")).toHaveLength(0);
+    // An attempt is only taken for an episode still open and untold.
+    expect(await markAttempted([id])).toEqual([]);
+  });
+
+  it("[C9.15] flapping: a signal red again within 30 minutes of a told close is recorded but emailed only if still red after them (audit L1)", async () => {
+    const cycle = async () => {
+      const o = (await record([{ signal: "gh_flap", state: "red" }])).rows.filter((r) => r.signal === "gh_flap");
+      if (o.length) { await markAttempted(o.map((r) => r.id)); await svc(`select public.monitor_mark_notified($1::bigint[], 'opened')`, [o.map((r) => r.id)]); }
+      const c = (await record([{ signal: "gh_flap", state: "green" }])).rows.filter((r) => r.signal === "gh_flap");
+      if (c.length) await svc(`select public.monitor_mark_notified($1::bigint[], 'closed')`, [c.map((r) => r.id)]);
+      return [...o, ...c].map((r) => r.change);
+    };
+    expect(await cycle()).toEqual(["opened", "closed"]);
+    expect(await cycle()).toEqual([]);
+    expect(await cycle()).toEqual([]);
+    expect((await db.query(`select 1 from public.monitor_alerts where signal = 'gh_flap'`)).rows).toHaveLength(3); // still recorded
+    // Red again and still red 30 minutes after the told close: emailed then.
+    expect((await record([{ signal: "gh_flap", state: "red" }])).rows.filter((r) => r.signal === "gh_flap")).toEqual([]);
+    await elapse("gh_flap", 31);
+    expect((await record([{ signal: "gh_flap", state: "red" }])).rows.filter((r) => r.signal === "gh_flap").map((r) => r.change)).toEqual(["opened"]);
   });
 
   it("[C9.3] an episode that ended before anyone was told gets no 'back to normal'", async () => {
@@ -162,4 +262,28 @@ describe("access", () => {
     await db.query(`update auth.users set email = 'owner@uni.edu' where id = $1`, [owner]); // not an admin
     expect((await svc<{ email: string }>(`select email from public.monitor_operators()`)).rows.map((r) => r.email)).toEqual(["op1@uni.edu"]);
   });
+});
+
+describe("at size", () => {
+  it("[C9.12] the holds and pushes signals start from the open holds and the failing pushes, by index (audit M2, L6)", async () => {
+    await db.query(`insert into public.ledger_accounts (id, kind) values ('00000000-0000-0000-0000-0000000000c9', 'cohort-pool')`);
+    await db.query(`insert into public.ai_jobs (id, payer_account_id, kind, status, created_at)
+      select md5('c9j'||g)::uuid, '00000000-0000-0000-0000-0000000000c9', 'request', case when g <= 5 then 'running' else 'done' end, now() - interval '3 hours'
+        from generate_series(1, 20000) g`);
+    await db.query(`insert into public.holds (job_id, account_id, status, margin)
+      select md5('c9j'||g)::uuid, '00000000-0000-0000-0000-0000000000c9', case when g <= 5 then 'open' else 'released' end, 0 from generate_series(1, 20000) g`);
+    await db.query(`insert into public.ledger_entries (account_id, kind, amount, job_id, idempotency_key, created_at)
+      select '00000000-0000-0000-0000-0000000000c9', 'capture', 1, md5('c9j'||(g % 20000 + 1))::uuid, 'c9i'||g, now() - interval '2 hours' from generate_series(1, 80000) g`);
+    await db.query(`insert into public.github_events (delivery_id, event, processed_at) select 'c9e'||g, 'push', now() - interval '2 days' from generate_series(1, 20000) g`);
+    await db.query(`analyze`);
+    const before = await signals();
+    const body = (await db.query<{ prosrc: string }>(`select prosrc from pg_proc where proname = 'monitor_signals'`)).rows[0]!.prosrc
+      .replace(/p_agent_limit/g, "interval '45 minutes'").replace(/p_hold_idle/g, "interval '1 hour'");
+    const plan = (await db.query<{ "QUERY PLAN": string }>(`explain ${body}`)).rows.map((r) => r["QUERY PLAN"]).join("\n");
+    for (const t of ["ledger_entries", "ai_jobs", "holds", "github_events"]) expect(plan, plan).not.toMatch(new RegExp(`Seq Scan on ${t}\\b`));
+    // The 5 running jobs idle 2 hours (by their last entry) are the sweep's to release, with the 2 missed earlier.
+    expect(before.orphan_holds).toBe(7);
+    expect(before.orphan_hold_oldest_s).toBeGreaterThanOrEqual(2 * 3600 - 5);
+    expect(before.orphan_hold_oldest_s).toBeLessThan(2 * 3600 + 60);
+  }, 300_000);
 });

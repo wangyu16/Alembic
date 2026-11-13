@@ -34,6 +34,11 @@ export const SCHEDULES: readonly Schedule[] = [
 
 export type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<unknown>;
 
+/** The database's REST API answered, with an error status (a network failure throws something else). */
+export class RpcHttpError extends Error {
+  constructor(message: string, readonly status: number) { super(message); this.name = "RpcHttpError"; }
+}
+
 /** Call a Postgres function through Supabase's REST API (no client library). */
 export function postgrestRpc(url: string, serviceKey: string, fetchImpl: typeof fetch = fetch): Rpc {
   const base = url.replace(/\/+$/, "");
@@ -45,7 +50,7 @@ export function postgrestRpc(url: string, serviceKey: string, fetchImpl: typeof 
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(60_000),
     });
-    if (!res.ok) throw new Error(`${fn} failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new RpcHttpError(`${fn} failed: ${res.status} ${(await res.text()).slice(0, 200)}`, res.status);
     return res.status === 204 ? null : await res.json();
   };
 }

@@ -50,12 +50,13 @@ export async function publishPass(cfg: PublishConfig): Promise<void> {
   const { rows } = await cfg.sql.query<Claimed>(`select id, package_id, by_user, choices, started_at::text as started_at from public.claim_publish_request()`);
   const req = rows[0];
   if (!req) return;
-  let outcome: PublishOutcome | { status: "failed"; reason: string };
+  // rateLimited: GitHub limiting the course's account, which the health signal doesn't count as Publish failing (C9).
+  let outcome: PublishOutcome | { status: "failed"; reason: string; rateLimited?: true };
   try {
     outcome = await publishOne(cfg, req);
   } catch (e) {
     cfg.log?.(`publish ${req.id} failed: ${(e as Error).message}`);
-    outcome = { status: "failed", reason: failureReason(e) };
+    outcome = failedOutcome(e);
   }
   // Only while this worker still holds the request (review M2): a reclaimed request isn't flipped back.
   await cfg.sql.query(
@@ -63,6 +64,11 @@ export async function publishPass(cfg: PublishConfig): Promise<void> {
       where id = $1 and status = 'running' and started_at = $4::text::timestamptz`, // as text: a Date would drop the microseconds
     [req.id, outcome.status === "failed" ? "failed" : "done", JSON.stringify(outcome), req.started_at]);
   cfg.log?.(`publish ${req.id} (${req.package_id}): ${outcome.status}${"reason" in outcome ? ` — ${outcome.reason}` : ""}`);
+}
+
+/** A failed run's outcome; `rateLimited` marks GitHub limiting the account (not counted by the health signal, C9). */
+export function failedOutcome(e: unknown): { status: "failed"; reason: string; rateLimited?: true } {
+  return { status: "failed", reason: failureReason(e), ...(e instanceof GitHubError && e.rateLimited ? { rateLimited: true as const } : {}) };
 }
 
 /** What the person is told when a Publish fails (RC.12: a GitHub rate limit says so, and when). */

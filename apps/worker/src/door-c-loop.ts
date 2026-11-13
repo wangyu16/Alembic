@@ -21,7 +21,7 @@ import { activeProfile, fileKind, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES,
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
 /** A push that fails this many times is set aside (marked processed with its error) instead of blocking the line. */
-const MAX_EVENT_ATTEMPTS = 10;
+export const MAX_EVENT_ATTEMPTS = 10;
 
 export interface DoorCConfig {
   sql: SqlClient; appId: string; privateKey: string; log?: (m: string) => void;

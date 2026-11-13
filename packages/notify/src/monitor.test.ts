@@ -63,4 +63,9 @@ describe("buildAlertEmail", () => {
     expect(closed.text).toContain("lasted 40 min");
     expect(new Set([opened.idempotencyKey, closed.idempotencyKey]).size).toBe(2);
   });
+
+  it("[C9.13] names the health check's own signal in plain words", () => {
+    const e = buildAlertEmail({ id: 9, signal: "monitor", change: "opened", opened_at: "2026-11-13T10:00:00Z", closed_at: null, open_value: null }, "op@uni.edu", "https://a.example/admin/health");
+    expect(e.subject).toBe("Alembic: The health check itself needs attention");
+  });
 });

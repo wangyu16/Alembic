@@ -43,3 +43,14 @@ describe("a Publish that fails (RC.12)", () => {
     expect(failureReason(new Error("boom"))).toMatch(/^Publish couldn't finish/);
   });
 });
+
+import { failedOutcome } from "./publish-loop";
+
+describe("a Publish stopped by GitHub's rate limit (C9.10)", () => {
+  it("[C9.10] is marked rateLimited in its outcome, so the health signal leaves it out; other failures aren't", () => {
+    const limited = new GitHubError("GitHub GET x failed", 403, "API rate limit exceeded", { rateLimited: true });
+    expect(failedOutcome(limited)).toMatchObject({ status: "failed", rateLimited: true });
+    expect(failedOutcome(new Error("boom"))).not.toHaveProperty("rateLimited");
+    expect(failedOutcome(new GitHubError("GitHub GET x failed", 502, "bad gateway"))).not.toHaveProperty("rateLimited");
+  });
+});

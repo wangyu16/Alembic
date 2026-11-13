@@ -24,7 +24,9 @@ export default async function AdminHealthPage() {
   ]);
   const readings = raw && !error ? evaluateSignals(raw as RawSignals) : null;
   const since = new Map(((open as Episode[] | null) ?? []).map((e) => [e.signal, e.opened_at] as const));
-  const overall = readings ? worst(readings.map((r) => r.state)) : "red";
+  // Open episodes of signals that aren't a reading here (the health check itself, C9.13): shown as problems too.
+  const others = ((open as Episode[] | null) ?? []).filter((e) => !readings?.some((r) => r.signal === e.signal));
+  const overall = readings ? worst([...readings.map((r) => r.state), ...(others.length ? ["red" as const] : [])]) : "red";
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-6 py-12">
@@ -61,6 +63,14 @@ export default async function AdminHealthPage() {
                     <td className="text-muted">{r.value}</td>
                     <td><span className={BADGE[r.state]}>{STATE_WORDS[r.state]}</span></td>
                     <td className="text-muted">{since.has(r.signal) ? when(since.get(r.signal)!) : "—"}</td>
+                  </tr>
+                ))}
+                {others.map((e) => (
+                  <tr key={e.signal} data-signal={e.signal}>
+                    <td><div className="text-ink">{signalLabel(e.signal)}</div></td>
+                    <td className="text-muted">{e.open_value ?? ""}</td>
+                    <td><span className={BADGE.red}>{STATE_WORDS.red}</span></td>
+                    <td className="text-muted">{when(e.opened_at)}</td>
                   </tr>
                 ))}
               </tbody>

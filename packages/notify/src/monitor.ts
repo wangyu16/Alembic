@@ -169,6 +169,7 @@ const LABELS: Record<string, string> = {
   assistant_jobs: "Assistant requests past their time limit",
   credit_holds: "AI credit held for ended requests",
   database: "Database",
+  monitor: "The health check itself",
 };
 export const signalLabel = (s: string): string => LABELS[s] ?? s;
 
