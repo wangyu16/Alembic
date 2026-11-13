@@ -30,7 +30,8 @@ export function clearGotoSession(store: Pick<Storage, "key" | "length" | "remove
   if (!store) return;
   try {
     const keys: string[] = [];
-    for (let k = 0; k < store.length; k++) { const name = store.key(k); if (name?.startsWith("alembic.goto.")) keys.push(name); }
+    // Go to…'s lists, and the assistant's kept selection and "here" notes (page text; Door F audit 1 F3).
+    for (let k = 0; k < store.length; k++) { const name = store.key(k); if (name && /^alembic\.(goto|selection|here)\./.test(name)) keys.push(name); }
     for (const name of keys) store.removeItem(name);
   } catch { /* storage off */ }
   live.clear();

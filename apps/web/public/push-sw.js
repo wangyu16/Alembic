@@ -128,14 +128,23 @@ async function keepOfflinePage() {
     if (!r.ok) throw new Error("missing " + s.url);
     return [s.url, r];
   }));
-  if (!old || old.build !== build) {
-    // A new build: the previous build's files are of no use any more.
-    for (const req of await cache.keys()) await cache.delete(req);
-  }
-  await cache.put(OFFLINE_URL, res);
+  // Never a half-kept build (Door F audit 1): the new build's files go in first, beside the kept build's (build files
+  // are named by their content, so they never overwrite another build's); then the offline page that needs them; then
+  // its record; only then the previous build's files go. Stopped at any point (the helper closed, the network lost), the
+  // kept offline page still has every file it needs: the old page with the old files, or the new page with the new.
   for (const [u, r] of files) await cache.put(u, r);
   for (const [u, r] of scripts) await cache.put(u, r);
+  await cache.put(OFFLINE_URL, res);
   await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now(), complete: true, files: files.length }), { headers: { "content-type": "application/json" } }));
+  if (!old || old.build !== build) {
+    // The previous build's files are of no use any more.
+    const keep = new Set([OFFLINE_URL, META_URL, ...files.map(([u]) => u), ...scripts.map(([u]) => u)]);
+    for (const req of await cache.keys()) {
+      const u = new URL(req.url);
+      const k = u.origin === self.location.origin ? u.pathname + u.search : u.href;
+      if (!keep.has(k)) await cache.delete(req);
+    }
+  }
   return build;
 }
 

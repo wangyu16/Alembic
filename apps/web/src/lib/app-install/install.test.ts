@@ -81,3 +81,18 @@ describe("I2: the gentle one-time suggestion", () => {
     expect(dayOf(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
   });
 });
+
+describe("[audit 1 LOW] a page open inside another app on an iPhone or iPad", () => {
+  const gmailView = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+  const instagram = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0.0";
+  const googleApp = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/340.0.0 Mobile/15E148 Safari/604.1";
+  it("is told to open the page in Safari first, not the Home Screen steps it can't follow there", () => {
+    for (const ua of [gmailView, instagram, googleApp]) expect(installWay(facts(ua, { touch: 5 })), ua).toBe("ios-open-in-browser");
+    expect(installSteps("ios-open-in-browser").join(" ")).toMatch(/inside another app[^]*Open in Safari[^]*Add to Home Screen/);
+  });
+  it("real browsers on iOS keep the Home Screen steps; inside the installed app, nothing", () => {
+    expect(installWay(facts(UA.iphone, { touch: 5 }))).toBe("ios-steps");
+    expect(installWay(facts(UA.iphoneChrome, { touch: 5 }))).toBe("ios-steps");
+    expect(installWay(facts(gmailView, { touch: 5, standalone: true }))).toBe("none");
+  });
+});

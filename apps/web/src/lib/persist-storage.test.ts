@@ -40,3 +40,17 @@ describe("asking again when Alembic is installed as an app (Door F)", () => {
     expect(st.getItem("alembic.storage.persist")).toBe("refused");
   });
 });
+
+describe("the calm one-time note after a refusal (hands-on check 2026-11-12)", () => {
+  it("is due only after a refusal, and only until it was seen", async () => {
+    const { storageNoteDue, STORAGE_NOTE_SEEN } = await import("./persist-storage");
+    const st = store();
+    expect(storageNoteDue(st)).toBe(false);
+    st.setItem("alembic.storage.persist", "persisted");
+    expect(storageNoteDue(st)).toBe(false);
+    st.setItem("alembic.storage.persist", "refused");
+    expect(storageNoteDue(st)).toBe(true);
+    st.setItem(STORAGE_NOTE_SEEN, "1");
+    expect(storageNoteDue(st)).toBe(false);
+  });
+});

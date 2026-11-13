@@ -21,6 +21,7 @@ import { saveWords } from "./device-status";
 import { sectionRange } from "@/lib/headings";
 import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
+import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
 import { rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
@@ -93,6 +94,8 @@ function Offline({ label }: { label: string }) {
 }
 
 const STRANGER = "Signed in as someone else: reload this page.";
+/** Signed out on this device (in this window or another): nothing more is kept (Door F audit 1 F1). */
+const SIGNED_OUT = "Signed out: sign in to keep working. What you wrote before is kept on this device for you.";
 const STILL_SENDING = "Still sending: kept on this device";
 const NOT_READY = "This page isn't ready to open offline yet. Open it once while online.";
 
@@ -113,7 +116,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const resuming = useRef(false); // a resumed text not yet in the course: others' versions don't merge into it (audit r4 M-1)
   const early = useRef<{ text: string; version: string } | null>(null); // another person's version that came before the editor opened (audit r5 MEDIUM-2)
   const stranger = useRef(false); // someone else is signed in in this browser now
-  const [strangerShown, setStrangerShown] = useState(false);
+  const [strangerShown, setStrangerShown] = useState<false | "stranger" | "signed-out">(false);
   const live = useRef(false); // the person typed in this session (else what is sent was kept on the device)
   const props = useRef(p);
   props.current = p;
@@ -404,7 +407,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       if (who !== undefined && !mayKeepAs(who, c.userId, c.fromDevice === true)) {
         stranger.current = true;
         try { editor.current?.setReadOnly(true); } catch { /* the editor refuses: nothing is kept anyway */ }
-        if (!disposed) setStrangerShown(true);
+        if (!disposed) setStrangerShown(who === null ? "signed-out" : "stranger");
       }
     };
     const stillMine = async (): Promise<boolean> => {
@@ -416,6 +419,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const onShown = () => { if (document.visibilityState === "visible") { checkedAt = 0; void stillMine(); } };
     document.addEventListener("visibilitychange", onShown);
     window.addEventListener("focus", onShown);
+    // Signed out in another window of this browser (Door F audit 1 F1): ask again at once, not at the next keystroke.
+    const onStorage = (e: StorageEvent) => { if (e.key === SIGNED_OUT_FLAG || e.key === null) { checkedAt = 0; void askNow(); } };
+    window.addEventListener("storage", onStorage);
 
     // Sign-out asks every open editor to send what it holds first (audit round 2 LOW).
     const sendNow = (e: Event) => { (e as CustomEvent<{ wait(p: Promise<unknown>): void }>).detail?.wait(s.syncNow()); };
@@ -589,6 +595,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       document.removeEventListener("visibilitychange", onShown);
       clearTimeout(notReady);
       window.removeEventListener("focus", onShown);
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("beforeunload", onLeave);
       void s.syncNow().finally(() => { s.dispose(); release(); });
       editor.current?.destroy();
@@ -668,15 +675,18 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // check: "Saving…" there moved the bar's buttons about 50 px each time, and offline a long line came on top of the
   // studio's own "Offline"): the editor's own save words say it all, beside its Save now. The bar speaks only when
   // something needs the person: a refused save, or a change only on this device that the browser may clear.
-  const short = failed ? null : !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
-    : pendingHere && (offline || status.kind === "retrying") && keep === "refused" ? "Kept for now" : null;
+  // One status only (hands-on check 2026-11-12: offline showed "Offline", "Kept for now" and the editor's own words at
+  // once): the editor's words say kept/offline/trying again; a refusal to keep storage is said once, calmly, on the
+  // courses page (components/storage-note.tsx), not here.
+  void keep;
+  const short = failed ? null : !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course" : null;
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
-  const tip = short === "Kept for now" ? `${label}. This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
+  const tip = label;
   const controls = (
     <>
       {p.bar}
-      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : short === "Kept for now" ? "text-warn" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
-      {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : short === "Kept for now" ? "bg-warn" : "bg-muted"}`} /> : null}
+      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
+      {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : "bg-muted"}`} /> : null}
       <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
       <details className="relative shrink-0" data-popover data-testid="page-menu">
         <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>
@@ -695,7 +705,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     <div className="flex h-full flex-col">
       {slot ? createPortal(controls, slot) : <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-sm">{controls}</div>}
       {failed ? <p className="p-4 text-danger" role="alert">{failed}</p> : null}
-      {strangerShown ? <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1" role="alert" data-testid="signed-in-as-someone-else">{STRANGER}</p> : null}
+      {strangerShown ? <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1" role="alert" data-testid={strangerShown === "signed-out" ? "editor-signed-out" : "signed-in-as-someone-else"}>{strangerShown === "signed-out" ? SIGNED_OUT : STRANGER}</p> : null}
       {conflict ? (
         <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1" role="status">
           {conflict} <button type="button" className="underline" onClick={() => setConflict(null)}>OK</button>

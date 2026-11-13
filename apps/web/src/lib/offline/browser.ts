@@ -10,6 +10,7 @@ import { OFFLINE_DB } from "./snapshot-store";
 import { IndexedDbDraftStore, type DraftStore } from "@/lib/device-save/store";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { sendKeptChanges, type FlushDeps, type FlushResult } from "./flush";
+import { SIGNED_OUT_FLAG, isSignedOutMark, signInFingerprint, signedOutMark } from "./stored-session";
 
 export const OFFLINE_CHANGED = "alembic:offline-changed";
 const HELPER_URL = "/push-sw.js";
@@ -67,9 +68,10 @@ export function STORAGE_REFUSED(): boolean { try { return localStorage.getItem("
  * Signing out has begun on this device (audit round 1 ML2): set at once, before anything that could fail, so the
  * offline page shows no course even if clearing doesn't finish. Lifted when the course next confirms who is signed in.
  */
-export const SIGNED_OUT_FLAG = "alembic.offline.signedOut";
-export function markSigningOut(): void { try { localStorage.setItem(SIGNED_OUT_FLAG, "1"); } catch { /* storage off */ } }
-export function signingOut(): boolean { try { return localStorage.getItem(SIGNED_OUT_FLAG) === "1"; } catch { return false; } }
+export { SIGNED_OUT_FLAG };
+/** Records which sign-in is being ended (stored-session.ts): windows still on it stop keeping text at once. */
+export function markSigningOut(): void { try { localStorage.setItem(SIGNED_OUT_FLAG, signedOutMark(signInFingerprint())); } catch { /* storage off */ } }
+export function signingOut(): boolean { try { return isSignedOutMark(localStorage.getItem(SIGNED_OUT_FLAG)); } catch { return false; } }
 
 /** Ask the course who is signed in, clear what they may no longer keep; lifts the signed-out flag when it answers. */
 export async function confirmPerson(): Promise<{ userId: string } | null> {
@@ -121,6 +123,7 @@ export async function clearOfflineDevice(
   k: Pick<OfflineKeeper, "clearAll"> | null = offlineKeeper(),
   cs: Pick<CacheStorage, "delete"> | undefined = typeof caches === "undefined" ? undefined : caches,
   idb: Pick<IDBFactory, "deleteDatabase"> | undefined = typeof indexedDB === "undefined" ? undefined : indexedDB,
+  drafts: Pick<DraftStore, "list" | "update"> | null = typeof indexedDB === "undefined" ? null : new IndexedDbDraftStore(),
 ): Promise<void> {
   const work = (async () => {
     try { await k?.clearAll(); } catch {
@@ -128,8 +131,24 @@ export async function clearOfflineDevice(
       try { idb?.deleteDatabase(OFFLINE_DB); } catch { /* nothing kept */ }
     }
     try { await cs?.delete(PICTURE_CACHE); } catch { /* nothing kept */ }
+    // Copies of pages already in their course (Door F audit 1 F2): whole page texts left on the device otherwise. Only
+    // changes not yet in a course stay, for their owner (and one sent whose arrival isn't confirmed yet: `sentId`).
+    try { await clearSentCopies(drafts); } catch { /* the store can't be opened: nothing to clear */ }
   })();
   await Promise.race([work, new Promise((r) => setTimeout(r, 1500))]);
+}
+
+/** Remove every kept text the course already has (`synced: true`, no sync awaiting confirmation); unsent ones stay. */
+export async function clearSentCopies(drafts: Pick<DraftStore, "list" | "update"> | null): Promise<number> {
+  if (!drafts) return 0;
+  let n = 0;
+  for (const d of await drafts.list("")) {
+    if (d.synced !== true || d.sentId) continue;
+    // Atomically: a keystroke kept meanwhile (synced: false again) is left alone.
+    await drafts.update(d.key, (cur) => (cur && cur.synced === true && !cur.sentId ? null : undefined));
+    n++;
+  }
+  return n;
 }
 
 /** Register Alembic's helper (the same one notifications use; one per site). */

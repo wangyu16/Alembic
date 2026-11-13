@@ -14,10 +14,12 @@ import { THIS_BUILD, newVersionReady, noticeMayShow, reloadSafely, shouldCheck, 
 import { SEND_NOW_EVENT, markReloadingSafely } from "@/lib/device-save/send-sync";
 import { keepOfflinePage } from "@/lib/offline/browser";
 import { isStudioPath } from "@/lib/studio";
+import { SIGNED_OUT_FLAG, isSignedOutMark } from "@/lib/offline/stored-session";
+import { STORAGE_NOTE_SEEN } from "@/lib/persist-storage";
 import { STORAGE_REFUSED_AT_INSTALL, askToKeepStorageAsApp, runningAsApp } from "./app-install";
 
 const ASKED_AS_APP = "alembic.install.storageAsked";
-const STORAGE_NOTICE_SEEN = "alembic.install.storageNoticeSeen";
+const STORAGE_NOTICE_SEEN = STORAGE_NOTE_SEEN; // one note in all: the courses page's and the installed app's
 
 /** Pages where Alembic works for a signed-in person, and the offline page: the update notice and the helper live there. */
 const appPage = (p: string) => p.startsWith("/workspace") || p === "/offline";
@@ -47,8 +49,26 @@ export function AppHelpers() {
     void askToKeepStorageAsApp();
   }, [asApp]);
 
+  // Signed out in another window of this browser (Door F audit 1 F1): every open Alembic window goes to the signed-out
+  // state. Its editors stop keeping at once (they hear the same signal); after a moment (an online sign-out's answer
+  // clears the stored sign-in) the page reloads: the offline page shows no one's courses, a workspace page asks to sign in.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const on = (e: StorageEvent) => {
+      if (e.key !== SIGNED_OUT_FLAG || !isSignedOutMark(e.newValue)) return;
+      if (!(runningAsApp() || appPage(window.location.pathname))) return;
+      if (t) clearTimeout(t);
+      t = setTimeout(() => { markReloadingSafely(); window.location.reload(); }, SIGNED_OUT_RELOAD_MS);
+    };
+    window.addEventListener("storage", on);
+    return () => { window.removeEventListener("storage", on); if (t) clearTimeout(t); };
+  }, []);
+
   return active ? <><UpdateNotice /><StorageNotice /></> : null;
 }
+
+/** How long another window waits before reloading into the signed-out state (an online sign-out takes a moment). */
+const SIGNED_OUT_RELOAD_MS = 2_500;
 
 /** Said once when the browser won't keep Alembic's storage even as an installed app. */
 function StorageNotice() {
@@ -76,6 +96,15 @@ function UpdateNotice() {
   const [reloading, setReloading] = useState(false);
   const lastTypedAt = useRef(0);
   const lastCheckAt = useRef(0);
+  // Reloading needs the connection (the new version comes from the site): offline the button waits for it.
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const f = () => setOnline(navigator.onLine);
+    f();
+    window.addEventListener("online", f);
+    window.addEventListener("offline", f);
+    return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); };
+  }, []);
 
   // Typing anywhere on the page (the editors included) holds the notice back.
   useEffect(() => {
@@ -125,12 +154,13 @@ function UpdateNotice() {
       markReloading: markReloadingSafely,
       reload: () => window.location.reload(),
       typedRecently: Date.now() - lastTypedAt.current < 2000,
+      typedAt: () => lastTypedAt.current,
     });
   };
   return (
     <div role="status" className="panel fixed bottom-3 left-3 z-[60] flex max-w-[calc(100vw-1.5rem)] items-center gap-2 py-1.5 pl-3 pr-1.5 text-sm shadow-lg" data-testid="update-notice">
       <span className="text-ink">A new version is ready.</span>
-      <button type="button" className="btn btn-primary btn-sm" onClick={reload} disabled={reloading} data-testid="update-reload">{reloading ? "Reloading…" : "Reload"}</button>
+      <button type="button" className="btn btn-primary btn-sm" onClick={reload} disabled={reloading || !online} data-testid="update-reload">{reloading ? "Reloading…" : online ? "Reload" : "Reload when you're back online"}</button>
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLater(true)} disabled={reloading}>Later</button>
     </div>
   );

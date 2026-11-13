@@ -18,6 +18,12 @@ interface InstallPromptEvent extends Event {
 /* ---------- One store per page: the browser's prompt, kept from the moment it comes ---------- */
 
 let deferred: InstallPromptEvent | null = null;
+/** The one-time suggestion is on screen: the account link steps aside meanwhile (hands-on check: two stacked offers). */
+let suggesting = false;
+const setSuggesting = (on: boolean) => { if (suggesting !== on) { suggesting = on; emit(); } };
+function useSuggesting(): boolean {
+  return useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => suggesting, () => false);
+}
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((f) => f());
 /** A refusal to keep Alembic's storage when installed: the notice (app-helpers.tsx) says so once. */
@@ -118,7 +124,8 @@ function StepsDialog({ way, ipad, onClose }: { way: InstallWay; ipad: boolean; o
 export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "primary"; onDone?: () => void }) {
   const { way, ipad } = useInstallWay();
   const [steps, setSteps] = useState(false);
-  if (way === "none" && !steps) return null;
+  const suggestionShown = useSuggesting();
+  if ((way === "none" || (look === "link" && suggestionShown)) && !steps) return null;
   const click = async () => {
     if (way === "prompt") {
       await promptInstall();
@@ -153,7 +160,9 @@ export function InstallSuggestion() {
       setState(next);
     } catch { /* storage off: never suggested */ }
   }, []);
-  if (!state || !shouldSuggest(state, way)) return null;
+  const showing = Boolean(state && shouldSuggest(state, way));
+  useEffect(() => { setSuggesting(showing); return () => setSuggesting(false); }, [showing]);
+  if (!state || !showing) return null;
   const close = () => { suggestDone(); setState(answered(state)); };
   return (
     <section className="notice flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between" data-testid="install-suggestion" aria-label="Install Alembic">

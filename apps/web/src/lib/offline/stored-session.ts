@@ -56,3 +56,46 @@ export function sessionCookieNames(cookie: string | undefined = typeof document 
 export function forgetStoredSignIn(): void {
   for (const name of sessionCookieNames()) document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
 }
+
+/**
+ * Signing out has begun on this device (audit round 1 ML2; Door F audit 1 F1). Its value records WHICH sign-in was
+ * being ended (`1:<fingerprint>`), so a window still holding that sign-in stops keeping text at once, while a new sign-in
+ * (a new stored session, another fingerprint) is never mistaken for it. Every open Alembic window hears it (`storage`).
+ */
+export const SIGNED_OUT_FLAG = "alembic.offline.signedOut";
+
+/** A short fingerprint of the stored sign-in (its cookies' values), or "" when there is none. Not a secret. */
+export function signInFingerprint(cookie: string | undefined = typeof document === "undefined" ? undefined : document.cookie): string {
+  if (!cookie) return "";
+  const parts: string[] = [];
+  for (const pair of cookie.split(/;\s*/)) {
+    const at = pair.indexOf("=");
+    if (at > 0 && /^sb-[^=]+-auth-token(?:\.\d+)?$/.test(pair.slice(0, at))) parts.push(pair);
+  }
+  if (!parts.length) return "";
+  let h = 0x811c9dc5;
+  for (const ch of parts.sort().join(";")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+
+export const signedOutMark = (fingerprint: string) => `1:${fingerprint}`;
+export const isSignedOutMark = (v: string | null | undefined) => v === "1" || (typeof v === "string" && v.startsWith("1:"));
+
+/**
+ * Who may keep text now, for an open editor: the stored sign-in's person, except while that very sign-in is being
+ * signed out (or none is left), when it is nobody (null). `undefined` only when the stored sign-in can't be read.
+ */
+export function sessionForKeeping(stored: string | null | undefined, mark: string | null | undefined, fingerprint: string): string | null | undefined {
+  if (!isSignedOutMark(mark)) return stored;
+  if (stored === null || stored === undefined) return null;
+  // A mark from before it named the sign-in ("1"): which one ended is unknown, so a stored sign-in counts as new.
+  if (mark === "1") return stored;
+  return mark!.slice(2) === fingerprint ? null : stored;
+}
+
+/** The same, read from this browser: the open editors' "who is signed in" (studio and offline page alike). */
+export function keepingSessionUser(): string | null | undefined {
+  let mark: string | null = null;
+  try { mark = localStorage.getItem(SIGNED_OUT_FLAG); } catch { /* storage off */ }
+  return sessionForKeeping(storedSessionUser(), mark, signInFingerprint());
+}

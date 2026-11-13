@@ -242,6 +242,27 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     void replies;
   });
 
+  it("[Door F audit 1] a new build stopped half-way never leaves a kept offline page without its files", async () => {
+    const sw = await withKeptPage();
+    const store = sw.caches.stores.get("alembic-offline-v1")!;
+    const before = new Map(store);
+    sw.fetch.mockImplementation(async (req, init) => {
+      const url = typeof req === "string" ? req : req.url;
+      if (url === "/offline") return new Response(`<script src="/_next/static/chunks/main-NEW.js"></script>`);
+      return online(req, init);
+    });
+    // The helper is stopped just as it writes the new offline page (before this fix it had already emptied its store).
+    const origSet = store.set.bind(store);
+    store.set = (k: string, v: Response) => { if (k === "/offline") throw new Error("stopped"); return origSet(k, v); };
+    const replies: unknown[] = [];
+    sw.fire("message", { data: { type: "offline-keep" }, ports: [{ postMessage: (m: unknown) => replies.push(m) }] });
+    await sw.settle();
+    expect(replies).toEqual([{ ok: false }]);
+    // The kept build is whole: its offline page and every file it names are still there.
+    for (const k of before.keys()) expect(store.has(k), k).toBe(true);
+    expect(await store.get("/offline")!.clone().text()).toBe(OFFLINE_HTML);
+  });
+
   it("the editor's pinned script is exactly the one the installed orz editors load (address and integrity)", () => {
     const req = createRequire(import.meta.url);
     const m = /url: "([^"]+)", integrity: "([^"]+)"/.exec(SOURCE)!;

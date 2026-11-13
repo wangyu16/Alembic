@@ -20,6 +20,7 @@ import { OpenCourseLink } from "./_components/open-course-link";
 import { LocalDate } from "@/lib/local-time";
 import { ArchivedPackages } from "./_components/archived-packages";
 import { InstallAppButton, InstallSuggestion } from "@/components/app-install";
+import { StorageNote } from "@/components/storage-note";
 
 // Per-user page: never prerendered (and must not require env at build time).
 export const dynamic = "force-dynamic";
@@ -130,6 +131,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           <InstallAppButton look="link" />
         </nav>
         <InstallSuggestion />
+        <StorageNote />
       </header>
 
       {v3On ? (

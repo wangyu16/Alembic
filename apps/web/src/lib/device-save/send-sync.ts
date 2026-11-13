@@ -15,7 +15,14 @@ export const SEND_NOW_EVENT = "alembic:send-now";
  * browser's "Leave site?" question. Set only for that reload.
  */
 let reloading = false;
-export function markReloadingSafely(): void { reloading = true; }
+let lift: ReturnType<typeof setTimeout> | null = null;
+/** Set just before the reload; lifted again if the page is still here a few seconds later (audit 1 F4: a cancelled
+ * or blocked reload must not leave every editor skipping "Leave site?" for good). */
+export function markReloadingSafely(forMs = 3_000): void {
+  reloading = true;
+  if (lift) clearTimeout(lift);
+  lift = setTimeout(() => { reloading = false; lift = null; }, forMs);
+}
 export function reloadingSafely(): boolean { return reloading; }
 
 export interface SyncSend { packageId: string; path: string; text: string; baseVersion: string | null; syncId: string; ownerId: string; fromOpenEditor?: boolean }

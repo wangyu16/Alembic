@@ -27,3 +27,22 @@ describe("signing out with no connection removes the stored sign-in from this de
     expect(sessionCookieNames(undefined)).toEqual([]);
   });
 });
+
+describe("[Door F audit 1 F1] who may keep text while a sign-in is being signed out", () => {
+  it("nobody while that very sign-in is being ended, or when none is left; a new sign-in is not mistaken for it", async () => {
+    const { sessionForKeeping, signInFingerprint, signedOutMark } = await import("./stored-session");
+    const a = signInFingerprint("theme=dark; sb-x-auth-token=AAA");
+    const b = signInFingerprint("sb-x-auth-token=BBB");
+    expect(a).not.toBe(b);
+    expect(signInFingerprint("theme=dark")).toBe("");
+    expect(sessionForKeeping("A", null, a)).toBe("A"); // no sign-out under way
+    expect(sessionForKeeping("A", signedOutMark(a), a)).toBeNull(); // this window still holds the sign-in being ended
+    expect(sessionForKeeping(null, signedOutMark(a), "")).toBeNull(); // signed out with no connection: cookie gone
+    expect(sessionForKeeping(undefined, signedOutMark(a), a)).toBeNull(); // can't read it, and signing out: nobody
+    expect(sessionForKeeping("B", signedOutMark(a), b)).toBe("B"); // B signed in since: B
+    expect(sessionForKeeping("A", "1", a)).toBe("A"); // a mark from before it named the sign-in: a stored sign-in counts as new
+    expect(sessionForKeeping(null, "1", "")).toBeNull();
+    expect(sessionForKeeping(null, null, "")).toBeNull();
+    expect(sessionForKeeping(undefined, null, "")).toBeUndefined();
+  });
+});

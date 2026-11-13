@@ -17,7 +17,7 @@ import { formatBytes } from "@/lib/offline/policy";
 import { arrivalNotice, keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
 import type { CourseSnapshot } from "@/lib/offline/policy";
 import type { OutlineItem } from "@/lib/studio-outline";
-import { storedSessionUser } from "@/lib/offline/stored-session";
+import { keepingSessionUser, storedSessionUser } from "@/lib/offline/stored-session";
 import { IndexedDbDraftStore, type DeviceDraft } from "@/lib/device-save/store";
 import { homeCourses, homeLine, waitingByCourse, waitingWords } from "@/lib/offline/home";
 import { SignOutForm } from "@/components/sign-out-form";
@@ -26,13 +26,14 @@ import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packa
 /** What needs a connection (offline-v3.md): each says "offline" here. */
 const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "Replace", "People"];
 
-function readAt(): { c: string | null; p: string | null; warm: boolean; n?: string | null } {
+type At = { c: string | null; p: string | null; warm: boolean; n?: string | null; all?: boolean };
+function readAt(): At {
   const q = new URLSearchParams(window.location.search);
-  return { c: q.get("c"), p: q.get("p"), warm: q.get("warm") === "1", n: q.get("n") };
+  return { c: q.get("c"), p: q.get("p"), warm: q.get("warm") === "1", n: q.get("n"), all: q.get("all") === "1" };
 }
 
 export function OfflineApp({ nonce }: { nonce?: string }) {
-  const [at, setAt] = useState<{ c: string | null; p: string | null; warm: boolean; n?: string | null } | null>(null);
+  const [at, setAt] = useState<At | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [online, setOnline] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -44,7 +45,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
   // The person's changes kept on this device (the home counts what waits to go to each course).
   const [drafts, setDrafts] = useState<DeviceDraft[]>([]);
   const [signedOut, setSignedOut] = useState(false);
-  const load = useCallback(async (where: { c: string | null; p: string | null }) => {
+  const load = useCallback(async (where: { c: string | null; p: string | null; all?: boolean }) => {
     const store = new IndexedDbSnapshotStore();
     const out = signingOut() || storedSessionUser() === null;
     setSignedOut(out);
@@ -81,9 +82,10 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
     return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); };
   }, [at, load]);
 
+  // "Courses" (no course) is the list itself, also with one course kept (hands-on check 2026-11-12).
   const go = (c: string | null, p: string | null) => {
-    const next = { c, p, warm: false };
-    window.history.pushState(null, "", offlineHref(c, p));
+    const next: At = { c, p, warm: false, all: !c };
+    window.history.pushState(null, "", offlineHref(c, p, !c));
     setAt(next);
     setOutlineOpen(false);
   };
@@ -106,6 +108,8 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
   if (!opened) return <main className="p-6 text-muted">Opening…</main>;
 
   const course = opened.kind === "course" ? opened.course : null;
+  /** Signed out, no course kept: the menu offers only signing in (and what the device holds). */
+  const nothingHere = signedOut && !(course || (opened.kind !== "course" && opened.courses.length));
   const back = course ? (opened.kind === "course" && opened.page ? `/workspace/${encodeURIComponent(course.packageId)}/doc/${opened.page.path.split("/").map(encodeURIComponent).join("/")}` : `/workspace/${encodeURIComponent(course.packageId)}/course`) : "/workspace";
 
   return (
@@ -136,12 +140,18 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           <div className="panel absolute right-0 z-50 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
             {/* What is kept and the room it takes, offline too (blind check F4). */}
             {room ? <p className="border-b border-edge-soft px-2 pb-1.5 pt-1 text-xs text-muted" data-testid="offline-room-line">On this device: {room.courses === 1 ? "1 course" : `${room.courses} courses`}, {formatBytes(room.used)} of {formatBytes(room.allowance)}</p> : null}
-            {NEEDS_CONNECTION.map((label) => (
+            {/* A course's actions that need a connection, only inside a course (hands-on check: not on the list, not signed out). */}
+            {course ? NEEDS_CONNECTION.map((label) => (
               <span key={label} className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>
-            ))}
+            )) : null}
             {/* The installed app on a shared device: signing out works here too; unsent changes stay for their owner. */}
-            {signedOut ? null : (
-              <SignOutForm className="border-t border-edge-soft pt-1">
+            {/* Hidden only when there is nothing to sign out of (audit 1 F5: courses kept without a stored sign-in still offer it). */}
+            {nothingHere ? (
+              online
+                ? <a href="/signin" className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="offline-signin">Sign in</a>
+                : <p className="px-2 py-1.5 text-muted" data-testid="offline-signin">Sign in when you&apos;re back online.</p>
+            ) : (
+              <SignOutForm className={course ? "border-t border-edge-soft pt-1" : ""}>
                 <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" data-testid="offline-signout">Sign out</button>
               </SignOutForm>
             )}
@@ -271,12 +281,12 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /**
- * Who the browser says is signed in, from the stored sign-in only: never the network (blind check F1). Offline with
- * no stored sign-in it can't tell (undefined), and the kept course's person edits.
+ * Who may keep text here, from the stored sign-in only: never the network (blind check F1). No stored sign-in, or the
+ * sign-in being signed out in any window, is nobody (Door F audit 1 F1: "can't tell" kept the next person's typing as
+ * the old owner's). `undefined` only when the stored sign-in can't be read.
  */
 async function offlineSessionUser(): Promise<string | null | undefined> {
-  const who = storedSessionUser();
-  return who === null && !navigator.onLine ? undefined : who;
+  return keepingSessionUser();
 }
 
 /** One kept page in the same editor as online, with the same saving on this device. */

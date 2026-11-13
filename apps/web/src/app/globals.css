@@ -276,6 +276,16 @@ html[data-theme="light"] { color-scheme: light; }
   .field { padding: 0.65rem 0.8rem; }
 }
 
+/* Every disclosure summary and every button is at least 24px to tap on a touch screen, whatever its look (layout audit
+   2026-11-12: "Bring in a course…", "Adapt a published course", the offline page's "Courses" were 20px). Shared here,
+   not per element. In the base layer: a control's own classes (.btn, utilities) still win; this only fills the gap. */
+@layer base {
+  @media (pointer: coarse) {
+    summary { min-height: 1.5rem; padding-block: 0.125rem; }
+    button { min-height: 1.5rem; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

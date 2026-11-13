@@ -149,7 +149,7 @@ describe("[H1] a page on a shared device: each person sees and sends only their 
     expect(mayKeepAs("B", "A", false)).toBe(false);
     expect(mayKeepAs(null, "A", false)).toBe(false);
     expect(mayKeepAs(undefined, "A", false)).toBe(false);
-    expect(mayKeepAs(undefined, "A", true)).toBe(true); // offline page, can't tell
+    expect(mayKeepAs(undefined, "A", true)).toBe(false); // offline page, can't tell: no (Door F audit 1 F1; was true)
     expect(mayKeepAs("B", "A", true)).toBe(false);
     expect(mayKeepAs("A", undefined, false)).toBe(false);
   });

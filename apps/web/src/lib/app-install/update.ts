@@ -51,16 +51,33 @@ export async function reloadSafely(d: {
   reload(): void;
   /** Typed just now: the last keystroke's keeping on this device (which first checks who is signed in, ≤ 1.5 s) finishes first. */
   typedRecently?: boolean;
+  /**
+   * When a key was last pressed, read again after the wait (audit 1 LOW: typing after clicking Reload): a keystroke's
+   * keeping that began after the click is also let finish, and the editors asked again (a few rounds at most).
+   */
+  typedAt?(): number;
+  now?(): number;
   sleep?(ms: number): Promise<void>;
 }): Promise<void> {
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = d.now ?? (() => Date.now());
   if (d.typedRecently) await sleep(KEEP_SETTLE_MS);
-  const waits: Promise<unknown>[] = [];
-  try { d.askEditorsToSend((p) => waits.push(p.catch(() => undefined))); } catch { /* reload anyway: kept text is on the device */ }
-  await Promise.race([Promise.all(waits), sleep(SEND_BEFORE_RELOAD_MS)]);
+  const askAndWait = async () => {
+    const waits: Promise<unknown>[] = [];
+    try { d.askEditorsToSend((p) => waits.push(p.catch(() => undefined))); } catch { /* reload anyway: kept text is on the device */ }
+    await Promise.race([Promise.all(waits), sleep(SEND_BEFORE_RELOAD_MS)]);
+  };
+  await askAndWait();
+  for (let round = 0; round < MAX_TYPING_ROUNDS && d.typedAt && now() - d.typedAt() < KEEP_SETTLE_MS; round++) {
+    await sleep(KEEP_SETTLE_MS);
+    await askAndWait();
+  }
   d.markReloading();
   d.reload();
 }
+
+/** Typing on after Reload was clicked holds the reload back this many times at most. */
+export const MAX_TYPING_ROUNDS = 3;
 
 /** How long the last keystroke's keeping on this device may take (the editor's who-is-signed-in check is ≤ 1.5 s). */
 export const KEEP_SETTLE_MS = 1_600;

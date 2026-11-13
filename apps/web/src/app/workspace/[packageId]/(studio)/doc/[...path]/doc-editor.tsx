@@ -7,7 +7,7 @@ import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
-import { storedSessionUser } from "@/lib/offline/stored-session";
+import { keepingSessionUser } from "@/lib/offline/stored-session";
 
 export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
@@ -100,7 +100,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
         // Never backwards: a newer commit the editor already knows (a co-author's) stays (audit 1 LOW-4a).
         if (own?.commit && !own.behind) { have.current = own.commit; haveFromOthers.current = false; }
       }}
-      sessionUser={async () => storedSessionUser()}
+      sessionUser={async () => keepingSessionUser()}
     />
       </div>
     </div>

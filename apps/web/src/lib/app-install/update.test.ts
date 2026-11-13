@@ -72,3 +72,26 @@ describe("U3: reloading loses nothing", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("[audit 1 LOW] typing on after Reload was clicked", () => {
+  it("lets a keystroke's keeping that began after the click finish, and asks the editors again", async () => {
+    let t = 0;
+    let typedAt = -10_000;
+    const order: string[] = [];
+    await reloadSafely({
+      askEditorsToSend: () => { order.push("ask"); if (order.filter((x) => x === "ask").length === 1) typedAt = t; /* typed during the first wait */ },
+      markReloading: () => {},
+      reload: () => order.push("reload"),
+      typedAt: () => typedAt,
+      now: () => t,
+      sleep: async (ms) => { t += ms === SEND_BEFORE_RELOAD_MS ? 100 : ms; order.push(`sleep ${ms}`); },
+    });
+    expect(order).toEqual(["ask", `sleep ${SEND_BEFORE_RELOAD_MS}`, `sleep ${KEEP_SETTLE_MS}`, "ask", `sleep ${SEND_BEFORE_RELOAD_MS}`, "reload"]);
+  });
+  it("someone typing on and on doesn't hold the reload for ever", async () => {
+    let t = 0;
+    const reload = vi.fn();
+    await reloadSafely({ askEditorsToSend: () => {}, markReloading: () => {}, reload, typedAt: () => t, now: () => t, sleep: async (ms) => { t += ms; } });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});

@@ -209,22 +209,23 @@ installing it, opening it with no connection, its storage request, updates, and 
   waiting"), and one plain line: "You can read and change these courses here; changes are kept on this device. 1
   change is waiting on this device to go to your courses. They go to the course on their own when you're back online."
   A course opens its outline; a page opens in the same editor with preview; typing is kept on this device and sent
-  on its own when the connection is back (stage 2's sending, unchanged). One course kept: it opens straight on it.
+  on its own when the connection is back (stage 2's sending, unchanged). One course kept: it opens straight on it;
+  "Courses" always shows the list (fix round).
   A long press on the app icon offers "Your courses" and "Courses on this device" (the latter opens offline too).
 - **Keeping the app's storage:** when the app is installed (Chrome's `appinstalled`) and the first time it is launched
   as the app (all platforms, iOS included), Alembic asks the browser again to keep its storage, even if a web page was
   refused before (browsers agree far more readily for an installed app). If it still refuses, once: "This device
   didn't agree to keep Alembic's storage for good, so it may clear the courses kept here if it runs short of room.
-  Your changes go to the course as soon as you're online; until then they stay on this device." Stage 1's amber
-  "Kept for now" stays where it was.
+  Your changes go to the course as soon as you're online; until then they stay on this device." (Since the fix round
+  below, a refusal is said once, calmly, on the courses page; stage 1's amber "Kept for now" in the bar is gone.)
 - **Updates:** when a new version is deployed, an open page or the installed app shows, bottom left, "A new version is
   ready. [Reload] [Later]". It appears only after typing has paused for 5 s, never takes the keyboard, never reloads by
   itself. Reload first asks every open editor to send what it holds (the sign-out request), waits at most 4 s, then
   reloads without the browser's "Leave site?" (every change is already kept on this device, and the editor resumes it
   after the reload). Later hides it until the next load, which is the new version anyway.
 - **Signing out in the app** (design §7.7) behaves as stage 2 online. Offline it now works too, from the offline page's
-  More menu or any open page: the unsent changes are counted, the person is told once ("Some changes are still only
-  on this device; they will be sent when you sign in here again. Sign out again to continue."), then the courses kept
+  More menu or any open page: the unsent changes are counted, the person is asked once ("1 change hasn't reached the
+  course yet. It stays on this device for you. Sign out?" with Sign out / Stay signed in), then the courses kept
   for offline use are cleared, the stored sign-in is removed from this device, and the offline page says "You're
   offline and signed out": the unsent changes stay on the device for their owner only, as before.
 
@@ -250,8 +251,8 @@ installing it, opening it with no connection, its storage request, updates, and 
 - **Storage request** (`lib/persist-storage.ts`): `ensurePersistentStorage(…, { askAgain: true })` asks past a
   remembered refusal, once per install.
 - **Offline sign-out** (`components/sign-out-form.tsx`, `lib/offline/stored-session.ts`): who is signed in is read from
-  the stored sign-in (never the network); the `sb-…-auth-token` cookies are removed on the device; the server's
-  sign-in simply runs out (it can't be told offline, and the device no longer holds it).
+  the stored sign-in (never the network); the `sb-…-auth-token` cookies are removed on the device. The session on the
+  server is not ended (see Known limits).
 
 ### Claims and test oracles
 
@@ -287,5 +288,59 @@ installing it, opening it with no connection, its storage request, updates, and 
   helper only stands in when the request fails or the browser says it is offline.
 - On a device whose offline page was never kept (the helper couldn't fetch it), a cold offline launch shows the
   browser's own offline page. It is kept at the first visit to the courses home or a course.
-- Signed out offline, the sign-in still exists on the server until it runs out; it is no longer on the device.
+- Signed out offline, the session on the server is **not ended**: it can't be told offline, and Alembic keeps no copy
+  of the sign-in to end it later (keeping one would defeat signing out). Sign-ins don't simply run out: Supabase's
+  refresh tokens last until used up or revoked. Nobody can use it from this device (the device no longer holds it); it
+  ends when the person signs out everywhere, or under the project's session limits if the owner turns them on
+  (Supabase Auth "time-box user sessions" / "inactivity timeout").
 - Icons: the favicon's "A" on the dark canvas, made for now (owner to decide the artwork).
+- **Nothing is offered** where the browser can't install: a private window, Firefox on a computer, Safari before 17
+  on a Mac. Neither the link nor the suggestion shows there; that is accepted (hands-on check 2026-11-12).
+
+## Door F round 1: audit and hands-on check fixes (2026-11-12, after f2b89aa)
+
+Probes: `apps/web/src/lib/app-install/door-f.audit1.test.ts` (adopted; the F2 probe now hands its draft store to
+`clearOfflineDevice`, which takes it as a parameter: as written it could not reach any store). Browser check
+`apps/web/e2e/door-f-app/check.mjs` 21/21, with the auditor's two-window probe also passing.
+
+- **HIGH F1 (two windows, offline sign-out):** the other window kept the next person's typing as the old owner's.
+  Fixed as a class: (1) "can't tell who is signed in" is never a yes (`mayKeepAs(undefined, …)` is false; round 3's
+  `flush.test.ts` expectation changed with it); (2) both editors (studio and offline page) ask `keepingSessionUser()`:
+  no stored sign-in, or the very sign-in being signed out, is nobody; (3) the sign-out mark now names the sign-in
+  being ended (`1:<fingerprint of the stored sign-in>`), so a window still holding it stops at once while a new
+  sign-in is never mistaken for it (an old plain "1" mark counts a stored sign-in as new); (4) every editor hears the
+  mark (`storage` event) and turns read-only at once with "Signed out: sign in to keep working. What you wrote before
+  is kept on this device for you."; (5) every open Alembic window (studio, courses page, offline page, the installed
+  app) reloads 2.5 s later into the signed-out state (`app-helpers.tsx`), online sign-outs included.
+- **MEDIUM F2:** sign-out (online, offline, suspended) also deletes kept texts the course already has (`synced: true`
+  without a sending awaiting confirmation; `clearSentCopies`). Only unsent changes stay, for their owner.
+- **LOW F3:** sign-out clears the tab's `alembic.selection.*` and `alembic.here.*` with Go to…'s lists.
+- **LOW F4:** the "reloading safely" mark lifts itself 3 s after it is set, so a cancelled reload never leaves editors
+  skipping "Leave site?" (also on the offline sign-out path).
+- **LOW F5:** the offline page hides Sign out only when signed out *and* no course is kept.
+- **LOW, Reload offline:** the notice's button is disabled and reads "Reload when you're back online".
+- **LOW, helper cache:** a new build's files are written beside the kept build's (content-named, never colliding), then
+  its offline page, then its record; only then are the old build's files removed. Stopped at any point, the kept offline
+  page has every file it needs (`push-sw.test.ts`: stopped while writing the page, the old build is whole). Same
+  guarantee as a cache per build, with one cache name (the page's readiness check and tests unchanged).
+- **LOW, typing after Reload:** a keystroke after the click is also let be kept and the editors asked again (3 rounds
+  at most), then the reload.
+- **LOW, iOS in-app views** (Gmail, Instagram, Facebook, the Google app, …): "Open it in Safari" steps instead of the
+  Home Screen steps they can't follow.
+- **Hands-on 1:** "Courses" always shows the list (`?all=1`), also with one course kept; arriving with one opens it.
+- **Hands-on 2:** a refused storage request is said once, calmly, on the courses page's account area ("This browser
+  keeps Alembic's storage only for now…", OK), whatever asked (`storageNoteDue`, `components/storage-note.tsx`); one
+  "seen" for it and the installed app's note.
+- **Hands-on 3:** online with a failed send the editor says "Not saved yet: kept on this device, trying again" (not
+  "Offline"); offline one status only: the bar's "Offline" and the editor's "Offline: kept on this device" ("Kept for
+  now" removed from the bar).
+- **Hands-on 4:** sign-out with unsent changes asks once (`unsentQuestion`), online and offline.
+- **Hands-on 5:** signed out with nothing kept, the offline page's menu shows only the device line and Sign in (offline
+  "Sign in when you're back online."); a course's greyed actions show only inside a course.
+- **Hands-on 6:** sign-out removes `alembic.recent.<course>` (the recent pages). `alembic.device.user` stays: it names
+  whose the changes kept from before owners were recorded are (`devicePerson`), so they stay that person's and are
+  never adopted by the next one; it holds an id only, no course or page.
+- **Hands-on 7:** the courses page's "Install as an app" link steps aside while the one-time suggestion shows.
+- **Layout audit (phone):** every `summary` and `button` is at least 24 px tall on a touch screen, set once in the
+  base layer (`globals.css`), so a control's own classes still win.
+

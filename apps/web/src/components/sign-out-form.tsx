@@ -7,6 +7,7 @@ import { devicePerson } from "@/lib/device-save/store";
 import { SEND_NOW_EVENT, markReloadingSafely } from "@/lib/device-save/send-sync";
 import { clearGotoSession } from "@/lib/goto-live";
 import { forgetStoredSignIn, storedSessionUser } from "@/lib/offline/stored-session";
+import { clearPersonNotes, unsentQuestion } from "@/lib/offline/open";
 
 const SEND_FOR_MS = 6000;
 
@@ -14,11 +15,12 @@ const SEND_FOR_MS = 6000;
  * Sign out (Door F stage 2). On the way:
  * - the offline page stops showing this person's courses at once (a flag set before anything else);
  * - online, their changes kept on this device are sent first (for a few seconds at most);
- * - if some remain only on this device, it says so plainly and signs out on the next click: they stay on this device
+ * - if some remain only on this device, it asks once ("1 change hasn't reached the course yet…; Sign out?"): they stay on this device
  *   for this person alone and go when they sign in here again (audit round 1 H1);
  * - the courses kept for offline use are cleared, and Go to…'s lists kept in this tab;
  * - with no connection (the installed app, Door F) it signs out on this device only: the stored sign-in is removed and
- *   the offline page opens (empty). The sign-in isn't on this device any more; on the server it simply runs out.
+ *   the offline page opens (empty). The sign-in isn't on this device any more; the session on the server isn't ended
+ *   (it can't be told offline, and no copy is kept to end it later; offline-v3.md "Known limits").
  */
 export function SignOutForm({ className, children }: { className?: string; children: React.ReactNode }) {
   const [left, setLeft] = useState(0);
@@ -57,6 +59,7 @@ export function SignOutForm({ className, children }: { className?: string; child
           markSigningOut();
           await clearOfflineDevice();
           clearGotoSession(); // Go to…'s lists kept in this tab are this person's (audit 1 LOW-2)
+          clearPersonNotes(); // the recent pages of each course (hands-on check 2026-11-12)
           if (offline) {
             // Nothing to post to: the stored sign-in is removed from this device, and the offline page shows no one's
             // courses. Changes not yet in a course stay on the device for their owner (design §7.7).
@@ -72,9 +75,14 @@ export function SignOutForm({ className, children }: { className?: string; child
     >
       {children}
       {left > 0 ? (
-        <p className="px-2 py-1.5 text-xs text-warn" role="status" data-testid="signout-unsent">
-          Some changes are still only on this device; they will be sent when you sign in here again. Sign out again to continue.
-        </p>
+        // Asked once, plainly (hands-on check 2026-11-12), online and offline alike.
+        <div className="flex flex-col gap-1.5 px-2 py-1.5 text-xs" role="status" data-testid="signout-unsent">
+          <p className="text-ink">{unsentQuestion(left)}</p>
+          <div className="flex gap-2">
+            <button type="submit" className="btn btn-primary btn-sm" data-testid="signout-confirm" disabled={busy}>Sign out</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLeft(0)} disabled={busy}>Stay signed in</button>
+          </div>
+        </div>
       ) : null}
     </form>
   );

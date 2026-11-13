@@ -54,3 +54,26 @@ describe("the offline page opens what is kept", () => {
     expect(arrivalNotice("<script>", false)).toBeNull();
   });
 });
+
+describe("[hands-on check 2026-11-12] the offline home, sign-out words and notes", () => {
+  it("'Courses' always shows the list, also with one course kept; arriving with one opens it", async () => {
+    const { openKept: o, offlineHref: h } = await import("./open");
+    const one = [{ packageId: "gc", userId: "u1", title: "GC", openedAt: 1, savedAt: Date.now(), head: "h", keep: false, instructor: false, mayPrivate: false, outline: null, pages: {}, pictures: { kept: false, paths: {}, bytes: 0 } }];
+    const me = { id: "settings" as const, allowance: 1, declinedAt: null, userId: "u1" };
+    expect(o(one, me, Date.now(), { c: null, p: null })).toMatchObject({ kind: "course" });
+    expect(o(one, me, Date.now(), { c: null, p: null, all: true })).toMatchObject({ kind: "list", courses: [{ packageId: "gc" }] });
+    expect(h(null, null, true)).toBe("/offline?all=1");
+    expect(h("gc", null, true)).toBe("/offline?c=gc");
+  });
+  it("asks once, plainly, before signing out with changes not yet in a course", async () => {
+    const { unsentQuestion } = await import("./open");
+    expect(unsentQuestion(1)).toBe("1 change hasn't reached the course yet. It stays on this device for you. Sign out?");
+    expect(unsentQuestion(3)).toMatch(/^3 changes haven't reached their course yet\. They stay on this device for you\. Sign out\?$/);
+  });
+  it("sign-out removes the recent pages kept for each course, and nothing else", async () => {
+    const { clearPersonNotes } = await import("./open");
+    const m = new Map([["alembic.recent.gc", "[\"a.md\"]"], ["alembic.recent.bio", "[]"], ["alembic.device.user", "u1"], ["alembic-theme", "dark"]]);
+    clearPersonNotes({ get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null, removeItem: (k: string) => { m.delete(k); } });
+    expect([...m.keys()]).toEqual(["alembic.device.user", "alembic-theme"]);
+  });
+});

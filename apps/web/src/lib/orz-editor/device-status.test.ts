@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, SAVING, saveWords, type SaveWordsState } from "./device-status";
+import { IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, RETRYING, SAVING, saveWords, type SaveWordsState } from "./device-status";
 import { makeHooks } from "./hooks";
 
 const at = (over: Partial<SaveWordsState>): SaveWordsState => ({ sync: { kind: "synced", at: null }, offline: false, dirty: false, saving: false, ...over });
@@ -20,7 +20,9 @@ describe("the editor's save words (FC-19 hooks.saveStatus, D-131)", () => {
   it("offline with a change waiting: kept on this device, never 'Saved' (blind re-check F3)", () => {
     expect(saveWords(at({ offline: true, sync: { kind: "saved" } }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
     expect(saveWords(at({ offline: true, dirty: true }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
-    expect(saveWords(at({ sync: { kind: "retrying", reason: "offline" } }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+    // Online, a send that failed: kept here and tried again, never "Offline" (hands-on check 2026-11-12).
+    expect(saveWords(at({ sync: { kind: "retrying", reason: "offline" } }))).toEqual({ text: RETRYING, tone: "unsaved" });
+    expect(saveWords(at({ offline: true, sync: { kind: "retrying", reason: "offline" } }))).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
     // offline with nothing waiting: what is shown is in the course
     expect(saveWords(at({ offline: true }))).toEqual({ text: IN_COURSE, tone: "saved" });
   });
@@ -28,7 +30,7 @@ describe("the editor's save words (FC-19 hooks.saveStatus, D-131)", () => {
     expect(saveWords(at({ sync: { kind: "refused", reason: "x" }, offline: true, saving: true }))).toEqual({ text: REFUSED, tone: "error" });
   });
   it("no developer words", () => {
-    for (const w of [KEPT_HERE, SAVING, IN_COURSE, OFFLINE_KEPT, REFUSED]) expect(w).not.toMatch(/sync|commit|push|git|branch|draft/i);
+    for (const w of [KEPT_HERE, SAVING, IN_COURSE, OFFLINE_KEPT, RETRYING, REFUSED]) expect(w).not.toMatch(/sync|commit|push|git|branch|draft/i);
   });
   it("makeHooks passes the words on only when given", () => {
     const base = { packageId: "p", docPath: "a.md", saveToDevice: async () => {}, readCourseText: async () => null, assetUrls: new Map(), mintUid: async () => "doc-x" };

@@ -112,11 +112,14 @@ export function devicePersonSince(storage: Pick<Storage, "getItem"> | undefined 
 /**
  * May an open editor keep (and send) text as `owner` now? Only while the browser's own sign-in is that person
  * (audit round 3: B typing in A's tab left open must never be stored as A's). `session`: who the browser says is signed
- * in; null = nobody. On the offline page (`fromDevice`) the browser may not be able to say (undefined): allowed.
+ * in; null = nobody. "Can't tell" (undefined) is never a yes (Door F audit 1 HIGH F1: after a sign-out with no connection
+ * the offline page couldn't tell, and the next person's typing was kept as the old owner's). An editor whose question
+ * merely went unanswered in time doesn't ask this (embedded-editor.tsx: no answer changes nothing). `fromDevice` is
+ * kept for the callers; it no longer widens the rule.
  */
 export function mayKeepAs(session: string | null | undefined, owner: string | undefined, fromDevice: boolean): boolean {
-  if (!owner) return false;
-  if (session === undefined) return fromDevice;
+  void fromDevice;
+  if (!owner || session === undefined) return false;
   return session === owner;
 }
 

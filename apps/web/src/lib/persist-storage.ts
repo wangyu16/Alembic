@@ -25,3 +25,11 @@ export async function ensurePersistentStorage(nav: Pick<Navigator, "storage"> | 
     return "unsupported";
   }
 }
+
+/** The calm one-time note about a refusal (hands-on check 2026-11-12: it showed only after ticking "Keep on this device"). */
+export const STORAGE_NOTE_SEEN = "alembic.install.storageNoticeSeen";
+
+/** Say it now? Only after the browser refused, and only once in this browser (OK hides it for good). */
+export function storageNoteDue(store: Pick<Storage, "getItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage): boolean {
+  try { return store?.getItem(KEY) === "refused" && store.getItem(STORAGE_NOTE_SEEN) !== "1"; } catch { return false; }
+}

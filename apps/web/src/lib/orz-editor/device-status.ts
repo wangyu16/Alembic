@@ -13,6 +13,8 @@ export const KEPT_HERE = "Saved on this device";
 export const SAVING = "Saving…";
 export const IN_COURSE = "Saved to the course";
 export const OFFLINE_KEPT = "Offline: kept on this device";
+/** Online, but the course couldn't be reached this time (hands-on check 2026-11-12: it used to say "Offline"). */
+export const RETRYING = "Not saved yet: kept on this device, trying again";
 export const REFUSED = "Not saved to the course";
 
 export interface SaveWordsState {
@@ -30,8 +32,9 @@ export interface SaveWordsState {
 export function saveWords(s: SaveWordsState): SaveStatus {
   if (s.sync.kind === "refused") return { text: REFUSED, tone: "error" };
   const waiting = s.dirty || s.sync.kind !== "synced";
-  // A send that failed for the connection waits for it like offline; the bar above says the same (S9).
-  if (waiting && (s.offline || s.sync.kind === "retrying")) return { text: OFFLINE_KEPT, tone: "unsaved" };
+  // Offline: kept here until the connection is back. Online but the send failed: kept here, tried again (not "Offline").
+  if (waiting && s.offline) return { text: OFFLINE_KEPT, tone: "unsaved" };
+  if (waiting && s.sync.kind === "retrying") return { text: RETRYING, tone: "unsaved" };
   if (s.saving || s.sync.kind === "syncing") return { text: SAVING, tone: "pending" };
   if (waiting) return { text: KEPT_HERE, tone: "pending" };
   return { text: IN_COURSE, tone: "saved" };
