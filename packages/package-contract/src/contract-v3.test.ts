@@ -10,6 +10,7 @@ import {
   assertPublishWritable,
   assertPrivatePath,
   assertRegularTree,
+  inPrivateSpace,
   isHarnessPath,
   isProjectable,
   isReservedChapterSlug,
@@ -199,5 +200,17 @@ describe("K1.6 source pointer schema", () => {
   it("builds pointer paths only from valid ids", () => {
     expect(sourcePointerPath(ok.id)).toBe(`private/sources/${ok.id}.json`);
     expect(() => sourcePointerPath("../../x")).toThrow();
+  });
+});
+
+describe("DC.12 the leak check decides by place only (door-c-v3 §3)", () => {
+  it("private-space paths are private; public, generated and unclassifiable paths are not", () => {
+    expect(inPrivateSpace("private/instructor/exam-1.md")).toBe(true);
+    expect(inPrivateSpace("private/sources/src_abcdefghijklmnopqrstuvwxyz.json")).toBe(true);
+    expect(inPrivateSpace("study-guide/ch1.md")).toBe(false);
+    expect(inPrivateSpace("alembic.json")).toBe(false);
+    expect(inPrivateSpace(".alembic/items.json")).toBe(false);
+    expect(inPrivateSpace("Private/answers.md")).toBe(false); // not a course place at all
+    expect(inPrivateSpace("../private/x.md")).toBe(false);
   });
 });

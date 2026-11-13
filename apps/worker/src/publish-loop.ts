@@ -23,6 +23,7 @@ import {
 } from "@alembic/package-ops";
 import { isPublishGenerated, type Role } from "@alembic/package-contract";
 import { md } from "orz-markdown";
+import { LEAK_PUBLISH_REASON, openLeak } from "./door-c-loop";
 
 export interface PublishConfig {
   sql: SqlClient;
@@ -110,6 +111,8 @@ async function publishRun(cfg: PublishConfig, req: Claimed): Promise<PublishOutc
   const working = c && coordsOf(c.private_repo);
   if (!c || !working) return { status: "stopped", reason: "This course isn't connected to GitHub" };
   if (!c.role) return { status: "stopped", reason: "Only course members publish" };
+  // Private files in the public copy (door-c-v3 §3): nothing is published until they're gone.
+  if (await openLeak(cfg.sql, req.package_id)) return { status: "stopped", reason: LEAK_PUBLISH_REASON };
   const installationId = Number(c.installation_id);
   const client = (repositories?: string[]) =>
     new GitHubClient(installationTokenSource({ appId: cfg.appId, privateKey: cfg.privateKey, installationId, repositories }));

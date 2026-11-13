@@ -14,7 +14,7 @@ import { providerFromEnv } from "@alembic/ai-assist";
 import { TRIAGE_EVERY_MS, dailyCapFromEnv, runContactTriage } from "./contact-triage-job";
 import { committerPass } from "./committer-loop";
 import { releaseAgentLeases } from "@alembic/package-ops";
-import { doorCPass } from "./door-c-loop";
+import { doorCPass, doorCSweep } from "./door-c-loop";
 import { publishPass } from "./publish-loop";
 import { siteBuildPass } from "./site-build-loop";
 import { agentKeysFromEnv, agentPass, instaboxSandbox } from "./agent-loop";
@@ -73,6 +73,8 @@ if (databaseUrl && appId && appKey) {
     schedules: [
       { name: "committer", everyMs: 3000, run: () => committerPass({ sql, appId, privateKey: appKey, holder, log }) },
       { name: "door-c", everyMs: 5000, run: () => doorCPass({ sql, appId, privateKey: appKey, log }) },
+      // Pushes no webhook reported: a few courses a minute, each every 15 minutes (door-c-v3 §4).
+      { name: "door-c-sweep", everyMs: 60_000, run: () => doorCSweep({ sql, appId, privateKey: appKey, log }) },
       ...(templateOwner && publicTemplate
         ? [{ name: "publish", everyMs: 4000, run: () => publishPass({ sql, appId, privateKey: appKey, templateOwner, publicTemplate, log }) }]
         : []),

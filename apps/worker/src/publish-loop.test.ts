@@ -13,6 +13,10 @@ describe("publish and site helpers", () => {
     for (const p of ["study-guide/atoms.md", "README.md", "assets/fig.png", "alembic.json"]) expect(siteInput(p)).toBe(true);
   });
 
+  it("[DC.11] a private-space file is never site input, should one be in the public copy", () => {
+    for (const p of ["private/instructor/exam-1.md", "private/sources/src_abcdefghijklmnopqrstuvwxyz.json"]) expect(siteInput(p)).toBe(false);
+  });
+
   it("a project Pages site lives under the repo name, owner lower-cased", () => {
     expect(pagesUrl({ owner: "FishDream25", repo: "chem" })).toBe("https://fishdream25.github.io/chem/");
   });

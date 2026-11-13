@@ -36,3 +36,22 @@ describe("listCommits", () => {
     expect(calledUrl).not.toContain("path=");
   });
 });
+
+describe("listBranchActivity (door-c-v3 §4: the sweep's pusher)", () => {
+  it("asks for the branch's pushes and maps who, what kind, before and after", async () => {
+    let calledUrl = "";
+    const fetchImpl: FetchLike = async (url) => {
+      calledUrl = url;
+      return ok([
+        { before: "a".repeat(40), after: "b".repeat(40), activity_type: "force_push", actor: { login: "yu" } },
+        { before: "c".repeat(40), after: "a".repeat(40), activity_type: "push", actor: null },
+      ]);
+    };
+    const res = await new GitHubClient("t", fetchImpl).listBranchActivity(coords, "main", 5);
+    expect(calledUrl).toBe("https://api.github.com/repos/edu/thermo-oer/activity?ref=refs%2Fheads%2Fmain&per_page=5");
+    expect(res).toEqual([
+      { before: "a".repeat(40), after: "b".repeat(40), type: "force_push", login: "yu" },
+      { before: "c".repeat(40), after: "a".repeat(40), type: "push", login: null },
+    ]);
+  });
+});

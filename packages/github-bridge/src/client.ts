@@ -676,6 +676,31 @@ export class GitHubClient {
     }));
   }
 
+  /**
+   * The latest pushes to a branch, newest first, from GitHub's repository
+   * activity record (Door C's catch-up sweep: who pushed a change no webhook
+   * reported, and whether it was a force-push). `type` is GitHub's
+   * `activity_type` ("push", "force_push", …).
+   */
+  async listBranchActivity(
+    coords: RepoCoords,
+    branch = "main",
+    perPage = 10,
+  ): Promise<Array<{ before: string; after: string; type: string; login: string | null }>> {
+    const data = await this.request<
+      Array<{ before?: string; after?: string; activity_type?: string; actor?: { login?: string } | null }>
+    >(
+      "GET",
+      `/repos/${coords.owner}/${coords.repo}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&per_page=${perPage}`,
+    );
+    return data.map((a) => ({
+      before: a.before ?? "",
+      after: a.after ?? "",
+      type: a.activity_type ?? "",
+      login: a.actor?.login ?? null,
+    }));
+  }
+
   /** Resolve a ref (e.g. "heads/gh-pages") to a commit sha, or null if absent. */
   async getRefSha(coords: RepoCoords, ref: string): Promise<string | null> {
     try {

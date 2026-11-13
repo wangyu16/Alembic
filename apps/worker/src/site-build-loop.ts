@@ -9,6 +9,7 @@
  * `site-failed` with the reasons; a run is tried at most MAX_ATTEMPTS times.
  */
 import { gitBlobSha, GitHubClient, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
+import { inPrivateSpace } from "@alembic/package-contract";
 import type { SqlClient } from "@alembic/package-ops";
 import { siteInputFiles } from "./orz-site-builder";
 
@@ -42,8 +43,11 @@ const parse = <T>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as T
 /** The site's address on GitHub Pages (a project site lives under /<repo>/). */
 export const pagesUrl = (c: RepoCoords) => `https://${c.owner.toLowerCase()}.github.io/${c.repo}/`;
 
-/** Paths of the public tree that are never site input: hidden folders and files (`.github/`, `.alembic/`, `.gitignore`). */
-export const siteInput = (path: string) => !path.split("/").some((seg) => seg.startsWith("."));
+/**
+ * Paths of the public tree that are never site input: hidden folders and files (`.github/`, `.alembic/`, `.gitignore`),
+ * and private-space files, should one ever be in the public copy (door-c-v3 §3, DC.11).
+ */
+export const siteInput = (path: string) => !path.split("/").some((seg) => seg.startsWith(".")) && !inPrivateSpace(path);
 
 /** Is this valid UTF-8 text (sent inline in the tree instead of as a separate upload)? */
 function utf8(bytes: Uint8Array): string | null {
@@ -68,6 +72,9 @@ export async function siteBuildPass(cfg: SiteBuildConfig): Promise<void> {
         set results = r.results || jsonb_build_object('siteClaimAt', now(), 'siteAttempts', coalesce((r.results->>'siteAttempts')::int, 0) + 1)
       where r.id = (select l.id from latest l
                      where l.status = 'committed'
+                       -- Private files in the public copy (door-c-v3 §3): the website waits until they're gone.
+                       and not exists (select 1 from public.course_watch w where w.package_id = l.package_id
+                                         and w.leak_found_at is not null and w.leak_closed_at is null)
                        and coalesce((l.results->>'siteClaimAt')::timestamptz, 'epoch') < now() - make_interval(mins => ${CLAIM_MINUTES})
                      limit 1)
         and r.status = 'committed'

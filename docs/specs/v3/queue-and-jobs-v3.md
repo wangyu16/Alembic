@@ -170,7 +170,8 @@ regenerated. An Edited elsewhere item names the pusher.
   on free private repos): detected by the sweep when a recorded Alembic
   commit is no longer reachable from the head; a `system` row
   (`undo:<H>`) writes the last recorded tree forward again, and the pusher
-  is named.
+  is named. (Built 2026-11-13: `door-c-v3.md` — the push event's `forced` flag or
+  the catch-up sweep; the course as it was is kept as a snapshot first.)
 
 ## 5. Publish as a job
 

@@ -75,7 +75,7 @@ describe("Alembic's own pushes (blind round A M5)", () => {
     const sql = { query: async <T,>(text: string) => {
       seen.push(text);
       if (/from public.github_events/.test(text)) return { rows: [{ delivery_id: "d1", repo_full_name: "fish/tc1-private", ref: "refs/heads/main", before_sha: "a".repeat(40), after_sha: "b".repeat(40), forced: false, pusher_login: "alembic-testing[bot]", commit_ids: ["b".repeat(40)] } as T] };
-      if (/from public.packages p join public.course_installations/.test(text)) return { rows: [{ id: "pkg-tc1", installation_id: "1" } as T] };
+      if (/from public.packages p join public.course_installations/.test(text)) return { rows: [{ id: "pkg-tc1", installation_id: "1", working: true } as T] };
       return { rows: [] as T[] };
     } };
     expect(await doorCPass({ sql, appId: "1", privateKey: "k", appBotLogin: "alembic-testing[bot]" })).toBe(1);

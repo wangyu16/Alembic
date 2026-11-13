@@ -103,6 +103,18 @@ export function assertPathAllowedInPublicRepo(path: string): void {
 }
 
 /**
+ * Is this path in the private space (Door C's leak check, door-c-v3 §3)? Decided by place only: an unclassifiable
+ * path is not private (it is simply not a course file), never by what a file says.
+ */
+export function inPrivateSpace(path: string): boolean {
+  try {
+    return spaceForPathV3(path) === "private";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Paths no user, editor or agent write may touch (rule 2, permissions §3):
  * dot-folders the server generates, and source pointers (a server-written
  * mirror of the `sources` table). The type package's records are checked

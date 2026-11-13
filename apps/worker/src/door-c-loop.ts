@@ -10,23 +10,43 @@
  * - `.github/` changes raise an informational item only.
  * - A force-push that drops Alembic's last commit (history rewritten) is
  *   undone by one forced system row writing the last Alembic state forward
- *   again, and an urgent item names the pusher (§4 force-push restore).
+ *   again, and an urgent item names the pusher (§4 force-push restore). The
+ *   course as it was is kept as a snapshot first, so no version is lost
+ *   (door-c-v3 §2).
+ * - Pushes to the PUBLIC repo (door-c-v3 §3): a private-space file there is a
+ *   leak (Publish stops, website builds wait, the owner gets the steps); a
+ *   person's edits to public folders are reported (Publish brings them in).
+ * - The catch-up sweep (door-c-v3 §4) records pushes no webhook reported as
+ *   events this same code handles.
  */
 import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
-import { activeProfile, fileKind, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, unitPartForPath } from "@alembic/package-contract";
+import { activeProfile, fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
 /** A push that fails this many times is set aside (marked processed with its error) instead of blocking the line. */
 export const MAX_EVENT_ATTEMPTS = 10;
 
+/** What Door C asks of GitHub (a fake in tests). */
+export type DoorCClient = Pick<GitHubClient,
+  "compareCommits" | "listTreeEntries" | "getFileAtRef" | "getBlob" | "getTreeArchive" | "isAncestor" | "getRefSha" | "listCommits" | "createTag" | "listBranchActivity">;
+
 export interface DoorCConfig {
   sql: SqlClient; appId: string; privateKey: string; log?: (m: string) => void;
   /** The App's own push login (`<slug>[bot]`); asked of GitHub once when not given. */
   appBotLogin?: string;
+  /** A client for the course's repos (tests pass a fake); by default the owner's installation, scoped to them. */
+  clientFor?: (installationId: number, repositories: string[]) => DoorCClient;
+  /** The clock (tests). */
+  now?: () => Date;
+}
+
+function clientOf(cfg: DoorCConfig, installationId: number, repositories: string[]): DoorCClient {
+  return cfg.clientFor?.(installationId, repositories)
+    ?? new GitHubClient(installationTokenSource({ appId: cfg.appId, privateKey: cfg.privateKey, installationId, repositories }));
 }
 
 let botLogin: Promise<string | null> | null = null;
@@ -50,7 +70,10 @@ const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex
 const TEXT = /\.(md|json|txt|ya?ml|csv|bib|tex)$/i;
 const ZERO = /^0{40}$/;
 
-interface Ev { delivery_id: string; repo_full_name: string | null; ref: string | null; before_sha: string | null; after_sha: string | null; forced: boolean; pusher_login: string | null; commit_ids: string[] }
+interface Ev {
+  delivery_id: string; repo_full_name: string | null; ref: string | null; before_sha: string | null; after_sha: string | null; forced: boolean;
+  pusher_login: string | null; commit_ids: string[]; received_at: string; source: "webhook" | "sweep";
+}
 
 async function done(sql: SqlClient, id: string) {
   await sql.query(`update public.github_events set processed_at = now() where delivery_id = $1`, [id]);
@@ -61,12 +84,12 @@ export async function doorCPass(cfg: DoorCConfig): Promise<number> {
   // Non-push events need nothing yet.
   await sql.query(`update public.github_events set processed_at = now() where processed_at is null and event <> 'push'`);
   const { rows } = await sql.query<Ev>(
-    `select delivery_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids
+    `select delivery_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids, received_at::text as received_at, source
        from public.github_events where processed_at is null and event = 'push' order by attempts, received_at limit 20`);
   let n = 0;
   for (const ev of rows) {
     try {
-      await handlePush(cfg, ev);
+      if (await handlePush(cfg, ev)) await recordSeen(sql, ev);
       await done(sql, ev.delivery_id);
       n++;
     } catch (e) {
@@ -86,30 +109,51 @@ export async function doorCPass(cfg: DoorCConfig): Promise<number> {
   return n;
 }
 
-async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
+/** Handles one push; false when it was already covered (its head isn't recorded as the latest seen). */
+async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<boolean> {
   const { sql } = cfg;
-  if (!ev.repo_full_name || ev.ref !== "refs/heads/main" || !ev.after_sha || !ev.before_sha || ZERO.test(ev.before_sha)) return;
+  if (!ev.repo_full_name || ev.ref !== "refs/heads/main" || !ev.after_sha || !ev.before_sha || ZERO.test(ev.before_sha)) return true;
   const [owner, name] = ev.repo_full_name.split("/");
-  const { rows: courses } = await sql.query<{ id: string; installation_id: string }>(
-    `select p.id, i.installation_id from public.packages p join public.course_installations i on i.package_id = p.id
-      where lower(p.private_repo->>'owner') = lower($1) and lower(p.private_repo->>'name') = lower($2)`, [owner, name]);
-  const course = courses[0];
-  if (!course) return; // not a course's working repo
-  if (pushedByAlembic(ev.pusher_login, await appBot(cfg))) return;
-
-  const { rows: known } = await sql.query<{ sha: string }>(
-    `select unnest(planned_shas) as sha from public.write_queue where package_id = $1
-     union select jsonb_array_elements_text(result->'commits') from public.write_queue where package_id = $1 and jsonb_typeof(result->'commits') = 'array'`,
-    [course.id]);
-  const outside = outsideCommits(ev.commit_ids, new Set(known.map((k) => k.sha)));
-  if (outside.length === 0 && !ev.forced) return; // only Alembic's own commits
-
+  const course = await courseOfRepo(sql, owner!, name!);
+  if (!course) return true; // not a course's repo
   const coords: RepoCoords = { owner: owner!, repo: name! };
-  const client = new GitHubClient(installationTokenSource({ appId: cfg.appId, privateKey: cfg.privateKey, installationId: Number(course.installation_id), repositories: [name!] }));
-  if (ev.forced && (await restoreAfterForcePush(cfg, course.id, client, coords, ev))) return;
-  const changed = await changedBetween(client, coords, ev.before_sha, ev.after_sha);
+  const ours = pushedByAlembic(ev.pusher_login, await appBot(cfg));
+  if (!course.working) {
+    await handlePublicPush(cfg, course.id, clientOf(cfg, Number(course.installation_id), [name!]), coords, ev, ours);
+    return true;
+  }
+  if (ours) return true;
+  // A late webhook for a push the sweep already handled (door-c-v3 §4): nothing new to say.
+  if (ev.source === "webhook") {
+    const { rows: covered } = await sql.query<{ n: number }>(
+      `select count(*)::int as n from public.github_events where source = 'sweep' and processed_at is not null
+          and lower(repo_full_name) = lower($1) and commit_ids @> array[$2]::text[]`, [ev.repo_full_name, ev.after_sha]);
+    if ((covered[0]?.n ?? 0) > 0) return false;
+  }
+
+  const outside = outsideCommits(ev.commit_ids, await knownShas(sql, course.id));
+  if (outside.length === 0 && !ev.forced) return true; // only Alembic's own commits
+
+  const client = clientOf(cfg, Number(course.installation_id), [name!]);
+  // A force-push that kept the last accepted version is compared with that version, never with the head it
+  // replaced (which may hold what was undone, or is gone from the history).
+  let before = ev.before_sha;
+  if (ev.forced) {
+    const r = await restoreAfterForcePush(cfg, course.id, client, coords, ev);
+    if (r.handled) return true;
+    if (r.base) before = r.base;
+  }
+  await checkPush(cfg, course.id, client, coords, ev, before);
+  return true;
+}
+
+/** The ordinary Door C check of what a push changed, against `before` (contract v3 §13.6, queue §4). */
+async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, before: string): Promise<void> {
+  const { sql } = cfg;
+  const course = { id: packageId };
+  const changed = await changedBetween(client, coords, before, ev.after_sha!);
   if (changed.length === 0) return;
-  const { entries, truncated: afterTruncated } = await client.listTreeEntries(coords, ev.after_sha);
+  const { entries, truncated: afterTruncated } = await client.listTreeEntries(coords, ev.after_sha!);
   const modeOf = new Map(entries.map((e) => [e.path, e.type === "commit" ? "160000" : e.mode]));
   const verdict = classifyOutside(changed.map((c) => ({ path: c.path, mode: c.status === "removed" ? null : (modeOf.get(c.path) ?? "100644") })));
   const who = pusherName(ev.pusher_login);
@@ -126,7 +170,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
   if (relevant.length) {
     const needManifest = relevant.some((c) => c.path === "alembic.json" || c.status === "removed");
     const [mBefore, mAfter] = needManifest
-      ? await Promise.all([client.getFileAtRef(coords, "alembic.json", ev.before_sha), client.getFileAtRef(coords, "alembic.json", ev.after_sha)])
+      ? await Promise.all([client.getFileAtRef(coords, "alembic.json", before), client.getFileAtRef(coords, "alembic.json", ev.after_sha!)])
       : [null, null];
     // Bounded (round 1 audit M5): a pushed file over the course limit is undone unread, and at most
     // MAX_PUSH_CHECKS files are fetched per push; the rest are checked again at Publish.
@@ -158,7 +202,7 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
   if (verdict.undo.length) {
     let beforeTree: Map<string, string> | undefined;
     const beforeTreeOf = async () => {
-      const t = await client.listTreeEntries(coords, ev.before_sha!);
+      const t = await client.listTreeEntries(coords, before);
       // A truncated listing would read a file as absent and delete it (round 1 audit L1): leave the event to retry.
       if (t.truncated) throw new Error("the course has too many files to list");
       return new Map(t.entries.map((e) => [e.path, e.sha]));
@@ -175,11 +219,11 @@ async function handlePush(cfg: DoorCConfig, ev: Ev): Promise<void> {
         files.push(was ? { path: u.path, baseVersion: null, text: null, blob: { sha: was, size: 0 } } : { path: u.path, baseVersion: null, text: null });
         continue;
       }
-      const before = await client.getFileAtRef(coords, u.path, ev.before_sha);
-      files.push({ path: u.path, baseVersion: null, text: before });
+      const was = await client.getFileAtRef(coords, u.path, before);
+      files.push({ path: u.path, baseVersion: null, text: was });
     }
     await new SqlQueueStore(sql).insert({
-      packageId: course.id, kind: "system", idem: undoKey(ev.after_sha), priority: 1, pusher: ev.pusher_login,
+      packageId: course.id, kind: "system", idem: undoKey(ev.after_sha!), priority: 1, pusher: ev.pusher_login,
       payload: { files, force: true, summary: `Undo changes Alembic can't accept (pushed by ${who})` },
     });
     await raiseUndone();
@@ -311,68 +355,364 @@ async function raise(sql: SqlClient, packageId: string, dedupe: string, payload:
 }
 
 /** At most this many files are put back automatically after a rewrite; more raises an item instead. */
-const MAX_RESTORE_FILES = 200;
+export const MAX_RESTORE_FILES = 200;
+
+/** The course's repo for a push: its working repo (`working`) or its public one. */
+async function courseOfRepo(sql: SqlClient, owner: string, name: string): Promise<{ id: string; installation_id: string; working: boolean } | null> {
+  const { rows } = await sql.query<{ id: string; installation_id: string; working: boolean }>(
+    `select p.id, i.installation_id::text as installation_id,
+            (lower(p.private_repo->>'owner') = lower($1) and lower(p.private_repo->>'name') = lower($2)) as working
+       from public.packages p join public.course_installations i on i.package_id = p.id
+      where (lower(p.private_repo->>'owner') = lower($1) and lower(p.private_repo->>'name') = lower($2))
+         or (lower(p.public_repo->>'owner') = lower($1) and lower(p.public_repo->>'name') = lower($2))
+      order by 3 desc limit 1`, [owner, name]);
+  return rows[0] ?? null;
+}
+
+/** Every commit Alembic planned or wrote for the course. */
+async function knownShas(sql: SqlClient, packageId: string): Promise<Set<string>> {
+  const { rows } = await sql.query<{ sha: string }>(
+    `select unnest(planned_shas) as sha from public.write_queue where package_id = $1
+     union select jsonb_array_elements_text(result->'commits') from public.write_queue where package_id = $1 and jsonb_typeof(result->'commits') = 'array'`,
+    [packageId]);
+  return new Set(rows.map((k) => k.sha));
+}
 
 /**
- * A force-push: if Alembic's last landed commit is no longer in the history
- * of the new head, write that state forward again (text files; never
- * `.github/`), as one forced `undo:<head>` system row. Returns true when the
- * push was handled here (restored, or reported for a person to resolve).
+ * The head Door C finished handling (door-c-v3 §1). A push received earlier than the one recorded never moves it
+ * back (events are retried out of order).
  */
-async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client: GitHubClient, coords: RepoCoords, ev: Ev): Promise<boolean> {
+async function recordSeen(sql: SqlClient, ev: Ev): Promise<void> {
+  if (!ev.repo_full_name || ev.ref !== "refs/heads/main" || !ev.after_sha || ZERO.test(ev.after_sha)) return;
+  const [owner, name] = ev.repo_full_name.split("/");
+  const course = await courseOfRepo(sql, owner!, name!);
+  if (!course) return;
+  await recordHead(sql, course.id, course.working ? "working" : "public", ev.after_sha, ev.received_at);
+}
+
+async function recordHead(sql: SqlClient, packageId: string, side: "working" | "public", head: string, seenAt: string | null): Promise<void> {
+  const [h, at] = side === "working" ? ["working_head", "working_seen_at"] : ["public_head", "public_seen_at"];
+  await sql.query(
+    `insert into public.course_watch (package_id, ${h}, ${at}) values ($1, $2, coalesce($3::text::timestamptz, now()))
+     on conflict (package_id) do update set ${h} = excluded.${h}, ${at} = excluded.${at}
+      where course_watch.${at} is null or course_watch.${at} <= excluded.${at}`, [packageId, head, seenAt]);
+}
+
+/**
+ * What a force-push is measured against (door-c-v3 §2): the newest of Alembic's own last commit and the head Door C
+ * last accepted from GitHub before this push, unless that head's push was undone (it is never put back).
+ */
+export async function restoreTarget(sql: SqlClient, packageId: string, receivedAt: string, isAncestor: (commit: string, of: string) => Promise<boolean>): Promise<string | null> {
+  const own = await newestOwnCommit(await new SqlQueueStore(sql).lastOwnCommits(packageId), isAncestor);
+  const { rows } = await sql.query<{ head: string }>(
+    `select w.working_head as head from public.course_watch w
+      where w.package_id = $1 and w.working_head is not null and w.working_seen_at < $2::text::timestamptz
+        and not exists (select 1 from public.write_queue q where q.package_id = w.package_id and q.kind = 'system' and q.idem_key = 'system:undo:' || w.working_head)`,
+    [packageId, receivedAt]);
+  const seen = rows[0]?.head ?? null;
+  if (!seen || seen === own) return own;
+  if (!own) return seen;
+  return (await isAncestor(own, seen)) ? seen : own;
+}
+
+/** "Nov 13, 2026": a date as the course's people read it. */
+const dayName = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" });
+
+/**
+ * The course as it was before a rewrite, kept as a snapshot (door-c-v3 §2): every earlier version stays reachable
+ * from it. Made once per lost head; handling the push again finds it. Returns its name.
+ */
+async function keepAsSnapshot(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, target: string): Promise<string> {
+  const slug = `before-github-${target.slice(0, 7)}`;
+  try {
+    await client.createTag(coords, `snapshot/${slug}`, target);
+  } catch (e) {
+    // 422: the tag is there already (this push handled before), but only if it points where it should.
+    if (!(e instanceof GitHubError && e.status === 422) || (await client.getRefSha(coords, `tags/snapshot/${slug}`)) !== target) throw e;
+  }
+  await cfg.sql.query(
+    `insert into public.course_snapshots (package_id, slug, name, commit_sha) values ($1, $2, $3, $4) on conflict (package_id, slug) do nothing`,
+    [packageId, slug, `Before changes made on GitHub (${dayName(cfg.now?.() ?? new Date())})`, target]);
+  const { rows } = await cfg.sql.query<{ name: string }>(`select name from public.course_snapshots where package_id = $1 and slug = $2`, [packageId, slug]);
+  return rows[0]!.name;
+}
+
+/**
+ * A force-push: if Alembic's last landed commit (or the last head accepted from GitHub) is no longer in the history
+ * of the new head, keep the course as it was as a snapshot, then write that state forward again (never `.github/`)
+ * as one forced `undo:<head>` system row. Returns true when the push was handled here (restored, or reported for a
+ * person to resolve).
+ */
+async function restoreAfterForcePush(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev): Promise<{ handled: boolean; base?: string }> {
   const { sql } = cfg;
   const after = ev.after_sha;
-  if (!after) return false;
+  if (!after) return { handled: false };
   // Not while the committer is recording changes for this course: its newest commit may not be recorded yet, so an
   // older one would be taken as Alembic's last and put back over newer work. The event is handled again shortly.
   await notWhileRecording(sql, packageId);
   // Alembic's own last commit, never a row's `head` (with write batching a row's head is the branch's head when it
   // finished, which can be a commit someone else made: taking it would undo a deliberate force-push).
-  const lastHead = await newestOwnCommit(await new SqlQueueStore(sql).lastOwnCommits(packageId), (a, b) => client.isAncestor(coords, a, b));
-  if (!lastHead || lastHead === after) return false;
+  const target = await restoreTarget(sql, packageId, ev.received_at, (a, b) => client.isAncestor(coords, a, b));
+  if (!target) return { handled: false };
+  if (target === after) return { handled: true }; // the head is the last accepted version itself: nothing changed
   const who = pusherName(ev.pusher_login);
-  const report = (title: string, detail: string) => raise(sql, packageId, `force:${after}`, { title, detail, pusher: who, materials: false }, null, true);
+  const title = `Changes made on GitHub by ${who} replaced the course's latest versions`;
+  const report = (t: string, detail: string) => raise(sql, packageId, `force:${after}`, { title: t, detail: detail.slice(0, 900), pusher: who, materials: false }, null, true);
   try {
-    await client.compareCommits(coords, lastHead, after);
-    return false; // Alembic's last commit is still in the history: an ordinary push on top
+    await client.compareCommits(coords, target, after);
+    return { handled: false, base: target }; // the target is still in the history: an ordinary push on top of it
   } catch (e) {
-    if (e instanceof CompareIncompleteError && e.reason === "too-many-files") return false; // reachable, just large
+    if (e instanceof CompareIncompleteError && e.reason === "too-many-files") return { handled: false, base: target }; // reachable, just large
     if (!(e instanceof CompareIncompleteError) && !(e instanceof GitHubError && e.status === 404)) throw e;
     if (e instanceof GitHubError) {
-      await report(`The course's history on GitHub was rewritten by ${who}`, "Alembic's last saved version can't be found any more, so nothing was put back automatically. Check the course on GitHub.");
-      return true;
+      await report(title, "Alembic's last saved version can't be found on GitHub any more, so nothing could be put back. Look at the course's History, or ask Alembic support for help.");
+      return { handled: true };
     }
   }
-  // History rewritten: put back every file that differs from Alembic's last state.
-  const blobs = async (sha: string) => new Map((await client.listTreeEntries(coords, sha)).entries.filter((e) => e.type === "blob").map((e) => [e.path, e.sha]));
-  const [mine, theirs] = await Promise.all([blobs(lastHead), blobs(after)]);
-  const differ = [...new Set([...mine.keys(), ...theirs.keys()])].filter((p) => mine.get(p) !== theirs.get(p) && !p.startsWith(".github/"));
-  if (differ.length > MAX_RESTORE_FILES) {
-    await report(`The course's history on GitHub was rewritten by ${who}`, `${differ.length} files differ from Alembic's last saved version: too many to put back automatically. Check the course on GitHub.`);
-    return true;
+  // Nothing is lost: the course as it was stays reachable, under a name the owner can find in History.
+  const snapshot = await keepAsSnapshot(cfg, packageId, client, coords, target);
+  const kept = `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”, and what ${who} changed stays in History.`;
+  const [mineT, theirsT] = await Promise.all([client.listTreeEntries(coords, target), client.listTreeEntries(coords, after)]);
+  const entries = (t: typeof mineT) => new Map(t.entries.filter((e) => e.type !== "tree").map((e) => [e.path, e]));
+  const mine = entries(mineT), theirs = entries(theirsT);
+  const differ = mineT.truncated || theirsT.truncated ? null : [...new Set([...mine.keys(), ...theirs.keys()])]
+    .filter((p) => !p.startsWith(".github/"))
+    .filter((p) => `${mine.get(p)?.mode}:${mine.get(p)?.sha}` !== `${theirs.get(p)?.mode}:${theirs.get(p)?.sha}`);
+  if (!differ || differ.length > MAX_RESTORE_FILES) {
+    await report(title, `${differ ? `${differ.length} files differ` : "The course has too many files"}: too many to put back automatically. Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”; restore it from History to bring it back.`);
+    return { handled: true };
   }
-  const files: Array<{ path: string; baseVersion: null; text: string | null }> = [];
-  const binary: string[] = [];
-  for (const path of differ) {
-    const sha = mine.get(path);
-    if (!sha) { files.push({ path, baseVersion: null, text: null }); continue; } // added by the rewrite: removed
-    const bytes = await client.getBlob(coords, sha);
-    let text: string | null = null;
-    if (!bytes.includes(0)) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* binary */ } }
-    if (text === null) binary.push(path);
-    else files.push({ path, baseVersion: null, text });
+  if (differ.length === 0) return { handled: true }; // the same content: nothing to put back
+  const files: RowFile[] = await mapLimit(differ, READ_CONCURRENCY, async (path): Promise<RowFile> => {
+    const m = mine.get(path);
+    if (!m || m.type !== "blob") return { path, baseVersion: null, text: null }; // added by the rewrite: removed
+    const kind = fileKind(path);
+    // Figures and other files come back as the blob they were (reachable from the snapshot), never decoded as text.
+    if (m.mode === "120000" || (kind && kind !== "text" && !isSvgPath(path))) return { path, baseVersion: null, text: null, blob: { sha: m.sha, size: 0 } };
+    const bytes = await client.getBlob(coords, m.sha);
+    try {
+      if (bytes.includes(0)) throw new Error("binary");
+      return { path, baseVersion: null, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+    } catch {
+      return { path, baseVersion: null, text: null, blob: { sha: m.sha, size: 0 } };
+    }
+  });
+  await new SqlQueueStore(sql).insert({
+    packageId, kind: "system", idem: undoKey(after), priority: 1, pusher: ev.pusher_login,
+    payload: { files, force: true, summary: `Put back the course's latest versions after changes made on GitHub (by ${who})` },
+  });
+  await report(`${title}; Alembic put them back`, `${files.length} file${files.length === 1 ? "" : "s"} restored. ${kept}`);
+  return { handled: true };
+}
+
+/** Why Publish stops while a leak is open (door-c-v3 §3). */
+export const LEAK_PUBLISH_REASON = "Private files were found in the public copy of this course on GitHub. Publish is paused until they're removed: see Needs you for the steps.";
+
+/** Is a leak open on the course (Publish stops, website builds wait)? */
+export async function openLeak(sql: SqlClient, packageId: string): Promise<boolean> {
+  const { rows } = await sql.query<{ n: number }>(
+    `select count(*)::int as n from public.course_watch where package_id = $1 and leak_found_at is not null and leak_closed_at is null`, [packageId]);
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+/** At most this many page names are listed in one item. */
+const NAMES_SHOWN = 10;
+const names = (paths: readonly string[]) =>
+  paths.slice(0, NAMES_SHOWN).map((p) => pageName(p)).join(", ") + (paths.length > NAMES_SHOWN ? ` and ${paths.length - NAMES_SHOWN} more` : "");
+
+/**
+ * A push to the course's public repo (door-c-v3 §3). Private-space files there are a leak; a person's edits to public
+ * folders are reported (Publish's drift step brings them in). Alembic's own pushes (Publish) are checked for leaks
+ * only. Nothing here writes the public repo.
+ */
+async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, pushedByApp: boolean): Promise<void> {
+  const { sql } = cfg;
+  const after = ev.after_sha!;
+  const ours = pushedByApp || (await isPublishCommit(sql, packageId, after));
+  const who = pusherName(ev.pusher_login);
+  const tree = await client.listTreeEntries(coords, after);
+  let changed: Array<{ path: string; status: "added" | "modified" | "removed" }> = [];
+  if (!ours) {
+    try {
+      changed = await changedBetween(client, coords, ev.before_sha!, after);
+    } catch (e) {
+      // The version before is gone (history rewritten): the whole tree is still checked for private files below.
+      if (!(e instanceof GitHubError && (e.status === 404 || e.status === 422))) throw e;
+    }
   }
-  if (files.length) {
-    await new SqlQueueStore(sql).insert({
-      packageId, kind: "system", idem: undoKey(after), priority: 1, pusher: ev.pusher_login,
-      payload: { files, force: true, summary: `Put back the course after its history was rewritten on GitHub (by ${who})` },
-    });
+  const leaked = [...new Set([
+    ...tree.entries.filter((e) => e.type !== "tree" && inPrivateSpace(e.path)).map((e) => e.path),
+    // A listing cut short can't show every file: what the push changed is checked too.
+    ...(tree.truncated ? changed.filter((c) => c.status !== "removed" && inPrivateSpace(c.path)).map((c) => c.path) : []),
+  ])].sort();
+  const { rows: open } = await sql.query<{ commits: string[] }>(
+    `select leak_commits as commits from public.course_watch where package_id = $1 and leak_found_at is not null and leak_closed_at is null`, [packageId]);
+  const was = open[0]?.commits ?? null;
+  if (leaked.length) {
+    // The first head it was seen at and the latest ones: closing needs all of them gone from the history.
+    const commits = was ? [...new Set([...was, after])] : [after];
+    const keep = commits.length > 20 ? [commits[0]!, ...commits.slice(-19)] : commits;
+    await sql.query(
+      `insert into public.course_watch (package_id, leak_paths, leak_commits, leak_found_at) values ($1, $2::text[], $3::text[], now())
+       on conflict (package_id) do update set leak_paths = excluded.leak_paths, leak_commits = excluded.leak_commits,
+              leak_found_at = case when course_watch.leak_closed_at is null and course_watch.leak_found_at is not null then course_watch.leak_found_at else now() end,
+              leak_closed_at = null`, [packageId, leaked.slice(0, 1000), keep]);
+    await raise(sql, packageId, `leak:${after}`, {
+      title: `Private files are in the public copy of this course on GitHub${ours ? "" : ` (put there by ${who})`}`,
+      detail: (`Found: ${names(leaked)}. Publish and website updates are paused until they're gone. What to do: ` +
+        "1. Delete these files from the public copy on GitHub, and remove the earlier versions that hold them (Alembic support can help, or replace the public copy with a clean one for you). " +
+        "2. Change anything the files reveal, such as passwords or private links. " +
+        "Alembic notices when they're gone and turns Publish back on.").slice(0, 900),
+      pusher: who, materials: false, leak: true,
+    }, null, true);
+    return;
   }
-  await report(
-    `The course's history on GitHub was rewritten by ${who}; Alembic put back its last saved version`,
-    (binary.length ? `These files couldn't be put back automatically: ${binary.join(", ")}. ` : "") + `${files.length} file${files.length === 1 ? "" : "s"} restored.`.slice(0, 900),
-  );
-  return true;
+  if (was) {
+    const still: string[] = [];
+    for (const c of was) if (await client.isAncestor(coords, c, after)) still.push(c);
+    if (still.length) {
+      await raise(sql, packageId, `leak-history:${after}`, {
+        title: "The private files are gone from the public copy, but its earlier versions still hold them",
+        detail: "Publish stays paused until those earlier versions are removed too (Alembic support can help, or replace the public copy with a clean one for you).",
+        pusher: who, materials: false, leak: true,
+      }, null, true);
+    } else {
+      await sql.query(`update public.course_watch set leak_closed_at = now() where package_id = $1 and leak_closed_at is null`, [packageId]);
+      await raise(sql, packageId, `leak-closed:${after}`, {
+        title: "The private files are gone from the public copy; Publish and website updates work again",
+        pusher: who, materials: false,
+      }, null);
+    }
+  }
+  if (ours) return;
+  // A person's edits to the published copy: Publish brings them into the course first (queue-and-jobs §5 step 4).
+  const edits = changed.map((c) => c.path).filter((p) => isProjectable(p));
+  if (edits.length) {
+    await raise(sql, packageId, `public-edit:${after}`, {
+      title: `The published copy of the course was changed on GitHub by ${who}`,
+      detail: `Changed: ${names(edits)}. These changes come into the course the next time you publish; if a page was also changed here, you'll be asked which version to keep.`.slice(0, 900),
+      pusher: who, materials: edits.every((p) => editActionForPath(p) === "edit.materials"),
+    }, null);
+  }
+}
+
+/** A commit a Publish run of the course wrote. */
+async function isPublishCommit(sql: SqlClient, packageId: string, sha: string): Promise<boolean> {
+  const { rows } = await sql.query<{ n: number }>(`select count(*)::int as n from public.publish_runs where package_id = $1 and public_sha = $2`, [packageId, sha]);
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+/** Courses the sweep looks at per pass, and how often each course is looked at (door-c-v3 §4). */
+export const SWEEP_BATCH = 10;
+export const SWEEP_EVERY_MINUTES = 15;
+
+/** Who pushed, from GitHub's activity record: never Alembic's App; a force-push's pusher when asked. */
+async function activityPusher(client: DoorCClient, coords: RepoCoords, bot: string | null, forced: boolean): Promise<string | null> {
+  try {
+    const acts = await client.listBranchActivity(coords, "main", 10);
+    const people = acts.filter((a) => a.login && !pushedByAlembic(a.login, bot));
+    return (forced ? people.find((a) => a.type === "force_push") : undefined)?.login ?? people[0]?.login ?? null;
+  } catch {
+    return null; // the pusher is then "someone"
+  }
+}
+
+interface SweepCourse { id: string; installation_id: string; private_repo: unknown; public_repo: unknown; working_head: string | null; public_head: string | null; ack: string | null }
+
+const repoOf = (v: unknown): RepoCoords | null => {
+  const r = (typeof v === "string" ? JSON.parse(v) : v) as { owner?: unknown; name?: unknown } | null;
+  return r && typeof r.owner === "string" && typeof r.name === "string" ? { owner: r.owner, repo: r.name } : null;
+};
+
+/**
+ * The catch-up sweep (door-c-v3 §4): webhooks get lost. A few courses per pass, each at most every 15 minutes: their
+ * GitHub heads are compared with the recorded ones (one call per repo), and a push no webhook reported is recorded as
+ * an event Door C handles like any other. Returns the number of events recorded.
+ */
+export async function doorCSweep(cfg: DoorCConfig): Promise<number> {
+  const { sql } = cfg;
+  const { rows } = await sql.query<SweepCourse>(
+    `select p.id, i.installation_id::text as installation_id, p.private_repo, p.public_repo, w.working_head, w.public_head, a.public_sha as ack
+       from public.packages p join public.course_installations i on i.package_id = p.id
+       left join public.course_watch w on w.package_id = p.id
+       left join public.public_acknowledged a on a.package_id = p.id
+      where p.private_repo is not null and p.archived_at is null
+        and (w.swept_at is null or w.swept_at < now() - make_interval(mins => $1))
+        and not exists (select 1 from public.write_queue q where q.package_id = p.id and q.status = 'processing')
+        and not exists (select 1 from public.github_events e where e.processed_at is null and e.event = 'push' and (
+              lower(e.repo_full_name) = lower((p.private_repo->>'owner') || '/' || (p.private_repo->>'name'))
+           or lower(e.repo_full_name) = lower((p.public_repo->>'owner') || '/' || (p.public_repo->>'name'))))
+      order by w.swept_at asc nulls first, p.id limit $2`, [SWEEP_EVERY_MINUTES, SWEEP_BATCH]);
+  let n = 0;
+  for (const c of rows) {
+    // Marked first: a course that fails is looked at again next round, not every pass.
+    await sql.query(`insert into public.course_watch (package_id, swept_at) values ($1, now()) on conflict (package_id) do update set swept_at = now()`, [c.id]);
+    try {
+      n += await sweepCourse(cfg, c);
+    } catch (e) {
+      cfg.log?.(`door C sweep ${c.id}: ${(e as Error).message.slice(0, 300)}`);
+    }
+  }
+  return n;
+}
+
+async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
+  const { sql } = cfg;
+  const working = repoOf(c.private_repo);
+  if (!working) return 0;
+  const pub = repoOf(c.public_repo);
+  const client = clientOf(cfg, Number(c.installation_id), pub ? [working.repo, pub.repo] : [working.repo]);
+  const bot = await appBot(cfg);
+  let n = 0;
+  const record = async (coords: RepoCoords, i: { before: string; after: string; forced: boolean; pusher: string | null; commits: string[] }) => {
+    const { rows } = await sql.query<{ delivery_id: string }>(
+      `insert into public.github_events (delivery_id, event, installation_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids, source)
+       values ($1, 'push', $2, $3, 'refs/heads/main', $4, $5, $6, $7, $8::text[], 'sweep') on conflict (delivery_id) do nothing returning delivery_id`,
+      [`sweep:${coords.owner}/${coords.repo}:${i.after}`, Number(c.installation_id), `${coords.owner}/${coords.repo}`, i.before, i.after, i.forced, i.pusher, i.commits]);
+    n += rows.length;
+  };
+  const swept = async (coords: RepoCoords, head: string) => {
+    const { rows } = await sql.query<{ n: number }>(`select count(*)::int as n from public.github_events where delivery_id = $1`, [`sweep:${coords.owner}/${coords.repo}:${head}`]);
+    return (rows[0]?.n ?? 0) > 0;
+  };
+
+  // The working repo.
+  const head = await client.getRefSha(working, "heads/main");
+  if (head && !c.working_head) await recordHead(sql, c.id, "working", head, null); // the baseline: nothing before it is replayed
+  else if (head && head !== c.working_head) {
+    if (await swept(working, head)) await recordHead(sql, c.id, "working", head, null);
+    else {
+      const listed = await client.listCommits(working, { sha: head, perPage: 100 });
+      const at = listed.findIndex((x) => x.sha === c.working_head);
+      let commits = (at >= 0 ? listed.slice(0, at) : listed).map((x) => x.sha);
+      let forced = false;
+      if (at < 0) {
+        forced = !(await client.isAncestor(working, c.working_head!, head));
+        if (!forced) commits = [...commits, "(more)"]; // over 100 commits: the ones not listed may be anyone's
+      }
+      const known = await knownShas(sql, c.id);
+      if (!forced && outsideCommits(commits, known).length === 0) await recordHead(sql, c.id, "working", head, null);
+      else {
+        await record(working, { before: c.working_head!, after: head, forced, pusher: await activityPusher(client, working, bot, forced), commits });
+      }
+    }
+  }
+
+  // The public repo.
+  if (pub) {
+    const ph = await client.getRefSha(pub, "heads/main");
+    const recorded = c.public_head ?? c.ack;
+    if (ph && !recorded) await recordHead(sql, c.id, "public", ph, null);
+    else if (ph && ph !== recorded) {
+      if (await swept(pub, ph)) await recordHead(sql, c.id, "public", ph, null);
+      else {
+        // A Publish commit is Alembic's (Door C still checks it for private files); anyone else's push is named.
+        const pusher = (await isPublishCommit(sql, c.id, ph)) ? bot : await activityPusher(client, pub, bot, false);
+        await record(pub, { before: recorded!, after: ph, forced: false, pusher, commits: [] });
+      }
+    }
+  }
+  return n;
 }
 
 /** A push Door C couldn't check after many tries: the course's owner and deputy are told (audit r3 MEDIUM-2). */

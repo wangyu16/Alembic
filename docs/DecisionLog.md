@@ -8,6 +8,18 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 
 
+## 2026-11-13 — Door C, the rest: snapshot before restore, leaks by place, public edits brought in at Publish
+
+Spec: [specs/v3/door-c-v3.md](specs/v3/door-c-v3.md) (S1 / B1).
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | A force-push restore first keeps the lost version as a snapshot tag (`snapshot/before-github-<7 hex>`, named "Before changes made on GitHub (date)"), then writes it forward as one forced `system` row. | "History is never lost" (design §7.3) without merge commits or a new write path; the owner gets a plain name in History. |
+| 2 | The restore target is the newest of Alembic's last commit and the last head accepted from GitHub, never a head whose push was undone. | Accepted GitHub edits are kept versions too; an undone push must never come back. |
+| 3 | A leak is a private-space file in the public repo, by place only. The design's fingerprint match is not done in Alembic. | Owner ruling 2026-10-30 (public or private by place); content comparison is Coursewerk's (FD-09/FD-10, B5). |
+| 4 | The public-repo watcher reports a person's edits; Publish's existing drift step brings them in. Alembic never writes or rewrites the public repo outside Publish. | One place knows the acknowledged public head and Alembic's crashed runs (R18). Open for the owner: O-DC1, removing a leaked file from the current version at once. |
+| 5 | The sweep's pusher comes from GitHub's repository activity record, never Alembic's App; its first look at a course is a baseline. | The build plan's recommended option; a replay after deploy would duplicate items. |
+
 ## 2026-10-31 — Agent harness: Claude Code first, then `coursewerk-agent` on pi; Alembic harness-neutral
 
 **Decision (owner).** The hosted assistant starts with Claude Code (headless, the Agent SDK form) running Coursewerk's
