@@ -6,7 +6,7 @@ import { loadStudyGuide } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 import { recordChange } from "@/lib/changes";
 
 async function requireUser() {
@@ -19,7 +19,7 @@ async function requireUser() {
 }
 
 function friendly(e: unknown): string {
-  if (e instanceof RateLimitError || e instanceof BudgetExceededError) return e.message;
+  if (e instanceof AIPlainError) return e.message;
   return e instanceof Error && e.message.includes("not configured")
     ? "AI isn't configured yet on this deployment."
     : "The AI request didn't complete. Please try again.";

@@ -14,7 +14,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 import { recordChange } from "@/lib/changes";
 import { writeChanges, writeErrorMessage } from "./write-changes";
 import { prepareStudyGuide } from "./import-prepare";
@@ -154,7 +154,7 @@ export async function restructureImportAction(
     revalidatePath(`/workspace/${packageId}`);
     return { ok: true };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) return { ok: false, error: e.message };
+    if (e instanceof AIPlainError) return { ok: false, error: e.message };
     return { ok: false, error: "Couldn't restructure the text. Please try again." };
   }
 }

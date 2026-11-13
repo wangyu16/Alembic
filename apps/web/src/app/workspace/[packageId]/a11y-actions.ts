@@ -15,7 +15,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 import { recordChange } from "@/lib/changes";
 import type { FixableRule } from "@/lib/a11y";
 import { a11yAuditSource, auditPackageA11y } from "@/lib/a11y-audit";
@@ -226,7 +226,7 @@ export async function suggestA11yFixAction(
     revalidatePath(`/workspace/${packageId}`);
     return { ok: true };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) return { ok: false, error: e.message };
+    if (e instanceof AIPlainError) return { ok: false, error: e.message };
     return { ok: false, error: "Couldn't draft a fix. Please try again." };
   }
 }

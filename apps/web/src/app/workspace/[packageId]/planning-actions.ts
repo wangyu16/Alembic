@@ -21,7 +21,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 import { recordChange } from "@/lib/changes";
 
 async function requireUser() {
@@ -171,7 +171,7 @@ export async function outlineFromPlanAction(
     });
     return { ok: true, queued: blocks.length };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) {
+    if (e instanceof AIPlainError) {
       return { ok: false, error: e.message };
     }
     return { ok: false, error: "Couldn't draft from the plan. Please try again." };

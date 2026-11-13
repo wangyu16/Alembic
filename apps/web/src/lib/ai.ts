@@ -1,41 +1,74 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import Anthropic from "@anthropic-ai/sdk";
 import {
-  modelForTask,
-  providerFromEnv,
+  quickAskBody,
+  quickAskMaxTokens,
+  quickAskModel,
+  quickAskWorstUsd,
   type AIProvider,
   type GenerateOptions,
   type GenerateResult,
-  type ModelRouting,
 } from "@alembic/ai-assist";
+import { mintGatewayKey } from "@alembic/package-ops";
 import { can } from "./entitlements";
+import { directDb } from "./db";
+import { callTracker } from "./try/calls";
 
-/** Per-user cap on model calls within the window (dev-generous). */
-const RATE_LIMIT = 30;
-const WINDOW_SECONDS = 60;
+/**
+ * Workspace AI actions ("quick asks") on the credit ledger (ledger-v3 §4, §11).
+ *
+ * Every model call is one quick ask: a `quick-ask` job paid by the person who
+ * asked, a hold of the call's worst case (`quick_ask_start`, migration 0093),
+ * a per-job gateway key for that one model, the call through Alembic's
+ * metered gateway (which charges the real cost to the hold), then
+ * `quick_ask_finish`: released at once when the call came back normally,
+ * otherwise after the settle delay (the try-mode rule, L.26).
+ *
+ * Fails closed (L.16): no ledger, no gateway, no price, no credit or a
+ * balance owed → no key and no call. The old governor's rate limit and token
+ * budget (which failed open) are gone; the ledger bounds what anyone spends.
+ * Prompts and answers are never stored.
+ */
 
-export class RateLimitError extends Error {
-  constructor() {
-    super("You've made a lot of AI requests in a short time. Please wait a moment and try again.");
-    this.name = "RateLimitError";
+/** Where a person adds credit (one click from any "out of credit" message). */
+export const CREDIT_HREF = "/workspace/credit";
+
+/** An error whose message is written for the person who asked: callers show it as it is. */
+export class AIPlainError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AIPlainError";
   }
 }
 
-export class BudgetExceededError extends Error {
+/** The asker can't pay for this ask: the message comes with a link to their Credit page. */
+export class AICreditError extends AIPlainError {
+  readonly creditHref = CREDIT_HREF;
+}
+
+export class NotEnoughCreditError extends AICreditError {
   constructor() {
-    super("This account has reached its AI usage budget for now. Please try again later.");
-    this.name = "BudgetExceededError";
+    super("You're out of AI credit. Add credit to keep asking.");
+    this.name = "NotEnoughCreditError";
   }
 }
 
-export class AINotConfiguredError extends Error {
+export class BalanceOwedError extends AICreditError {
   constructor() {
-    super("AI is not configured on this deployment (set a gateway or GEMINI_API_KEY).");
+    super("Your account has a balance owed (a payment was refunded or disputed). Clear it on your Credit page to keep asking.");
+    this.name = "BalanceOwedError";
+  }
+}
+
+export class AINotConfiguredError extends AIPlainError {
+  constructor() {
+    super("The AI assistant isn't available on this site right now.");
     this.name = "AINotConfiguredError";
   }
 }
 
-export class AINotEntitledError extends Error {
+export class AINotEntitledError extends AIPlainError {
   constructor() {
     super("AI assist isn't available on your account.");
     this.name = "AINotEntitledError";
@@ -47,56 +80,29 @@ export class AINotEntitledError extends Error {
  * (docs/specs/user-governance.md). Distinct from AINotEntitledError so the UI
  * can offer "Request access" rather than a dead end.
  */
-export class AINotApprovedError extends Error {
+export class AINotApprovedError extends AIPlainError {
   constructor() {
     super("The AI assistant hasn't been approved for your account yet.");
     this.name = "AINotApprovedError";
   }
 }
 
-/**
- * Choose the AI provider from env — provider-swappable (CLAUDE.md rule 6).
- * The choice lives in `@alembic/ai-assist` (`providerFromEnv`), shared with
- * the worker. Returns null if neither a gateway nor Gemini is configured.
- */
-function selectProvider(): { provider: AIProvider; routing: ModelRouting } | null {
-  return providerFromEnv(process.env);
+/** A credit error from the ledger's own words (ledger_hold), else null. */
+function creditError(message: string): AICreditError | null {
+  if (/Not enough credit/i.test(message)) return new NotEnoughCreditError();
+  if (/outstanding balance/i.test(message)) return new BalanceOwedError();
+  return null;
 }
 
-/** Per-user token budget (M16). Enforced only when AI_TOKEN_BUDGET is set. */
-function budgetConfig(): { cap: number; windowSeconds: number } | null {
-  const cap = Number(process.env["AI_TOKEN_BUDGET"]);
-  if (!Number.isFinite(cap) || cap <= 0) return null;
-  const windowSeconds = Number(process.env["AI_BUDGET_WINDOW_SECONDS"]) || 2_592_000; // 30d
-  return { cap, windowSeconds };
-}
-
-/**
- * Wraps a provider with per-user rate limiting, an optional token budget,
- * per-task model routing, and governance logging. The underlying call is
- * rate-/budget-checked beforehand and recorded afterward in `ai_invocations`
- * (platform-side, governance-controlled — never in a repo). API keys live only
- * here on the server and never reach the client.
- */
-class GovernedProvider implements AIProvider {
-  readonly name: string;
+class LedgerProvider implements AIProvider {
+  readonly name = "gateway";
   constructor(
-    private readonly inner: AIProvider,
     private readonly supabase: SupabaseClient,
     private readonly ctx: { userId: string; packageId: string; kind: string },
-    private readonly routing: ModelRouting,
-  ) {
-    this.name = inner.name;
-  }
+  ) {}
 
   async generateText(options: GenerateOptions): Promise<GenerateResult> {
-    // Per-account AI approval. This gate FAILS CLOSED — deliberately unlike the
-    // rate-limit and budget checks below it, which fail open so a flaky check
-    // cannot disable all AI. Here the safe direction is the opposite: if we
-    // cannot confirm the account is approved and unbanned, we must not call the
-    // model. `can_use_ai()` answers both halves in one round trip so the rule
-    // cannot drift from the RLS policies that share its definition.
-    // See docs/specs/user-governance.md §2.3.
+    // Account approval (user-governance §2.3): fail closed.
     const { data: approved, error: approvalError } = await this.supabase.rpc("can_use_ai");
     if (approvalError) {
       console.error(`[ai] approval check failed, DENYING request: ${approvalError.message}`);
@@ -104,75 +110,68 @@ class GovernedProvider implements AIProvider {
     }
     if (approved !== true) throw new AINotApprovedError();
 
-    // Rate limit and budget both fail OPEN: if the check itself errors we allow
-    // the request rather than block all AI, but surface the failure to logs.
-    const { data: count, error: countError } = await this.supabase.rpc(
-      "recent_ai_invocation_count",
-      { window_seconds: WINDOW_SECONDS },
-    );
-    if (countError) {
-      console.warn(`[ai] rate-limit check failed, allowing request: ${countError.message}`);
-    } else if (typeof count === "number" && count >= RATE_LIMIT) {
-      throw new RateLimitError();
-    }
+    const sql = directDb();
+    const gateway = process.env["TRY_GATEWAY_URL"];
+    if (!sql || !gateway) throw new AINotConfiguredError();
 
-    const budget = budgetConfig();
-    if (budget) {
-      const { data: used, error: budgetError } = await this.supabase.rpc(
-        "recent_ai_token_usage",
-        { window_seconds: budget.windowSeconds },
+    const model = quickAskModel(this.ctx.kind);
+    const body = quickAskBody(model, quickAskMaxTokens(this.ctx.kind, options.maxOutputTokens), options);
+
+    // The hold first: refused → no key, no call (L.31). The payer is the session's user, never the request's (L.11).
+    let job: string;
+    try {
+      const { rows } = await sql.query<{ job: string }>(
+        `select job::text from public.quick_ask_start($1::uuid, $2, $3::numeric)`,
+        [this.ctx.userId, this.ctx.packageId, quickAskWorstUsd(body).toFixed(10)],
       );
-      if (budgetError) {
-        console.warn(`[ai] budget check failed, allowing request: ${budgetError.message}`);
-      } else if (typeof used === "number" && used >= budget.cap) {
-        throw new BudgetExceededError();
-      }
+      job = rows[0]!.job;
+    } catch (e) {
+      const msg = (e as Error).message;
+      const credit = creditError(msg);
+      if (credit) throw credit;
+      console.error(`[ai] quick ask not started: ${msg}`);
+      throw new AINotConfiguredError();
     }
 
-    // Per-task model routing: pick the configured model for this task kind
-    // unless the caller pinned one explicitly.
-    const routed: GenerateOptions = {
-      ...options,
-      model: options.model ?? modelForTask(this.ctx.kind, this.routing),
-    };
-
-    const result = await this.inner.generateText(routed);
-
-    // Governance logging is best-effort (must not break the educator's request)
-    // but NOT silent: a failed write is a data-governance gap.
-    const { error: logError } = await this.supabase.from("ai_invocations").insert({
-      user_id: this.ctx.userId,
-      package_id: this.ctx.packageId,
-      kind: this.ctx.kind,
-      provider: this.inner.name,
-      model: result.model,
-      // No prompt or answer storage (design §11.1, C2): who, what kind, which model, how many tokens.
-      prompt: null,
-      output: null,
-      input_tokens: result.usage?.inputTokens ?? null,
-      output_tokens: result.usage?.outputTokens ?? null,
-    });
-    if (logError) {
-      console.error(`[ai] governance log insert failed: ${logError.message}`);
+    const calls = callTracker();
+    let settled = false;
+    try {
+      const key = await mintGatewayKey(sql, job, [model], 15);
+      // No retries: one key, one job, one call (a retry would be a second call on a hold sized for one).
+      const client = new Anthropic({ apiKey: key, baseURL: gateway.replace(/\/$/, ""), maxRetries: 0, timeout: 240_000, fetch: calls.fetch });
+      const m = await calls.guard(() => client.messages.create(body));
+      settled = calls.clean();
+      const text = m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+      // Usage row for /admin (who, what kind, which model, how many tokens; no prompt or answer). Best-effort.
+      const { error: logError } = await this.supabase.from("ai_invocations").insert({
+        user_id: this.ctx.userId,
+        package_id: this.ctx.packageId,
+        kind: this.ctx.kind,
+        provider: "gateway",
+        model: m.model,
+        prompt: null,
+        output: null,
+        input_tokens: m.usage.input_tokens,
+        output_tokens: m.usage.output_tokens,
+      });
+      if (logError) console.error(`[ai] usage log insert failed: ${logError.message}`);
+      return { text, model: m.model, usage: { inputTokens: m.usage.input_tokens, outputTokens: m.usage.output_tokens } };
+    } finally {
+      // Released at once when the call came back normally; otherwise after the settle delay (or the orphan sweep).
+      await sql.query(`select public.quick_ask_finish($1::uuid, $2)`, [job, settled])
+        .catch((e) => console.error(`[ai] quick_ask_finish: ${(e as Error).message}`));
     }
-
-    return result;
   }
 }
 
-/** Build a governed AI provider for one workflow invocation. */
+/** Build the AI provider for one workspace action: each of its calls is a quick ask paid by `ctx.userId`. */
 export function governedProvider(
   supabase: SupabaseClient,
   ctx: { userId: string; packageId: string; kind: string },
 ): AIProvider {
-  // Enforce the `ai` entitlement at the single seam (G8): every AI entry point
-  // funnels through here, so the declared capability is now actually checked.
-  // Signed-in users get `ai` today; plan-based gating lands in the resolver
-  // with no change here. A userId means an authenticated identity.
+  // The `ai` entitlement at the single seam (G8). A userId means an authenticated identity.
   if (!can({ kind: "user", userId: ctx.userId }, "ai")) {
     throw new AINotEntitledError();
   }
-  const selected = selectProvider();
-  if (!selected) throw new AINotConfiguredError();
-  return new GovernedProvider(selected.provider, supabase, ctx, selected.routing);
+  return new LedgerProvider(supabase, ctx);
 }

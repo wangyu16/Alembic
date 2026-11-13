@@ -246,6 +246,7 @@ per-network limits of design §11.5.
 | L.26 | a try run that ended normally (the pipeline finished and every model call came back 2xx, no SDK retry, none pending) gives its hold back at once (`try_finish(job, true)`); an error, abort or timeout keeps the settle delay of L.19 (G8 round 2 M-A) |
 | L.27 | a refund of a call's overrun gives back what is still owed as less debt and what a later lot already paid as a paid lot; only the rest returns to the hold's lots (G8 round 2 L-A) |
 | L.28 | the gateway logs and journals unrecorded usage (local file, synced) before its first retry; at startup it replays the journal through the same record + charge path, before serving, without charging twice (G8 round 2 L-B) |
+| L.29–L.32 | quick asks on the ledger: see §11 |
 
 ## 8. Review resolutions (G7 round 1)
 
@@ -324,6 +325,102 @@ per-network limits of design §11.5.
   `lot_origins` to the funder. When E3 adds person-to-person transfers, a
   transferred lot must record its origin the same way, or its unused part
   falls back to the course owner.
+
+## 11. Quick asks on the ledger (2026-11-13)
+
+The ledger audit found `apps/web/src/lib/ai.ts` still running every
+workspace AI action through the old governor (rate limit and token budget,
+both failing open) and charging nobody. This section moves them onto the
+ledger with the machinery try mode and agent jobs already use: an `ai_jobs`
+row, `ledger_hold`, a per-job gateway key (`mintGatewayKey`), the gateway's
+own capture, and a finish that releases per the settle rule (L.26).
+Migration `0093_v3_quick_asks.sql`.
+
+**Inventory (every caller of `lib/ai.ts`, 2026-11-13).** Each is one server
+action making one single-shot text call (`generateText`: system + prompt,
+no tools, no stream), except `draftSection` (two calls in a row).
+
+| Caller | Kind (routing) | Reached from |
+|---|---|---|
+| `edit/edit-actions.ts` `proposeEditAction` | `editor-ai-edit` or the op's `routingKind` | **live:** the classic editor (`/edit`, v2 courses): hosted in-file editors' AI menu, the AI popover, selection asks |
+| `ai-actions.ts` `draftSectionAction` | `draft-section` | no UI caller |
+| `integrity-actions.ts` `proofreadChapterAction` | `spelling-grammar` | no UI caller |
+| `agent-actions.ts` `runCoherenceAgentAction` | `coherence-agent` | no UI caller |
+| `a11y-actions.ts` `suggestA11yFixAction` | `a11y-fix` | no UI caller |
+| `asset-actions.ts` `suggestStructureAltTextAction` | `a11y-fix` | `ketcher-editor.tsx`, itself imported nowhere |
+| `import-actions.ts` `restructureImportAction` | `import-blocks` | no UI caller |
+| `planning-actions.ts` `outlineFromPlanAction` | `draft-section` | no UI caller |
+| `assessment-actions.ts` `generateItemsAction` | `assessment-item` | no UI caller |
+
+v3 courses have no quick asks yet (the carriers' `hooks.ai` is absent until
+C4 §7 wires it). The worker's contact triage uses `providerFromEnv`
+directly; it is operator work, not a quick ask, and is not changed here.
+
+**Design.**
+
+1. **One call = one quick ask = one job.** Each model call of an action is
+   its own `ai_jobs` row (kind `quick-ask`, `invoker_id` = the asker,
+   `package_id` = the course if it exists), its own hold and its own key
+   (that model only, 15 minutes). The gateway runs one call per job, so a
+   two-call action is two asks in a row.
+2. **The asker pays (§4).** `quick_ask_start(actor, package, usd)` takes
+   the payer from the actor (`ledger_user_account(actor)`), never from the
+   request, and holds through `ledger_hold`, whose §9.5 rule requires the
+   payer's account to be the actor's own. No course allowance: §4 and §9.5
+   give the allowance only to automatic and checkpoint jobs.
+3. **The estimate is the call's worst case,** computed per ask the way the
+   gateway checks it: (request bytes + 1,000) × the model's highest input
+   rate + `max_tokens` × its output rate, in credits at the current price
+   (`credit_prices`), rounded up. So the hold always covers what the gateway
+   lets through, and what isn't used comes back when the ask ends. Per kind,
+   the model and `max_tokens` are configuration in `@alembic/ai-assist`
+   (`quickAskModel`, `quickAskMaxTokens`): the routing's strong kinds
+   (draft-section, editor-ai-edit, worksheet, import-blocks, coherence-agent,
+   assessment-item) use Sonnet 5.5, the rest Haiku 5.5 (owner, 2026-11-02:
+   Haiku by default, Sonnet when the task needs it); `max_tokens` 4,096 for
+   Haiku kinds, 8,192 for Sonnet kinds, unless the workflow sets its own (a
+   whole-file edit asks for about the file's size). No sampling parameters
+   are sent (the 5-generation models refuse `temperature`). Example: an edit of a
+   20 kB chapter on Sonnet 5.5 holds about $0.30 and is charged about
+   $0.05.
+4. **Fail closed (L.16).** No direct database, no gateway URL, or no credit
+   price → no call ("The AI assistant isn't available on this site right
+   now."). The hold is placed before the key exists; if it is refused, no
+   key is minted and nothing is sent. The governor's rate limit and token
+   budget (`recent_ai_invocation_count`, `AI_TOKEN_BUDGET`) are removed from
+   `lib/ai.ts`; so are the Gemini and OpenAI-compatible fallbacks for
+   workspace asks (every ask goes through the metered gateway, design
+   §11.1). Kept: the account approval check (`can_use_ai`, already fail
+   closed), the `ai` entitlement, and the `ai_invocations` usage row (no
+   prompt or answer) that /admin reads. The SQL functions behind the old
+   checks stay in the database, unused; dropping them is a later cleanup.
+5. **What the person sees without credit.** Plain words and one click:
+   "You're out of AI credit. Add credit to keep asking." with an **Add
+   credit** link to `/workspace/credit` next to the message (the classic
+   editor's AI popover and selection asks; the hosted editors show the
+   sentence). A balance owed: "Your account has a balance owed (a payment
+   was refunded or disputed). Clear it on your Credit page to keep asking.",
+   with the same link. Nothing else in the workspace changes (design §8.7
+   #33: editing, saving and Publish keep working).
+6. **Failure and settling.** `quick_ask_finish(job, settled)` ends the job,
+   revokes its keys, and releases the hold at once when the call ended
+   normally (the gateway's 2xx answer was read: it charges a non-streamed
+   call before answering), otherwise 11 minutes later through the orphan
+   sweep: the same rule and the same `callTracker` (`lib/try/calls.ts`) as
+   try mode. The ask's fetch has no retries and a 4-minute limit (inside the
+   page's 300 s). A failed call isn't charged by the gateway, so its hold
+   comes back whole (design §11.2: platform faults are free); a finish that
+   itself fails leaves the hold to the orphan sweep (1 hour).
+
+**Claims.**
+
+| Claim | What | Test |
+|---|---|---|
+| L.29 | a quick ask is a `quick-ask` job paid by the asker's own account; the hold is the worst case at today's price, rounded up; no price → refused; another person's account can't be named | `quick-asks.sql.test.ts` |
+| L.30 | the hold covers the gateway's own worst-case check for the same request (estimate ≥ the gateway's, using the gateway's price table) | `lib/ai.test.ts` |
+| L.31 | no credit, a balance owed, or no ledger → no key minted, no model call; the person gets the plain message and the Credit page link | `lib/ai.test.ts`, `edit-actions.ai.test.ts` |
+| L.32 | an ask whose answer came back 2xx releases at once (the capture stays charged); a failed, timed-out or thrown call keeps the settle delay; finish refuses a job that isn't a quick ask; both functions are service-role only | `quick-asks.sql.test.ts`, `lib/ai.test.ts` |
+| L.16 | `lib/ai.ts` has no fail-open path: the old rate-limit and budget RPCs are never called | `lib/ai.test.ts` |
 
 ## Round entry — G8 round 1 (2026-11-13)
 

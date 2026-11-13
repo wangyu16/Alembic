@@ -8,7 +8,7 @@ import { proofread } from "@alembic/ai-assist";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 import { recordChange } from "@/lib/changes";
 
 async function requireUser() {
@@ -69,7 +69,7 @@ export async function proofreadChapterAction(
     revalidatePath(`/workspace/${packageId}`);
     return { ok: true, queued: true };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) {
+    if (e instanceof AIPlainError) {
       return { ok: false, error: e.message };
     }
     return { ok: false, error: "Couldn't run the spelling & grammar check. Please try again." };

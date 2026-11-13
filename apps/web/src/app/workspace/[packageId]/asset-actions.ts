@@ -17,7 +17,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError } from "@/lib/ai";
 
 async function requireUser() {
   const supabase = await createSupabaseServerClient();
@@ -182,7 +182,7 @@ export async function suggestStructureAltTextAction(
     const { altText } = await suggestStructureAltText(provider, { source, context });
     return { ok: true, altText };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) return { ok: false, error: e.message };
+    if (e instanceof AIPlainError) return { ok: false, error: e.message };
     return { ok: false, error: "Couldn't generate a description. Please try again." };
   }
 }
