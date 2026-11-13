@@ -217,6 +217,7 @@ html[data-theme="light"] { color-scheme: light; }
   }
   .badge-warn { --tone: var(--warn); }
   .badge-ok { --tone: var(--ok); }
+  .badge-danger { --tone: var(--danger); }
   .badge-accent { --tone: var(--accent); }
 
   /* Data tables: quiet header, soft row rules, comfortable rows. */

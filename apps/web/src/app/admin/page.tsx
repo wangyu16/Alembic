@@ -84,6 +84,9 @@ export default async function AdminPage() {
           <Link href="/admin/users" className="btn btn-ghost btn-sm">
             Users →
           </Link>
+          <Link href="/admin/health" className="btn btn-ghost btn-sm">
+            Health →
+          </Link>
         </span>
       </header>
 

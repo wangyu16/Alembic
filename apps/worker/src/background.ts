@@ -20,6 +20,7 @@ import { siteBuildPass } from "./site-build-loop";
 import { agentKeysFromEnv, agentPass, instaboxSandbox } from "./agent-loop";
 import { handoutLogPass } from "./handout-loop";
 import { childProcessBuilder } from "./orz-site-builder";
+import { monitorSchedules } from "./monitor-job";
 import { fileURLToPath } from "node:url";
 
 const log = (m: string) => console.log(`[alembic-worker] ${m}`);
@@ -31,10 +32,12 @@ if (dbUrl && dbKey) {
   const resendKey = process.env["RESEND_API_KEY"]?.trim();
   const from = process.env["EMAIL_FROM"]?.trim();
   const appUrl = process.env["APP_URL"]?.trim();
-  if (resendKey && from && appUrl) {
-    const mailer = new ResendMailer(resendKey, from);
+  const mailer = resendKey && from && appUrl ? new ResendMailer(resendKey, from) : null;
+  if (mailer && appUrl) {
     schedules.push({ name: "needs-you-email", everyMs: 60 * 60_000, run: (rpc) => runDigests(rpc, { mailer, appUrl, actionSecret: process.env["ACTION_LINK_SECRET"]?.trim() || undefined }) });
   }
+  // Monitoring (C9): this worker's heartbeat, and the health check that emails the operators (when email is set up).
+  schedules.push(...monitorSchedules(`background@${hostname()}`.replace(/[^A-Za-z0-9._:@-]/g, "-").slice(0, 100), { mailer, appUrl: appUrl ?? null, log }));
   // Web push for Needs you (C8): only with the VAPID keys; every 5 minutes, at most one per course per hour.
   const push = pushSchedule(process.env);
   if (push) schedules.push(push);
