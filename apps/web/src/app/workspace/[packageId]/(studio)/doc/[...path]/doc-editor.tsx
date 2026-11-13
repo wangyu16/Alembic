@@ -19,10 +19,14 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
 
   // The commit the text on screen comes from: a version row of an older commit never replaces it (audit round 1 L1).
   const have = useRef<string | undefined>(p.commit);
+  // `have` came from a co-author's version (not this editor's own save): only then can an own save be older than it,
+  // and only then is it asked about (one GitHub question, not one per save).
+  const haveFromOthers = useRef(false);
   const take = (row: { version: string; commit_sha: string }) =>
     readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current).then((text) => {
       if (text === null) return;
       have.current = row.commit_sha;
+      haveFromOthers.current = true;
       ed.current?.applyRemote(text, row.version);
       noteKeptVersion(p.packageId, p.path, text, row.version);
     });
@@ -84,7 +88,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       {...(p.historyHref ? { historyHref: p.historyHref } : {})}
       readCourseText={(path) => readCourseTextAction(p.packageId, path)}
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
-      ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path)}
+      ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}
@@ -93,7 +97,8 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
         // made offline later goes from it (else the version it was edited from stays, as before).
         if (own) noteKeptVersion(p.packageId, p.path, t, own.version); else noteKeptLanded(p.packageId, p.path, t);
         // The text on screen is now this commit's: its own live update, and any older one, is not brought in again.
-        if (own?.commit) have.current = own.commit;
+        // Never backwards: a newer commit the editor already knows (a co-author's) stays (audit 1 LOW-4a).
+        if (own?.commit && !own.behind) { have.current = own.commit; haveFromOthers.current = false; }
       }}
       sessionUser={async () => storedSessionUser()}
     />

@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { decideFile, kindForPath, ownLandedVersion } from "@alembic/package-ops";
 import { sha256Hex } from "@alembic/package-contract";
 import { SyncScheduler, type Draft, type SendResult } from "@/lib/device-save/scheduler";
-import { sendAndConfirm, type OwnLanded } from "./own-landing";
+import { rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 
 type Row = { syncId: string; path: string; text: string; baseVersion: string | null; status: "queued" | "done"; result: { head: string; files: Array<{ path: string; outcome: string }> } | null };
 
@@ -142,5 +142,20 @@ describe("sendAndConfirm", () => {
     expect(seen).toEqual([]);
     await sendAndConfirm(d, "x", { ...base, syncStatus: async () => "done", ownLanded: async () => ({ version: "v", commit: "c" }) });
     expect(seen).toEqual([{ version: "v", commit: "c" }]);
+  });
+});
+
+describe("rebasedKept (audit 1 MEDIUM-1)", () => {
+  const rec = (text: string, extra: Partial<{ baseVersion: string | null; synced: boolean; userId: string }> = {}) => ({ key: "k", text, baseVersion: "v0", synced: false, userId: "u", savedAt: 1, private: false, ...extra });
+  const a = { sentText: "A", sentFrom: "v0", lastKeptHere: "A B", userId: "u", version: "v1" };
+  it("moves only the text this tab kept after its save, by this person, unsent, from the version the save went from", () => {
+    expect(rebasedKept(rec("A B"), a)?.baseVersion).toBe("v1");
+    expect(rebasedKept(rec("other tab's text"), a)).toBeUndefined();
+    expect(rebasedKept(rec("A B", { userId: "someone else" }), a)).toBeUndefined();
+    expect(rebasedKept(rec("A B", { synced: true }), a)).toBeUndefined();
+    expect(rebasedKept(rec("A B", { baseVersion: "v9" }), a)).toBeUndefined();
+    expect(rebasedKept(rec("A"), { ...a, lastKeptHere: "A" })).toBeUndefined(); // the sent text itself: onSynced's
+    expect(rebasedKept(rec("A B"), { ...a, lastKeptHere: null })).toBeUndefined();
+    expect(rebasedKept(null, a)).toBeUndefined();
   });
 });

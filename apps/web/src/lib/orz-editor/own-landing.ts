@@ -12,7 +12,12 @@
 import type { Draft, SendResult } from "@/lib/device-save/scheduler";
 
 /** The version the course holds of a page because of this person's own sync, and the commit holding it. */
-export interface OwnLanded { version: string; commit: string | null }
+export interface OwnLanded {
+  version: string;
+  commit: string | null;
+  /** The editor already knows a newer commit than this one (a co-author's): it keeps that one as its newest. */
+  behind?: boolean;
+}
 
 export interface ConfirmDeps {
   /** The request itself (the sync route). */
@@ -44,4 +49,20 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
     if (landed) x.onOwnVersion?.(landed, d.text);
   }
   return r;
+}
+
+/**
+ * Whether this page's record kept on the device moves to the version the course now holds (`landed.version`) after this
+ * tab's own save landed: only a record THIS tab wrote after that save (its text is the one this tab kept last), by this
+ * person, not yet sent, and still based on the version the save went from. One record per page per device: another
+ * tab's text there was not typed on top of this save, so its base stays and the version rule combines it later
+ * (audit 1 MEDIUM-1: it was re-based, and a later send of it landed over this tab's change).
+ */
+export function rebasedKept<T extends { text: string; baseVersion: string | null; synced?: boolean; userId?: string }>(
+  cur: T | null | undefined,
+  a: { sentText: string; sentFrom: string | null; lastKeptHere: string | null; userId: string | undefined; version: string },
+): T | undefined {
+  if (!cur || cur.synced !== false || cur.text === a.sentText || cur.baseVersion !== a.sentFrom) return undefined;
+  if (a.lastKeptHere === null || cur.text !== a.lastKeptHere || cur.userId !== a.userId) return undefined;
+  return { ...cur, baseVersion: a.version };
 }

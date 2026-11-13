@@ -23,7 +23,7 @@ import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
-import { sendAndConfirm, type OwnLanded } from "./own-landing";
+import { rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
 import { activeProfile, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
@@ -93,6 +93,7 @@ function Offline({ label }: { label: string }) {
 }
 
 const STRANGER = "Signed in as someone else: reload this page.";
+const STILL_SENDING = "Still sending: kept on this device";
 const NOT_READY = "This page isn't ready to open offline yet. Open it once while online.";
 
 export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorProps>(function EmbeddedEditor(p, ref) {
@@ -223,14 +224,15 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   useEffect(() => {
     if (!ready || !editor.current) return;
     const e = editor.current;
-    noteLivePage(p.packageId, p.docPath, e.getText());
+    const scope = { packageId: p.packageId, person: p.userId ?? "" };
+    noteLivePage(scope, p.docPath, e.getText());
     let t: ReturnType<typeof setTimeout> | null = null;
     const off = e.on("change", () => {
       if (t) clearTimeout(t);
-      t = setTimeout(() => { if (editor.current === e) noteLivePage(p.packageId, p.docPath, e.getText()); }, 400);
+      t = setTimeout(() => { if (editor.current === e) noteLivePage(scope, p.docPath, e.getText()); }, 400);
     });
-    return () => { if (t) clearTimeout(t); try { off(); } catch { /* the editor is gone */ } noteLivePage(p.packageId, p.docPath, null); };
-  }, [ready, p.packageId, p.docPath]);
+    return () => { if (t) clearTimeout(t); try { off(); } catch { /* the editor is gone */ } noteLivePage(scope, p.docPath, null); };
+  }, [ready, p.packageId, p.docPath, p.userId]);
   // The last view (Editor, Split, Preview) is remembered for each kind of document, on this device and per screen
   // size (workspace UI v3 §7): opening the next slides deck opens it as the last one was left.
   useEffect(() => {
@@ -324,6 +326,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const editOf = new WeakMap<object, number>();
     let edits = 0;
     let landedEdit = 0;
+    let lastKeptHere: string | null = null; // the text this tab last kept on the device
 
     const s = new SyncScheduler({
       now: () => Date.now(),
@@ -360,8 +363,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             baseText.current = text;
             lastSent.current = text;
             s.rebase(landed.version);
-            // Text kept on this device since (not yet sent) is based on it too, also after a reload.
-            void store.update(key, (cur) => (cur && cur.synced === false && cur.text !== text && cur.baseVersion === sentFrom ? { ...cur, baseVersion: landed.version } : undefined)).catch(() => {});
+            // Text this tab kept on this device since (not yet sent) is based on it too, also after a reload; another
+            // tab's text in the page's one record keeps its own base (audit 1 MEDIUM-1).
+            void store.update(key, (cur) => rebasedKept(cur, { sentText: text, sentFrom, lastKeptHere, userId: c.userId, version: landed.version })).catch(() => {});
           },
         });
         if (r.ok) props.current.onLanded?.(d.text, adopted);
@@ -375,7 +379,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       },
       onSynced: (d) => {
         landedEdit = Math.max(landedEdit, editOf.get(d) ?? 0);
-        noteSavedPage(c.packageId, c.docPath, d.text); // Go to… has its headings until the course's index does
+        noteSavedPage({ packageId: c.packageId, person: c.userId ?? "" }, c.docPath, d.text); // Go to… has its headings until the course's index does
         lastSent.current = d.text;
         resuming.current = false;
         // The editor's own bar says Saved only once the course has this text (RC.13).
@@ -422,6 +426,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       if (!(await stillMine())) return;
       const draft = { text, baseVersion: base.current };
       editOf.set(draft, ++edits);
+      lastKeptHere = text;
       s.edit(draft);
       await store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
       // Offline, kept on this device IS what saving means for now (blind check F3): the editor counts it as saved; its
@@ -496,13 +501,19 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
               // before: the editor's "Saved." would otherwise say saved for a change only on this device (family
               // D-144). Meanwhile its words say "Offline: kept on this device" (no "Could not save", F3); back online
               // the text goes at once.
+              // Online but the sending keeps failing: not for ever (audit 1 LOW-5); after a minute say so (kept here).
+              // (The minute counts from being online: offline it waits for the connection, as above.)
+              let until: number | null = null;
               while (!inCourse() && !disposed && s.current.kind !== "refused" && s.current.kind !== "synced") {
+                if (!navigator.onLine) until = null;
+                else if (until === null) until = Date.now() + 60_000;
+                else if (Date.now() > until) break;
                 if (navigator.onLine && s.current.kind === "saved") await s.syncNow();
                 else await new Promise((done) => setTimeout(done, 500));
               }
               if (inCourse() || disposed || s.current.kind === "synced") return;
               const st = s.current;
-              throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : "Not in the course yet: still sending. It is kept on this device.");
+              throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : STILL_SENDING);
             },
             readCourseText: (path) => props.current.readCourseText(path),
             assetUrls: assets,

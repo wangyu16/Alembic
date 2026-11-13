@@ -31,9 +31,10 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   // A restore on its way (its queue row, from the Restore just pressed): History says so and updates itself until it
   // lands, then says how it went (2026-11-12: the list looked unchanged for about a minute).
   const waiting = w && /^[0-9a-f-]{36}$/i.test(w)
-    // (Its outcome is not readable by members, migration 0060: read here, for a row of this course only.)
+    // (Its outcome is not readable by members, migration 0060: read here, for this person's own row of this course
+    // only, never a co-author's: audit 1 LOW-3.)
     ? ((await directDb()?.query<{ status: string; result: { commits?: string[]; files?: Array<{ path: string; outcome: string }> } | null }>(
-      `select status, result from public.write_queue where id = $1::uuid and package_id = $2 and kind in ('restore', 'sync')`, [w, packageId]).catch(() => null))?.rows[0] ?? null)
+      `select status, result from public.write_queue where id = $1::uuid and package_id = $2 and actor_id = $3 and kind in ('restore', 'sync')`, [w, packageId, user!.id]).catch(() => null))?.rows[0] ?? null)
     : null;
   const h = await documentHistory(packageId, path);
   // Written, but GitHub's list of the page's versions may not show its commit for a moment yet: wait for that too.

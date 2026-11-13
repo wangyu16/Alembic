@@ -20,7 +20,7 @@ import { OfflineKeeping, OfflineMenuSection, useOnline } from "./offline-line";
 const PIN_KEY = "alembic.studio.outlinePinned";
 
 export function StudioShell(p: {
-  packageId: string; title: string; role: string; needsYou: number; outline: StudioOutline | null; handle: string | null;
+  packageId: string; userId: string; title: string; role: string; needsYou: number; outline: StudioOutline | null; handle: string | null;
   theme: "light" | "dark"; children: React.ReactNode;
 }) {
   const pathname = usePathname() ?? "";
@@ -116,7 +116,7 @@ export function StudioShell(p: {
     return () => { window.removeEventListener("keydown", onK, true); document.removeEventListener("load", frames, true); mo.disconnect(); };
   }, []);
   // Go to…'s sections are fetched quietly once the page has settled, so the first search rarely waits.
-  useEffect(() => { const t = setTimeout(() => { void loadGotoIndex(p.packageId); }, 4000); return () => clearTimeout(t); }, [p.packageId]);
+  useEffect(() => { const t = setTimeout(() => { void loadGotoIndex(p.packageId, p.userId); }, 4000); return () => clearTimeout(t); }, [p.packageId, p.userId]);
   // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
   const router = useRouter();
   const panelOpen = /\/(assistant|needs-you|beside)$/.test(pathname) && Boolean(from || at);
@@ -302,7 +302,7 @@ export function StudioShell(p: {
         <PhoneTabs base={base} pathname={pathname} docPath={docPath} panelOpen={panelOpen} needsYou={p.needsYou} packageId={p.packageId} online={online}
           onPanel={(tab) => { if (panelOpen) { router.replace(withFrom(tab)); return; } setOpening(tab); router.push(withFrom(tab)); }} />
         {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder><p className="px-4 py-4 text-sm text-muted">Opening…</p></StudioPanel> : null}
-        <GotoPalette packageId={p.packageId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
+        <GotoPalette packageId={p.packageId} person={p.userId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
         <OfflineKeeping packageId={p.packageId} title={p.title} outline={p.outline} docPath={inHistory ? null : docPath} />
       </div>
     </div>

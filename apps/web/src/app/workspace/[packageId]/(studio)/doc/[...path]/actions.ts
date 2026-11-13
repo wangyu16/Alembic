@@ -7,6 +7,7 @@ import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
 import type { SendResult } from "@/lib/device-save/scheduler";
+import type { OwnLanded as OwnLandedVersion } from "@/lib/orz-editor/own-landing";
 
 async function signedIn() {
   const supabase = await createSupabaseServerClient();
@@ -68,9 +69,12 @@ export async function readVersionAction(packageId: string, path: string, commitS
  * they sent (landed, or kept on top when both changed), and the commit that holds it; else null. The open editor edits
  * on from it at once, so a Save now right after a save landed never goes from the version before it (2026-11-12).
  */
-export async function ownLandedVersionAction(packageId: string, syncId: string, path: string): Promise<{ version: string; commit: string | null } | null> {
-  const { user } = await signedIn();
+export async function ownLandedVersionAction(packageId: string, syncId: string, path: string, haveCommit?: string): Promise<OwnLandedVersion | null> {
+  const { supabase, user } = await signedIn();
   if (!user || !/^[0-9a-f-]{36}$/i.test(syncId)) return null;
+  // Still a member of this course (audit 1): a person removed meanwhile learns nothing more about it.
+  const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  if (!role) return null;
   let p: string;
   try { p = normalizePath(path); } catch { return null; }
   const sql = directDb();
@@ -83,10 +87,21 @@ export async function ownLandedVersionAction(packageId: string, syncId: string, 
       [packageId, syncQueueKey(syncId), user.id]);
     const row = rows[0];
     if (!row) return null;
-    return await ownLandedVersion(row, p, async (version, commit) => {
+    const c = await courseRepo(packageId).catch(() => null);
+    const own = await ownLandedVersion(row, p, async (version, commit) => {
       const { rows: v } = await sql.query(`select 1 from public.doc_versions where package_id = $1 and path = $2 and version = $3 and commit_sha = $4`, [packageId, p, version, commit]);
-      return v.length > 0;
+      if (v.length > 0) return true;
+      // A text the page already had at an earlier commit is recorded there, not at this one (audit 1 LOW-4b): read
+      // what this commit holds (rare: only after both changed).
+      const text = c ? await c.repo.readFile(commit, p).catch(() => null) : null;
+      return text !== null && textVersion(text) === version;
     });
+    if (!own) return null;
+    // Whether the editor's newest known commit is already past this one (a co-author's version it brought in after):
+    // then it keeps that one (audit 1 LOW-4a).
+    const behind = !!(own.commit && haveCommit && /^[0-9a-f]{40}$/.test(haveCommit) && haveCommit !== own.commit && c
+      && !(await c.client.isAncestor({ owner: c.owner, repo: c.name }, haveCommit, own.commit).catch(() => true)));
+    return behind ? { ...own, behind: true } : own;
   } catch {
     return null;
   }

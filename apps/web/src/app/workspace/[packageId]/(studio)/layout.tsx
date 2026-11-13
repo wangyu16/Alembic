@@ -50,7 +50,7 @@ export default async function CourseLayout({ children, panel, params }: { childr
     .reduce((sum, n) => sum + (n.payload?.digest && n.payload.questions?.length ? Math.max(1, n.payload.questions.filter((q) => !(n.answer?.answers && q.id in n.answer.answers)).length) : 1), 0);
   const handle = (user.user_metadata?.["user_name"] as string | undefined) ?? (user.user_metadata?.["full_name"] as string | undefined) ?? null;
   return (
-    <StudioShell packageId={packageId} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>
+    <StudioShell packageId={packageId} userId={user.id} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>
       {handout ? <HandoutBanner packageId={packageId} name={handout.name} at={handout.at} mine={handout.by === user.id} returning={handout.state === "returning"} /> : null}
       {children}
       {/* The side panel (assistant, Needs you) opened from a course page; the page stays beneath it. */}

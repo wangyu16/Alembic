@@ -5,6 +5,7 @@ import { clearOfflineDevice, markSigningOut, sendOwnChanges, unsentCount } from 
 import { browserSupabase } from "@/lib/supabase/browser";
 import { devicePerson } from "@/lib/device-save/store";
 import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
+import { clearGotoSession } from "@/lib/goto-live";
 
 const SEND_FOR_MS = 6000;
 
@@ -14,7 +15,7 @@ const SEND_FOR_MS = 6000;
  * - online, their changes kept on this device are sent first (for a few seconds at most);
  * - if some remain only on this device, it says so plainly and signs out on the next click: they stay on this device
  *   for this person alone and go when they sign in here again (audit round 1 H1);
- * - the courses kept for offline use are cleared.
+ * - the courses kept for offline use are cleared, and Go to…'s lists kept in this tab.
  */
 export function SignOutForm({ className, children }: { className?: string; children: React.ReactNode }) {
   const [left, setLeft] = useState(0);
@@ -50,6 +51,7 @@ export function SignOutForm({ className, children }: { className?: string; child
           // The confirmed sign-out: from here the offline page shows nothing (round 1 ML2; round 2: only on this pass).
           markSigningOut();
           await clearOfflineDevice();
+          clearGotoSession(); // Go to…'s lists kept in this tab are this person's (audit 1 LOW-2)
           form.dataset["ready"] = "1";
           form.requestSubmit();
         })();
