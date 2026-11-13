@@ -41,9 +41,37 @@ export const QUICK_ASK_WORST_RATES: Readonly<Record<string, { input: number; out
   [QUICK_ASK_STRONG]: { input: 4 / 1_000_000, output: 10 / 1_000_000 },
 };
 
+/**
+ * The time all of one action's quick asks may take together, in ms: inside the
+ * page's 300 s limit (Vercel), leaving room for the hold, the finish and the
+ * action's own work. Each call's deadline is what is left of it (§11.6).
+ */
+export const QUICK_ASK_ACTION_MS = 270_000;
+
+/** Seconds allowed before the first token (queueing, reading the prompt); generous. */
+const FIRST_TOKEN_SECONDS = 15;
+
+/**
+ * A floor on each model's output speed (tokens a second), used only to refuse
+ * an ask that might not finish in time (§11.6). Configuration: deliberately
+ * below the speeds seen in practice, so an ask let through finishes; tune from
+ * the gateway's measured call times.
+ */
+export const QUICK_ASK_MIN_TOKENS_PER_SECOND: Readonly<Record<string, number>> = {
+  [QUICK_ASK_FAST]: 100,
+  [QUICK_ASK_STRONG]: 50,
+};
+
+/** The longest a quick ask can take, in ms: the first token, then all of max_tokens at the model's slowest speed. */
+export function quickAskWorstMs(body: Pick<QuickAskBody, "model" | "max_tokens">): number {
+  const rate = QUICK_ASK_MIN_TOKENS_PER_SECOND[body.model];
+  if (!rate) throw new Error(`no quick-ask speed for ${body.model}`);
+  return Math.ceil((FIRST_TOKEN_SECONDS + body.max_tokens / rate) * 1000);
+}
+
 /** Tokens the gateway adds for a prompt it can't see (tool definitions, structured output). */
 const HIDDEN_PROMPT_TOKENS = 1000;
-/** Slack for fields a client library may add to the body it sends (e.g. `stream: false`). */
+/** Slack for fields a client library may add to the body it sends (e.g. `stream: true`). */
 const BODY_SLACK = 256;
 
 /** A quick ask's Messages request body (what the gateway checks and forwards). */

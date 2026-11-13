@@ -21,6 +21,13 @@ begin
     raise exception 'no such person' using errcode = '42501';
   end if;
   if p_usd is null or p_usd <= 0 then raise exception 'bad estimate' using errcode = '22023'; end if;
+  -- At most 4 asks running per person (§11 round 1, L2). Serialized per actor so two starts can't both pass. A job
+  -- whose finish never ran stops counting after 15 minutes (its key's lifetime; no call outlives it).
+  perform pg_advisory_xact_lock(hashtextextended('quick-ask:' || p_actor::text, 0));
+  if (select count(*) from public.ai_jobs where invoker_id = p_actor and kind = 'quick-ask' and status = 'running'
+        and created_at > now() - interval '15 minutes') >= 4 then
+    raise exception 'Too many quick asks running' using errcode = '53400';
+  end if;
   select usd_per_credit into v_price from public.credit_prices
    where valid_from <= now() order by valid_from desc, version desc limit 1;
   if v_price is null then raise exception 'no credit price set' using errcode = '55000'; end if;

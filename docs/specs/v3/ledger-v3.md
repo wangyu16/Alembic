@@ -325,6 +325,13 @@ per-network limits of design §11.5.
   `lot_origins` to the funder. When E3 adds person-to-person transfers, a
   transferred lot must record its origin the same way, or its unused part
   falls back to the course owner.
+- **Quick asks need the ledger wherever `/edit` is served (§11, round 1
+  M1).** Production has no `DATABASE_URL`, `TRY_GATEWAY_URL`, credit price
+  or migrations past its v2 set; there is no fallback to the old Gemini /
+  LiteLLM governor path. Production needs all four (and migrations through
+  0093) before `phase5/workspace-v3` reaches it, or every AI ask there fails
+  closed. Its v2 cut-over (A1) is expected to supply them
+  ([Deployment.md](../../Deployment.md) §2).
 
 ## 11. Quick asks on the ledger (2026-11-13)
 
@@ -338,7 +345,8 @@ Migration `0093_v3_quick_asks.sql`.
 
 **Inventory (every caller of `lib/ai.ts`, 2026-11-13).** Each is one server
 action making one single-shot text call (`generateText`: system + prompt,
-no tools, no stream), except `draftSection` (two calls in a row).
+no tools), except `draftSection` (two calls in a row). Each call is
+streamed through the gateway (round 1, M2).
 
 | Caller | Kind (routing) | Reached from |
 |---|---|---|
@@ -398,19 +406,42 @@ directly; it is operator work, not a quick ask, and is not changed here.
    "You're out of AI credit. Add credit to keep asking." with an **Add
    credit** link to `/workspace/credit` next to the message (the classic
    editor's AI popover and selection asks; the hosted editors show the
-   sentence). A balance owed: "Your account has a balance owed (a payment
-   was refunded or disputed). Clear it on your Credit page to keep asking.",
-   with the same link. Nothing else in the workspace changes (design §8.7
+   sentence). A balance owed: "Your account has a balance owed. Add credit
+   to keep asking.", with the same link. Four asks already running: "You
+   have several AI asks running. Wait for them to finish, then ask again."
+   (L.33). Too long for one ask, refused before or cut off at `max_tokens`:
+   "That request was too long for one ask. Try a smaller selection." (L.34,
+   L.35). Nothing else in the workspace changes (design §8.7
    #33: editing, saving and Publish keep working).
 6. **Failure and settling.** `quick_ask_finish(job, settled)` ends the job,
    revokes its keys, and releases the hold at once when the call ended
-   normally (the gateway's 2xx answer was read: it charges a non-streamed
-   call before answering), otherwise 11 minutes later through the orphan
-   sweep: the same rule and the same `callTracker` (`lib/try/calls.ts`) as
-   try mode. The ask's fetch has no retries and a 4-minute limit (inside the
-   page's 300 s). A failed call isn't charged by the gateway, so its hold
-   comes back whole (design §11.2: platform faults are free); a finish that
-   itself fails leaves the hold to the orphan sweep (1 hour).
+   normally (the gateway's 2xx stream was read to its end: the gateway
+   charges a streamed call before it closes the stream), otherwise 11
+   minutes later through the orphan sweep: the same rule and the same
+   `callTracker` (`lib/try/calls.ts`) as try mode, with the guard around
+   the whole stream (`messages.stream(...).finalMessage()`), not just its
+   headers. No retries. **Time:** one action's asks share 270 s
+   (`QUICK_ASK_ACTION_MS`, inside the page's 300 s); each call's deadline is
+   what is left. Before anything is held, an ask whose worst time (15 s +
+   `max_tokens` at the model's floor speed, `QUICK_ASK_MIN_TOKENS_PER_SECOND`:
+   Sonnet 5.5 50/s, Haiku 5.5 100/s, configuration) exceeds what is left is
+   refused (L.34): a call cut off by the page would still be charged at the
+   gateway, and asking again would be charged again. A whole-file edit fits
+   up to about 23 kB; larger files are edited by selection. **What is
+   charged:** what the gateway records. A call refused before it reaches
+   Anthropic (bad key, 4xx from the gateway's own checks) costs nothing and
+   its hold comes back whole. A call Anthropic answered is charged for its
+   usage even if the asker never got the answer (an upstream error mid-stream,
+   a cut-off at the deadline, the browser gone): the gateway keeps reading to
+   learn the usage, or charges all of `max_tokens` when it can't; the hold
+   keeps the settle delay so that charge lands on it. An answer cut off at
+   `max_tokens` is charged and released at once, and the person gets the
+   plain message, not a partial text (L.35). A finish that itself fails
+   leaves the hold to the orphan sweep (1 hour).
+7. **At most 4 asks running per person** (L.33). `quick_ask_start` refuses
+   a fifth while 4 of the actor's quick-ask jobs are running (serialized per
+   actor with an advisory lock). A job whose finish never ran stops counting
+   after 15 minutes (its key's lifetime).
 
 **Claims.**
 
@@ -421,6 +452,9 @@ directly; it is operator work, not a quick ask, and is not changed here.
 | L.31 | no credit, a balance owed, or no ledger → no key minted, no model call; the person gets the plain message and the Credit page link | `lib/ai.test.ts`, `edit-actions.ai.test.ts` |
 | L.32 | an ask whose answer came back 2xx releases at once (the capture stays charged); a failed, timed-out or thrown call keeps the settle delay; finish refuses a job that isn't a quick ask; both functions are service-role only | `quick-asks.sql.test.ts`, `lib/ai.test.ts` |
 | L.16 | `lib/ai.ts` has no fail-open path: the old rate-limit and budget RPCs are never called | `lib/ai.test.ts` |
+| L.33 | at most 4 quick asks running per person: a fifth is refused with nothing held and the plain message; a finished or stale (15 min) job stops counting | `quick-asks.sql.test.ts`, `lib/ai.test.ts` |
+| L.34 | an action's asks end within 270 s together: streamed, the settle guard spans the whole stream, a call still running at the deadline is cut off and keeps the settle delay, and an ask that can't finish in the time left (a too-large whole-file edit, a second call late in the action) is refused before any hold | `lib/ai.test.ts`, `ai-assist quick-ask.test.ts` |
+| L.35 | an answer cut off at `max_tokens` gives the plain message, never a partial text; it was charged, so released at once | `lib/ai.test.ts` |
 
 ## Round entry — G8 round 1 (2026-11-13)
 
@@ -480,3 +514,33 @@ failing before the fix and passing after.
 - L-A: if the debt was paid by a granted lot rather than a top-up, the
   refund still comes back as paid credit (the ledger doesn't record which lot
   paid a debt). Small and in the user's favour; accepted.
+
+## Round entry — §11 quick asks round 1 (2026-11-13)
+
+Audit of commit `1cc87a4` (quick asks on the ledger). Migration
+`0093_v3_quick_asks.sql` is not applied anywhere, so edited in place. Each
+fix has a test bound to its claim, failing before the fix and passing after.
+
+**Found and changed**
+
+| Finding | Change | Claim, test |
+|---|---|---|
+| M1 the branch removed the Gemini/LiteLLM governor path with nothing in the deployment docs: a deployment serving `/edit` without the ledger fails every ask | Docs only, no code fallback (by choice): Deployment.md §2, LocalSetup.md, PilotReadiness.md list `DATABASE_URL`, `TRY_GATEWAY_URL`, a credit price and migrations through 0093; §10 open item for production | — (docs) |
+| M2 a large whole-file edit hit the 240 s timeout but was charged at the gateway; asking again charged again | Calls are streamed (the gateway supports and charges streamed calls: it reads upstream to the end and charges before closing the stream). `callTracker`'s guard spans `finalMessage()`, so the settle rule sees the whole call end. An ask whose worst time can't fit the time left is refused before the hold (whole-file edits up to ~23 kB; larger by selection). §11.6 rewritten on what is charged | L.34, `lib/ai.test.ts`, `quick-ask.test.ts` |
+| L1 an answer cut off at `max_tokens` came back as a partial text | `AITooLongError`: "That request was too long for one ask. Try a smaller selection." (charged, released at once) | L.35, `lib/ai.test.ts` |
+| L2 nothing bounded how many asks one person could run at once | `quick_ask_start` refuses a fifth running ask (advisory lock per actor; stale after 15 min); web: "You have several AI asks running. Wait for them to finish, then ask again." | L.33, `quick-asks.sql.test.ts`, `lib/ai.test.ts` |
+| L3 the balance-owed message claimed a refund or dispute, which isn't always the cause | "Your account has a balance owed. Add credit to keep asking." with the Credit link | L.31, `lib/ai.test.ts` |
+| L4 `draftSection`'s two calls at 240 s each could exceed the page's 300 s | One 270 s budget per action (the provider's deadline); each call's deadline is what is left, and a call that can't finish in it is refused unheld | L.34, `lib/ai.test.ts` |
+
+**Dismissed:** none.
+
+**Open**
+
+- The floor speeds (Sonnet 5.5 50 tokens/s, Haiku 5.5 100/s) are
+  configuration, set below speeds seen in practice; tune from the gateway's
+  measured call times. Too low refuses edits that would have finished; too
+  high lets a call be cut off at the deadline (charged, settle delay).
+- A stream that ends without its last event (gateway closed after an
+  upstream reset) is refused by the SDK and keeps the settle delay, though
+  the gateway already charged it; the hold comes back 11 minutes later
+  instead of at once. Safe; accepted.

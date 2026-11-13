@@ -187,17 +187,11 @@ NEXT_PUBLIC_SUPABASE_URL        = https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY   = <publishable/anon key>
 SUPABASE_SECRET_KEY             = <service-role/secret key>   # admin module + research export (M35/M36)
 
-# AI — set EITHER Gemini-direct (b-blank) OR the gateway block. See .env.example for the full recipe.
-GEMINI_API_KEY                  = <Gemini key>                # dev/testing default
-# Gateway (self-hosted LiteLLM — the chosen control plane as of 2026-08-28,
-# see specs/worker-tier.md §1.5). The app prefers the gateway whenever URL + key
-# are set. GatewayProvider is OpenAI-compatible, so this is a config-only swap.
-AI_GATEWAY_URL                  = https://<your-litellm-host>/v1
-AI_GATEWAY_API_KEY              = <LiteLLM virtual key>
-AI_MODEL_DEFAULT                = <model name as configured on the gateway>
-AI_MODEL_STRONG                 = <model name as configured on the gateway>
-# Optional governance:
-AI_TOKEN_BUDGET                 = <tokens per window, e.g. 2000000>   # per-user budget (M16; needs 0007)
+# AI (workspace asks, /edit included): the credit ledger + Alembic's metered gateway (ledger-v3 §11).
+# No Gemini/LiteLLM fallback for workspace asks any more: without these, every AI ask is refused
+# ("The AI assistant isn't available on this site right now."). See the AI note below.
+DATABASE_URL                    = <direct Postgres URL>        # the ledger (lib/db.ts)
+TRY_GATEWAY_URL                 = https://<alembic-gateway-host>   # Alembic's own gateway (apps/gateway), name kept
 RESEARCH_EXPORT_SALT            = <random secret>            # stable pseudonyms in the research export (M34)
 RATE_LIMIT_SECRET               = <random secret>            # optional: keys rate-limit counters (Track A.6); falls back to the secret key
 
@@ -222,13 +216,19 @@ Notes:
 - **`RESEARCH_EXPORT_SALT`** keeps de-identified pseudonyms stable across
   exports; if unset it falls back to the secret key (still one-way, but rotates
   if you rotate the key). Set a dedicated random value for the pilot.
-- **AI gateway vs. Gemini-direct:** the app prefers the gateway whenever
-  `AI_GATEWAY_URL` + `AI_GATEWAY_API_KEY` are present; otherwise it uses
-  `GEMINI_API_KEY`. For the pilot, route through the gateway (governance +
-  budgets). **The gateway is self-hosted LiteLLM** on the owner's VPS
-  (decided 2026-08-28; it replaced the earlier Portkey choice); see
-  [specs/worker-tier.md](specs/worker-tier.md) §1.5 and
-  [specs/ai-architecture.md](specs/ai-architecture.md).
+- **AI asks (ledger-v3 §11, from branch `phase5/workspace-v3`):** every
+  workspace AI ask, including the classic editor's (`/edit`), is a quick ask
+  on the credit ledger, paid by the person asking, through Alembic's metered
+  gateway. The old governor path (Gemini-direct or self-hosted LiteLLM via
+  `GEMINI_API_KEY` / `AI_GATEWAY_URL` / `AI_GATEWAY_API_KEY` /
+  `AI_MODEL_*`, with `AI_TOKEN_BUDGET`) is **gone** for workspace asks; there is
+  no code fallback. Any deployment serving `/edit` therefore needs, before
+  this code reaches it: `DATABASE_URL`, `TRY_GATEWAY_URL` (a running
+  `apps/gateway`), a row in `credit_prices` (no price → every ask refused), and
+  migrations applied **through `0093_v3_quick_asks.sql`**. Otherwise the AI
+  features fail closed with "The AI assistant isn't available on this site
+  right now." (editing, saving and Publish keep working). Production has none
+  of these yet; its v2 cut-over (A1) replaces this path.
 
 The first deploy will use the default `*.vercel.app` URL; the custom domain is
 step 3.

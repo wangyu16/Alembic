@@ -1,5 +1,5 @@
 /**
- * Quick asks on the ledger (ledger-v3 §11): L.16, L.30, L.31, L.32 (the web side).
+ * Quick asks on the ledger (ledger-v3 §11): L.16, L.30, L.31, L.32, L.33, L.34, L.35 (the web side).
  * The database and the gateway are doubles; the Anthropic SDK and the call tracker run for real.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ vi.mock("server-only", () => ({}));
 
 const m = vi.hoisted(() => ({
   queries: [] as Array<{ text: string; params: unknown[] }>,
-  start: "ok" as "ok" | "no-credit" | "owed" | "no-price",
+  start: "ok" as "ok" | "no-credit" | "owed" | "no-price" | "busy",
   dbOn: true,
   keys: [] as Array<{ job: string; models: string[] }>,
 }));
@@ -24,6 +24,7 @@ vi.mock("./db", () => ({
               if (m.start === "no-credit") throw new Error("Not enough credit");
               if (m.start === "owed") throw new Error("Clear the outstanding balance first");
               if (m.start === "no-price") throw new Error("no credit price set");
+              if (m.start === "busy") throw new Error("Too many quick asks running");
               return { rows: [{ job: "11111111-1111-4111-8111-111111111111" }] };
             }
             return { rows: [] };
@@ -38,7 +39,8 @@ vi.mock("@alembic/package-ops", () => ({
   },
 }));
 
-import { governedProvider, AICreditError, AINotConfiguredError, AINotApprovedError, NotEnoughCreditError, BalanceOwedError, CREDIT_HREF } from "./ai";
+import { editFile, QUICK_ASK_ACTION_MS } from "@alembic/ai-assist";
+import { governedProvider, AICreditError, AIPlainError, AINotConfiguredError, AINotApprovedError, AITooLongError, AITooManyAsksError, NotEnoughCreditError, BalanceOwedError, CREDIT_HREF } from "./ai";
 
 const rpcs: string[] = [];
 const supabase = (approved: unknown = true) =>
@@ -46,8 +48,29 @@ const supabase = (approved: unknown = true) =>
     rpc: async (name: string) => { rpcs.push(name); return { data: approved, error: null }; },
     from: () => ({ insert: async () => ({ error: null }) }),
   }) as never;
-const message = (text = "done") =>
-  new Response(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 50, output_tokens: 7 } }), { status: 200, headers: { "content-type": "application/json" } });
+/** The gateway's streamed answer (Messages API SSE). `stop: null` = the stream ends before its last events. */
+const sse = (text = "done", stop: string | null = "end_turn") => {
+  const events: Array<Record<string, unknown>> = [
+    { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 50, output_tokens: 1 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+    ...(stop ? [{ type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 7 } }, { type: "message_stop" }] : []),
+  ];
+  return events.map((e) => `event: ${String(e["type"])}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+};
+const message = (text = "done", stop: string | null = "end_turn") =>
+  new Response(sse(text, stop), { status: 200, headers: { "content-type": "text/event-stream" } });
+/** A stream that sends its start, then nothing until the caller aborts (as fetch does on abort). */
+const hanging = (_url: unknown, init?: RequestInit) => {
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(enc.encode(sse("par", null).split("event: content_block_delta")[0]!));
+      init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+    },
+  });
+  return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
+};
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const finish = () => m.queries.find((q) => q.text.includes("quick_ask_finish"));
@@ -59,7 +82,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async () => message());
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const ask = (kind = "editor-ai-edit", prompt = "Revise this.") =>
   governedProvider(supabase(), { userId: "u-1", packageId: "pkg-1", kind }).generateText({ system: "sys", prompt, temperature: 0.2 });
@@ -76,6 +99,7 @@ describe("quick asks on the ledger", () => {
     expect(String(url)).toBe("http://gateway.test/v1/messages");
     const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(sent["temperature"]).toBeUndefined(); // the 5-generation models refuse sampling parameters
+    expect(sent["stream"]).toBe(true); // L.34: streamed
     const h = init.headers instanceof Headers ? init.headers : new Headers(init.headers as Record<string, string>);
     expect(String(h.get("authorization") ?? h.get("x-api-key"))).toMatch(/agk_/); // the gateway takes either header
   });
@@ -106,6 +130,7 @@ describe("quick asks on the ledger", () => {
     m.start = "owed";
     const e = await ask().catch((x: unknown) => x);
     expect(e).toBeInstanceOf(BalanceOwedError);
+    expect((e as AICreditError).message).toBe("Your account has a balance owed. Add credit to keep asking.");
     expect((e as AICreditError).creditHref).toBe(CREDIT_HREF);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -137,5 +162,66 @@ describe("quick asks on the ledger", () => {
     await expect(ask()).rejects.toBeDefined();
     expect(finish()!.params[1]).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2); // no retries: one key, one call
+  });
+
+  it("L.33 four asks already running: the plain message, no key, no call", async () => {
+    m.start = "busy";
+    const e = await ask().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AITooManyAsksError);
+    expect((e as Error).message).toBe("You have several AI asks running. Wait for them to finish, then ask again.");
+    expect(m.keys).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("L.34 a whole-file edit too large to finish in time is refused before anything is held; a 20 kB one goes through", async () => {
+    const provider = governedProvider(supabase(), { userId: "u-1", packageId: "pkg-1", kind: "editor-ai-edit" });
+    const e = await editFile(provider, { source: "x".repeat(60_000), instruction: "tighten" }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AITooLongError);
+    expect((e as Error).message).toBe("That request was too long for one ask. Try a smaller selection.");
+    expect(m.queries).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await editFile(provider, { source: "x".repeat(20_000), instruction: "tighten" })).proposed).toBe("done");
+  });
+
+  it("L.34 one time budget across an action's asks: a second ask that can't finish in what is left is refused, unheld", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const provider = governedProvider(supabase(), { userId: "u-1", packageId: "pkg-1", kind: "draft-section" });
+    await provider.generateText({ prompt: "outline" }); // 8,192 max_tokens: 15 s + 164 s at the floor speed
+    vi.setSystemTime(Date.now() + QUICK_ASK_ACTION_MS - 120_000); // 120 s left
+    m.queries.length = 0; fetchMock.mockClear();
+    await expect(provider.generateText({ prompt: "draft" })).rejects.toBeInstanceOf(AITooLongError);
+    expect(m.queries).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await provider.generateText({ prompt: "short", maxOutputTokens: 2_000 })).text).toBe("done"); // 55 s fits
+  });
+
+  it("L.34 a stream still running at the deadline is cut off there and keeps the settle delay", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    fetchMock.mockImplementation(hanging);
+    const p = ask().catch((x: unknown) => x);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(QUICK_ASK_ACTION_MS - 1_000);
+    expect(finish()).toBeUndefined(); // the guard spans the whole stream, not just its headers
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await p).toBeInstanceOf(Error);
+    expect(finish()!.params[1]).toBe(false);
+  });
+
+  it("L.34 a stream that breaks mid-answer, or ends without its last event, keeps the settle delay", async () => {
+    fetchMock.mockImplementation(async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(sse("par", null).split("event: content_block_delta")[0]!)); c.error(new Error("reset")); } }), { status: 200, headers: { "content-type": "text/event-stream" } }));
+    await expect(ask()).rejects.toBeDefined();
+    expect(finish()!.params[1]).toBe(false);
+    m.queries.length = 0;
+    fetchMock.mockImplementation(async () => message("half", null));
+    await expect(ask()).rejects.not.toBeInstanceOf(AIPlainError); // the SDK refuses it; callers show their generic retry
+    expect(finish()!.params[1]).toBe(false);
+  });
+
+  it("L.35 an answer cut off at max_tokens: plain words, no partial text; charged, so released at once", async () => {
+    fetchMock.mockImplementation(async () => message("half an ans", "max_tokens"));
+    const e = await ask().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AITooLongError);
+    expect((e as Error).message).toBe("That request was too long for one ask. Try a smaller selection.");
+    expect(finish()!.params[1]).toBe(true);
   });
 });

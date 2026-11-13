@@ -81,6 +81,25 @@ describe("L.29 a quick ask is paid by the asker", () => {
   });
 });
 
+describe("L.33 at most 4 quick asks running per person", () => {
+  it("a fifth ask while 4 are running is refused, nothing held; one finishing (or going stale) lets the next in", async () => {
+    const holds = async () => Number((await one<{ n: string }>(`select count(*) as n from public.holds h join public.ai_jobs j on j.id = h.job_id where j.invoker_id = $1 and h.status = 'open'`, [alice])).n);
+    const running = [];
+    for (let i = 0; i < 4; i++) running.push(await start(alice, 0.001));
+    const held = await holds();
+    expect(await attempt(() => start(alice, 0.001))).toMatch(/Too many quick asks running/);
+    expect(await holds()).toBe(held);
+    await svc(`select public.quick_ask_finish($1, true)`, [running[0]!.job]);
+    const fifth = await start(alice, 0.001);
+    // A job whose finish never ran stops counting after 15 minutes (its key's lifetime).
+    await db.query(`update public.ai_jobs set created_at = now() - interval '16 minutes' where id = $1`, [running[1]!.job]);
+    const sixth = await start(alice, 0.001);
+    expect(await attempt(() => start(alice, 0.001))).toMatch(/Too many quick asks running/);
+    expect(await attempt(() => start(bob, 0.0001).then((r) => svc(`select public.quick_ask_finish($1, true)`, [r.job])))).toBe("ok"); // per person
+    for (const j of [running[1]!, running[2]!, running[3]!, fifth, sixth]) await svc(`select public.quick_ask_finish($1, true)`, [j.job]);
+  });
+});
+
 describe("L.32 finishing a quick ask", () => {
   it("settled: released at once, the capture stays charged, the key stops working", async () => {
     const before = await balance(alice);

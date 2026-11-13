@@ -5,7 +5,9 @@ import {
   quickAskBody,
   quickAskMaxTokens,
   quickAskModel,
+  quickAskWorstMs,
   quickAskWorstUsd,
+  QUICK_ASK_ACTION_MS,
   type AIProvider,
   type GenerateOptions,
   type GenerateResult,
@@ -56,8 +58,24 @@ export class NotEnoughCreditError extends AICreditError {
 
 export class BalanceOwedError extends AICreditError {
   constructor() {
-    super("Your account has a balance owed (a payment was refunded or disputed). Clear it on your Credit page to keep asking.");
+    super("Your account has a balance owed. Add credit to keep asking.");
     this.name = "BalanceOwedError";
+  }
+}
+
+/** The ask can't finish within one action's time, or its answer was cut off at max_tokens (§11.6). */
+export class AITooLongError extends AIPlainError {
+  constructor() {
+    super("That request was too long for one ask. Try a smaller selection.");
+    this.name = "AITooLongError";
+  }
+}
+
+/** The person already has the most asks running at once (L.33). */
+export class AITooManyAsksError extends AIPlainError {
+  constructor() {
+    super("You have several AI asks running. Wait for them to finish, then ask again.");
+    this.name = "AITooManyAsksError";
   }
 }
 
@@ -87,15 +105,18 @@ export class AINotApprovedError extends AIPlainError {
   }
 }
 
-/** A credit error from the ledger's own words (ledger_hold), else null. */
-function creditError(message: string): AICreditError | null {
+/** A refusal from the ledger's own words (ledger_hold, quick_ask_start) the person can act on, else null. */
+function startError(message: string): AIPlainError | null {
   if (/Not enough credit/i.test(message)) return new NotEnoughCreditError();
   if (/outstanding balance/i.test(message)) return new BalanceOwedError();
+  if (/Too many quick asks running/i.test(message)) return new AITooManyAsksError();
   return null;
 }
 
 class LedgerProvider implements AIProvider {
   readonly name = "gateway";
+  /** All of this action's asks end by then (§11.6, L.34): one budget across its calls, inside the page's 300 s. */
+  private readonly deadline = Date.now() + QUICK_ASK_ACTION_MS;
   constructor(
     private readonly supabase: SupabaseClient,
     private readonly ctx: { userId: string; packageId: string; kind: string },
@@ -117,6 +138,11 @@ class LedgerProvider implements AIProvider {
     const model = quickAskModel(this.ctx.kind);
     const body = quickAskBody(model, quickAskMaxTokens(this.ctx.kind, options.maxOutputTokens), options);
 
+    // An ask that might not finish in the time left is refused before anything is held (L.34): a call cut off by the
+    // page's limit would still be charged at the gateway, and asking again would be charged again.
+    const left = this.deadline - Date.now();
+    if (quickAskWorstMs(body) > left) throw new AITooLongError();
+
     // The hold first: refused → no key, no call (L.31). The payer is the session's user, never the request's (L.11).
     let job: string;
     try {
@@ -127,19 +153,24 @@ class LedgerProvider implements AIProvider {
       job = rows[0]!.job;
     } catch (e) {
       const msg = (e as Error).message;
-      const credit = creditError(msg);
-      if (credit) throw credit;
+      const plain = startError(msg);
+      if (plain) throw plain;
       console.error(`[ai] quick ask not started: ${msg}`);
       throw new AINotConfiguredError();
     }
 
     const calls = callTracker();
     let settled = false;
+    const cutOff = new AbortController();
+    const timer = setTimeout(() => cutOff.abort(), Math.max(1, this.deadline - Date.now()));
     try {
       const key = await mintGatewayKey(sql, job, [model], 15);
       // No retries: one key, one job, one call (a retry would be a second call on a hold sized for one).
-      const client = new Anthropic({ apiKey: key, baseURL: gateway.replace(/\/$/, ""), maxRetries: 0, timeout: 240_000, fetch: calls.fetch });
-      const m = await calls.guard(() => client.messages.create(body));
+      // Streamed (L.34): the gateway charges a streamed call before it ends the stream, so a stream read to its end is
+      // charged. The guard spans the whole stream, so the settle rule sees the call end, not just its headers. The
+      // deadline is what is left of the action's time; a call cut off by it keeps the settle delay.
+      const client = new Anthropic({ apiKey: key, baseURL: gateway.replace(/\/$/, ""), maxRetries: 0, timeout: left, fetch: calls.fetch });
+      const m = await calls.guard(() => client.messages.stream(body, { signal: cutOff.signal }).finalMessage());
       settled = calls.clean();
       const text = m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
       // Usage row for /admin (who, what kind, which model, how many tokens; no prompt or answer). Best-effort.
@@ -155,8 +186,11 @@ class LedgerProvider implements AIProvider {
         output_tokens: m.usage.output_tokens,
       });
       if (logError) console.error(`[ai] usage log insert failed: ${logError.message}`);
+      // Cut off at max_tokens: a partial answer is no answer (L.35). Charged and released like any finished call.
+      if (m.stop_reason === "max_tokens") throw new AITooLongError();
       return { text, model: m.model, usage: { inputTokens: m.usage.input_tokens, outputTokens: m.usage.output_tokens } };
     } finally {
+      clearTimeout(timer);
       // Released at once when the call came back normally; otherwise after the settle delay (or the orphan sweep).
       await sql.query(`select public.quick_ask_finish($1::uuid, $2)`, [job, settled])
         .catch((e) => console.error(`[ai] quick_ask_finish: ${(e as Error).message}`));
