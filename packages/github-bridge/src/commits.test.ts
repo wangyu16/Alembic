@@ -55,3 +55,38 @@ describe("listBranchActivity (door-c-v3 §4: the sweep's pusher)", () => {
     ]);
   });
 });
+
+describe("listBranches and getCommitFiles (door-c-v3 §3: every public ref, every pushed commit)", () => {
+  it("lists branches with their heads", async () => {
+    let calledUrl = "";
+    const fetchImpl: FetchLike = async (url) => {
+      calledUrl = url;
+      return ok([{ name: "main", commit: { sha: "a".repeat(40) } }, { name: "draft", commit: { sha: "b".repeat(40) } }]);
+    };
+    const res = await new GitHubClient("t", fetchImpl).listBranches(coords);
+    expect(calledUrl).toBe("https://api.github.com/repos/edu/thermo-oer/branches?per_page=100");
+    expect(res).toEqual([{ name: "main", sha: "a".repeat(40) }, { name: "draft", sha: "b".repeat(40) }]);
+  });
+
+  it("maps one commit's files: added, modified, removed, a rename as both", async () => {
+    let calledUrl = "";
+    const fetchImpl: FetchLike = async (url) => {
+      calledUrl = url;
+      return ok({ files: [
+        { filename: "private/instructor/key.md", status: "added" },
+        { filename: "README.md", status: "modified" },
+        { filename: "old.md", status: "removed" },
+        { filename: "private/x.md", status: "renamed", previous_filename: "study-guide/x.md" },
+      ] });
+    };
+    const res = await new GitHubClient("t", fetchImpl).getCommitFiles(coords, "c".repeat(40));
+    expect(calledUrl).toBe(`https://api.github.com/repos/edu/thermo-oer/commits/${"c".repeat(40)}?per_page=300`);
+    expect(res).toEqual({ truncated: false, files: [
+      { path: "private/instructor/key.md", status: "added" },
+      { path: "README.md", status: "modified" },
+      { path: "old.md", status: "removed" },
+      { path: "study-guide/x.md", status: "removed" },
+      { path: "private/x.md", status: "added" },
+    ] });
+  });
+});

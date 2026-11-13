@@ -103,15 +103,16 @@ export function assertPathAllowedInPublicRepo(path: string): void {
 }
 
 /**
- * Is this path in the private space (Door C's leak check, door-c-v3 §3)? Decided by place only: an unclassifiable
- * path is not private (it is simply not a course file), never by what a file says.
+ * Is this path in the private space (Door C's leak check, door-c-v3 §3)? Decided by place only, never by what a file
+ * says: by the raw first segment of the path, so a name the contract would refuse (a `%`, a control character, an
+ * over-long or non-NFC name) under a private folder is still private (G5 r1 M3). A root file is never private.
  */
 export function inPrivateSpace(path: string): boolean {
-  try {
-    return spaceForPathV3(path) === "private";
-  } catch {
-    return false;
-  }
+  if (typeof path !== "string") return false;
+  const cut = path.indexOf("/");
+  if (cut <= 0 || cut === path.length - 1) return false;
+  const first = path.slice(0, cut);
+  return Object.prototype.hasOwnProperty.call(SPACE_DIRS_V3, first) && SPACE_DIRS_V3[first] === "private";
 }
 
 /**

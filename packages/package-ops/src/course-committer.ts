@@ -98,6 +98,13 @@ export interface QueueStore {
   /** Record the commits built for this attempt, before the ref moves. */
   recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
   /**
+   * Where rows may be built (door-c-v3 §2, G5 r1 H1b): the head must be, or descend from, each of these commits
+   * (Alembic's own last commit, or the head Door C last finished handling when that came later). A head that doesn't
+   * is a change made on GitHub Door C hasn't handled yet (a force-push that dropped Alembic's work): the row waits.
+   * Not given (or empty): no check.
+   */
+  lineAnchors?(packageId: string): Promise<string[]>;
+  /**
    * Write batching (write-batching-v3 rule 1): claim the row `next` would return once the rows in `claimed` are
    * finished, but only when it is a `sync` row that is queued (or due for retry) and depends on nothing; otherwise
    * claim nothing (the batch ends where that row stands). Claimed exactly as `next` claims a row.
@@ -324,6 +331,26 @@ export interface ProcessOptions {
   claim?: { holder: string; fence: string };
   /** The row's deep landed check was already made in this attempt (a batch decided again): look at recent history only. */
   landedChecked?: boolean;
+  /** The head this attempt builds on was already checked against Door C's line (a batch checks its start once). */
+  lineChecked?: boolean;
+}
+
+/** Why a row waits while a change made on GitHub is being checked (door-c-v3 §2): plain words, the save stays "saving". */
+export const WAITING_FOR_DOOR_C = "waiting while changes made on GitHub are checked";
+
+/**
+ * Door C's line (door-c-v3 §2, G5 r1 H1b): a row is never built on a head that doesn't descend from Alembic's last
+ * commit until Door C has handled the push that made it (a force-push that dropped Alembic's work would otherwise be
+ * built on, and the lost version never restored). Door C's own restore (a forced system row) is what handles it, so it
+ * is never held. Null: go ahead.
+ */
+async function offLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, opts: ProcessOptions): Promise<RowResult | null> {
+  if (opts.lineChecked || (row.kind === "system" && row.payload.force === true) || !store.lineAnchors || !repo.isAncestor) return null;
+  const anchors = await store.lineAnchors(row.packageId);
+  for (const a of anchors) {
+    if (a !== head && !(await repo.isAncestor(a, head))) return { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30 };
+  }
+  return null;
 }
 
 /**
@@ -376,6 +403,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
 
     for (let round = 0; round < MAX_REDECIDE; round++) {
       const head = await repo.head();
+      const waiting = await offLine(row, store, repo, head, opts);
+      if (waiting) return waiting;
       const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
       // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
       const special = await decideFilesOnTree(row, store, repo, head);
@@ -756,6 +785,8 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
     if (!repo.listPaths) return { status: "failed", error: "this repository can't list files" };
     for (let round = 0; round < MAX_REDECIDE; round++) {
       const head = await repo.head();
+      const waiting = await offLine(row, store, repo, head, opts);
+      if (waiting) return waiting;
       const [manifestText, paths] = await Promise.all([repo.readFile(head, "alembic.json"), repo.listPaths(head)]);
       // What some operations need from the repo: the removed chapter as it was, the current citation file.
       const ctx: Parameters<typeof applyCourseOp>[4] = {};
@@ -1141,8 +1172,12 @@ async function drainBatch(
     const earlier = results; // the previous round's decisions (rows found already landed stay so)
     results = [];
     stopAt = null;
+    let lineWait: RowResult | null = null;
     try {
       start = await repo.head();
+      // Door C's line (door-c-v3 §2), checked once on the head the batch starts from: its rows build on that head or
+      // on the batch's own commits on top of it.
+      lineWait = await offLine(rows[0]!, store, repo, start, opts);
     } catch (e) {
       if (!(await renew())) return leaseLost;
       let finished = 0;
@@ -1161,6 +1196,21 @@ async function drainBatch(
         }
       }
       if (round === 0) for (const row of rows.slice(1)) await putBack(row);
+      if (carry) await putBack(carry);
+      return { finished, stop: true };
+    }
+    if (lineWait) {
+      // A change made on GitHub not handled yet: the whole batch waits, the front row as one by one, the rest uncounted.
+      if (!(await renew())) return leaseLost;
+      let finished = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const r = earlier[i];
+        if (r?.status === "done" && r.result.recovered === true) {
+          await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, at: r.result.at ?? r.result.commits.at(-1) ?? r.result.head } });
+          finished++;
+        } else if (i === 0 && round === 0) await finishRow(store, rows[0]!, holder, fence, lineWait);
+        else await putBack(rows[i]!);
+      }
       if (carry) await putBack(carry);
       return { finished, stop: true };
     }
@@ -1198,7 +1248,7 @@ async function drainBatch(
       }
       before.push(b.state.head);
       // A batch decided again: each row's deep landed check was made in the first round (round 3 LOW).
-      const r = await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true } : opts, claim);
+      const r = await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true, lineChecked: true } : { ...opts, lineChecked: true }, claim);
       results.push(r);
       if (r.status === "retry") {
         b.state.sealed = true; // an abandoned attempt can't add to the batch any more

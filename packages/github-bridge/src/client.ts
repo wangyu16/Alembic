@@ -701,6 +701,42 @@ export class GitHubClient {
     }));
   }
 
+  /**
+   * The repository's branches and their heads (Door C's leak check, door-c-v3 §3: every public ref is checked before
+   * a leak closes). One page of at most 100.
+   */
+  async listBranches(coords: RepoCoords, perPage = 100): Promise<Array<{ name: string; sha: string }>> {
+    const data = await this.request<Array<{ name: string; commit: { sha: string } }>>(
+      "GET",
+      `/repos/${coords.owner}/${coords.repo}/branches?per_page=${perPage}`,
+    );
+    return data.map((b) => ({ name: b.name, sha: b.commit.sha }));
+  }
+
+  /**
+   * The files one commit changed against its first parent (Door C: a private file in an intermediate commit of a
+   * push, door-c-v3 §3). GitHub lists at most 300 files here; `truncated` says the list may be cut short.
+   */
+  async getCommitFiles(
+    coords: RepoCoords,
+    sha: string,
+  ): Promise<{ files: Array<{ path: string; status: "added" | "modified" | "removed" }>; truncated: boolean }> {
+    const data = await this.request<{ files?: Array<{ filename: string; status: string; previous_filename?: string }> }>(
+      "GET",
+      `/repos/${coords.owner}/${coords.repo}/commits/${encodeURIComponent(sha)}?per_page=300`,
+    );
+    const files: Array<{ path: string; status: "added" | "modified" | "removed" }> = [];
+    for (const f of data.files ?? []) {
+      if (f.status === "removed") files.push({ path: f.filename, status: "removed" });
+      else if (f.status === "added" || f.status === "copied") files.push({ path: f.filename, status: "added" });
+      else if (f.status === "renamed") {
+        if (f.previous_filename) files.push({ path: f.previous_filename, status: "removed" });
+        files.push({ path: f.filename, status: "added" });
+      } else files.push({ path: f.filename, status: "modified" });
+    }
+    return { files, truncated: (data.files?.length ?? 0) >= 300 };
+  }
+
   /** Resolve a ref (e.g. "heads/gh-pages") to a commit sha, or null if absent. */
   async getRefSha(coords: RepoCoords, ref: string): Promise<string | null> {
     try {

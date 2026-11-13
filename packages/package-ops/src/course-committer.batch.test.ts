@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Role } from "@alembic/package-contract";
-import { BATCH_MAX, drainCourse, HeadMoved, MAX_ATTEMPTS, processRow, type ChainEntry, type QueueRow, type QueueStore, type RowStatus, type WorkingRepo } from "./course-committer";
+import { BATCH_MAX, drainCourse, HeadMoved, MAX_ATTEMPTS, processRow, WAITING_FOR_DOOR_C, type ChainEntry, type QueueRow, type QueueStore, type RowStatus, type WorkingRepo } from "./course-committer";
 
 const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const sg = (...s: string[]) => "# T\n\n" + s.map((x, i) => `## S${i}\n\n${x}\n\n`).join("");
@@ -766,5 +766,57 @@ describe("applying waiting saves together (write-batching-v3)", () => {
       expect([batching, q.row("r1").status, (q.row("r1").result as { recovered?: boolean }).recovered]).toEqual([batching, "done", true]);
       expect(repo.history().filter((c) => c.message.includes("Alembic-Write: r1\n"))).toHaveLength(1);
     }
+  });
+});
+
+describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
+  it("[DC.13] a head that dropped Alembic's last commit is never built on until Door C handled it; Door C's own restore is; then saves go on (one by one and in a batch)", async () => {
+    for (const batching of [false, true]) {
+      const { repo, q } = setup(batching);
+      q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
+      await drainCourse(P, "w", q, repo);
+      const mine = repo.headSha; // Alembic's last commit
+      let anchors = [mine];
+      (q as QueueStore).lineAnchors = async () => anchors;
+      // Someone rewrites the course on GitHub: the new head doesn't hold Alembic's last commit.
+      repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, sg("rewritten", "two", "three")], ["concepts/gases.md", "plan\n"]]), message: "rewrite" });
+      repo.headSha = "rw";
+      q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
+      q.add(sync("r3", "co", "study-guide/other.md", null, "# Other\n"));
+      await drainCourse(P, "w", q, repo);
+      expect(repo.headSha).toBe("rw"); // nothing built on it
+      expect(q.row("r2").status).toBe("retry");
+      expect(q.row("r2").error).toBe(WAITING_FOR_DOOR_C);
+      expect(q.row("r3").status).toBe("queued");
+      // Door C's restore (a forced system row) is what handles it: it is never held.
+      q.add({ id: "u1", packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, files: [{ path: G, baseVersion: null, text: sg("ONE", "two", "three") }] } }, 1);
+      q.due();
+      await drainCourse(P, "w", q, repo, 1);
+      expect(q.row("u1").status).toBe("done");
+      expect(repo.file(G)).toBe(sg("ONE", "two", "three"));
+      // Its commit is Alembic's last: the saves go on.
+      anchors = [repo.headSha];
+      q.due();
+      await drainCourse(P, "w", q, repo);
+      expect([q.row("r2").status, q.row("r3").status]).toEqual(["done", "done"]);
+      expect(repo.file("study-guide/new.md")).toBe("# New\n");
+    }
+  });
+
+  it("[DC.13] an ordinary push on top of Alembic's last commit is built on as before; no anchor known: no check", async () => {
+    const { repo, q } = setup(false);
+    q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
+    await drainCourse(P, "w", q, repo);
+    (q as QueueStore).lineAnchors = async () => [repo.headSha];
+    repo.push({ "study-guide/x.md": "x" });
+    q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("r2").status).toBe("done");
+    (q as QueueStore).lineAnchors = async () => [];
+    repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, base]]), message: "rewrite" });
+    repo.headSha = "rw";
+    q.add(sync("r3", "co", "study-guide/other.md", null, "# Other\n"));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("r3").status).toBe("done");
   });
 });

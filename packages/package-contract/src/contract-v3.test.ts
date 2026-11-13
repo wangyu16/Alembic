@@ -213,4 +213,11 @@ describe("DC.12 the leak check decides by place only (door-c-v3 §3)", () => {
     expect(inPrivateSpace("Private/answers.md")).toBe(false); // not a course place at all
     expect(inPrivateSpace("../private/x.md")).toBe(false);
   });
+  it("[DC.12] a name the contract would refuse is still private when it sits in a private folder (G5 r1 M3)", () => {
+    for (const p of ["private/instructor/answers 100%.md", "private/instructor/a\u0001b.md", `private/instructor/${"x".repeat(300)}.md`,
+      "private/instructor/e\u0301.md", "private//x.md", "private/instructor/../../x.md", "private/x\\y.md"]) expect(inPrivateSpace(p)).toBe(true);
+    expect(inPrivateSpace("private")).toBe(false); // a root file of that name: not a place
+    expect(inPrivateSpace("private/")).toBe(false);
+    expect(inPrivateSpace("constructor/x.md")).toBe(false);
+  });
 });

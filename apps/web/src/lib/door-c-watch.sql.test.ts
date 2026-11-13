@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { CompareIncompleteError, GitHubError } from "@alembic/github-bridge";
 import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
-import { doorCPass, doorCSweep, LEAK_PUBLISH_REASON, MAX_RESTORE_FILES, openLeak, SWEEP_BATCH, type DoorCClient, type DoorCConfig } from "../../../worker/src/door-c-loop";
+import { SqlQueueStore } from "@alembic/package-ops";
+import { doorCPass, doorCSweep, LEAK_PUBLISH_REASON, MAX_RESTORE_FILES, openLeak, SWEEP_BATCH, SWEEP_BATCH_MAX, SWEEP_PER_INSTALLATION, sweepBatch, type DoorCClient, type DoorCConfig } from "../../../worker/src/door-c-loop";
 import { publishPass } from "../../../worker/src/publish-loop";
 import { siteBuildPass } from "../../../worker/src/site-build-loop";
 
@@ -28,6 +29,8 @@ class FakeRepo {
   commits = new Map<string, Commit>();
   blobs = new Map<string, Uint8Array>();
   tags = new Map<string, string>();
+  /** Branches other than main. */
+  branches = new Map<string, string>();
   main: string | null = null;
   activity: Array<{ before: string; after: string; type: string; login: string | null }> = [];
   /** A commit on `parent` changing `files` (null deletes); moves main unless told not to. */
@@ -49,6 +52,15 @@ class FakeRepo {
     for (let x: string | null = b; x; x = this.commits.get(x)?.parent ?? null) if (x === a) return true;
     return false;
   }
+  /** What a commit changed against its parent. */
+  diff(sha: string): Array<{ path: string; status: "added" | "modified" | "removed" }> {
+    const c = this.commits.get(sha)!;
+    const a = c.parent ? this.commits.get(c.parent)!.files : new Map<string, { sha: string }>();
+    const out: Array<{ path: string; status: "added" | "modified" | "removed" }> = [];
+    for (const [p, e] of c.files) if (!a.has(p)) out.push({ path: p, status: "added" }); else if (a.get(p)!.sha !== e.sha) out.push({ path: p, status: "modified" });
+    for (const p of a.keys()) if (!c.files.has(p)) out.push({ path: p, status: "removed" });
+    return out;
+  }
 }
 
 /** A fake GitHub client over named repos, counting calls by method. */
@@ -68,9 +80,25 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
       const repo = r(co.repo);
       const out = [];
       for (let x: string | null = opts.sha ?? repo.main; x && out.length < (opts.perPage ?? 20); x = repo.commits.get(x)?.parent ?? null) {
+        if (opts.path && !repo.diff(x).some((d) => d.path === opts.path)) continue; // only commits that touched it
         out.push({ sha: x, message: "", date: "", login: null });
       }
       return out;
+    },
+    async listBranches(co) {
+      calls.push("listBranches");
+      const repo = r(co.repo);
+      return [...(repo.main ? [{ name: "main", sha: repo.main }] : []), ...[...repo.branches].map(([name, sha]) => ({ name, sha }))];
+    },
+    async listTags(co) {
+      calls.push("listTags");
+      return [...r(co.repo).tags].map(([name, commitSha]) => ({ name, commitSha }));
+    },
+    async getCommitFiles(co, sha) {
+      calls.push("getCommitFiles");
+      const repo = r(co.repo);
+      commitOf(repo, sha);
+      return { files: repo.diff(sha), truncated: false };
     },
     async isAncestor(co, a, b) { calls.push("isAncestor"); return r(co.repo).isAncestor(a, b); },
     async compareCommits(co, base, head) {
@@ -143,11 +171,11 @@ async function own(packageId: string, sha: string) {
 }
 
 let evN = 0;
-async function push(repo: string, i: { before: string; after: string; forced?: boolean; pusher?: string; commits?: string[] }) {
+async function push(repo: string, i: { before: string; after: string; forced?: boolean; pusher?: string; commits?: string[]; ref?: string }) {
   const id = `00000000-0000-0000-0000-${(++evN).toString(16).padStart(12, "0")}`;
   await db.query(`insert into public.github_events (delivery_id, event, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids)
-                  values ($1, 'push', $2, 'refs/heads/main', $3, $4, $5, $6, $7::text[])`,
-    [id, `yu/${repo}`, i.before, i.after, i.forced ?? false, i.pusher ?? "mallory", i.commits ?? [i.after]]);
+                  values ($1, 'push', $2, $8, $3, $4, $5, $6, $7::text[])`,
+    [id, `yu/${repo}`, i.before, i.after, i.forced ?? false, i.pusher ?? "mallory", i.commits ?? [i.after], i.ref ?? "refs/heads/main"]);
   return id;
 }
 
@@ -338,9 +366,12 @@ describe("the catch-up sweep (door-c-v3 §4)", () => {
     await notDue(); // courses from other tests are not due
     const c = await course();
     gh.calls.length = 0;
-    expect(await doorCSweep(cfg)).toBe(0);
+    // The working head is the baseline; the public head is checked once for private files (G5 r1 M4), then recorded.
+    expect(await doorCSweep(cfg)).toBe(1);
     expect(gh.calls).toEqual(["getRefSha", "getRefSha"]);
+    await doorCPass(cfg);
     expect(await watch(c.id)).toMatchObject({ working_head: c.a0, public_head: c.p0 });
+    expect(await items(c.id)).toEqual([]);
     // Not due again for 15 minutes.
     gh.calls.length = 0;
     await doorCSweep(cfg);
@@ -410,6 +441,240 @@ describe("the catch-up sweep (door-c-v3 §4)", () => {
   });
 });
 
+describe("gate G5 round 1 (door-c-v3 §8)", () => {
+  const notDue = () => db.query(`insert into public.course_watch (package_id, swept_at) select id, now() from public.packages
+                                  on conflict (package_id) do update set swept_at = now()`);
+  const snapshots = async (pkg: string) => (await db.query<{ commit_sha: string }>(`select commit_sha from public.course_snapshots where package_id = $1 order by created_at`, [pkg])).rows.map((r) => r.commit_sha);
+  const ZERO = "0".repeat(40);
+
+  it("[DC.13] a save that landed on a rewritten head before Door C handled it: the lost version is still kept and put back; a course being saved doesn't count against the push", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic work, latest\n", "study-guide/ch2.md": "# Two from Alembic\n" });
+    await own(c.id, a1);
+    await db.query(`insert into public.course_watch (package_id, working_head, working_seen_at) values ($1, $2, now() - interval '1 hour')`, [c.id, a1]);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    // The committer's line is Alembic's last commit until Door C has handled the rewrite (it holds saves meanwhile).
+    expect(await new SqlQueueStore(cfg.sql).lineAnchors(c.id)).toEqual([a1]);
+    // A change being saved: Door C waits, and the push's tries are not used up by it.
+    await db.query(`insert into public.write_queue (package_id, kind, payload, idem_key, status) values ($1, 'system', '{}', 'system:busy-dc13', 'processing')`, [c.id]);
+    for (let n = 0; n < 12; n++) await doorCPass(cfg);
+    const ev = (await db.query<{ attempts: number; processed_at: string | null }>(`select attempts, processed_at from public.github_events where after_sha = $1`, [f])).rows[0]!;
+    expect(ev).toEqual({ attempts: 0, processed_at: null });
+    // The save lands on the rewritten head anyway (a save already past the committer's check).
+    const save = c.working.commit(f, { "study-guide/ch3.md": "# Teacher's new page\n" });
+    await db.query(`update public.write_queue set status = 'done', result = $2::text::jsonb, finished_at = now() where package_id = $1 and idem_key = 'system:busy-dc13'`, [c.id, JSON.stringify({ commits: [save] })]);
+    await doorCPass(cfg);
+    expect(await snapshots(c.id)).toEqual([a1]);
+    const undo = await rows(c.id, `system:undo:${f}`);
+    expect(undo).toHaveLength(1);
+    const byPath = new Map(undo[0]!.payload.files.map((x) => [x.path, x.text]));
+    expect(byPath.get("study-guide/ch1.md")).toBe("# Alembic work, latest\n");
+    expect(byPath.get("study-guide/ch2.md")).toBe("# Two from Alembic\n");
+    expect(byPath.has("study-guide/ch3.md")).toBe(false); // the teacher's save stays
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+  });
+
+  it("[DC.13] the committer's line moves to the rewritten head once Door C has handled it", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    const store = new SqlQueueStore(cfg.sql);
+    expect(await store.lineAnchors(c.id)).toEqual([a1]);
+    await doorCPass(cfg);
+    expect(await store.lineAnchors(c.id)).toEqual([f]); // the restore row is built on it next
+  });
+
+  it("[DC.13] the sweep finds a rewrite under a save of Alembic's: the rewrite is the event, the lost version is restored", async () => {
+    await notDue();
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch2.md": "# Two from Alembic\n" });
+    await own(c.id, a1);
+    await db.query(`insert into public.course_watch (package_id, working_head, public_head, swept_at, working_seen_at) values ($1, $2, $3, now() - interval '1 hour', now() - interval '1 hour')`, [c.id, a1, c.p0]);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    const save = c.working.commit(f, { "study-guide/ch3.md": "# Teacher\n" });
+    await own(c.id, save);
+    c.working.activity = [{ before: f, after: save, type: "push", login: BOT }, { before: a1, after: f, type: "force_push", login: "mallory" }];
+    expect(await doorCSweep(cfg)).toBe(1);
+    const ev = (await db.query<{ after_sha: string; forced: boolean; pusher_login: string }>(`select after_sha, forced, pusher_login from public.github_events where repo_full_name = $1`, [`yu/${c.wName}`])).rows[0]!;
+    expect(ev).toEqual({ after_sha: f, forced: true, pusher_login: "mallory" });
+    await doorCPass(cfg);
+    expect(await snapshots(c.id)).toEqual([a1]);
+    expect((await rows(c.id, `system:undo:${f}`))[0]!.payload.files).toEqual([
+      { path: "study-guide/ch1.md", baseVersion: null, text: "# One\n" }, { path: "study-guide/ch2.md", baseVersion: null, text: "# Two from Alembic\n" }]);
+  });
+
+  it("[DC.3] a crash after the restore row, before its item; the restore lands; the push handled again: one snapshot, at the lost version (G5 r1 L1)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    const ev = await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    await db.query(`delete from public.needs_you where package_id = $1`, [c.id]);
+    await db.query(`update public.github_events set processed_at = null where delivery_id = $1`, [ev]);
+    const r = c.working.commit(f, { "study-guide/ch1.md": "# Alembic\n" });
+    await db.query(`update public.write_queue set status = 'done', result = $2::text::jsonb, finished_at = now() where package_id = $1 and idem_key = $3`, [c.id, JSON.stringify({ commits: [r] }), `system:undo:${f}`]);
+    await doorCPass(cfg);
+    expect(await snapshots(c.id)).toEqual([a1]);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+  });
+
+  it("[DC.14] an undone push never comes back through a restore: not while its undo waits, nor from a head built on it", async () => {
+    const c = await course();
+    const h1 = c.working.commit(c.a0, { ".alembic/evil.json": "{\"x\":1}" });
+    await push(c.wName, { before: c.a0, after: h1 });
+    const h2 = c.working.commit(h1, { "study-guide/ch1.md": "# ok edit\n" });
+    await push(c.wName, { before: h1, after: h2, pusher: "yu" });
+    await doorCPass(cfg);
+    expect(await rows(c.id, `system:undo:${h1}`)).toHaveLength(1);
+    const x = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: h2, after: x, forced: true });
+    await doorCPass(cfg);
+    for (const row of await rows(c.id, `system:undo:${x}`)) expect(row.payload.files.map((f) => f.path)).not.toContain(".alembic/evil.json");
+    expect(c.working.tags.size).toBe(0); // the course as Alembic last had it is still in the history: nothing lost
+
+    // Its undo landed (the fix is in the history of the accepted head): that head is put back again.
+    const d = await course();
+    const k1 = d.working.commit(d.a0, { ".alembic/evil.json": "{}" });
+    await push(d.wName, { before: d.a0, after: k1 });
+    await doorCPass(cfg);
+    const fix = d.working.commit(k1, { ".alembic/evil.json": null });
+    await db.query(`update public.write_queue set status = 'done', result = $2::text::jsonb, finished_at = now() where package_id = $1 and idem_key = $3`, [d.id, JSON.stringify({ commits: [fix] }), `system:undo:${k1}`]);
+    const k2 = d.working.commit(fix, { "study-guide/ch1.md": "# Accepted edit\n" });
+    await push(d.wName, { before: fix, after: k2, pusher: "yu", commits: [k2] });
+    await doorCPass(cfg);
+    const y = d.working.commit(d.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(d.wName, { before: k2, after: y, forced: true });
+    await doorCPass(cfg);
+    expect((await rows(d.id, `system:undo:${y}`))[0]!.payload.files).toEqual([{ path: "study-guide/ch1.md", baseVersion: null, text: "# Accepted edit\n" }]);
+  });
+
+  it("[DC.15] a private file already in the public copy before the first sweep is found by the first look", async () => {
+    await notDue();
+    const c = await course();
+    await db.query(`update public.course_watch set swept_at = null where package_id = $1`, [c.id]);
+    c.pub.commit(c.p0, { "private/instructor/key.md": "answers" });
+    await doorCSweep(cfg);
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    const its = await items(c.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.payload.title).toBe("Private files are in the public copy of this course on GitHub");
+    expect((await watch(c.id))!.public_head).toBe(c.pub.main);
+  });
+
+  it("[DC.16] a private file only in an earlier commit of a push is found; one with a name the contract refuses too", async () => {
+    const c = await course();
+    const p1 = c.pub.commit(c.p0, { "private/instructor/key.md": "answers" });
+    const p2 = c.pub.commit(p1, { "private/instructor/key.md": null });
+    await push(c.pName, { before: c.p0, after: p2, commits: [p1, p2] });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await watch(c.id))!).toMatchObject({ leak_paths: ["private/instructor/key.md"], leak_commits: [p1] });
+
+    const d = await course();
+    const q1 = d.pub.commit(d.p0, { "private/instructor/answers 100%.md": "answers" });
+    await push(d.pName, { before: d.p0, after: q1 });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, d.id)).toBe(true);
+  });
+
+  it("[DC.8][DC.17] a leak stays open while any earlier version still holds the file, however the head was replaced", async () => {
+    const c = await course();
+    const k1 = c.pub.commit(c.p0, { "private/instructor/key.md": "answers" });
+    const k2 = c.pub.commit(k1, { "README.md": "more" });
+    await push(c.pName, { before: c.p0, after: k2, commits: [k1, k2] });
+    await doorCPass(cfg);
+    expect((await watch(c.id))!.leak_commits).toEqual([k1, k2]);
+    // The leaking head replaced by one without the file, but on top of the commit that brought it in.
+    const k2b = c.pub.commit(k1, { "README.md": "more", "private/instructor/key.md": null });
+    await push(c.pName, { before: k2, after: k2b, forced: true });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toContain(`leak-history:${k2b}`);
+    // A clean public copy: closed.
+    const clean = c.pub.commit(c.p0, { "README.md": "more" });
+    await push(c.pName, { before: k2b, after: clean, forced: true });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(false);
+  });
+
+  it("[DC.18] every branch and tag of the public copy is watched: a private file pushed to another branch opens a leak; a tag still holding one keeps it open", async () => {
+    const c = await course();
+    const b1 = c.pub.commit(c.p0, { "private/instructor/key.md": "answers" }, false);
+    c.pub.branches.set("draft", b1);
+    await push(c.pName, { before: ZERO, after: b1, ref: "refs/heads/draft", commits: [b1] });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await watch(c.id))!.public_head).toBeNull(); // only main is recorded
+    // The branch deleted, but a tag still points at the leaking version: a clean push to main doesn't close it.
+    c.pub.branches.delete("draft");
+    await push(c.pName, { before: b1, after: ZERO, ref: "refs/heads/draft", commits: [] });
+    c.pub.tags.set("v1", b1);
+    const m1 = c.pub.commit(c.p0, { "README.md": "readme 2" });
+    await push(c.pName, { before: c.p0, after: m1, pusher: "yu" });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    // A branch nobody pushed to while Alembic watched, holding another private file: found when closing is checked.
+    c.pub.tags.delete("v1");
+    c.pub.branches.set("old", c.pub.commit(c.p0, { "private/notes.md": "x" }, false));
+    const m2 = c.pub.commit(m1, { "README.md": "readme 3" });
+    await push(c.pName, { before: m1, after: m2, pusher: "yu" });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await watch(c.id))!.leak_paths).toEqual(["private/instructor/key.md", "private/notes.md"]);
+    c.pub.branches.delete("old");
+    const m3 = c.pub.commit(m2, { "README.md": "readme 4" });
+    await push(c.pName, { before: m2, after: m3, pusher: "yu" });
+    await doorCPass(cfg);
+    expect(await openLeak(cfg.sql, c.id)).toBe(false);
+  });
+
+  it("[DC.19] a push that creates the branch is never recorded unchecked", async () => {
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, working_head, working_seen_at) values ($1, $2, now() - interval '1 hour')`, [c.id, c.a0]);
+    const x = c.working.commit(null, { "study-guide/ch1.md": "# Replaced\n" });
+    await push(c.wName, { before: ZERO, after: x });
+    await doorCPass(cfg);
+    expect((await watch(c.id))!.working_head).toBe(c.a0);
+  });
+
+  it("[DC.20] the sweep names the push that made the head: the App's own push to the public copy is Alembic's, not the person's before it", async () => {
+    await notDue();
+    const c = await course();
+    await db.query(`insert into public.course_watch (package_id, working_head, public_head, swept_at) values ($1, $2, $3, now() - interval '1 hour')`, [c.id, c.a0, c.p0]);
+    const p1 = c.pub.commit(c.p0, { "study-guide/ch1.md": "# One, published\n" });
+    c.pub.activity = [{ before: c.p0, after: p1, type: "push", login: BOT }, { before: "x", after: c.p0, type: "push", login: "yu" }];
+    expect(await doorCSweep(cfg)).toBe(1);
+    expect((await db.query<{ pusher_login: string }>(`select pusher_login from public.github_events where delivery_id = $1`, [`sweep:yu/${c.pName}:${p1}`])).rows[0]!.pusher_login).toBe(BOT);
+    await doorCPass(cfg);
+    expect(await items(c.id)).toEqual([]);
+  });
+
+  it("[DC.21] the sweep scales with the number of courses and takes at most a few courses of one installation a pass", async () => {
+    expect(sweepBatch(13)).toBe(SWEEP_BATCH);
+    expect(sweepBatch(3000)).toBe(200); // each of 3,000 courses every 15 minutes
+    expect(sweepBatch(1e6)).toBe(SWEEP_BATCH_MAX);
+    const saved = db;
+    const dbx = await freshDatabase();
+    db = dbx;
+    try {
+      owner = await seedUser(db, "yu");
+      for (let n = 0; n < SWEEP_PER_INSTALLATION + 4; n++) await course();
+      await doorCSweep(cfg);
+      const swept = (await db.query<{ n: number }>(`select count(*)::int as n from public.course_watch where swept_at is not null`)).rows[0]!.n;
+      expect(swept).toBe(SWEEP_PER_INSTALLATION);
+    } finally {
+      db = saved;
+      await dbx.close();
+      owner = (await db.query<{ id: string }>(`select id from public.profiles where github_username = 'yu'`)).rows[0]!.id;
+    }
+  }, 120_000);
+});
+
 describe("what the sweep leaves alone (door-c-v3 §4)", () => {
   let db2: PGlite;
   afterAll(async () => { await db2?.close(); });
@@ -421,7 +686,11 @@ describe("what the sweep leaves alone (door-c-v3 §4)", () => {
     try {
       owner = await seedUser(db, "yu");
       const all: Course[] = [];
-      for (let n = 0; n < SWEEP_BATCH + 3; n++) all.push(await course());
+      for (let n = 0; n < SWEEP_BATCH + 3; n++) {
+        const c = await course();
+        await db.query(`update public.course_installations set installation_id = $2 where package_id = $1`, [c.id, 100 + n]);
+        all.push(c);
+      }
       const [busy, waiting, ...rest] = all;
       await db.query(`insert into public.write_queue (package_id, kind, payload, idem_key, status) values ($1, 'system', '{}', 'system:busy', 'processing')`, [busy!.id]);
       await push(waiting!.wName, { before: waiting!.a0, after: waiting!.a0 });

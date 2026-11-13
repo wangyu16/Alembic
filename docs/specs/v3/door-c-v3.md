@@ -33,12 +33,25 @@ Detected two ways: GitHub's push event says `forced`, or the sweep finds the
 recorded head is no longer in the history of the head (§4) and records the
 event as forced.
 
-The **restore target** is the newest of: Alembic's own last commit
-(`lastOwnCommits`, unchanged), and the recorded `working_head` when it was seen
-before this push and no undo row exists for it (a head whose push was undone
-is never put back). If the target is still in the history of the new head, it
+The **restore target** is the newest of: Alembic's own last commit from
+before the push (of its recent own commits, those that descend from the pushed
+head are skipped: a save that landed on it, or this push's own restore on a
+redelivery), and the recorded `working_head` when it was seen before this push,
+no undo row exists for it, no other push's undo is still waiting, and no
+undone head is in its history without that undo's commit (an undone push is
+never put back). No own commit left: the recorded head alone. If the target is still in the history of the new head, it
 is an ordinary push, checked against **the target** rather than the head it
 replaced (that head may hold what was undone, or be gone from the history).
+
+**The committer holds saves meanwhile.** It never builds on a head that is not
+(or doesn't descend from) Alembic's last commit, or the head Door C last
+finished handling when that was received after Alembic's last commit
+(`lineAnchors`): such a head is a push Door C hasn't handled yet. The row goes
+back to wait ("waiting while changes made on GitHub are checked"; the teacher
+still sees "saving"); Door C's own restore (a forced `system` row) is never
+held. A push Door C sets aside after 10 failures counts as handled. While a
+change of the course is being saved, Door C waits for it without counting it as
+a failure of the push.
 
 Otherwise:
 1. **Nothing is lost:** a snapshot `snapshot/before-github-<7 hex>` (a tag) is
@@ -57,22 +70,29 @@ Otherwise:
 
 ## 3. The public-repo watcher
 
-A push to a course's **public** repo. Alembic's own (the App's login, or a
-Publish run's recorded commit) is checked for private files only; anyone
-else's:
+A push to a course's **public** repo, to **any branch or tag** (only `main` is
+recorded as the public head). Alembic's own (the App's login, or a Publish run's
+recorded commit) is checked for private files only; anyone else's:
 
 - **Leak** (§8.4 #21, §9.4): any file of the head tree in the private space
-  (`inPrivateSpace`, from the package contract). Door C opens a leak on the
+  (`inPrivateSpace`, from the package contract: by the raw first folder of the
+  path, so a name the contract would refuse is still private), or any file a
+  commit of the push added or changed there (each commit's file list, at most
+  20 commits a push: a file one commit added and a later one removed is still
+  in the history). Door C opens a leak on the
   course and raises one urgent item with the step-by-step procedure (delete the
   files from the public copy and its earlier versions, with Alembic support's
   help if wanted; change anything they reveal). While a leak is open,
   **Publish stops** with that reason and **website builds wait**. The site
   build also never takes a private-space file as input (defence in depth).
-- **Closing a leak:** a later public push whose head holds no private-space
-  file closes it **only if** none of the heads where it was seen is still in the
-  head's history (the earlier versions were removed too). Removed only from the
-  current version: the leak stays open and one item says the earlier versions
-  still hold it.
+- **Closing a leak:** a later public push holding no private-space file
+  closes it **only if** no branch or tag holds one: every branch and tag head
+  is listed (one page each), and for each the head's files, each leaked file
+  in its history (GitHub's commits that touched it: any means some version
+  holds it), and the commits where the leak was seen (not in its history).
+  Fail closed: more than 100 branches or tags, more than 20 leaked files, or a
+  cut-short listing keep it open. Still held: one item says the earlier
+  versions still hold it; private files found in other heads join the leak.
 - **Edits to public folders** (no leak): one Edited elsewhere item naming the
   pusher and the pages, saying the changes come into the course at the next
   Publish. **Choice (recommended, recorded):** the bring-in itself stays in
@@ -85,7 +105,7 @@ else's:
 
 ## 4. The catch-up sweep
 
-Every 60 s the worker takes up to 10 courses not swept for 15 minutes (oldest
+Every 60 s the worker takes a batch (below) of courses not swept for 15 minutes (oldest
 first), skipping any course with an unhandled push event or a change being
 saved. Per course:
 
@@ -98,15 +118,25 @@ saved. Per course:
   the head is recorded, nothing else. Otherwise 1 call to GitHub's repository
   activity for the pusher (the build plan's recommended option; unknown →
   "someone"), and a synthetic event is recorded for Door C.
-- **Public repo:** 1 call (`heads/main`). Same as recorded (or, with none
-  recorded, the acknowledged public head) → done. A Publish run's commit →
-  recorded. Otherwise 1 call to the activity for the pusher; Alembic's App →
-  recorded; anyone else → a synthetic event.
+  A forced head that is Alembic's own commit (a save that landed on the
+  rewrite): the event is the newest commit under it that isn't Alembic's (the
+  rewrite itself).
+- **Public repo:** 1 call (`heads/main`). No recorded head yet: the head is
+  checked once (a synthetic event with nothing before it: the head's files are
+  checked for private files, no items for edits), never trusted. Same as
+  recorded (or the acknowledged public head) → done. Otherwise 1 call listing
+  the commits since the recorded head (each checked for private files), and,
+  unless it is a Publish run's commit, 1 call to the activity: the entry whose
+  push ended at the head names the pusher; the App's entry means Alembic's.
 
-Budget: 2 calls per course per 15 minutes when nothing changed (8 an hour, of
-the 5,000 an hour per owner's installation; `load-test-2026-11-06.md`), up to 5
-when something did. 10 courses a minute covers 150 courses per 15 minutes; more
-courses stretch the interval, never the calls per minute.
+Batch: `sweepBatch(n) = clamp(ceil(n / 15), 10, 500)` courses a pass for `n`
+courses, so each is looked at about every 15 minutes, but at most **5 courses of
+one installation** a pass. Budget per installation: 2 calls a course when
+nothing changed (at most 10 a minute, 600 an hour), at most ~7 when something
+did (35 a minute, ~2,100 an hour), well under GitHub's 5,000 an hour per
+installation (`load-test-2026-11-06.md`); Door C's handling of what the sweep
+found adds what any push costs. An installation with more than 75 courses has
+each looked at less often than every 15 minutes; never more calls a minute.
 
 A webhook arriving late for a push the sweep already covered is skipped (its
 head is among the commits a processed sweep event listed), so no item appears
@@ -123,13 +153,22 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 | DC.3 | handling the same forced push twice makes one snapshot, one row, one item | `door-c-watch.sql.test.ts` |
 | DC.4 | too many differing files: nothing written, the snapshot is still made and named in the item | `door-c-watch.sql.test.ts` |
 | DC.5 | the sweep: an unchanged course costs one call per repo; a missed outside push becomes one sweep event Door C handles like a webhook push; a missed force-push is recorded as forced; Alembic's own commits only advance the recorded head | `door-c-watch.sql.test.ts` |
-| DC.6 | the sweep never looks at a course with an unhandled push event or a change being saved, takes at most 10 courses a pass, oldest first | `door-c-watch.sql.test.ts` |
+| DC.6 | the sweep never looks at a course with an unhandled push event or a change being saved, takes at most a batch a pass, oldest first | `door-c-watch.sql.test.ts` |
 | DC.7 | a private-space file pushed to the public repo opens a leak, raises one urgent item, stops Publish, and holds website builds | `door-c-watch.sql.test.ts`, `site-build-loop` claim query in the same test |
 | DC.8 | a leak closes only when the head holds no private file and the commit it was found at is gone from the history; deleting it in a new version keeps it open with an item | `door-c-watch.sql.test.ts` |
 | DC.9 | public-folder edits by a person raise one item naming the pages; Alembic's own public pushes raise nothing | `door-c-watch.sql.test.ts` |
 | DC.10 | a late webhook for a push the sweep already handled raises nothing new | `door-c-watch.sql.test.ts` |
 | DC.11 | the website build never takes a private-space file | `publish-loop.test.ts` (`siteInput`) |
-| DC.12 | `inPrivateSpace` decides by place only (unclassifiable paths are not private) | `contract-v3` test |
+| DC.12 | `inPrivateSpace` decides by place only (unclassifiable paths are not private; a refused name under a private folder is private) | `contract-v3` test, `publish-loop.test.ts` |
+| DC.13 | a rewrite Door C hasn't handled is never built on (saves wait; Door C's restore is not held); a save that landed on it anyway doesn't hide the lost version (snapshot and restore at it); the sweep reports the rewrite under such a save; a course being saved doesn't use up the push's tries | `course-committer.batch.test.ts`, `door-c-watch.sql.test.ts` |
+| DC.14 | an undone push never comes back through a restore (its undo waiting, or a head built on it without its undo) | `door-c-watch.sql.test.ts` |
+| DC.15 | a private file in the public copy before the first sweep is found | `door-c-watch.sql.test.ts` |
+| DC.16 | a private file only in an earlier commit of a push is found | `door-c-watch.sql.test.ts` |
+| DC.17 | a leak stays open while any version reachable from a branch or tag holds the file | `door-c-watch.sql.test.ts` |
+| DC.18 | every branch and tag of the public copy is watched and checked before a leak closes | `door-c-watch.sql.test.ts` |
+| DC.19 | a push creating the branch is never recorded unchecked | `door-c-watch.sql.test.ts` |
+| DC.20 | the sweep names the push that made the head (the App's means Alembic's) | `door-c-watch.sql.test.ts` |
+| DC.21 | the sweep scales with the courses, at most 5 of one installation a pass | `door-c-watch.sql.test.ts` |
 
 ## 6. Decisions taken here
 
@@ -155,3 +194,26 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 - GitHub behaviours to confirm with a test account (O16): the repository
   activity API answering an App installation token, and the forced flag on a
   push from the web editor.
+
+## 8. Round entry — G5 round 1 (2026-11-13)
+
+Audit of `131982c`; probes `/tmp/doorc-audit/src/lib/probe.test.ts`. Each
+finding became a test of the correct behaviour (failing before the fix).
+
+| Finding | Fix | Claim |
+|---|---|---|
+| H1 (high) a save landing on the rewritten head hid the lost version | restore target skips own commits descending from the pushed head (fallback: recorded head); the committer waits on a head off Alembic's line until Door C handled it (`lineAnchors`, `WAITING_FOR_DOOR_C`); a course being saved is a transient wait for Door C; the sweep reports the rewrite under an own save | DC.13 |
+| L1 second snapshot (at the restore commit) on redelivery | same as H1 (a) | DC.3 |
+| M1 a leak closed while an earlier version held the file | close only when no branch/tag head holds a private file, no leaked file is in any ref's history, no seen commit reachable; the introducing commits recorded | DC.17 |
+| M2 a private file only in an intermediate commit | each pushed commit's file list (at most 20); sweep events list the commits | DC.16 |
+| M3 refused names under `private/` were not private | `inPrivateSpace` by raw first segment (also the site build's `siteInput`) | DC.12 |
+| M4 leaks before the first sweep never found | the public baseline is a checked event | DC.15 |
+| M5 an undone push back through a restore | no recorded head while another undo waits, or when an undone head is in its history without its undo's commit | DC.14 |
+| M6 other public branches and tags unwatched | every pushed ref of the public repo checked; all refs checked before closing | DC.18 |
+| L2 branch-creation pushes recorded unchecked | not recorded (the sweep takes the head) | DC.19 |
+| L3 sweep attribution | the activity entry ending at the head; the App's means Alembic's | DC.20 |
+| L4 fixed sweep batch | scaled batch, 5 per installation a pass, bound stated in §4 | DC.21 |
+
+Migration 0094 unchanged (not applied anywhere). New GitHub calls:
+`listBranches`, `getCommitFiles` (github-bridge, tested in `commits.test.ts`).
+

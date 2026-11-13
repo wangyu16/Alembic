@@ -15,6 +15,8 @@ describe("publish and site helpers", () => {
 
   it("[DC.11] a private-space file is never site input, should one be in the public copy", () => {
     for (const p of ["private/instructor/exam-1.md", "private/sources/src_abcdefghijklmnopqrstuvwxyz.json"]) expect(siteInput(p)).toBe(false);
+    // A name the contract would refuse is still private (G5 r1 M3).
+    for (const p of ["private/instructor/answers 100%.md", "private/instructor/a\u0001b.md"]) expect(siteInput(p)).toBe(false);
   });
 
   it("a project Pages site lives under the repo name, owner lower-cased", () => {

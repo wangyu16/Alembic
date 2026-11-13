@@ -120,6 +120,46 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     return r.recovered === true && r.other && r.other !== r.sha ? [r.sha, r.other] : [r.sha];
   }
 
+  /**
+   * Alembic's recent own commits (the last commit of each finished row that made any), newest finished first, with
+   * whether the row was recovered (found landed after a crash). Door C's restore target (door-c-v3 §2, G5 r1 H1)
+   * skips those that came after a force-push and keeps the newest of the rest.
+   */
+  async recentOwnCommits(packageId: string, limit = 5): Promise<Array<{ sha: string; recovered: boolean }>> {
+    const { rows } = await this.sql.query<{ sha: string; recovered: boolean }>(
+      `select result->'commits'->>-1 as sha, coalesce(result->>'recovered', '') = 'true' as recovered
+         from public.write_queue
+        where package_id = $1 and status = 'done' and (result->'commits'->>-1) is not null
+        order by finished_at desc nulls last, seq desc limit $2`,
+      [packageId, limit],
+    );
+    return rows.map((r) => ({ sha: r.sha, recovered: r.recovered === true }));
+  }
+
+  /**
+   * Where the committer may build (door-c-v3 §2, G5 r1 H1b): the branch's head must be (or descend from) every one of
+   * these. Alembic's own last commit(s), unless Door C finished handling a later push (the head it recorded was
+   * received after Alembic's last commit finished): then that head. Empty when nothing is known yet.
+   */
+  async lineAnchors(packageId: string): Promise<string[]> {
+    const own = await this.lastOwnCommits(packageId);
+    let seen: { head: string | null; newer: boolean } | undefined;
+    try {
+      const { rows } = await this.sql.query<{ head: string | null; newer: boolean | null }>(
+        `select w.working_head as head,
+                w.working_seen_at >= coalesce((select max(q.finished_at) from public.write_queue q
+                   where q.package_id = w.package_id and q.status = 'done' and (q.result->'commits'->>-1) is not null), '-infinity'::timestamptz) as newer
+           from public.course_watch w where w.package_id = $1`,
+        [packageId],
+      );
+      seen = rows[0] ? { head: rows[0].head, newer: rows[0].newer === true } : undefined;
+    } catch (e) {
+      if ((e as { code?: unknown })?.code !== "42P01") throw e; // before migration 0094: Alembic's own commits only
+    }
+    if (seen?.head && (seen.newer || own.length === 0)) return [seen.head];
+    return own;
+  }
+
   /** Alembic's last commit when the order of the candidates needn't be asked (the first of `lastOwnCommits`). */
   async lastOwnCommit(packageId: string): Promise<string | null> {
     return (await this.lastOwnCommits(packageId))[0] ?? null;
