@@ -1,7 +1,7 @@
 "use server";
 
 import { newDocId, normalizePath } from "@alembic/package-contract";
-import { enqueueSync, syncQueueKey, SyncRefused } from "@alembic/package-ops";
+import { enqueueSync, ownLandedVersion, syncQueueKey, SyncRefused } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -61,6 +61,35 @@ export async function readVersionAction(packageId: string, path: string, commitS
     && await c.client.isAncestor({ owner: c.owner, repo: c.name }, commitSha, haveCommit).catch(() => false)) return null;
   const text = c ? await c.repo.readFile(commitSha, p).catch((e) => { if (githubBusy(e)) return null; throw e; }) : null; // RC.12: the update arrives with the next one
   return text !== null && textVersion(text) === version ? text : null;
+}
+
+/**
+ * The version of this page the course holds because of this person's sync with this id, when it holds exactly the text
+ * they sent (landed, or kept on top when both changed), and the commit that holds it; else null. The open editor edits
+ * on from it at once, so a Save now right after a save landed never goes from the version before it (2026-11-12).
+ */
+export async function ownLandedVersionAction(packageId: string, syncId: string, path: string): Promise<{ version: string; commit: string | null } | null> {
+  const { user } = await signedIn();
+  if (!user || !/^[0-9a-f-]{36}$/i.test(syncId)) return null;
+  let p: string;
+  try { p = normalizePath(path); } catch { return null; }
+  const sql = directDb();
+  if (!sql) return null;
+  // The row's text and outcome are not readable by members (migration 0060): read on the server, for this person's
+  // own sync only (the signed-in user, never a request field), and only its version leaves.
+  try {
+    const { rows } = await sql.query<{ status: string; payload: { files?: Array<{ path: string; text: string | null }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null }>(
+      `select status, payload, result from public.write_queue where package_id = $1 and kind = 'sync' and idem_key = $2 and actor_id = $3 limit 1`,
+      [packageId, syncQueueKey(syncId), user.id]);
+    const row = rows[0];
+    if (!row) return null;
+    return await ownLandedVersion(row, p, async (version, commit) => {
+      const { rows: v } = await sql.query(`select 1 from public.doc_versions where package_id = $1 and path = $2 and version = $3 and commit_sha = $4`, [packageId, p, version, commit]);
+      return v.length > 0;
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**

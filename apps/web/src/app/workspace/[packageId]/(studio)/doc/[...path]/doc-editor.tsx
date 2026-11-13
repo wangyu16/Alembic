@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { EmbeddedEditor, type EmbeddedEditorHandle } from "@/lib/orz-editor/embedded-editor";
 import type { OrzKind } from "@/lib/orz-editor/kit";
 import { browserSupabase } from "@/lib/supabase/browser";
-import { mintUidAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
+import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { storedSessionUser } from "@/lib/offline/stored-session";
@@ -84,10 +84,17 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       {...(p.historyHref ? { historyHref: p.historyHref } : {})}
       readCourseText={(path) => readCourseTextAction(p.packageId, path)}
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
+      ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path)}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}
-      onLanded={(t) => noteKeptLanded(p.packageId, p.path, t)}
+      onLanded={(t, own) => {
+        // The copy kept for offline use follows: with the version the course holds of it when that is known, so an edit
+        // made offline later goes from it (else the version it was edited from stays, as before).
+        if (own) noteKeptVersion(p.packageId, p.path, t, own.version); else noteKeptLanded(p.packageId, p.path, t);
+        // The text on screen is now this commit's: its own live update, and any older one, is not brought in again.
+        if (own?.commit) have.current = own.commit;
+      }}
       sessionUser={async () => storedSessionUser()}
     />
       </div>

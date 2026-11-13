@@ -6,7 +6,7 @@
  * user, never a body field) and the admin SQL client.
  */
 
-import { can, editActionForPath, normalizePath, type Role } from "@alembic/package-contract";
+import { can, editActionForPath, normalizePath, sha256Hex, type Role } from "@alembic/package-contract";
 import type { RowFile } from "./course-committer";
 import type { SqlClient } from "./sql-queue-store";
 
@@ -63,4 +63,28 @@ export async function enqueueSync(sql: SqlClient, i: SyncInput): Promise<{ write
     [i.packageId, i.kind ?? "sync", i.syncId, JSON.stringify({ files: i.files, fromOpenEditor: i.fromOpenEditor, ...(i.summary ? { summary: i.summary.slice(0, 200) } : {}), ...(i.keptSummary ? { keptSummary: i.keptSummary.slice(0, 200) } : {}) }), i.actorId],
   );
   return { writeId: ins[0]!.id, status: "queued" };
+}
+
+/**
+ * The version of a page the course holds because of this person's own sync, when it holds exactly the text they sent
+ * (null otherwise, or not known yet). An open editor edits on from it at once, without waiting for the version to come
+ * back to it as a live update: Save now right after a save landed was sent from the version before that save, and the
+ * course kept both versions of one person's own text (2026-11-12 hands-on check). `landed` (and a replay) holds the
+ * text as sent; for a Both-changed outcome only `onTop` (the version recorded at the row's commit) says whether the
+ * text sent is the one on top. `commit`: the commit that holds it.
+ */
+export async function ownLandedVersion(
+  row: { status: string; payload: { files?: Array<{ path: string; text: string | null }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null },
+  path: string,
+  onTop?: (version: string, commit: string) => Promise<boolean>,
+): Promise<{ version: string; commit: string | null } | null> {
+  if (row.status !== "done") return null;
+  const sent = row.payload?.files?.find((f) => f.path === path);
+  if (!sent || typeof sent.text !== "string") return null;
+  const outcome = row.result?.files?.find((f) => f.path === path)?.outcome;
+  const commit = row.result?.at ?? row.result?.head ?? null;
+  const version = await sha256Hex(sent.text);
+  if (outcome === "landed") return { version, commit };
+  if (outcome === "both-changed" && commit && onTop && (await onTop(version, commit))) return { version, commit };
+  return null;
 }

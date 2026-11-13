@@ -19,9 +19,11 @@ import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arriva
 import { draftLockName } from "@/lib/offline/flush";
 import { saveWords } from "./device-status";
 import { sectionRange } from "@/lib/headings";
+import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT } from "@/lib/device-save/send-sync";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
+import { sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
 import { activeProfile, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
@@ -42,8 +44,11 @@ export interface EmbeddedEditorProps {
    * unsent text is put aside for them, never shown or sent. Without it, the device's records are used as before.
    */
   userId?: string;
-  /** This page's text reached the course (the sync landed): e.g. the offline copy follows (audit round 1 M4). */
-  onLanded?(text: string): void;
+  /**
+   * This page's text reached the course (the sync landed): e.g. the offline copy follows (audit round 1 M4). `own`: the
+   * course holds exactly this text, as this version at this commit (the editor edits on from it).
+   */
+  onLanded?(text: string, own?: OwnLanded): void;
   /**
    * Who the browser says is signed in now (shared by all tabs): null = nobody, undefined = can't tell (offline). When
    * it isn't `userId` (this tab was left open after its person signed out), the editor stores and sends nothing more
@@ -65,6 +70,8 @@ export interface EmbeddedEditorProps {
   readCourseText(path: string): Promise<string | null>;
   /** Where the sync with this id is: on its way into the course, landed, or not there. Resume never resends what arrived. */
   syncStatus?(syncId: string): Promise<"pending" | "done" | "none">;
+  /** The version the course holds of this page because of this sync, when it holds exactly the text sent; else null. */
+  ownLanded?(syncId: string): Promise<OwnLanded | null>;
   mintUid(): Promise<string>;
   /**
    * Send the text to the course (the sync entry); idempotent per syncId. `ownerId`: whose text (the course refuses it
@@ -212,6 +219,18 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     });
     return () => { if (t) clearTimeout(t); off(); };
   }, [ready, p.packageId, p.docPath]);
+  // Go to… lists this page's headings as they are on screen, typed a moment ago or not yet saved (2026-11-12).
+  useEffect(() => {
+    if (!ready || !editor.current) return;
+    const e = editor.current;
+    noteLivePage(p.packageId, p.docPath, e.getText());
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const off = e.on("change", () => {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => { if (editor.current === e) noteLivePage(p.packageId, p.docPath, e.getText()); }, 400);
+    });
+    return () => { if (t) clearTimeout(t); try { off(); } catch { /* the editor is gone */ } noteLivePage(p.packageId, p.docPath, null); };
+  }, [ready, p.packageId, p.docPath]);
   // The last view (Editor, Split, Preview) is remembered for each kind of document, on this device and per screen
   // size (workspace UI v3 §7): opening the next slides deck opens it as the last one was left.
   useEffect(() => {
@@ -301,6 +320,10 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const store = c.store ?? new IndexedDbDraftStore();
     const key = draftKey(c.packageId, c.docPath);
     const assets = new Map(c.assetUrls ?? []); // grows as figures are added in this session
+    // Each text kept is numbered; Save now is done once a text at least as new as its own is in the course.
+    const editOf = new WeakMap<object, number>();
+    let edits = 0;
+    let landedEdit = 0;
 
     const s = new SyncScheduler({
       now: () => Date.now(),
@@ -313,21 +336,35 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         const noted = store.update(key, (cur) => (cur && cur.text === d.text && cur.sentId !== syncId ? { ...cur, sentId: syncId } : undefined)).catch(() => {});
         if (!(await stillMine())) return { ok: false, retryable: false, reason: STRANGER };
         // Typed now only once the person has typed in this session, and never on the offline page (audit round 2 M3).
-        const sent = props.current.sync({ packageId: c.packageId, path: c.docPath, text: d.text, baseVersion: d.baseVersion, syncId, ownerId: c.userId ?? "", fromOpenEditor: live.current && !c.fromDevice });
-        await noted;
-        const r = await sent;
+        const sentFrom = d.baseVersion;
+        let adopted: OwnLanded | undefined;
         // Accepted is not yet saved: the worker puts it into the course a few seconds later. "Saved to the course"
         // (and letting the device copy go) waits until it is there, so a reload never shows the text before it
         // (studio round 4). A slow worker never holds the person: after a while it counts as sent, as before.
-        const ask = props.current.syncStatus;
-        if (r.ok && ask) {
-          for (let waited = 0; waited < 60_000; waited += 1000) {
-            await new Promise((done) => setTimeout(done, waited === 0 ? 600 : 1000));
-            const at = await ask(syncId).catch(() => "pending" as const);
-            if (at !== "pending") break;
-          }
-        }
-        if (r.ok) props.current.onLanded?.(d.text);
+        const r = await sendAndConfirm(d, syncId, {
+          send: async () => {
+            const sent = props.current.sync({ packageId: c.packageId, path: c.docPath, text: d.text, baseVersion: d.baseVersion, syncId, ownerId: c.userId ?? "", fromOpenEditor: live.current && !c.fromDevice });
+            await noted;
+            return sent;
+          },
+          ...(props.current.syncStatus ? { syncStatus: props.current.syncStatus } : {}),
+          ...(props.current.ownLanded ? { ownLanded: props.current.ownLanded } : {}),
+          sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+          // The course holds this very text: typing since is based on it from now on, also a Save now right after
+          // (2026-11-12: it went from the version before, and the course kept both). Only while nothing newer came in
+          // meanwhile (a co-author's version brought into the editor is then the base, and its live update follows).
+          onOwnVersion: (landed, text) => {
+            if (base.current !== sentFrom && base.current !== landed.version) return;
+            adopted = landed;
+            base.current = landed.version;
+            baseText.current = text;
+            lastSent.current = text;
+            s.rebase(landed.version);
+            // Text kept on this device since (not yet sent) is based on it too, also after a reload.
+            void store.update(key, (cur) => (cur && cur.synced === false && cur.text !== text && cur.baseVersion === sentFrom ? { ...cur, baseVersion: landed.version } : undefined)).catch(() => {});
+          },
+        });
+        if (r.ok) props.current.onLanded?.(d.text, adopted);
         return r;
       },
       onStatus: (x) => {
@@ -337,6 +374,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         editor.current?.refreshSaveStatus?.(); // the editor's save words follow Alembic's saving (D-131)
       },
       onSynced: (d) => {
+        landedEdit = Math.max(landedEdit, editOf.get(d) ?? 0);
+        noteSavedPage(c.packageId, c.docPath, d.text); // Go to… has its headings until the course's index does
         lastSent.current = d.text;
         resuming.current = false;
         // The editor's own bar says Saved only once the course has this text (RC.13).
@@ -381,7 +420,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const keep = async (text: string) => {
       // Kept as this tab's person only while they are the one signed in (audit round 3).
       if (!(await stillMine())) return;
-      s.edit({ text, baseVersion: base.current });
+      const draft = { text, baseVersion: base.current };
+      editOf.set(draft, ++edits);
+      s.edit(draft);
       await store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
       // Offline, kept on this device IS what saving means for now (blind check F3): the editor counts it as saved; its
       // save words (saveStatus) say "Offline: kept on this device" until the course has it.
@@ -448,14 +489,20 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             // The editor's Save sends to the course now; it reports Saved only if the course has the text (RC.22).
             saveToDevice: async (text) => {
               await keep(text);
-              // Offline, Save keeps it here and says so calmly (the line above the page): no "Could not save" (F3).
-              if (!navigator.onLine) return;
-              await s.syncNow();
-              if (s.hasUnsynced) {
-                const st = s.current;
-                if (st.kind === "retrying") return; // the connection dropped: kept here, the line above says so (F3)
-                throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : "Not in the course yet: still sending. It is kept on this device.");
+              const mine = edits; // this text's place among the edits: saved once a text at least this new is in the course
+              const inCourse = () => landedEdit >= mine;
+              if (navigator.onLine) await s.syncNow();
+              // Offline (or the connection dropped while sending), Save now finishes when the course has the text, not
+              // before: the editor's "Saved." would otherwise say saved for a change only on this device (family
+              // D-144). Meanwhile its words say "Offline: kept on this device" (no "Could not save", F3); back online
+              // the text goes at once.
+              while (!inCourse() && !disposed && s.current.kind !== "refused" && s.current.kind !== "synced") {
+                if (navigator.onLine && s.current.kind === "saved") await s.syncNow();
+                else await new Promise((done) => setTimeout(done, 500));
               }
+              if (inCourse() || disposed || s.current.kind === "synced") return;
+              const st = s.current;
+              throw new Error(st.kind === "refused" ? `Not saved to the course: ${st.reason}` : "Not in the course yet: still sending. It is kept on this device.");
             },
             readCourseText: (path) => props.current.readCourseText(path),
             assetUrls: assets,
@@ -605,17 +652,19 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // the change is still only here.
   const [keep, setKeep] = useState<PersistAnswer | null>(null);
   useEffect(() => { if (pendingHere && keep === null) void ensurePersistentStorage().then(setKeep); }, [pendingHere, keep]);
+  // The bar above the page takes no room for saving while all is well, nor while offline (S9; 2026-11-12 hands-on
+  // check: "Saving…" there moved the bar's buttons about 50 px each time, and offline a long line came on top of the
+  // studio's own "Offline"): the editor's own save words say it all, beside its Save now. The bar speaks only when
+  // something needs the person: a refused save, or a change only on this device that the browser may clear.
   const short = failed ? null : !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course"
-    // On the offline page its bar already says Offline (once): here only what happened to the change.
-    : pendingHere && (offline || status.kind === "retrying") ? `${p.fromDevice ? "Kept" : "Offline: kept"} on this device${keep === "refused" ? " for now" : ""}; it goes to the course when you're back online`
-    : status.kind === "syncing" ? "Saving…" : null;
+    : pendingHere && (offline || status.kind === "retrying") && keep === "refused" ? "Kept for now" : null;
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
-  const tip = short?.includes("for now") ? `${label} This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
+  const tip = short === "Kept for now" ? `${label}. This browser may clear changes kept on this device if Alembic isn't opened for some days; they go to the course as soon as you're online.` : label;
   const controls = (
     <>
       {p.bar}
-      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : /kept on this device/.test(short ?? "") ? "text-warn" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
-      {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : /kept on this device/.test(short ?? "") ? "bg-warn" : "bg-muted"}`} /> : null}
+      {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : short === "Kept for now" ? "text-warn" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
+      {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : short === "Kept for now" ? "bg-warn" : "bg-muted"}`} /> : null}
       <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
       <details className="relative shrink-0" data-popover data-testid="page-menu">
         <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>

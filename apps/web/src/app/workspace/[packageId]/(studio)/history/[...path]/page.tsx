@@ -6,19 +6,20 @@ import { chapterTitles } from "@/lib/chapter-titles";
 import { keptAsideNote } from "@/lib/kept-aside-note";
 import { yourComputer } from "@/lib/computer-owner";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { v3Enabled } from "@/lib/db";
+import { directDb, v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { computerOwners, documentHistory } from "@/lib/history-v3";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { LocalTime } from "@/lib/local-time";
 import { restoreVersionAction } from "../actions";
+import { RefreshWhilePending, RestoreButton } from "../restore-ui";
 
 export const dynamic = "force-dynamic";
 
 /** A document's History (history-v3 §1–§3): its last 50 versions, compare any two, restore one as the newest. */
-async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string }> }) {
+async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string; w?: string }> }) {
   const { packageId, path: parts } = await params;
-  const { a, b, m, met } = await searchParams;
+  const { a, b, m, met, w } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   let path: string;
   try { path = normalizePath(parts.map(decodeURIComponent).join("/")); } catch { redirect(`/workspace/${packageId}/course`); }
@@ -27,7 +28,23 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/history/${path}`)}`);
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) redirect("/workspace");
+  // A restore on its way (its queue row, from the Restore just pressed): History says so and updates itself until it
+  // lands, then says how it went (2026-11-12: the list looked unchanged for about a minute).
+  const waiting = w && /^[0-9a-f-]{36}$/i.test(w)
+    // (Its outcome is not readable by members, migration 0060: read here, for a row of this course only.)
+    ? ((await directDb()?.query<{ status: string; result: { commits?: string[]; files?: Array<{ path: string; outcome: string }> } | null }>(
+      `select status, result from public.write_queue where id = $1::uuid and package_id = $2 and kind in ('restore', 'sync')`, [w, packageId]).catch(() => null))?.rows[0] ?? null)
+    : null;
   const h = await documentHistory(packageId, path);
+  // Written, but GitHub's list of the page's versions may not show its commit for a moment yet: wait for that too.
+  const madeCommit = waiting?.result?.commits?.slice(-1)[0];
+  const pending = !!waiting && (["queued", "processing", "retry"].includes(waiting.status)
+    || (waiting.status === "done" && !!madeCommit && !!h && !h.entries.some((e) => e.sha === madeCommit)));
+  const outcome = waiting?.result?.files?.find((f) => f.path === path)?.outcome;
+  const said = !waiting ? m
+    : pending ? "Restoring… The list below updates by itself when it is done."
+    : waiting.status === "done" ? (outcome === "both-changed" ? "The page changed meanwhile, so both versions are kept: the one in the page stays on top, and the other is in Needs you." : "Done: the version is back as the newest one.")
+    : "That couldn't be done; nothing changed. Please try again.";
   if (!h) return <main className="p-6">This course can&apos;t be reached right now.</main>;
   const isText = fileKind(path) === "text";
   const mayRestore = canWritePath(role as Role, path);
@@ -63,7 +80,8 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
       <p className="text-sm"><a className="underline" href={docHref}>← Back to the document</a></p>
       <h1 className="page-title mt-2">History</h1>
       <p className="mt-1 text-sm text-muted">{unitPartForPath(path) ? pageName(path, chapters) : pageTitle(current, path)}: the last {h.entries.length === 1 ? "version" : `${h.entries.length} versions`}, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
-      {m ? <p className="mt-3 notice" role="status">{m}</p> : null}
+      {said ? <p className="mt-3 notice" role="status" data-testid="history-message">{said}</p> : null}
+      {pending ? <RefreshWhilePending /> : null}
       {texts ? (
         <section className="panel mt-4 p-4" data-testid="diff">
           <h2 className="font-medium">{twoMet ? "The two versions that met" : "Compared"}</h2>
@@ -89,7 +107,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
                   {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : yourComputer(plainSummary(e.summary, chapters), owners, user.id)}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
-                <td className="py-2">{k > 0 && mayRestore ? <button className="btn btn-ghost btn-sm" formMethod="post" formAction={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)}>Restore</button> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
+                <td className="py-2">{k > 0 && mayRestore ? <RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>
             ))}
           </tbody>

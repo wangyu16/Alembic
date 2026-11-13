@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Clock, FileText, Hash, Search } from "lucide-react";
 import { docHref } from "@/lib/studio";
 import type { StudioOutline } from "@/lib/studio-outline";
+import { withNewest, type GotoIndex } from "@/lib/goto-live";
 
 /**
  * Go to… (workspace UI v3 §4, ⌘K): every page of the course by its name, and every section by its heading; with
@@ -24,20 +25,24 @@ export function rememberRecent(packageId: string, path: string) {
   } catch { /* storage off: Recent stays empty */ }
 }
 
-type Index = Array<{ path: string; title: string | null; sections: string[] }>;
-const indexKey = (packageId: string) => `alembic.goto.v2.${packageId}`; // v2: headings without markers
+type Index = GotoIndex;
+const indexKey = (packageId: string) => `alembic.goto.v3.${packageId}`; // v2: headings without markers; v3: maths with ² and ₂
 const FRESH_MS = 15 * 60_000;
 
-/** The course's sections for Go to…, kept for this browser session; fetched once in the background. */
-export async function loadGotoIndex(packageId: string, force = false): Promise<Index | null> {
+/**
+ * The course's sections for Go to…, kept for this browser session; fetched once in the background. `at`: when it was
+ * read (pages saved since are put in by `withNewest`, with the open page as it is on screen).
+ */
+export async function loadGotoIndex(packageId: string, force = false): Promise<{ at: number; pages: Index } | null> {
   try {
     const kept = JSON.parse(sessionStorage.getItem(indexKey(packageId)) ?? "null") as { at: number; pages: Index } | null;
-    if (kept && !force && Date.now() - kept.at < FRESH_MS) return kept.pages;
+    if (kept && !force && Date.now() - kept.at < FRESH_MS) return kept;
   } catch { /* nothing kept */ }
   const r = await fetch(`/workspace/${encodeURIComponent(packageId)}/goto`, { cache: "no-store" }).then((x) => x.json() as Promise<{ ok: boolean; pages?: Index }>).catch(() => null);
   if (!r?.ok || !r.pages) return null;
-  try { sessionStorage.setItem(indexKey(packageId), JSON.stringify({ at: Date.now(), pages: r.pages })); } catch { /* too large or off: fine */ }
-  return r.pages;
+  const read = { at: Date.now(), pages: r.pages };
+  try { sessionStorage.setItem(indexKey(packageId), JSON.stringify(read)); } catch { /* too large or off: fine */ }
+  return read;
 }
 
 /** Every page of the outline with its name and where it sits ("Gases" for a study guide). */
@@ -62,7 +67,7 @@ function score(hay: string, q: string): number {
 export function GotoPalette({ packageId, outline, open, onClose }: { packageId: string; outline: StudioOutline | null; open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
-  const [index, setIndex] = useState<Index | null>(null);
+  const [read, setRead] = useState<{ at: number; pages: Index } | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
   const [recent, setRecent] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -84,12 +89,16 @@ export function GotoPalette({ packageId, outline, open, onClose }: { packageId: 
     try { setRecent(JSON.parse(localStorage.getItem(recentKey(packageId)) ?? "[]") as string[]); } catch { setRecent([]); }
     setTimeout(() => input.current?.focus(), 0);
     // The sections: kept for the session (fetched quietly when the course opened), else read now.
-    if (index === null && state !== "loading") {
+    // (Read again once it is old: the studio stays open across pages.)
+    if ((read === null || Date.now() - read.at >= FRESH_MS) && state !== "loading") {
       setState("loading");
-      void loadGotoIndex(packageId).then((pages) => { if (pages) { setIndex(pages); setState("idle"); } else setState("failed"); });
+      void loadGotoIndex(packageId).then((r) => { if (r) { setRead(r); setState("idle"); } else setState(read ? "idle" : "failed"); });
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The course's index, with the page open in the editor as it is now and the pages saved since it was read (a heading
+  // saved moments ago is found at once, also after a reload).
+  const index = useMemo(() => (open ? withNewest(packageId, read?.pages ?? null, read?.at ?? 0) : null), [open, packageId, read]);
   const entries = useMemo<Entry[]>(() => {
     const name = (path: string) => pages.get(path) ?? { label: index?.find((p) => p.path === path)?.title ?? path.split("/").pop()!, where: "" };
     const query = q.trim();

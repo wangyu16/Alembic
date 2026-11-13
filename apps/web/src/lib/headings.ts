@@ -20,7 +20,8 @@ export function headingsOf(text: string, max = 60): { title: string | null; sect
     const f = /^\s*(```|~~~)/.exec(line);
     if (f) { fence = fence === f[1] ? null : fence ?? f[1]!; continue; }
     if (fence) continue;
-    const m = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line);
+    // Up to three spaces before it is still a heading (CommonMark; the editor indents a line after an indented one).
+    const m = /^ {0,3}(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line);
     if (!m) continue;
     const h = clean(m[2]!);
     if (!h) continue;

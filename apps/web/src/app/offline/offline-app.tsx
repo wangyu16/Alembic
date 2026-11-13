@@ -12,13 +12,13 @@ import { kindOfPath } from "@/lib/orz-editor/kit";
 import { sendSync } from "@/lib/device-save/send-sync";
 import { IndexedDbSnapshotStore } from "@/lib/offline/snapshot-store";
 import { CachePictureStore } from "@/lib/offline/pictures";
-import { confirmPerson, noteKeptLanded, offlineKeeper, sendOwnChanges, signingOut } from "@/lib/offline/browser";
+import { confirmPerson, noteKeptLanded, noteKeptVersion, offlineKeeper, sendOwnChanges, signingOut } from "@/lib/offline/browser";
 import { formatBytes } from "@/lib/offline/policy";
 import { arrivalNotice, keptOutline, offlineHref, openKept, pageLabel, type Opened } from "@/lib/offline/open";
 import type { CourseSnapshot } from "@/lib/offline/policy";
 import type { OutlineItem } from "@/lib/studio-outline";
 import { storedSessionUser } from "@/lib/offline/stored-session";
-import { syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
+import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
 /** What needs a connection (offline-v3.md): each says "offline" here. */
 const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "Replace", "People"];
@@ -283,13 +283,16 @@ function KeptPageEditor({ course, path, nonce, userId }: { course: CourseSnapsho
         isPrivate={kept.private}
         fromDevice
         userId={userId}
-        onLanded={(t) => noteKeptLanded(course.packageId, path, t)}
+        onLanded={(t, own) => { if (own) noteKeptVersion(course.packageId, path, t, own.version); else noteKeptLanded(course.packageId, path, t); }}
         sessionUser={offlineSessionUser}
         {...(nonce ? { nonce } : {})}
         assetUrls={assets}
         savedAt={null}
         readCourseText={async (p) => course.pages[p]?.text ?? null}
         syncStatus={(id) => (navigator.onLine ? syncStatusAction(course.packageId, id) : Promise.reject(new Error("offline")))}
+        // This page has no live updates: the version its own saves leave in the course is the only way it moves on, so a
+        // second save from here is never sent from the version before the first (2026-11-12).
+        ownLanded={(id) => (navigator.onLine ? ownLandedVersionAction(course.packageId, id, path) : Promise.resolve(null))}
         mintUid={async () => newDocId()}
         sync={(a) => sendSync(a)}
       />

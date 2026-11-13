@@ -12,7 +12,11 @@ import { chapterTitles } from "@/lib/chapter-titles";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`;
-const back = (to: string, msg: string): never => { revalidatePath(to); redirect(`${to}?m=${encodeURIComponent(msg)}`); };
+const back = (to: string, msg: string, waiting?: string): never => {
+  revalidatePath(to);
+  // `w`: the change on its way, so History says "Restoring…" and updates itself when it is done (2026-11-12).
+  redirect(`${to}?m=${encodeURIComponent(msg)}${waiting ? `&w=${encodeURIComponent(waiting)}` : ""}`);
+};
 
 async function member(packageId: string) {
   const supabase = await createSupabaseServerClient();
@@ -90,21 +94,21 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
   // (audit round 3 LOW), so the choice is never lost.
   // History names the page by its chapter's title as written (blind round 4 S5).
   const chapters = await chapterTitles(packageId);
-  const queue = async (row: Parameters<SqlQueueStore["insert"]>[0]) => {
+  const queue = async (row: Parameters<SqlQueueStore["insert"]>[0]): Promise<string> => {
     try {
-      await new SqlQueueStore(sql!).insert(row);
+      return await new SqlQueueStore(sql!).insert(row);
     } catch {
       if (itemId) await sql!.query(`update public.needs_you set state = 'shown', answer = null, answered_by = null, answered_at = null where id = $1::uuid and package_id = $2 and state = 'answered'`, [itemId, packageId]).catch(() => {});
-      back(to, "That couldn't be done just now; nothing changed. Please try again.");
+      return back(to, "That couldn't be done just now; nothing changed. Please try again.");
     }
   };
   if (combined !== null) {
-    await queue({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
+    const id = await queue({ packageId, kind: "sync", idem: randomUUID(), actorId: user.id, payload: { files: [{ path, baseVersion: file!.baseVersion, text: combined }], fromOpenEditor: false,
       summary: `Used the other version of ${pageName(path, chapters)} where the two changes met (other changes kept)` } });
-    back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.");
+    back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.", id);
   }
-  await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path, chapters)} (the whole page)` : `Restored the version of ${pageName(path, chapters)}` } });
-  back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.");
+  const id = await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path, chapters)} (the whole page)` : `Restored the version of ${pageName(path, chapters)}` } });
+  back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.", id);
 }
 
 /**

@@ -176,9 +176,12 @@ probe edits faithful; round 1's probe 1 now runs as B (it was vacuous without a 
   here is the course as kept on this device."
 - **The editor's own words offline:** its status says "Offline: kept on this device" (amber; on phones the dot),
   never "Saved". Since 2026-11-12 these words come from FC-19 2.7.0's `hooks.saveStatus` (family D-131), fed by the
-  sync scheduler (`lib/orz-editor/device-status.ts` `saveWords`): no more rewriting inside the editor. One gap
-  remains upstream: the editor's own Save toast still says "Saved." after an offline Save now (the hook has no say
-  over toasts); the status beside it and the line above the page say "Offline: kept on this device".
+  sync scheduler (`lib/orz-editor/device-status.ts` `saveWords`): no more rewriting inside the editor. Offline,
+  Save now finishes only once the course has the text (2026-11-12): until then the editor's words say "Offline: kept
+  on this device" and no toast comes; back online it is sent at once and the editor's own "Saved." then is true (the
+  toast itself is still the editor's, family D-144). The studio bar says **Offline** once, compactly; Needs you, the
+  assistant and Publish… stay where they are, greyed, and the bar above the page adds no saving line of its own
+  (only "Kept for now", amber, when the browser refused to keep Alembic's storage).
 - The "may clear it after some days unused" note shows whenever a course is marked Keep in a browser that refused
   to keep Alembic's storage, not only right after ticking.
 

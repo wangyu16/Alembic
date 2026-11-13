@@ -238,23 +238,39 @@ export function StudioShell(p: {
         </button>
         {/* A page's own controls (a document: status, Share…, its page menu) come up here, so nothing sits between this bar and the page. */}
         <div id="studio-page-bar" className="flex min-w-0 shrink items-center gap-1.5" />
+        {/* Offline: one short notice (the page's own changes are said by the editor's save words), and the buttons stay
+            where they are, greyed: they need a connection (2026-11-12: they vanished and a second, long line came). */}
         {!online ? (
-          <span className="flex shrink-0 items-center gap-1.5 text-xs text-warn" data-testid="studio-offline" title="Needs you, the assistant, Publish, Share, History, Sources and People need a connection. Pages you change are kept on this device and go to the course when you're back online.">
+          <span className="shrink-0 rounded-full border border-warn px-2 text-xs leading-5 text-warn" data-testid="studio-offline" title="Offline. Pages you change are kept on this device and go to the course when you're back online. Needs you, the assistant, Publish, Share, History, Sources and People need a connection.">
             Offline
           </span>
         ) : null}
-        {!online ? null : <>
+        {online ? (
         <Link href={withFrom("needs-you")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("needs-you"); }} aria-current={panelOpen && pathname.endsWith("/needs-you") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-needs-you" title="Questions and decisions waiting for you">
           <Bell aria-hidden className="size-4" />
           <span className="hidden xl:inline">Needs you</span>
           {p.needsYou ? <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-[var(--accent-ink)]">{p.needsYou}</span> : null}
         </Link>
+        ) : (
+          <button type="button" disabled className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex" data-testid="studio-needs-you" title="Needs you needs a connection: you're offline">
+            <Bell aria-hidden className="size-4" />
+            <span className="hidden xl:inline">Needs you</span>
+            {p.needsYou ? <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-[var(--accent-ink)]">{p.needsYou}</span> : null}
+          </button>
+        )}
+        {online ? (
         <Link href={withFrom("assistant")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("assistant"); }} aria-current={panelOpen && pathname.endsWith("/assistant") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-assistant" title="Ask the course assistant (⌘J)">
           <Sparkles aria-hidden className="size-4" />
           <span className="hidden xl:inline">Assistant</span>
         </Link>
-        <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
-        </>}
+        ) : (
+          <button type="button" disabled className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex" data-testid="studio-assistant" title="The assistant needs a connection: you're offline">
+            <Sparkles aria-hidden className="size-4" />
+            <span className="hidden xl:inline">Assistant</span>
+          </button>
+        )}
+        {online ? <Link href={`${base}/publish`} prefetch={false} className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 sm:inline-flex`} data-testid="studio-publish" title={canPublish ? undefined : "See what is on the website; the owner or deputy publishes"}>Publish…</Link>
+          : <button type="button" disabled className={`btn ${canPublish ? "btn-primary" : "btn-ghost"} btn-sm hidden shrink-0 disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex`} data-testid="studio-publish" title="Publish needs a connection: you're offline">Publish…</button>}
         {docPath ? (
           <button type="button" onClick={() => setFocus(true)} className="btn btn-ghost btn-sm hidden shrink-0 lg:inline-flex" title={`Focus: only the page (${modKey}.)`} data-testid="studio-focus">
             <Maximize2 aria-hidden className="size-4" /><span className="sr-only">Focus</span>

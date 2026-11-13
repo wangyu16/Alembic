@@ -10,6 +10,12 @@ describe("a page's title and sections for Go to…", () => {
     const t = "# T\n## 1. Forward — partial pressure [anchor: partial-forward]\n## Apply Hess's Law [objective: hess-law]\n## 5.3 Partial Pressures{{attrs[#blk-ch05sec03]}}\n";
     expect(headingsOf(t).sections).toEqual(["1. Forward — partial pressure", "Apply Hess's Law", "5.3 Partial Pressures"]);
   });
+  it("reads a heading with up to three spaces before it, and its maths with powers (2026-11-12)", () => {
+    const t = "# T\n\n ## FIX CHECK energy $E = mc^2$\n    ## code, not a heading\n";
+    expect(headingsOf(t).sections).toEqual(["FIX CHECK energy E = mc²"]);
+    const r = sectionRange(t, "FIX CHECK energy E = mc²")!;
+    expect(t.slice(r.from, r.to)).toBe(" ## FIX CHECK energy $E = mc^2$");
+  });
   it("takes the first top heading as the title when there is no header, and caps the list", () => {
     const t = "# Notes\n" + Array.from({ length: 10 }, (_, k) => `## S${k}`).join("\n");
     expect(headingsOf(t, 3)).toEqual({ title: "Notes", sections: ["S0", "S1", "S2"] });
