@@ -21,6 +21,7 @@ import { keepingSessionUser, storedSessionUser } from "@/lib/offline/stored-sess
 import { IndexedDbDraftStore, type DeviceDraft } from "@/lib/device-save/store";
 import { homeCourses, homeLine, waitingByCourse, waitingWords } from "@/lib/offline/home";
 import { SignOutForm } from "@/components/sign-out-form";
+import { StorageNote } from "@/components/storage-note";
 import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
 /** What needs a connection (offline-v3.md): each says "offline" here. */
@@ -166,6 +167,8 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           </aside>
         ) : null}
         <main className="min-w-0 flex-1 overflow-auto">
+          {/* A refusal to keep Alembic's storage, said once, wherever the person is first (hands-on re-check). */}
+          <div className="mx-auto max-w-xl px-6 pt-4 empty:hidden"><StorageNote /></div>
           {/* Arrived from a section that needs a connection (a bookmark, a link): say so, once (blind re-check F2). */}
           {arrivalNotice(at.n, opened.kind === "course" && opened.page !== null) ? (
             <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1.5 text-sm" role="status" data-testid="offline-arrival">{arrivalNotice(at.n, opened.kind === "course" && opened.page !== null)}</p>

@@ -344,3 +344,41 @@ Probes: `apps/web/src/lib/app-install/door-f.audit1.test.ts` (adopted; the F2 pr
 - **Layout audit (phone):** every `summary` and `button` is at least 24 px tall on a touch screen, set once in the
   base layer (`globals.css`), so a control's own classes still win.
 
+## Door F round 2: audit and hands-on re-check fixes (2026-11-12, after f280bc4)
+
+Probes: `apps/web/src/lib/app-install/door-f.audit2.test.ts` (adopted as written; all pass). Fixtures and the browser
+check's seeds are now realistic: a landed copy and a change whose send was tried carry a `sentId`, as every real record
+does (round 1's tests passed only because theirs didn't). Browser check `e2e/door-f-app/check.mjs` 23/23.
+
+- **M1:** sign-out deletes every kept text the course already has (`synced: true`), `sentId` or not.
+- **M2:** sign-out's count includes changes whose send was tried (`sentId`) but not confirmed, the same rule as the
+  offline home. Round 3's `flush.test.ts` expectation (leave them out) is reversed with a note: sign-out's own send-now
+  writes a `sentId`, so offline the question never came.
+- **M3:** `confirmPerson` lifts the sign-out mark only when the course answers for a different sign-in than the one
+  being ended. The online sign-out is posted with fetch; if it can't get through, the device signs out as offline
+  (stored sign-in removed, the offline page), so a failed post never leaves the device signed in. Browser check S7.
+- **L1:** if writing the new build runs out of room (`QuotaExceededError` only), the previous build's files go and it
+  tries once more; if that fails too, the offline page and its record go as well (the page then says it isn't ready,
+  rather than opening broken). Any other failure stops with the kept build whole (round 1's test still holds).
+- **L2:** every tab clears its own session notes (Go to…, selection, "here") when another window signs out.
+- **L3:** the 24 px rule is a minimum height only, no added padding (summaries already 24 px stay 24 px).
+- **Re-check 1 (the sign-out question):** one shared question for every way to sign out (the site header, a course's
+  More menu, the offline page), online and offline: a dialog, since a header has no room. It counts from the device's
+  store (also after the browser was reopened), asks once when there are any, and comes before anything else; the
+  sign-out then leaves without the browser's "Leave site?". Browser check S1 (offline), S8 (online).
+- **Re-check 2 (iPhone install did nothing):** Chrome with an iPhone's identity announced its own install prompt, and
+  Alembic used it (it shows nothing there). An iPhone or iPad now always gets its steps (or "Open it in Safari" inside
+  another app, Gmail's identities included), whatever the browser announces; a prompt that can't open falls back to
+  "Open the browser's menu, then Install Alembic". Every click shows something. A real iPhone is still to confirm.
+- **Re-check 3 (saving words):** once a send has failed and none has got through since, every new edit says "Not saved
+  yet: kept on this device, trying again" (not "Saved on this device"); offline, Save now shows "Offline: kept on this
+  device", never "Saving…". The screen reader and the Page menu use the same words as the editor (the Page menu keeps
+  the time once saved). The guide's table of status words follows.
+- **Re-check 4 (storage note):** the browser is asked to keep Alembic's storage when a course is first kept on this
+  device (and, as before, when a change is kept and when the app is installed). A refusal is said once, calmly, on the
+  courses page or the offline page, whichever the person is on (also at once, if the page is open). The installed
+  app's separate refusal notice is gone (one note in all). The courses page now also sends the person's changes waiting
+  on this device, on arrival online and when the connection comes back (pages open in an editor are left to it).
+- **Re-check 5 (tap targets):** a checkbox's label is at least 24 px tall on a touch screen (shared rule); the course
+  overview's "open the website" uses the shared `.link-action` (24 px).
+

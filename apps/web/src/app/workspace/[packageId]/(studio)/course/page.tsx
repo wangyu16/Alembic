@@ -151,7 +151,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
             </div>
             <div className="panel p-4">
               <p className="text-xs uppercase tracking-wide text-muted">Website</p>
-              {siteState.kind === "live" ? <p className="mt-1 text-sm text-ink">On the web: <a className="underline" href={siteState.url} target="_blank" rel="noreferrer">open the website</a></p>
+              {siteState.kind === "live" ? <p className="mt-1 text-sm text-ink">On the web: <a className="link-action" href={siteState.url} target="_blank" rel="noreferrer">open the website</a></p>
                 : siteState.kind === "building" ? <p className="mt-1 text-sm text-ink">Being updated…</p>
                 : siteState.kind === "failed" ? <p className="mt-1 text-sm text-warn">The last update didn&apos;t finish.</p>
                 : <p className="mt-1 text-sm text-muted">Not published yet.</p>}

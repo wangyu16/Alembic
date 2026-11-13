@@ -96,3 +96,14 @@ describe("[audit 1 LOW] a page open inside another app on an iPhone or iPad", ()
     expect(installWay(facts(gmailView, { touch: 5, standalone: true }))).toBe("none");
   });
 });
+
+describe("[hands-on re-check 2026-11-12] every click shows something", () => {
+  it("an iPhone's steps come first even when the browser announced a prompt (Chrome with an iPhone's identity)", () => {
+    expect(installWay(facts(UA.iphone, { touch: 5, prompt: true }))).toBe("ios-steps");
+    const gmail = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 GoogleGmail/6.0.240512";
+    expect(installWay(facts(gmail, { touch: 5, prompt: true }))).toBe("ios-open-in-browser");
+  });
+  it("a prompt that couldn't open falls back to the browser's own menu, in plain words", () => {
+    expect(installSteps("menu-steps").join(" ")).toMatch(/didn't open its install window[^]*Install Alembic/);
+  });
+});

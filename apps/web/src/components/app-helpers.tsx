@@ -12,14 +12,14 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { THIS_BUILD, newVersionReady, noticeMayShow, reloadSafely, shouldCheck, QUIET_MS, CHECK_EVERY_MS } from "@/lib/app-install/update";
 import { SEND_NOW_EVENT, markReloadingSafely } from "@/lib/device-save/send-sync";
-import { keepOfflinePage } from "@/lib/offline/browser";
+import { confirmPerson, keepOfflinePage, sendOwnChanges } from "@/lib/offline/browser";
+import { syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 import { isStudioPath } from "@/lib/studio";
 import { SIGNED_OUT_FLAG, isSignedOutMark } from "@/lib/offline/stored-session";
-import { STORAGE_NOTE_SEEN } from "@/lib/persist-storage";
-import { STORAGE_REFUSED_AT_INSTALL, askToKeepStorageAsApp, runningAsApp } from "./app-install";
+import { clearGotoSession } from "@/lib/goto-live";
+import { askToKeepStorageAsApp, runningAsApp } from "./app-install";
 
 const ASKED_AS_APP = "alembic.install.storageAsked";
-const STORAGE_NOTICE_SEEN = STORAGE_NOTE_SEEN; // one note in all: the courses page's and the installed app's
 
 /** Pages where Alembic works for a signed-in person, and the offline page: the update notice and the helper live there. */
 const appPage = (p: string) => p.startsWith("/workspace") || p === "/offline";
@@ -49,6 +49,25 @@ export function AppHelpers() {
     void askToKeepStorageAsApp();
   }, [asApp]);
 
+  // The courses page sends the person's changes waiting on this device too, not only a course or the offline page
+  // (hands-on re-check 2026-11-12: with no editor open nothing went). On arrival online and when the connection is back;
+  // pages open in an editor anywhere are left to it (their lock), and nothing is ever sent as another person.
+  useEffect(() => {
+    if (pathname !== "/workspace") return;
+    let busy = false;
+    const send = async () => {
+      if (busy || !navigator.onLine) return;
+      busy = true;
+      try {
+        const who = await confirmPerson();
+        if (who) await sendOwnChanges(who.userId, undefined, new Set(), (pkg, id) => syncStatusAction(pkg, id)).catch(() => null);
+      } finally { busy = false; }
+    };
+    void send();
+    window.addEventListener("online", send);
+    return () => window.removeEventListener("online", send);
+  }, [pathname]);
+
   // Signed out in another window of this browser (Door F audit 1 F1): every open Alembic window goes to the signed-out
   // state. Its editors stop keeping at once (they hear the same signal); after a moment (an online sign-out's answer
   // clears the stored sign-in) the page reloads: the offline page shows no one's courses, a workspace page asks to sign in.
@@ -56,6 +75,9 @@ export function AppHelpers() {
     let t: ReturnType<typeof setTimeout> | null = null;
     const on = (e: StorageEvent) => {
       if (e.key !== SIGNED_OUT_FLAG || !isSignedOutMark(e.newValue)) return;
+      // This tab's own notes of the person's pages (Go to…'s lists, the assistant's selection and "here"; audit 2 L2):
+      // each tab has its own, so each clears its own.
+      clearGotoSession();
       if (!(runningAsApp() || appPage(window.location.pathname))) return;
       if (t) clearTimeout(t);
       t = setTimeout(() => { markReloadingSafely(); window.location.reload(); }, SIGNED_OUT_RELOAD_MS);
@@ -64,29 +86,12 @@ export function AppHelpers() {
     return () => { window.removeEventListener("storage", on); if (t) clearTimeout(t); };
   }, []);
 
-  return active ? <><UpdateNotice /><StorageNotice /></> : null;
+  // A refusal to keep storage is said by the shared calm note (components/storage-note.tsx), not here.
+  return active ? <UpdateNotice /> : null;
 }
 
 /** How long another window waits before reloading into the signed-out state (an online sign-out takes a moment). */
 const SIGNED_OUT_RELOAD_MS = 2_500;
-
-/** Said once when the browser won't keep Alembic's storage even as an installed app. */
-function StorageNotice() {
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    const on = () => { try { if (localStorage.getItem(STORAGE_NOTICE_SEEN) !== "1") setShow(true); } catch { setShow(true); } };
-    window.addEventListener(STORAGE_REFUSED_AT_INSTALL, on);
-    return () => window.removeEventListener(STORAGE_REFUSED_AT_INSTALL, on);
-  }, []);
-  if (!show) return null;
-  const ok = () => { try { localStorage.setItem(STORAGE_NOTICE_SEEN, "1"); } catch { /* storage off */ } setShow(false); };
-  return (
-    <div role="status" className="panel fixed bottom-3 left-3 right-3 z-[60] flex flex-col gap-2 p-3 text-sm shadow-lg sm:right-auto sm:max-w-sm" data-testid="storage-refused-notice">
-      <p className="text-ink">This device didn&apos;t agree to keep Alembic&apos;s storage for good, so it may clear the courses kept here if it runs short of room. Your changes go to the course as soon as you&apos;re online; until then they stay on this device.</p>
-      <div className="flex justify-end"><button type="button" className="btn btn-ghost btn-sm" onClick={ok}>OK</button></div>
-    </div>
-  );
-}
 
 /** "A new version is ready" once the site runs a newer build than this page. */
 function UpdateNotice() {

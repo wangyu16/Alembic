@@ -20,11 +20,15 @@ export async function ensurePersistentStorage(nav: Pick<Navigator, "storage"> | 
     if (store?.getItem(KEY) === "refused" && !opts.askAgain) return "refused";
     const ok = await s.persist();
     store?.setItem(KEY, ok ? "persisted" : "refused");
+    // The calm note can show at once, wherever the person is (components/storage-note.tsx).
+    if (!ok && typeof window !== "undefined") window.dispatchEvent(new Event(STORAGE_REFUSED_EVENT));
     return ok ? "persisted" : "refused";
   } catch {
     return "unsupported";
   }
 }
+
+export const STORAGE_REFUSED_EVENT = "alembic:storage-refused";
 
 /** The calm one-time note about a refusal (hands-on check 2026-11-12: it showed only after ticking "Keep on this device"). */
 export const STORAGE_NOTE_SEEN = "alembic.install.storageNoticeSeen";

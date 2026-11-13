@@ -43,8 +43,8 @@ const seed = async (pg) => {
     await put(off, "courses", course("pkg-bio", "Cell Biology", { "notes.md": page("# Notes\n") }, now - 1000));
     await put(off, "settings", { id: "settings", allowance: 100 * 1024 * 1024, declinedAt: null, userId: U });
     const dev = await open("alembic-device", (db) => { db.createObjectStore("drafts", { keyPath: "key" }); });
-    await put(dev, "drafts", { key: "pkg-bio:notes.md", text: "# Notes\n\nWritten on the train.\n", baseVersion: "v-8", savedAt: now, private: false, synced: false, userId: U });
-    await put(dev, "drafts", { key: "pkg-chem:old.md", text: "# A whole page already in the course\n", baseVersion: "v-1", savedAt: now, private: false, synced: true, userId: U });
+    await put(dev, "drafts", { key: "pkg-bio:notes.md", text: "# Notes\n\nWritten on the train.\n", baseVersion: "v-8", savedAt: now, private: false, synced: false, sentId: "sync-tried-offline", userId: U }); // a send was tried (realistic, audit 2)
+    await put(dev, "drafts", { key: "pkg-chem:old.md", text: "# A whole page already in the course\n", baseVersion: "v-1", savedAt: now, private: false, synced: true, sentId: "sync-landed", userId: U }); // landed copies carry their sentId
   }, U);
 };
 const readAll = (pg) => pg.evaluate(async () => {
@@ -204,6 +204,24 @@ try {
     await p2.click('[data-testid="update-reload"]');
     ok("U3 Reload reloads", await nav);
   }
+  /* ---------- Online sign-out whose post can't get through (audit 2 M3) ---------- */
+  const c3 = await b.newContext({ serviceWorkers: "block" });
+  await c3.addCookies([{ name: "sb-doorf-auth-token", value: `base64-${session}`, domain: host, path: "/", expires: Math.floor(Date.now() / 1000) + 86400 }]);
+  await c3.route("**/auth/signout", (r) => r.abort("internetdisconnected"));
+  const p3 = await c3.newPage();
+  await p3.goto(`${BASE}/offline`, { waitUntil: "load" });
+  await p3.waitForSelector('[data-testid="offline-home"]', { timeout: 20000 }).catch(() => null);
+  // A change kept here from an earlier session (its send tried: it carries a sentId).
+  await p3.evaluate((U) => new Promise((res) => { const r = indexedDB.open("alembic-device", 1); r.onupgradeneeded = () => r.result.createObjectStore("drafts", { keyPath: "key" }); r.onsuccess = () => { const t = r.result.transaction("drafts", "readwrite"); t.objectStore("drafts").put({ key: "pkg-chem:study-guide/gases.md", text: "# Gases\n\nfrom yesterday\n", baseVersion: "v-1", savedAt: Date.now(), private: false, synced: false, sentId: "sync-yesterday", userId: U }); t.oncomplete = res; }; }), U);
+  await p3.click('[data-testid="offline-more"] summary');
+  await p3.click('[data-testid="offline-signout"]');
+  // Online too, the one question comes first (hands-on re-check), never the browser's "Leave site?".
+  const asked = await p3.waitForSelector('[data-testid="signout-unsent"]', { timeout: 20000 }).catch(() => null);
+  ok("S8 online, the same question asks first, counted from the device's store", Boolean(asked) && /^1 change hasn't reached the course yet/.test((await asked?.textContent()) ?? ""));
+  if (asked) await p3.click('[data-testid="signout-confirm"]');
+  await p3.waitForFunction(() => /signed out/i.test(document.querySelector("h1")?.textContent ?? ""), null, { timeout: 20000 }).catch(() => null);
+  const s7 = await p3.evaluate(() => ({ h1: document.querySelector("h1")?.textContent, cookie: /sb-[^=]+-auth-token/.test(document.cookie), url: location.pathname }));
+  ok("S7 online sign-out whose post fails signs out on this device instead", s7.url === "/offline" && !s7.cookie && /signed out/i.test(s7.h1 ?? ""), JSON.stringify(s7));
   await b.close();
 } finally {
   rmSync(profile, { recursive: true, force: true });

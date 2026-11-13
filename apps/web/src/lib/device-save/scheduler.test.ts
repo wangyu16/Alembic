@@ -87,7 +87,7 @@ describe("SyncScheduler cadence", () => {
     h.edit("a");
     await h.s.syncNow();
     expect(h.s.current.kind).toBe("retrying");
-    expect(statusLabel(h.s.current, String)).toBe("Kept on this device — will save to the course when back online");
+    expect(statusLabel(h.s.current, String)).toBe("Not saved yet: kept on this device, trying again");
     await h.advance(RETRY_MS);
     expect(h.sent).toHaveLength(2);
     expect(h.sent[1]!.syncId).toBe(h.sent[0]!.syncId);

@@ -77,3 +77,12 @@ describe("[hands-on check 2026-11-12] the offline home, sign-out words and notes
     expect([...m.keys()]).toEqual(["alembic.device.user", "alembic-theme"]);
   });
 });
+
+describe("[hands-on re-check 2026-11-12] one sign-out question for every entry point", () => {
+  it("asks once when changes haven't reached their course, and goes after the answer or with none", async () => {
+    const { signOutStep } = await import("./open");
+    expect(signOutStep(1, false)).toBe("ask");
+    expect(signOutStep(1, true)).toBe("go");
+    expect(signOutStep(0, false)).toBe("go");
+  });
+});

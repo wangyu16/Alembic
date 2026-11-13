@@ -93,3 +93,8 @@ export function unsentQuestion(n: number): string {
     ? "1 change hasn't reached the course yet. It stays on this device for you. Sign out?"
     : `${n} changes haven't reached their course yet. They stay on this device for you. Sign out?`;
 }
+
+/** Sign out now, or ask first: asked once when changes haven't reached their course; after the answer, go. */
+export function signOutStep(remaining: number, confirmed: boolean): "ask" | "go" {
+  return remaining > 0 && !confirmed ? "ask" : "go";
+}

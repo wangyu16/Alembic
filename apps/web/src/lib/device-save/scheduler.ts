@@ -157,7 +157,7 @@ export function statusLabel(s: SyncStatus, fmt: (ms: number) => string): string 
     case "synced": return s.at === null ? "Saved to the course" : `Saved to the course at ${fmt(s.at)}`;
     case "saved": return "Kept on this device — not in the course yet";
     case "syncing": return "Saving to the course…";
-    case "retrying": return "Kept on this device — will save to the course when back online";
+    case "retrying": return "Not saved yet: kept on this device, trying again";
     case "refused": return `Kept on this device only — couldn't save to the course: ${s.reason}`;
   }
 }

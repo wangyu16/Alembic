@@ -39,3 +39,16 @@ describe("the editor's save words (FC-19 hooks.saveStatus, D-131)", () => {
     expect(h.saveStatus!({ dirty: true, saving: false })).toEqual({ text: KEPT_HERE, tone: "pending" });
   });
 });
+
+describe("[hands-on re-check 2026-11-12] while sending keeps failing", () => {
+  const base: SaveWordsState = { sync: { kind: "saved" }, offline: false, dirty: true, saving: false };
+  it("a new edit after a failed send says 'Not saved yet…', not 'Saved on this device', until a send gets through", () => {
+    expect(saveWords({ ...base, failing: true })).toEqual({ text: RETRYING, tone: "unsaved" });
+    expect(saveWords({ ...base, failing: false })).toEqual({ text: KEPT_HERE, tone: "pending" });
+    expect(saveWords({ ...base, failing: true, sync: { kind: "syncing" } }).text).toBe(SAVING); // trying now
+    expect(saveWords({ ...base, failing: true, dirty: false, sync: { kind: "synced", at: 1 } }).text).toBe(IN_COURSE);
+  });
+  it("offline, Save now shows the offline words, never 'Saving…'", () => {
+    expect(saveWords({ sync: { kind: "synced", at: 1 }, offline: true, dirty: false, saving: true })).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+  });
+});

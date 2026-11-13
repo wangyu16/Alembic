@@ -107,6 +107,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const [ready, setReady] = useState(false); // the editor is open (before that, say so, not "saved")
   const statusRef = useRef<SyncStatus["kind"]>("synced");
   const syncRef = useRef<SyncStatus>({ kind: "synced", at: null }); // the whole status, for the editor's save words
+  // A send failed and none has reached the course since (hands-on re-check 2026-11-12): new edits say "Not saved yet".
+  const failingRef = useRef(false);
+  const [failing, setFailing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const base = useRef<string | null>(p.baseVersion);
   const baseText = useRef<string>(p.text); // the text of `base`: the merge base for others' changes
@@ -377,6 +380,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       onStatus: (x) => {
         statusRef.current = x.kind;
         syncRef.current = x;
+        if (x.kind === "retrying") failingRef.current = true;
+        else if (x.kind === "synced") failingRef.current = false;
+        if (!disposed) setFailing(failingRef.current);
         if (!disposed) setStatus(x);
         editor.current?.refreshSaveStatus?.(); // the editor's save words follow Alembic's saving (D-131)
       },
@@ -547,7 +553,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             // The editor's own save words (FC-19 2.7.0, D-131), from this page's saving: kept on this device, saving,
             // in the course, offline, refused. Its Save button then reads "Save now". The bar above stays quiet while
             // all is well (S9).
-            saveStatus: ({ dirty, saving }) => saveWords({ sync: syncRef.current, offline: !navigator.onLine, dirty, saving }),
+            saveStatus: ({ dirty, saving }) => saveWords({ sync: syncRef.current, offline: !navigator.onLine, dirty, saving, failing: failingRef.current }),
           }) as never,
         });
         editor.current = e;
@@ -682,16 +688,19 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const short = failed ? null : !ready ? "Opening…" : status.kind === "refused" ? "Not saved to the course" : null;
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
   const tip = label;
+  // The editor's own save words, from the same rule (device-status.ts), for the screen reader and the Page menu.
+  const words = saveWords({ sync: status, offline, dirty: false, saving: false, failing }).text;
   const controls = (
     <>
       {p.bar}
       {short ? <span className={`hidden truncate text-xs sm:inline ${status.kind === "refused" ? "text-danger" : "text-muted"}`} title={tip} data-testid="sync-attention">{short}</span> : null}
       {short ? <span aria-hidden title={tip} className={`size-2 shrink-0 rounded-full sm:hidden ${status.kind === "refused" ? "bg-danger" : "bg-muted"}`} /> : null}
-      <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? label : "Opening…"}</span>
+      {/* The same words as the editor shows (hands-on re-check: the screen reader heard other words). */}
+      <span className="sr-only" data-testid="sync-status" aria-live="polite">{ready ? words : "Opening…"}</span>
       <details className="relative shrink-0" data-popover data-testid="page-menu">
         <summary className="btn btn-ghost btn-sm cursor-pointer list-none gap-1 [&::-webkit-details-marker]:hidden" title="This page"><FileText aria-hidden className="size-4 sm:hidden" /><span className="sr-only sm:not-sr-only">Page</span><ChevronDown aria-hidden className="hidden size-3.5 sm:block" /></summary>
         <div className="panel absolute right-0 z-50 mt-1 flex w-64 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
-          <p className="px-2 py-1.5 text-xs text-muted">{ready ? label : "Opening…"}</p>
+          <p className="px-2 py-1.5 text-xs text-muted">{ready ? (status.kind === "synced" ? label : words) : "Opening…"}</p>
           {(offline || p.fromDevice) && (p.historyHref || p.fromDevice) ? <Offline label="History" />
             : p.historyHref ? <Link prefetch={false} href={p.historyHref} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="history-link">History</Link> : null}
           {p.kind === "slides" ? (offline ? <Offline label="Present" /> : <button type="button" className="rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" disabled={!ready} data-close data-testid="present" onClick={() => void present()}>Present</button>) : null}

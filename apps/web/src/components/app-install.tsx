@@ -26,13 +26,9 @@ function useSuggesting(): boolean {
 }
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((f) => f());
-/** A refusal to keep Alembic's storage when installed: the notice (app-helpers.tsx) says so once. */
-export const STORAGE_REFUSED_AT_INSTALL = "alembic:storage-refused-at-install";
-
-/** Ask the browser to keep Alembic's storage, once more now that it is an app; plain words if it refuses. */
+/** Ask the browser to keep Alembic's storage, once more now that it is an app; a refusal is said by the calm note. */
 export async function askToKeepStorageAsApp(): Promise<void> {
-  const answer = await ensurePersistentStorage(undefined, undefined, { askAgain: true });
-  if (answer === "refused") window.dispatchEvent(new Event(STORAGE_REFUSED_AT_INSTALL));
+  await ensurePersistentStorage(undefined, undefined, { askAgain: true });
 }
 
 function suggestDone(): void {
@@ -75,18 +71,18 @@ export function useInstallWay(): { way: InstallWay; ipad: boolean } {
   return useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, snapshot, () => NONE);
 }
 
-/** Install: the browser's prompt, or the steps. Returns true when the prompt was accepted. */
-async function promptInstall(): Promise<boolean> {
+/** The browser's prompt. "failed": it couldn't be shown (the button then shows the browser-menu steps instead). */
+async function promptInstall(): Promise<"accepted" | "dismissed" | "failed"> {
   const e = deferred;
-  if (!e) return false;
+  if (!e) return "failed";
   deferred = null; // a prompt can be shown once
   emit();
   try {
     await e.prompt();
-    const choice = await e.userChoice;
-    return choice.outcome === "accepted";
+    const choice = await Promise.race([e.userChoice, new Promise<null>((r) => setTimeout(() => r(null), 60_000))]);
+    return choice ? choice.outcome : "failed";
   } catch {
-    return false;
+    return "failed";
   }
 }
 
@@ -123,16 +119,19 @@ function StepsDialog({ way, ipad, onClose }: { way: InstallWay; ipad: boolean; o
  */
 export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "primary"; onDone?: () => void }) {
   const { way, ipad } = useInstallWay();
-  const [steps, setSteps] = useState(false);
+  // The steps shown, and which (the prompt that couldn't open falls back to the browser's own menu): every click shows
+  // something (hands-on re-check 2026-11-12: a click that showed nothing).
+  const [steps, setSteps] = useState<InstallWay | null>(null);
   const suggestionShown = useSuggesting();
   if ((way === "none" || (look === "link" && suggestionShown)) && !steps) return null;
   const click = async () => {
     if (way === "prompt") {
-      await promptInstall();
+      const r = await promptInstall();
+      if (r === "failed") { setSteps("menu-steps"); return; }
       suggestDone();
       onDone?.();
     } else {
-      setSteps(true);
+      setSteps(way);
     }
   };
   const cls = look === "menu" ? "w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated"
@@ -141,7 +140,7 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
   return (
     <>
       <button type="button" className={cls} onClick={() => void click()} data-testid="install-app" {...(look === "menu" ? { "data-close": "" } : {})}>Install as an app</button>
-      {steps ? <StepsDialog way={way} ipad={ipad} onClose={() => { setSteps(false); suggestDone(); onDone?.(); }} /> : null}
+      {steps ? <StepsDialog way={steps} ipad={ipad} onClose={() => { setSteps(null); suggestDone(); onDone?.(); }} /> : null}
     </>
   );
 }

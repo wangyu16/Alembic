@@ -26,15 +26,21 @@ export interface SaveWordsState {
   dirty: boolean;
   /** A save the editor started (Save now, Cmd/Ctrl+S) is running. */
   saving: boolean;
+  /**
+   * A send has failed and no later one has reached the course (hands-on re-check 2026-11-12: each new edit then said
+   * "Saved on this device" for the routine wait, as if all were well).
+   */
+  failing?: boolean;
 }
 
 /** What the editor's save status says, and its dot's colour. */
 export function saveWords(s: SaveWordsState): SaveStatus {
   if (s.sync.kind === "refused") return { text: REFUSED, tone: "error" };
   const waiting = s.dirty || s.sync.kind !== "synced";
-  // Offline: kept here until the connection is back. Online but the send failed: kept here, tried again (not "Offline").
-  if (waiting && s.offline) return { text: OFFLINE_KEPT, tone: "unsaved" };
-  if (waiting && s.sync.kind === "retrying") return { text: RETRYING, tone: "unsaved" };
+  // Offline: kept here until the connection is back, also when Save now is pressed (nothing can reach the course).
+  if (s.offline && (waiting || s.saving)) return { text: OFFLINE_KEPT, tone: "unsaved" };
+  // Online but sending fails: kept here, tried again (not "Offline"), for every new edit until a send gets through.
+  if (waiting && (s.sync.kind === "retrying" || (s.failing === true && s.sync.kind !== "syncing"))) return { text: RETRYING, tone: "unsaved" };
   if (s.saving || s.sync.kind === "syncing") return { text: SAVING, tone: "pending" };
   if (waiting) return { text: KEPT_HERE, tone: "pending" };
   return { text: IN_COURSE, tone: "saved" };

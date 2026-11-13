@@ -132,19 +132,40 @@ async function keepOfflinePage() {
   // are named by their content, so they never overwrite another build's); then the offline page that needs them; then
   // its record; only then the previous build's files go. Stopped at any point (the helper closed, the network lost), the
   // kept offline page still has every file it needs: the old page with the old files, or the new page with the new.
-  for (const [u, r] of files) await cache.put(u, r);
-  for (const [u, r] of scripts) await cache.put(u, r);
-  await cache.put(OFFLINE_URL, res);
-  await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now(), complete: true, files: files.length }), { headers: { "content-type": "application/json" } }));
-  if (!old || old.build !== build) {
-    // The previous build's files are of no use any more.
-    const keep = new Set([OFFLINE_URL, META_URL, ...files.map(([u]) => u), ...scripts.map(([u]) => u)]);
+  const keep = new Set([OFFLINE_URL, META_URL, ...files.map(([u]) => u), ...scripts.map(([u]) => u)]);
+  /** The previous build's files: of no use once the new build is kept. */
+  const dropOthers = async () => {
     for (const req of await cache.keys()) {
       const u = new URL(req.url);
       const k = u.origin === self.location.origin ? u.pathname + u.search : u.href;
       if (!keep.has(k)) await cache.delete(req);
     }
+  };
+  // Responses can be read once: copies for a second try.
+  const copies = [...files, ...scripts].map(([u, r]) => [u, r.clone()]);
+  const pageCopy = res.clone();
+  const write = async (entries, page) => {
+    for (const [u, r] of entries) await cache.put(u, r);
+    await cache.put(OFFLINE_URL, page);
+    await cache.put(META_URL, new Response(JSON.stringify({ build, at: Date.now(), complete: true, files: files.length }), { headers: { "content-type": "application/json" } }));
+  };
+  try {
+    await write([...files, ...scripts], res);
+  } catch (first) {
+    // Any other failure: the kept build is still whole (the new one's files only sit beside it); stop there.
+    if (!first || first.name !== "QuotaExceededError") throw first;
+    // No room for both builds (audit 2 L1: the browser's quota): the previous build gives way, then one more try. If
+    // that fails too, its page and record go as well, so the page says honestly it isn't ready rather than open broken.
+    await dropOthers();
+    try {
+      await write(copies, pageCopy);
+    } catch (e) {
+      await cache.delete(OFFLINE_URL).catch(() => false);
+      await cache.delete(META_URL).catch(() => false);
+      throw e;
+    }
   }
+  if (!old || old.build !== build) await dropOthers();
   return build;
 }
 

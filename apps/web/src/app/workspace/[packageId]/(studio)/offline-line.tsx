@@ -99,7 +99,12 @@ export function OfflineKeeping({ packageId, title, outline, docPath }: { package
       try { recent = Date.now() - Number(sessionStorage.getItem(mark) ?? 0) < 120_000; } catch { /* storage off */ }
       if (!recent) {
         const [, r] = await Promise.all([confirmPerson(), k.refresh({ packageId, title, outline }).catch(() => null)]);
-        if (r?.kind === "kept") { try { sessionStorage.setItem(mark, String(Date.now())); } catch { /* storage off */ } }
+        if (r?.kind === "kept") {
+          try { sessionStorage.setItem(mark, String(Date.now())); } catch { /* storage off */ }
+          // A course is kept on this device: ask the browser to keep it (once; remembered). A refusal is then said
+          // calmly on the courses page or the offline page (hands-on re-check 2026-11-12: it came only after an edit).
+          void ensurePersistentStorage();
+        }
       }
       await page;
       setPreparing(packageId, false);

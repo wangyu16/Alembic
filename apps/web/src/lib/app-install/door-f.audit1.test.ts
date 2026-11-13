@@ -37,14 +37,15 @@ describe("F2 (MEDIUM, pre-existing stage 2): sign-out leaves full copies of the 
     // Adopted (fix round): the draft store is now a parameter of clearOfflineDevice; the probe passes its own store.
     const unsent = draftKey("gc", "chapter-2.md");
     const awaiting = draftKey("gc", "chapter-3.md");
-    await drafts.put({ key: unsent, text: "not in the course yet", baseVersion: "v1", savedAt: 1, private: false, synced: false, userId: "A" });
-    await drafts.put({ key: awaiting, text: "sent, arrival unconfirmed", baseVersion: "v1", savedAt: 1, private: false, synced: true, sentId: "s1", userId: "A" });
+    await drafts.put({ key: unsent, text: "not in the course yet", baseVersion: "v1", savedAt: 1, private: false, synced: false, sentId: "s0", userId: "A" }); // a tried send
+    // Realistic (audit 2 M1): a landed copy carries the sentId of the send that carried it; it goes too.
+    await drafts.put({ key: awaiting, text: "landed through the editor", baseVersion: "v1", savedAt: 1, private: false, synced: true, sentId: "s1", userId: "A" });
     await clearOfflineDevice(k, { delete: async () => true }, undefined, drafts);
     // Nothing reaches the draft store: the synced copy stays until someone else happens to open that very page.
     expect(await drafts.get(key)).toBeNull();
-    // Only changes not in the course stay, for their owner (and a sending whose arrival is still to be confirmed).
+    // Only changes not in the course stay, for their owner.
     expect(await drafts.get(unsent)).not.toBeNull();
-    expect(await drafts.get(awaiting)).not.toBeNull();
+    expect(await drafts.get(awaiting)).toBeNull();
   });
 });
 

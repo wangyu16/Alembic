@@ -12,7 +12,7 @@ const STATUS: Array<{ says: string; means: string }> = [
   { says: "Kept on this device — not in the course yet", means: "You are typing. Every change is already kept on this computer; it goes to the course shortly." },
   { says: "Saving to the course…", means: "Your text is on its way." },
   { says: "Saved to the course at 10:42", means: "The course has your text, as of that time. Everyone else who opens the document sees it." },
-  { says: "Kept on this device — will save to the course when back online", means: "The connection dropped. Keep working; Alembic tries again every 30 seconds." },
+  { says: "Not saved yet: kept on this device, trying again", means: "The course couldn't be reached just now. Keep working; Alembic tries again every 30 seconds." },
   { says: "Kept on this device only — couldn't save to the course: …", means: "The course refused the change, for the reason given (for example, a file only the owner or deputy may change). Your text stays on this computer; nothing is lost." },
 ];
 

@@ -153,12 +153,15 @@ describe("[H1] a page on a shared device: each person sees and sends only their 
     expect(mayKeepAs("B", "A", true)).toBe(false);
     expect(mayKeepAs("A", undefined, false)).toBe(false);
   });
-  it("[round 3] sign-out counts only changes not yet sent (one whose reply was lost isn't 'only on this device')", async () => {
+  it("[round 3; Door F audit 2 M2] sign-out counts every change the course hasn't confirmed, a tried send included", async () => {
+    // Round 3 left out a change with a sentId (its reply may have been lost); but every tried send writes one, sign-out's
+    // own send-now included, so offline the question never came (audit 2 M2). Not confirmed: it counts.
     const store = new MemoryDraftStore();
     await store.put(kept("a.md"));
     await store.put(kept("b.md", { sentId: "11111111-1111-1111-1111-111111111111" }));
     await store.put(kept("c.md", { userId: "B" }));
-    expect(await unsentCount("u1", store)).toBe(1);
+    await store.put(kept("d.md", { synced: true, sentId: "22222222-2222-2222-2222-222222222222" }));
+    expect(await unsentCount("u1", store)).toBe(2);
   });
   it("[round 2 MEDIUM 1] the device's person is set once and never overwritten", () => {
     const m = new Map<string, string>();

@@ -73,10 +73,18 @@ export { SIGNED_OUT_FLAG };
 export function markSigningOut(): void { try { localStorage.setItem(SIGNED_OUT_FLAG, signedOutMark(signInFingerprint())); } catch { /* storage off */ } }
 export function signingOut(): boolean { try { return isSignedOutMark(localStorage.getItem(SIGNED_OUT_FLAG)); } catch { return false; } }
 
-/** Ask the course who is signed in, clear what they may no longer keep; lifts the signed-out flag when it answers. */
+/**
+ * Ask the course who is signed in, clear what they may no longer keep; lifts the signed-out mark when it answers for a
+ * sign-in other than the one being ended (audit 2 M3: a window reloading before the sign-out reached the server got an
+ * answer for that very sign-in and lifted the mark).
+ */
 export async function confirmPerson(): Promise<{ userId: string } | null> {
   const who = await offlineKeeper()?.checkAccess().catch(() => null) ?? null;
-  if (who) { try { localStorage.removeItem(SIGNED_OUT_FLAG); } catch { /* storage off */ } }
+  if (who) {
+    try {
+      if (localStorage.getItem(SIGNED_OUT_FLAG) !== signedOutMark(signInFingerprint())) localStorage.removeItem(SIGNED_OUT_FLAG);
+    } catch { /* storage off */ }
+  }
   return who;
 }
 
@@ -98,10 +106,14 @@ export function sendOwnChanges(
   });
 }
 
-/** How many of the person's changes are only on this device (not counting one already sent whose reply was lost). */
+/**
+ * How many of the person's changes haven't reached a course (the course hasn't confirmed them). A change whose send was
+ * tried carries a `sentId` and still counts (audit 2 M2: sign-out's own send-now writes one, then fails offline, and the
+ * question never came); the same rule as the offline home's count (home.ts `waitingByCourse`).
+ */
 export async function unsentCount(userId: string, store: DraftStore = new IndexedDbDraftStore()): Promise<number> {
   const all = await store.list("");
-  return all.filter((d) => d.synced === false && !d.sentId && (d.userId === userId || d.key.startsWith(`parked:${userId}:`))).length;
+  return all.filter((d) => d.synced === false && (d.userId === userId || d.key.startsWith(`parked:${userId}:`))).length;
 }
 
 /** A page's newer text seen online: the kept copy follows (no-op for a course not kept). */
@@ -138,14 +150,17 @@ export async function clearOfflineDevice(
   await Promise.race([work, new Promise((r) => setTimeout(r, 1500))]);
 }
 
-/** Remove every kept text the course already has (`synced: true`, no sync awaiting confirmation); unsent ones stay. */
+/**
+ * Remove every kept text the course already has (`synced: true`); unsent ones stay. A landed copy always carries the
+ * `sentId` of the send that carried it (audit 2 M1: skipping those skipped every real copy).
+ */
 export async function clearSentCopies(drafts: Pick<DraftStore, "list" | "update"> | null): Promise<number> {
   if (!drafts) return 0;
   let n = 0;
   for (const d of await drafts.list("")) {
-    if (d.synced !== true || d.sentId) continue;
+    if (d.synced !== true) continue;
     // Atomically: a keystroke kept meanwhile (synced: false again) is left alone.
-    await drafts.update(d.key, (cur) => (cur && cur.synced === true && !cur.sentId ? null : undefined));
+    await drafts.update(d.key, (cur) => (cur && cur.synced === true ? null : undefined));
     n++;
   }
   return n;

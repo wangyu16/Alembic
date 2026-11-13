@@ -16,6 +16,8 @@ export type InstallWay =
   | "mac-safari-steps"
   /** An iPhone or iPad page open inside another app (Gmail, Instagram, …): only Safari (or a real browser) installs. */
   | "ios-open-in-browser"
+  /** The browser's prompt was offered but didn't open: its own menu installs (Install Alembic / Add to Home screen). */
+  | "menu-steps"
   /** Already installed and running as the app, or nothing to offer in this browser (Firefox on a computer). */
   | "none";
 
@@ -54,9 +56,11 @@ function isMacSafari(f: Pick<BrowserFacts, "userAgent" | "maxTouchPoints">): boo
 /** How this browser installs Alembic, if at all. */
 export function installWay(f: BrowserFacts): InstallWay {
   if (f.standalone) return "none";
-  if (f.promptReady) return "prompt";
+  // An iPhone or iPad never has a working install prompt: its steps come first, even if the browser announced one
+  // (hands-on re-check 2026-11-12: Chrome with an iPhone's identity announced its prompt, which then showed nothing).
   if (isIosInAppView(f)) return "ios-open-in-browser";
   if (isIos(f)) return "ios-steps";
+  if (f.promptReady) return "prompt";
   if (isMacSafari(f)) return "mac-safari-steps";
   return "none";
 }
@@ -75,6 +79,12 @@ export function installSteps(way: InstallWay, ipad = false): string[] {
       "This page is open inside another app, which can't install Alembic.",
       "Open it in Safari: tap the app's ⋯ or Share button, then Open in Safari (or Open in browser).",
       "In Safari, tap Share, then Add to Home Screen.",
+    ];
+  }
+  if (way === "menu-steps") {
+    return [
+      "Your browser didn't open its install window. Open the browser's menu (⋮ or …).",
+      "Choose Install Alembic (on a phone: Add to Home screen).",
     ];
   }
   if (way === "mac-safari-steps") {
