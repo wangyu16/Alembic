@@ -7,6 +7,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import type { OrzKit } from "@/lib/orz-editor/kit";
 import type { TryDeps } from "./pipeline";
+import type { CallTracker } from "./calls";
 import { EXAMPLES } from "./examples";
 import { wikipediaSources } from "./wikipedia";
 
@@ -21,23 +22,24 @@ async function loadKits() {
   return kits;
 }
 
-export async function tryDeps(gatewayUrl: string, key: string): Promise<TryDeps> {
+/** `calls` sees every attempt (the SDK's own retries too), so the route knows whether the run ended normally. */
+export async function tryDeps(gatewayUrl: string, key: string, calls: CallTracker): Promise<TryDeps> {
   const k = await loadKits();
-  const client = new Anthropic({ apiKey: key, baseURL: gatewayUrl, maxRetries: 1, timeout: 120_000 });
+  const client = new Anthropic({ apiKey: key, baseURL: gatewayUrl, maxRetries: 1, timeout: 120_000, fetch: calls.fetch });
   const textOf = (m: Anthropic.Message) => m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
   return {
     async write(system, user, maxTokens) {
-      const m = await client.messages.create({ model: TRY_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] });
+      const m = await calls.guard(() => client.messages.create({ model: TRY_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }));
       if (m.stop_reason === "refusal") throw new Error("refused");
       return textOf(m);
     },
     async topicOk(topic) {
-      const m = await client.messages.create({
+      const m = await calls.guard(() => client.messages.create({
         model: TRY_MODEL,
         max_tokens: 5,
         system: "You screen topics for a classroom course demo. Answer only YES or NO. Say NO for sexual content, graphic violence, hate, harassment, self-harm, or instructions for weapons, drugs or crime; otherwise YES (any academic or everyday subject is fine).",
         messages: [{ role: "user", content: `Topic: ${topic}` }],
-      });
+      }));
       return /^\s*yes/i.test(textOf(m));
     },
     sources: (topic) => wikipediaSources(topic),

@@ -4,6 +4,7 @@ import { mintGatewayKey } from "@alembic/package-ops";
 import { directDb } from "@/lib/db";
 import { runTry, type TryEvent } from "@/lib/try/pipeline";
 import { tryDeps } from "@/lib/try/server";
+import { callTracker } from "@/lib/try/calls";
 import { EXAMPLES } from "@/lib/try/examples";
 import { requestOrigin } from "@/lib/request-origin";
 import { PARTS } from "@/lib/try/guides";
@@ -57,6 +58,10 @@ export async function POST(req: Request) {
     async start(controller) {
       const emit = (e: TryEvent | { type: "notice"; message: string }) => controller.enqueue(enc.encode(JSON.stringify(e) + "\n"));
       let job: string | null = null;
+      // Ended normally = the pipeline finished and every model call came back: nothing at the gateway can still
+      // charge, so the hold is given back now. Anything else keeps the settle delay (ledger G8 round 2, M-A).
+      const calls = callTracker();
+      let settled = false;
       try {
         try {
           const { rows } = code
@@ -79,12 +84,13 @@ export async function POST(req: Request) {
           return;
         }
         const key = await mintGatewayKey(sql, job, ["claude-haiku-5-5"], 15);
-        await runTry({ topic, level }, await tryDeps(gateway, key), emit);
+        await runTry({ topic, level }, await tryDeps(gateway, key, calls), emit);
+        settled = calls.clean();
       } catch (e) {
         console.error("try mode:", (e as Error).message);
         emit({ type: "error", message: "Something went wrong while making the sample. Please try again." });
       } finally {
-        if (job) await sql.query(`select public.try_finish($1)`, [job]).catch((e) => console.error("try_finish:", (e as Error).message));
+        if (job) await sql.query(`select public.try_finish($1, $2)`, [job, settled]).catch((e) => console.error("try_finish:", (e as Error).message));
         controller.close();
       }
     },

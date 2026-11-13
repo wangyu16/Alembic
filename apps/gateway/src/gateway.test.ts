@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleMessages, inspectContent, keyHash, MAX_TOKENS_CAP, refuseFields, type GatewayDeps } from "./gateway";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { handleMessages, inspectContent, keyHash, MAX_TOKENS_CAP, refuseFields, replayUnrecorded, type GatewayDeps } from "./gateway";
+import { fileJournal } from "./journal";
 import { costUsd } from "./pricing";
 import { chargeableUsage, StreamUsage } from "./usage";
 
@@ -225,5 +229,66 @@ describe("ledger G8 round 1", () => {
     const credits = vi.mocked(d.recordUsage).mock.calls[0]![5];
     expect(credits).toBe(0.0001);
     expect(d.capture).toHaveBeenCalledWith(d.job, "msg_r", 0.0001);
+  });
+});
+
+describe("G8 round 2 (ledger audit)", () => {
+  it("L.28 unrecorded usage is logged and journaled before the first retry, and a restart replays it once", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "gw-journal-")), "sub", "unrecorded-usage.jsonl");
+    const logs: string[] = [];
+    let journaledAtFirstRetry: string | null = null;
+    let tries = 0;
+    // The process "dies" with the database down: quick tries fail, the background retry never runs.
+    const d = deps({
+      recordUsage: vi.fn(async () => {
+        if (++tries === 2) journaledAtFirstRetry = readFileSync(path, "utf8");
+        throw new Error("db down");
+      }),
+      retryDelaysMs: [0],
+      pendingRetryMs: 60_000,
+      journal: fileJournal(path),
+      log: (m: string) => { logs.push(m); },
+    });
+    expect((await handleMessages(req(ok), d)).status).toBe(200);
+    expect(journaledAtFirstRetry).toContain('"callId":"msg_1"');
+    const firstUnrecorded = logs.findIndex((l) => l.startsWith("UNRECORDED_USAGE"));
+    expect(firstUnrecorded).toBeGreaterThanOrEqual(0);
+    expect(logs.slice(0, firstUnrecorded).some((l) => l.startsWith("usage not recorded"))).toBe(false); // logged before retrying, not after
+
+    // Restart: a fresh journal on the same file; the usage table already has the row once replay wins (unique job_id, call_id).
+    const rows = new Set<string>();
+    const recordUsage = vi.fn(async (jobId: string, callId: string) => {
+      const k = `${jobId}/${callId}`;
+      if (rows.has(k)) return false;
+      rows.add(k);
+      return true;
+    });
+    const capture = vi.fn(async () => { throw new Error("charge failed"); }); // partial success: recorded, not charged
+    const j2 = fileJournal(path);
+    const restarted = deps({ recordUsage, capture, journal: j2, retryDelaysMs: [0] });
+    const pending = j2.pending();
+    expect(pending).toEqual([expect.objectContaining({ jobId: d.job, callId: "msg_1", credits: expect.closeTo(0.02, 6) })]);
+    await replayUnrecorded(restarted, pending);
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith(d.job, "msg_1", expect.closeTo(0.02, 6));
+    // Replayed again (say the done line was lost): the row exists, so nothing is charged twice; the worker captures it.
+    await replayUnrecorded(restarted, pending);
+    expect(capture).toHaveBeenCalledTimes(1);
+    // The journal now holds nothing pending.
+    expect(fileJournal(path).pending()).toEqual([]);
+  });
+
+  it("L.28 while a replayed call is still unrecorded, its job gets no further calls", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "gw-journal-")), "u.jsonl");
+    let dbUp = false;
+    const d = deps({
+      recordUsage: vi.fn(async () => { if (!dbUp) throw new Error("db down"); return true; }),
+      retryDelaysMs: [0], pendingRetryMs: 5, journal: fileJournal(path),
+    });
+    await replayUnrecorded(d, [{ jobId: d.job, callId: "msg_old", model: "claude-haiku-5-5", usage: { input_tokens: 1, output_tokens: 1 }, usd: 0.001, credits: 0.1 }]);
+    expect((await handleMessages(req(ok), d)).status).toBe(503);
+    dbUp = true;
+    await vi.waitFor(() => expect(d.capture).toHaveBeenCalledWith(d.job, "msg_old", 0.1));
+    await vi.waitFor(async () => expect((await handleMessages(req(ok), d)).status).toBe(200));
   });
 });

@@ -263,3 +263,36 @@ describe("G8 round 1 (ledger audit)", () => {
     expect(await attempt(() => hold(deputy, j, 1))).toBe("refused");
   });
 });
+
+describe("G8 round 2 (ledger audit)", () => {
+  it("L.27 a refund of late usage whose debt a later top-up paid comes back as paid credit; only the rest goes to the hold's lots", async () => {
+    // Auditor's P2: granted 1, hold 1, 0.5 used, released; a late call (0.3) becomes debt, a paid top-up of 1 pays it.
+    const u = await seedUser(db, "g8r2refund");
+    await svc(`select public.ledger_grant($1, $2, 1, now() + interval '1 day', 'g')`, [op, u]);
+    const j = await job(u);
+    await hold(u, j, 1);
+    await capture(j, "c1", 0.5);
+    await release(j);
+    await capture(j, "late", 0.3);
+    expect(await debt(u)).toBe(0.3);
+    await svc(`select public.ledger_topup($1, 1, 'evt_g8r2refund')`, [u]);
+    await svc(`select public.ledger_refund($1, 'late', 'platform')`, [j]);
+    const lots = (await svc<{ k: string; r: string }>(
+      `select credit_kind k, sum(remaining) r from public.credit_lots where account_id = public.ledger_user_account($1) group by 1`, [u])).rows;
+    const of = (k: string) => Number(lots.find((l) => l.k === k)?.r ?? 0);
+    expect(of("granted")).toBe(0.5); // what the release put back, nothing more
+    expect(of("paid")).toBe(1); // 0.7 left of the top-up + the 0.3 it paid for the refunded call
+    expect(await balance(u)).toBe(1.5);
+    // Still unpaid debt: the refund cancels it instead (no new lot).
+    const u2 = await seedUser(db, "g8r2refund2");
+    await svc(`select public.ledger_grant($1, $2, 1, now() + interval '1 day', 'g')`, [op, u2]);
+    const j2 = await job(u2);
+    await hold(u2, j2, 1);
+    await release(j2);
+    await capture(j2, "late", 0.3);
+    await svc(`select public.ledger_refund($1, 'late', 'platform')`, [j2]);
+    expect(await debt(u2)).toBe(0);
+    expect(await balance(u2)).toBe(1);
+    expect(Number((await one<{ n: string }>(`select count(*) n from public.credit_lots where account_id = public.ledger_user_account($1) and credit_kind = 'paid'`, [u2])).n)).toBe(0);
+  });
+});

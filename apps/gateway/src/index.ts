@@ -1,12 +1,16 @@
 /**
  * The gateway service. Env: DATABASE_URL (service SQL), ANTHROPIC_API_KEY
- * (master key, held only here), PORT (default 4100). Listens on all
- * interfaces inside its container; publish it only where callers live.
+ * (master key, held only here), PORT (default 4100), GATEWAY_JOURNAL (the
+ * unrecorded-usage journal; default ./data/unrecorded-usage.jsonl under the
+ * working directory; on the testing VM a mounted volume, /data/…). Listens on
+ * all interfaces inside its container; publish it only where callers live.
  */
 import { createServer } from "node:http";
+import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import postgres from "postgres";
-import { handleMessages, type GatewayDeps } from "./gateway";
+import { handleMessages, replayUnrecorded, type GatewayDeps } from "./gateway";
+import { fileJournal } from "./journal";
 
 const db = process.env["DATABASE_URL"];
 const master = process.env["ANTHROPIC_API_KEY"];
@@ -14,6 +18,7 @@ if (!db || !master) {
   console.error("[alembic-gateway] DATABASE_URL and ANTHROPIC_API_KEY are required");
   process.exit(1);
 }
+const journal = fileJournal(process.env["GATEWAY_JOURNAL"] || resolve("data", "unrecorded-usage.jsonl"));
 const sql = postgres(db, { ssl: "require", max: 4, idle_timeout: 30, prepare: false, onnotice: () => {} });
 
 const deps: GatewayDeps = {
@@ -49,7 +54,19 @@ const deps: GatewayDeps = {
     return Number.isFinite(n) && n > 0 ? n : null;
   },
   log: (m) => console.log(`[alembic-gateway] ${m}`),
+  journal,
 };
+
+// Usage a previous run couldn't write (ledger G8 round 2, L-B): written and charged before serving; a job whose
+// usage still can't be written stays locked until the background retry does it.
+{
+  let pending: ReturnType<typeof journal.pending> = [];
+  try { pending = journal.pending(); } catch (e) { console.error("[alembic-gateway] usage journal unreadable:", (e as Error).message); }
+  if (pending.length) {
+    console.log(`[alembic-gateway] replaying ${pending.length} unrecorded usage line(s)`);
+    await replayUnrecorded(deps, pending);
+  }
+}
 
 const port = Number(process.env["PORT"] ?? 4100);
 createServer(async (req, res) => {

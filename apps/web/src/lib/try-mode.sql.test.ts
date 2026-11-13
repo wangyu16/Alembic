@@ -71,3 +71,25 @@ describe("try mode", () => {
     expect(await attempt(() => svc(`select public.try_start($1, $2, $3)`, [h("9"), h("8"), left + 0.1]))).toMatch(/Not enough credit/);
   });
 });
+
+describe("try mode, G8 round 2 (ledger audit)", () => {
+  it("L.26 a run that ended normally gives its hold back at once: a 30-credit workshop pool serves runs, not estimates", async () => {
+    // Auditor's P1: estimate 3, each run spends 0.3. With the settle delay on every run, the 11th was refused.
+    const id = (await svc<{ id: string }>(`select public.workshop_create($1, 'w', $2, 30, now() + interval '2 days', 50) as id`, [op, h("c")])).rows[0]!.id;
+    const pool = (await svc<{ a: string }>(`select account_id as a from public.workshop_codes where id = $1`, [id])).rows[0]!.a;
+    const poolBalance = async () => Number((await svc<{ b: string }>(`select public.ledger_balance($1) as b`, [pool])).rows[0]!.b);
+    for (let i = 1; i <= 15; i++) {
+      const j = (await svc<{ j: string }>(`select public.try_start_workshop($1, $2, $3, 3) as j`, [h("c"), i.toString(16).padStart(64, "0"), h("1")])).rows[0]!.j;
+      await svc(`select public.ledger_capture($1, 'm', 0.3)`, [j]);
+      await svc(`select public.try_finish($1, true)`, [j]); // ended normally: nothing can still charge
+      expect((await svc<{ s: string }>(`select status as s from public.holds where job_id = $1`, [j])).rows[0]!.s).toBe("released");
+    }
+    expect(await poolBalance()).toBeCloseTo(25.5, 6);
+    // Error, abort or timeout: a call may still land, so the hold keeps the settle delay (L.19).
+    const j = (await svc<{ j: string }>(`select public.try_start_workshop($1, $2, $3, 3) as j`, [h("c"), "f".repeat(64), h("1")])).rows[0]!.j;
+    await svc(`select public.try_finish($1, false)`, [j]);
+    await svc(`select public.ledger_sweep_orphans()`);
+    expect((await svc<{ s: string }>(`select status as s from public.holds where job_id = $1`, [j])).rows[0]!.s).toBe("open");
+    expect(await poolBalance()).toBeCloseTo(22.5, 6);
+  });
+});

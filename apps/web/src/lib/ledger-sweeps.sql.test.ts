@@ -179,4 +179,27 @@ describe("month end, G8 round 1 (ledger audit)", () => {
     expect(await debtOf(await userAcc(o1))).toBe(1);
     expect((await svc(`select 1 from public.ledger_problems`)).rows).toHaveLength(0);
   });
+
+  it("L.23 a recorded problem clears once the course has nothing left to settle (G8 round 2, L-C)", async () => {
+    // Returned at month end; then late usage, the owner leaves: the late return can't run and is recorded.
+    const o = await seedUser(db, "g8st"); const p = await seedPackage(db, { owner: o });
+    await svc(`select public.ledger_topup($1, 5, 'evt_g8st')`, [o]);
+    await fund(o, p, 5, "g8st");
+    const a = await allowanceOf(p);
+    const j = await job(a, o, "automatic", p);
+    await svc(`select public.ledger_hold($1, $2, 1)`, [o, j]);
+    await svc(`select public.ledger_release($1)`, [j]);
+    await ageAllowance(p);
+    await svc(`select public.ledger_month_end()`);
+    await svc(`select public.ledger_capture($1, 'late', 0.5)`, [j]);
+    await db.query(`delete from public.course_members where package_id = $1 and role = 'owner'`, [p]);
+    await svc(`select public.ledger_month_end()`);
+    const rows = async () => (await svc(`select 1 from public.ledger_problems where key = 'allowance:' || $1`, [a])).rows;
+    expect(await rows()).toHaveLength(1);
+    // The late call is refunded (platform fault): nothing is left to settle, so the row goes.
+    await svc(`select public.ledger_refund($1, 'late', 'platform')`, [j]);
+    expect(await debtOf(a)).toBe(0);
+    await svc(`select public.ledger_month_end()`);
+    expect(await rows()).toHaveLength(0);
+  });
 });

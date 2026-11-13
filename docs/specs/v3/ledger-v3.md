@@ -240,9 +240,12 @@ per-network limits of design §11.5.
 | L.20 | month end nets the allowance's debt against what is left; a shortfall becomes the course owner's debt; late usage after the return is moved the same way (G8 M3) |
 | L.21 | month end returns each allowance lot to the account that funded it (`lot_origins`), not to the current owner (G8 M4) |
 | L.22 | amounts enter the ledger rounded **up** to 4 decimals: hold and extend estimates, and the gateway's credits (live and retry paths) (G8 L2, L6) |
-| L.23 | a course that can't be settled at month end (e.g. no owner) is skipped and recorded in `ledger_problems` (shown on /admin/credit); the run goes on, and the problem clears when it settles (G8 L4) |
+| L.23 | a course that can't be settled at month end (e.g. no owner) is skipped and recorded in `ledger_problems` (shown on /admin/credit); the run goes on, and the problem clears when it settles or has nothing left to settle (G8 L4, round 2 L-C) |
 | L.24 | `extend` re-reads the hold under the account lock and returns false unless it is still open (G8 L5) |
 | L.25 | a deputy's draft is charged to the owner only if the owner opted in — **not built yet**; strict expected-failure test (G8 L7, §10) |
+| L.26 | a try run that ended normally (the pipeline finished and every model call came back 2xx, no SDK retry, none pending) gives its hold back at once (`try_finish(job, true)`); an error, abort or timeout keeps the settle delay of L.19 (G8 round 2 M-A) |
+| L.27 | a refund of a call's overrun gives back what is still owed as less debt and what a later lot already paid as a paid lot; only the rest returns to the hold's lots (G8 round 2 L-A) |
+| L.28 | the gateway logs and journals unrecorded usage (local file, synced) before its first retry; at startup it replays the journal through the same record + charge path, before serving, without charging twice (G8 round 2 L-B) |
 
 ## 8. Review resolutions (G7 round 1)
 
@@ -355,3 +358,28 @@ the 5-minute sweep). The monitoring signal `orphan_holds` (0090) counts an
 ended job's open hold after 15 minutes of no ledger activity; it should skip
 holds whose `release_after` is still ahead.
 
+## Round entry — G8 round 2 (2026-11-13)
+
+Second independent audit of the round-1 fixes (probes `/tmp/ledger-audit2`).
+Still migration `0091_v3_ledger_audit_fixes.sql` (not applied anywhere yet,
+so edited in place). Each probe became a repo test of the correct behaviour,
+failing before the fix and passing after.
+
+**Found and changed**
+
+| Finding | Change | Claim, test |
+|---|---|---|
+| M-A (regression from M2) every finished try run kept its whole estimate held 11–16 min: a 30-credit workshop pool at estimate 3 served ~10 runs, not ~100 | `try_finish(job, settled boolean default false)`: settled releases at once; otherwise the settle delay. The route passes `settled` only when `runTry` finished **and** a `callTracker` (`lib/try/calls.ts`, the SDK client's `fetch` + a guard around each call) saw every attempt come back 2xx with none pending. A failed or timed-out attempt (the SDK's own retry included, whose first attempt may still charge at the gateway), a non-2xx answer (e.g. 429 a call in progress), or a call that threw keeps the delay. The gateway charges a non-streamed call before answering it, so a 2xx means it is charged. Deploy the web after 0091 | L.26, `try-mode.sql.test.ts`, `lib/try/calls.test.ts`, `app/api/try/route.test.ts` |
+| L-A `ledger_refund` of an overrun whose debt a later top-up had paid put that part into the hold's granted lot (paid credit became expiring credit) | Of `min(overrun, cost)`: what is still owed reduces debt, the already-paid rest becomes a paid lot; only `cost − overrun` goes to `ledger_return_to_lots`. Auditor's P2: granted 0.5, paid 1.0 | L.27, `ledger.sql.test.ts` |
+| L-B gateway M1 held only while the process lived | `UNRECORDED_USAGE` logged before the first retry, and appended (fsync) to a journal (`GATEWAY_JOURNAL`, default `./data/unrecorded-usage.jsonl`; testing VM: volume `./gateway-data:/data`, added by `deploy-testing.sh`). At startup, before listening, pending lines are compacted and replayed through the same record + charge path; a still-failing one locks its job as in L.18. Idempotent: `gateway_usage` is unique per `(job_id, call_id)` and the replay never charges a row that was already written (the worker's `gateway_capture_pending` does) | L.28, `apps/gateway/src/gateway.test.ts` |
+| L-C (stale row) a course recorded in `ledger_problems` kept its row after it had nothing left to settle | `ledger_month_end` deletes the course's row on the "nothing to settle" path | L.23, `ledger-sweeps.sql.test.ts` |
+
+**Dismissed:** none.
+
+**Open**
+
+- L-C alerting (a `ledger_problems` count in `monitor_signals`): separate
+  change, with the monitoring audit (0090/0092 untouched here).
+- L-A: if the debt was paid by a granted lot rather than a top-up, the
+  refund still comes back as paid credit (the ledger doesn't record which lot
+  paid a debt). Small and in the user's favour; accepted.

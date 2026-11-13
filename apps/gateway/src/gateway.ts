@@ -14,12 +14,23 @@
  *    also when the caller disconnects. A failed charge is retried later.
  *    If the usage itself can't be written (a few quick tries), the job stays
  *    locked: its further calls are refused until a background retry writes
- *    it, and a log line keeps the numbers (fail closed, ledger G8 M1).
+ *    it (fail closed, ledger G8 M1). Before the first retry the numbers are
+ *    logged and appended to a local journal, replayed at the next start
+ *    (G8 round 2, L-B), so a restart doesn't lose them.
  * Prompts and answers are never logged or stored.
  */
 import { createHash } from "node:crypto";
 import { costUsd, knownModel, worstInputRate, worstOutputRate, type Usage } from "./pricing";
 import { chargeableUsage, StreamUsage } from "./usage";
+
+/** A call's usage that couldn't be written yet (numbers only). */
+export interface UnrecordedUsage { jobId: string; callId: string; model: string; usage: Usage; usd: number; credits: number }
+
+/** Durable note of unrecorded usage (journal.ts): `add` before the first retry, `done` once written. */
+export interface UsageJournal {
+  add(e: UnrecordedUsage): void;
+  done(e: UnrecordedUsage): void;
+}
 
 export interface GatewayDeps {
   checkKey(hash: string): Promise<{ jobId: string; models: string[]; remaining: number } | null>;
@@ -40,6 +51,7 @@ export interface GatewayDeps {
   retryDelaysMs?: number[];
   /** After the quick tries fail: how often the background retry runs (default 30 s). */
   pendingRetryMs?: number;
+  journal?: UsageJournal;
 }
 
 /** Credits for a cost, rounded UP to the ledger's 4 decimals (a float's last-digit noise doesn't add a step). */
@@ -73,8 +85,59 @@ const inFlight = new Set<string>();
  * Jobs whose last call's usage couldn't be written (ledger G8 M1, fail closed): the job keeps its lock, so it can't
  * spend past its hold on calls nobody recorded, and a background retry writes the usage, then frees it.
  */
-const unrecorded = new Set<string>();
+const unrecorded = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Write a call's usage, then charge it. If writing fails: log and journal the numbers before the first retry, retry a
+ * few times, then keep the job locked and retry in the background until it is written. `release` frees the job's
+ * in-flight lock once written. `journaled`: the entry is already in the journal (a replay).
+ */
+async function settleUsage(deps: GatewayDeps, e: UnrecordedUsage, release: () => void, journaled = false): Promise<void> {
+  const { jobId, callId } = e;
+  const recordAndCapture = async () => {
+    if (!(await deps.recordUsage(jobId, callId, e.model, e.usage, e.usd, e.credits))) return; // already written (a replay)
+    try { await deps.capture(jobId, callId, e.credits); } catch (err) {
+      deps.log?.(`charge pending for job ${jobId}: ${(err as Error).message}`); // the worker retries recorded, uncaptured usage
+    }
+  };
+  const written = () => {
+    if (journaled) try { deps.journal?.done(e); } catch (err) { deps.log?.(`usage journal: ${(err as Error).message}`); }
+  };
+  const delays = deps.retryDelaysMs ?? [250, 1000, 3000];
+  for (let i = 0; ; i++) {
+    try { await recordAndCapture(); written(); release(); return; } catch (err) {
+      if (!journaled) {
+        journaled = true;
+        deps.log?.(`UNRECORDED_USAGE ${JSON.stringify(e)}`);
+        try { deps.journal?.add(e); } catch (je) { deps.log?.(`usage journal not written: ${(je as Error).message}`); }
+      }
+      if (i >= delays.length) { deps.log?.(`usage not recorded for job ${jobId}: ${(err as Error).message}`); break; }
+      await sleep(delays[i]!);
+    }
+  }
+  // Still not written: keep the job locked (no further calls), and keep trying.
+  unrecorded.set(jobId, (unrecorded.get(jobId) ?? 0) + 1);
+  const timer = setInterval(() => {
+    recordAndCapture().then(() => {
+      clearInterval(timer);
+      const n = (unrecorded.get(jobId) ?? 1) - 1;
+      if (n > 0) unrecorded.set(jobId, n); else unrecorded.delete(jobId);
+      written();
+      deps.log?.(`usage recorded late for job ${jobId} (${callId})`);
+      release();
+    }, () => { /* still failing: try again next time */ });
+  }, deps.pendingRetryMs ?? 30_000);
+  timer.unref?.();
+}
+
+/**
+ * At startup, before serving: replay the journal's unrecorded usage through the same path. Each is written (or, if
+ * still failing, its job stays locked and is retried in the background). Returns once each had its quick tries.
+ */
+export async function replayUnrecorded(deps: GatewayDeps, entries: UnrecordedUsage[]): Promise<void> {
+  await Promise.all(entries.map((e) => settleUsage(deps, e, () => {}, true)));
+}
 
 /** Read a body with a size cap (stop reading past it). */
 export async function readCapped(req: Request, max = MAX_BODY_BYTES): Promise<string | null> {
@@ -225,33 +288,8 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
   async function forward(outBody: string, parsed: Record<string, unknown>, model: string, perCredit: number, worst: Usage): Promise<Response> {
   const charge = async (usage: Usage, callId: string) => {
     const usd = costUsd(model, usage);
-    const credits = creditsFor(usd, perCredit);
-    // Write the usage first (a few quick tries); then charge it. A failed charge stays recorded for the worker's retry.
-    const recordAndCapture = async () => {
-      if (!(await deps.recordUsage(jobId, callId, model, usage, usd, credits))) return;
-      try { await deps.capture(jobId, callId, credits); } catch (e) {
-        deps.log?.(`charge pending for job ${jobId}: ${(e as Error).message}`); // the worker retries recorded, uncaptured usage
-      }
-    };
-    const delays = deps.retryDelaysMs ?? [250, 1000, 3000];
-    for (let i = 0; ; i++) {
-      try { await recordAndCapture(); release(); return; } catch (e) {
-        if (i >= delays.length) { deps.log?.(`usage not recorded for job ${jobId}: ${(e as Error).message}`); break; }
-        await sleep(delays[i]!);
-      }
-    }
-    // Still not written: keep the job locked (no further calls) and the numbers in the log, and keep trying.
-    unrecorded.add(jobId);
-    deps.log?.(`UNRECORDED_USAGE ${JSON.stringify({ jobId, callId, model, usage, usd, credits })}`);
-    const timer = setInterval(() => {
-      recordAndCapture().then(() => {
-        clearInterval(timer);
-        unrecorded.delete(jobId);
-        deps.log?.(`usage recorded late for job ${jobId} (${callId})`);
-        release();
-      }, () => { /* still failing: try again next time */ });
-    }, deps.pendingRetryMs ?? 30_000);
-    timer.unref?.();
+    // Write the usage first, then charge it (settleUsage); a failed charge stays recorded for the worker's retry.
+    await settleUsage(deps, { jobId, callId, model, usage, usd, credits: creditsFor(usd, perCredit) }, release);
   };
   const fallbackId = `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 

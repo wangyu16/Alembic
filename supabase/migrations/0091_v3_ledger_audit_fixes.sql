@@ -22,11 +22,24 @@
 --       recorded in ledger_problems (shown on /admin/credit); the run goes on.
 -- * L5  ledger_extend re-reads the hold under the account lock.
 --
+-- Round 2 (ledger-v3 "Round entry — G8 round 2"):
+-- * M-A try_finish(job, settled): a run that ended normally (every model call
+--       came back, nothing can still charge) releases at once; only an
+--       error, abort or timeout keeps the 11-minute settle delay.
+-- * L-A ledger_refund: the part of an overrun whose debt was already paid
+--       (e.g. by a later top-up) comes back as paid credit; only the rest goes
+--       back to the hold's lots.
+-- * L-C ledger_month_end: a course with nothing left to settle clears its
+--       ledger_problems row.
+--
 -- Functions are the latest definitions (0039, 0043, 0044, 0045, 0051) with
 -- these changes. Service role only, search_path ''.
 --
 -- READ-ONLY PRE-CHECK: none. DEPLOY ORDER: after 0090; the web (admin/credit)
 -- may deploy before or after (it reads ledger_problems, empty until month end).
+-- The web's try route calls try_finish(job, settled): deploy the web after this
+-- migration (until then the old one-argument try_finish refuses the call and
+-- the hold is released by the orphan sweep after an hour).
 
 -- ---------------------------------------------------------------------------
 -- Tables
@@ -190,13 +203,15 @@ begin
   values (h.account_id, 'release', greatest(0, h.drawn - h.captured), p_job, 'release:' || p_job);
 end $$;
 
--- refund (platform fault): the captured cost of one call comes back; the part
--- that went to debt reduces debt, the rest goes back to the lots it came from
--- (G8 L3: granted credit stays granted, with its expiry). `captured` is never
--- lowered, so release can't return the same credit twice.
+-- refund (platform fault): the captured cost of one call comes back. Of its
+-- overrun (the part that went to debt), what is still owed reduces debt, and
+-- what was already paid (by a later lot: a top-up paid it) comes back as a
+-- paid lot (G8 round 2 L-A). The rest goes back to the lots the hold drew
+-- from (G8 L3: granted credit stays granted, with its expiry). `captured` is
+-- never lowered, so release can't return the same credit twice.
 create or replace function public.ledger_refund(p_job uuid, p_call text, p_reason text)
 returns void language plpgsql security definer set search_path = '' as $$
-declare h public.holds; v_cost numeric; v_over numeric;
+declare h public.holds; v_cost numeric; v_over numeric; v_owed numeric;
 begin
   if exists (select 1 from public.ledger_entries where idempotency_key = 'refund:' || p_job || ':' || p_call) then return; end if;
   select amount into v_cost from public.ledger_entries where idempotency_key = 'capture:' || p_job || ':' || p_call;
@@ -204,9 +219,13 @@ begin
   select * into h from public.holds where job_id = p_job;
   perform 1 from public.ledger_accounts where id = h.account_id for update;
   if exists (select 1 from public.ledger_entries where idempotency_key = 'refund:' || p_job || ':' || p_call) then return; end if;
-  v_over := coalesce((select amount from public.ledger_entries where idempotency_key = 'overrun:' || p_job || ':' || p_call), 0);
-  v_over := least(v_over, (select debt from public.ledger_accounts where id = h.account_id));
-  update public.ledger_accounts set debt = debt - v_over where id = h.account_id;
+  v_over := least(v_cost, coalesce((select amount from public.ledger_entries where idempotency_key = 'overrun:' || p_job || ':' || p_call), 0));
+  v_owed := least(v_over, (select debt from public.ledger_accounts where id = h.account_id));
+  update public.ledger_accounts set debt = debt - v_owed where id = h.account_id;
+  if v_over - v_owed > 0 then
+    insert into public.credit_lots (account_id, credit_kind, source, remaining)
+    values (h.account_id, 'paid', 'refund:' || p_job || ':' || p_call, v_over - v_owed);
+  end if;
   if v_cost - v_over > 0 then
     perform public.ledger_return_to_lots(h.id, h.account_id, p_job, v_cost - v_over, 'refund:' || p_job || ':' || p_call);
   end if;
@@ -349,6 +368,7 @@ begin
       -- Late credit or late usage on an ended allowance (§9.7): settled the same way.
       if coalesce((select sum(remaining) from public.credit_lots where account_id = a.id), 0) <= 0
          and (select debt from public.ledger_accounts where id = a.id) <= 0 then
+        delete from public.ledger_problems where key = 'allowance:' || a.id;  -- nothing left: an old problem is moot (G8 round 2 L-C)
         continue;
       end if;
       v_key := 'late-return:' || a.id || ':' || (select count(*) from public.ledger_entries where account_id = a.id and kind = 'transfer-out');
@@ -367,16 +387,24 @@ end $$;
 -- Try mode and the orphan sweep (latest: 0051, 0045)
 -- ---------------------------------------------------------------------------
 
--- End a demo run: the job's keys stop working now; its hold is released 11
--- minutes later (the gateway's longest call is 10), by the orphan sweep, so a
--- call still running when the browser gave up is charged to the hold (G8 M2).
-create or replace function public.try_finish(p_job uuid)
+-- End a demo run: the job's keys stop working now. p_settled = the run ended
+-- normally (the route saw every model call come back, so nothing can still
+-- charge): the hold is released at once (G8 round 2 M-A). Otherwise (error,
+-- abort, timeout; the default) it is released 11 minutes later (the gateway's
+-- longest call is 10), by the orphan sweep, so a call still running when the
+-- browser gave up is charged to the hold (G8 M2).
+drop function public.try_finish(uuid);
+create function public.try_finish(p_job uuid, p_settled boolean default false)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   if not exists (select 1 from public.try_runs where job_id = p_job) then raise exception 'not a demo run' using errcode = '22023'; end if;
   update public.ai_jobs set status = 'done' where id = p_job and status = 'running';
-  update public.holds set release_after = coalesce(release_after, now() + interval '11 minutes') where job_id = p_job and status = 'open';
   perform public.gateway_revoke_job(p_job);
+  if p_settled then
+    perform public.ledger_release(p_job);
+  else
+    update public.holds set release_after = coalesce(release_after, now() + interval '11 minutes') where job_id = p_job and status = 'open';
+  end if;
 end $$;
 
 create or replace function public.ledger_sweep_orphans(p_idle interval default interval '1 hour')
@@ -413,7 +441,7 @@ begin
     'ledger_hold(uuid, uuid, numeric)', 'ledger_extend(uuid, numeric, text)', 'ledger_release(uuid)',
     'ledger_refund(uuid, text, text)', 'ledger_payment_refunded(text, int, bigint)',
     'ledger_payment_dispute(text, text, int, boolean, bigint)', 'ledger_allowance_return(text, date)',
-    'ledger_month_end()', 'try_finish(uuid)', 'ledger_sweep_orphans(interval)'] loop
+    'ledger_month_end()', 'try_finish(uuid, boolean)', 'ledger_sweep_orphans(interval)'] loop
     execute format('revoke execute on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
   end loop;

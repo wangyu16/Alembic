@@ -13,8 +13,8 @@ OUT=$(mktemp -d)
   --outfile=$OUT/gateway.mjs --log-level=warning \
   --banner:js="import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);"
 umask 077
-printf 'NODE_ENV=production\nPORT=4100\nDATABASE_URL=%s\nANTHROPIC_API_KEY=%s\n' "$DATABASE_URL_POOLER" "$ANTHROPIC_API_KEY" > $OUT/gateway.env
-COPYFILE_DISABLE=1 tar --no-xattrs -C $OUT -czf - gateway.mjs gateway.env | "${SSH[@]}" $VM 'set -e; mkdir -p ~/alembic-testing/gateway && tar -xzf - -C ~/alembic-testing/gateway && mv ~/alembic-testing/gateway/gateway.env ~/alembic-testing/gateway.env && chmod 600 ~/alembic-testing/gateway.env'
+printf 'NODE_ENV=production\nPORT=4100\nGATEWAY_JOURNAL=/data/unrecorded-usage.jsonl\nDATABASE_URL=%s\nANTHROPIC_API_KEY=%s\n' "$DATABASE_URL_POOLER" "$ANTHROPIC_API_KEY" > $OUT/gateway.env
+COPYFILE_DISABLE=1 tar --no-xattrs -C $OUT -czf - gateway.mjs gateway.env | "${SSH[@]}" $VM 'set -e; mkdir -p ~/alembic-testing/gateway ~/alembic-testing/gateway-data && tar -xzf - -C ~/alembic-testing/gateway && mv ~/alembic-testing/gateway/gateway.env ~/alembic-testing/gateway.env && chmod 600 ~/alembic-testing/gateway.env'
 rm -rf $OUT
 "${SSH[@]}" $VM 'cd ~/alembic-testing
 grep -q "^  gateway:" compose.yaml || cat >> compose.yaml <<Y
@@ -22,11 +22,14 @@ grep -q "^  gateway:" compose.yaml || cat >> compose.yaml <<Y
     image: node:22-alpine
     command: ["node", "/app/gateway.mjs"]
     env_file: [gateway.env]
-    volumes: ["./gateway:/app:ro"]
+    volumes: ["./gateway:/app:ro", "./gateway-data:/data"]   # /data: the unrecorded-usage journal (ledger G8 round 2)
     dns: [1.1.1.1, 8.8.8.8]
     mem_limit: 256m
     restart: unless-stopped
 Y
+# Older compose files: add the journal's volume (writable, survives restarts and re-creates).
+grep -q "./gateway-data:/data" compose.yaml || sed -i "s#    volumes: \[\"./gateway:/app:ro\"\]#    volumes: [\"./gateway:/app:ro\", \"./gateway-data:/data\"]#" compose.yaml
+grep -q "./gateway-data:/data" compose.yaml || { echo "compose.yaml: gateway journal volume missing"; exit 1; }
 sudo docker compose up -d gateway >/dev/null 2>&1; sudo docker compose restart gateway >/dev/null 2>&1; sleep 3
 sudo docker compose logs --tail 3 gateway
 sudo docker compose exec -T web wget -qO- http://gateway:4100/health || echo "web cannot reach the gateway"'
