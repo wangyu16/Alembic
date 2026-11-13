@@ -12,6 +12,9 @@
  * 5. usage (Anthropic's own fields; an estimate if a stream ends early) is
  *    written durably, then charged to the job (ledger_capture by message id),
  *    also when the caller disconnects. A failed charge is retried later.
+ *    If the usage itself can't be written (a few quick tries), the job stays
+ *    locked: its further calls are refused until a background retry writes
+ *    it, and a log line keeps the numbers (fail closed, ledger G8 M1).
  * Prompts and answers are never logged or stored.
  */
 import { createHash } from "node:crypto";
@@ -33,7 +36,14 @@ export interface GatewayDeps {
    */
   countTokens?(body: string): Promise<number | null>;
   log?(m: string): void;
+  /** Waits between quick tries of recordUsage (default 250 ms, 1 s, 3 s). */
+  retryDelaysMs?: number[];
+  /** After the quick tries fail: how often the background retry runs (default 30 s). */
+  pendingRetryMs?: number;
 }
+
+/** Credits for a cost, rounded UP to the ledger's 4 decimals (a float's last-digit noise doesn't add a step). */
+export const creditsFor = (usd: number, perCredit: number) => Math.ceil((usd / perCredit) * 10_000 - 1e-6) / 10_000;
 
 export const MAX_TOKENS_CAP = 32_000;
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -59,6 +69,12 @@ const json = (status: number, message: string) =>
 
 /** Calls in flight, per job (one gateway instance on testing; several instances would need a shared lock). */
 const inFlight = new Set<string>();
+/**
+ * Jobs whose last call's usage couldn't be written (ledger G8 M1, fail closed): the job keeps its lock, so it can't
+ * spend past its hold on calls nobody recorded, and a background retry writes the usage, then frees it.
+ */
+const unrecorded = new Set<string>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Read a body with a size cap (stop reading past it). */
 export async function readCapped(req: Request, max = MAX_BODY_BYTES): Promise<string | null> {
@@ -156,6 +172,7 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
   const unknownBeta = betas.find((b) => !ALLOWED_BETAS.has(b));
   if (unknownBeta) return json(400, `beta feature ${unknownBeta.slice(0, 80)} is not available through the gateway`);
 
+  if (unrecorded.has(key.jobId)) return json(503, "this job's last call isn't recorded yet; it can continue once it is");
   // Lock the job first, then read the body and re-check the credit under the lock (review r2 H1).
   if (inFlight.has(key.jobId)) return json(429, "this job already has a call in progress");
   inFlight.add(key.jobId);
@@ -207,15 +224,34 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
 
   async function forward(outBody: string, parsed: Record<string, unknown>, model: string, perCredit: number, worst: Usage): Promise<Response> {
   const charge = async (usage: Usage, callId: string) => {
-    try {
-      const usd = costUsd(model, usage);
-      const credits = usd / perCredit;
-      if (await deps.recordUsage(jobId, callId, model, usage, usd, credits)) await deps.capture(jobId, callId, credits);
-    } catch (e) {
-      deps.log?.(`charge pending for job ${jobId}: ${(e as Error).message}`); // the worker retries recorded, uncaptured usage
-    } finally {
-      release();
+    const usd = costUsd(model, usage);
+    const credits = creditsFor(usd, perCredit);
+    // Write the usage first (a few quick tries); then charge it. A failed charge stays recorded for the worker's retry.
+    const recordAndCapture = async () => {
+      if (!(await deps.recordUsage(jobId, callId, model, usage, usd, credits))) return;
+      try { await deps.capture(jobId, callId, credits); } catch (e) {
+        deps.log?.(`charge pending for job ${jobId}: ${(e as Error).message}`); // the worker retries recorded, uncaptured usage
+      }
+    };
+    const delays = deps.retryDelaysMs ?? [250, 1000, 3000];
+    for (let i = 0; ; i++) {
+      try { await recordAndCapture(); release(); return; } catch (e) {
+        if (i >= delays.length) { deps.log?.(`usage not recorded for job ${jobId}: ${(e as Error).message}`); break; }
+        await sleep(delays[i]!);
+      }
     }
+    // Still not written: keep the job locked (no further calls) and the numbers in the log, and keep trying.
+    unrecorded.add(jobId);
+    deps.log?.(`UNRECORDED_USAGE ${JSON.stringify({ jobId, callId, model, usage, usd, credits })}`);
+    const timer = setInterval(() => {
+      recordAndCapture().then(() => {
+        clearInterval(timer);
+        unrecorded.delete(jobId);
+        deps.log?.(`usage recorded late for job ${jobId} (${callId})`);
+        release();
+      }, () => { /* still failing: try again next time */ });
+    }, deps.pendingRetryMs ?? 30_000);
+    timer.unref?.();
   };
   const fallbackId = `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 

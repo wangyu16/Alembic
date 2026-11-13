@@ -235,6 +235,14 @@ per-network limits of design §11.5.
 | L.14 | the orphan sweep releases holds of dead jobs |
 | L.15 | total outstanding margin per account ≤ 5 credits |
 | L.16 | AI calls on the ledger fail closed (`ai.ts` fail-open path removed for them) |
+| L.18 | the gateway fails closed when a call's usage can't be written: quick retries, then the job is refused further calls until a background retry writes and charges it; the numbers are logged meanwhile (G8 M1) |
+| L.19 | a try-mode call still running when the browser gave up is charged to the run's hold (released only after a settle delay longer than the gateway's longest call); a small debt on a demo budget or workshop pool doesn't refuse later visitors (balance − debt vs the estimate) (G8 M2) |
+| L.20 | month end nets the allowance's debt against what is left; a shortfall becomes the course owner's debt; late usage after the return is moved the same way (G8 M3) |
+| L.21 | month end returns each allowance lot to the account that funded it (`lot_origins`), not to the current owner (G8 M4) |
+| L.22 | amounts enter the ledger rounded **up** to 4 decimals: hold and extend estimates, and the gateway's credits (live and retry paths) (G8 L2, L6) |
+| L.23 | a course that can't be settled at month end (e.g. no owner) is skipped and recorded in `ledger_problems` (shown on /admin/credit); the run goes on, and the problem clears when it settles (G8 L4) |
+| L.24 | `extend` re-reads the hold under the account lock and returns false unless it is still open (G8 L5) |
+| L.25 | a deputy's draft is charged to the owner only if the owner opted in — **not built yet**; strict expected-failure test (G8 L7, §10) |
 
 ## 8. Review resolutions (G7 round 1)
 
@@ -299,3 +307,51 @@ per-network limits of design §11.5.
    the job resumes when credit is available and `extend` succeeds. The
    runtime spec's "the next step needs a new hold" means `extend` on the
    job's single hold (C1).
+
+## 10. Open items
+
+- **Deputy-draft billing opt-in (L.25, G8 L7).** §4 says the owner pays a
+  deputy's "approve and draft materials" only if the owner turned that on.
+  There is no such setting yet, and `ledger_hold` charges a deputy-draft job
+  to the owner whenever the actor is a deputy and the payer the owner. No job
+  of kind `deputy-draft` is created anywhere yet, so nothing is charged this
+  way today. When the deputy feature ships: add the owner's opt-in (per
+  course), check it in `ledger_hold`, and turn the `it.fails` test into `it`.
+- **Transfers (E3) and the month-end return (L.21).** The return now follows
+  `lot_origins` to the funder. When E3 adds person-to-person transfers, a
+  transferred lot must record its origin the same way, or its unused part
+  falls back to the course owner.
+
+## Round entry — G8 round 1 (2026-11-13)
+
+Independent audit of the ledger (SQL 0039–0059, gateway, try mode).
+Migration `0091_v3_ledger_audit_fixes.sql`. Tests moved from the audit's
+reproductions into the repo, each failing before the fix and passing after.
+
+**Found and changed**
+
+| Finding | Change | Claim, test |
+|---|---|---|
+| M1 the gateway answered and freed the job when `recordUsage` threw: the call ended up free and the job could keep spending | Quick retries (250 ms, 1 s, 3 s). Then the job **keeps its lock**: further calls get 503 until a background retry (every 30 s) writes and charges the usage, which frees it. An `UNRECORDED_USAGE {…}` log line keeps the numbers (no prompts) in case the process dies first. Chosen as the simplest fail-closed design: no new table, no new path for the worker | L.18, `apps/gateway/src/gateway.test.ts` |
+| M2 try mode: `try_finish` released at once, so a call still in flight when the browser gave up was charged as debt on the demo budget, and any debt refused every later visitor | `try_finish` revokes the keys and marks the hold `release_after = now() + 11 min` (the gateway's longest call is 10); `ledger_sweep_orphans` releases it after that. For `demo-budget` and `cohort-pool` accounts `ledger_hold` no longer refuses on debt; it compares balance − debt with the estimate | L.19, `try-mode.sql.test.ts` |
+| M3 month-end return ignored the allowance's debt (stranded) | `ledger_allowance_settle` pays the debt from the lots first; the rest of the debt moves to the owner (`transfer-in` on the allowance, `overrun` on the owner, so L.2 still holds). Late usage after the return is moved by the next run | L.20, `ledger-sweeps.sql.test.ts` |
+| M4 month-end return paid the current owner, not the funder | Small enough to do now: each allowance lot returns to the account of its `lot_origins` source (the owner only for a lot with no recorded origin) | L.21, `ledger-sweeps.sql.test.ts` |
+| L1 two Stripe refunds in the same second: the second ignored | Same `as_of`: the larger refund total wins. Disputes: same `as_of`, a reinstatement wins over a withdrawal (funds are withdrawn before they are reinstated; an amount tie-break means nothing there) | L.12, `stripe-topups.sql.test.ts` |
+| L2 `ledger_hold` / `ledger_extend` didn't round the estimate (a 0.00005 hold could release 0.0001) | Rounded up to 4 decimals on entry | L.22, `ledger.sql.test.ts` |
+| L3 `ledger_refund` made a new never-expiring paid lot (granted credit escaped its expiry) | Refunds return to the hold's lots in reverse lot order with the expired-lot rule, as `release` does. `hold_lots.returned` records what each lot got back so release + refunds never exceed what the hold took (backfilled for released holds). Only a refund of an overrun whose debt was already paid can exceed that; that part becomes a paid lot, as it is credit the account paid | L.7, `ledger.sql.test.ts` |
+| L4 one course without an owner aborted the whole month end | Skipped and recorded in the new `ledger_problems` table (listed on /admin/credit); each course runs in its own sub-block, so any error is recorded the same way; the row is deleted once that course settles | L.23, `ledger-sweeps.sql.test.ts` |
+| L5 `ledger_extend` didn't re-check the hold after locking | Re-reads under the lock, false unless open. PGlite is single-connection, so the test checks the function text plus the released-hold case | L.24, `ledger.sql.test.ts` |
+| L6 retry path stored credits rounded to nearest | The gateway computes `ceil(credits × 10⁴) / 10⁴` (less 10⁻⁶ of a step for float noise) once, and both `gateway_usage.credits` and the live capture use it | L.22, `gateway.test.ts` |
+
+**Open by choice**
+
+- L7 deputy-draft charging skips the owner's opt-in: not shipped; strict
+  expected-failure test `it.fails` (L.25) and §10.
+
+**Dismissed:** none.
+
+**Notes.** A finished try run's hold now stays open up to ~16 minutes (11 +
+the 5-minute sweep). The monitoring signal `orphan_holds` (0090) counts an
+ended job's open hold after 15 minutes of no ledger activity; it should skip
+holds whose `release_after` is still ahead.
+

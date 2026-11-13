@@ -98,3 +98,85 @@ describe("expiry by date", () => {
     expect(await bal(u)).toBe(5);
   });
 });
+
+describe("month end, G8 round 1 (ledger audit)", () => {
+  const allowanceOf = async (pkg: string) => (await one<{ id: string }>(`select id from public.ledger_accounts where kind = 'course-allowance' and package_id = $1`, [pkg])).id;
+  const debtOf = async (acc: string) => Number((await one<{ d: string }>(`select debt as d from public.ledger_accounts where id = $1`, [acc])).d);
+  const fund = (owner: string, pkg: string, amount: number, key: string) =>
+    svc(`select public.ledger_fund_allowance($1, $2, date_trunc('month', now())::date, $3, $4)`, [owner, pkg, amount, key]);
+
+  it("L.20 the allowance's debt is netted before the return; a shortfall becomes the owner's debt", async () => {
+    // Debt smaller than what is left: netted, the rest returns.
+    const o1 = await seedUser(db, "g8n1"); const p1 = await seedPackage(db, { owner: o1 });
+    await svc(`select public.ledger_topup($1, 10, 'evt_g8n1')`, [o1]);
+    await fund(o1, p1, 10, "g8n1");
+    const a1 = await allowanceOf(p1);
+    const j1 = await job(a1, o1, "automatic", p1);
+    await svc(`select public.ledger_hold($1, $2, 2)`, [o1, j1]);
+    await svc(`select public.ledger_release($1)`, [j1]);
+    await svc(`select public.ledger_capture($1, 'late', 3)`, [j1]); // late usage after release: 3 of debt on the allowance
+    await ageAllowance(p1);
+    await svc(`select public.ledger_month_end()`);
+    expect(await debtOf(a1)).toBe(0);
+    expect(await bal(o1)).toBe(7); // 10 funded, 3 spent
+    // Debt larger than what is left: the rest is the owner's debt.
+    const o2 = await seedUser(db, "g8n2"); const p2 = await seedPackage(db, { owner: o2 });
+    await svc(`select public.ledger_topup($1, 5, 'evt_g8n2')`, [o2]);
+    await fund(o2, p2, 2, "g8n2");
+    const a2 = await allowanceOf(p2);
+    const j2 = await job(a2, o2, "automatic", p2);
+    await svc(`select public.ledger_hold($1, $2, 2)`, [o2, j2]);
+    await svc(`select public.ledger_capture($1, 'c', 3)`, [j2]); // 1 past the hold: allowance debt
+    await svc(`select public.ledger_release($1)`, [j2]);
+    await ageAllowance(p2);
+    await svc(`select public.ledger_month_end()`);
+    expect(await debtOf(a2)).toBe(0);
+    expect(await debtOf(await userAcc(o2))).toBe(1);
+    expect(await bal(o2)).toBe(2); // 5 − 3 spent
+    // Late usage after the return: the next run moves it to the owner too.
+    await svc(`select public.ledger_capture($1, 'later', 0.5)`, [j2]);
+    expect((await one<{ n: number }>(`select public.ledger_month_end() as n`)).n).toBe(1);
+    expect(await debtOf(a2)).toBe(0);
+    expect(await debtOf(await userAcc(o2))).toBe(1.5);
+  });
+
+  it("L.21 unused allowance returns to the account that funded it, not to whoever owns the course now", async () => {
+    const owner = await seedUser(db, "g8f1"); const next = await seedUser(db, "g8f2"); const pkg = await seedPackage(db, { owner });
+    await svc(`select public.ledger_topup($1, 10, 'evt_g8f1')`, [owner]);
+    await fund(owner, pkg, 10, "g8f1");
+    await db.query(`update public.course_members set user_id = $2 where package_id = $1 and role = 'owner'`, [pkg, next]);
+    await ageAllowance(pkg);
+    await svc(`select public.ledger_month_end()`);
+    expect(await bal(owner)).toBe(10);
+    expect(await bal(next)).toBe(0);
+  });
+
+  it("L.23 a course with no owner is skipped and recorded for the operator; the others are returned", async () => {
+    const o1 = await seedUser(db, "g8o1"); const p1 = await seedPackage(db, { owner: o1 });
+    const o2 = await seedUser(db, "g8o2"); const p2 = await seedPackage(db, { owner: o2 });
+    for (const [o, p, k] of [[o1, p1, "g8o1"], [o2, p2, "g8o2"]] as const) {
+      await svc(`select public.ledger_topup($1, 5, $2)`, [o, `evt_${k}`]);
+      await fund(o, p, 5, k);
+    }
+    // p1 loses its owner and has an overrun nobody funded: it needs an owner to settle.
+    const a1 = await allowanceOf(p1);
+    const j = await job(a1, o1, "automatic", p1);
+    await svc(`select public.ledger_hold($1, $2, 5)`, [o1, j]);
+    await svc(`select public.ledger_capture($1, 'c', 6)`, [j]);
+    await svc(`select public.ledger_release($1)`, [j]);
+    await ageAllowance(p1); await ageAllowance(p2);
+    await db.query(`delete from public.course_members where package_id = $1 and role = 'owner'`, [p1]);
+    await svc(`select public.ledger_month_end()`);
+    expect(await bal(o2)).toBe(5); // the other course was returned
+    const probs = (await svc<{ key: string; reason: string }>(`select key, reason from public.ledger_problems`)).rows;
+    expect(probs).toHaveLength(1);
+    expect(probs[0]!.reason).toContain(p1);
+    expect(await debtOf(a1)).toBe(1); // nothing moved
+    // Once the course has an owner, the next run settles it and clears the problem.
+    await db.query(`insert into public.course_members (package_id, user_id, role) values ($1, $2, 'owner')`, [p1, o1]);
+    await svc(`select public.ledger_month_end()`);
+    expect(await debtOf(a1)).toBe(0);
+    expect(await debtOf(await userAcc(o1))).toBe(1);
+    expect((await svc(`select 1 from public.ledger_problems`)).rows).toHaveLength(0);
+  });
+});

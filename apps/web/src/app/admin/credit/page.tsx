@@ -17,11 +17,13 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
   // A code just created, shown this once (the cookie expires in two minutes).
   const fresh = code === "workshop-created" ? (await cookies()).get(NEW_WORKSHOP_COOKIE)?.value?.split("|") : undefined;
   const { data: workshops } = await service.rpc("workshop_list", { p_actor: userId });
-  const [{ data: price }, { data: cohorts }, { data: grants }, { data: problems }] = await Promise.all([
+  const [{ data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
     service.from("credit_prices").select("usd_per_credit, valid_from").order("valid_from", { ascending: false }).limit(1).maybeSingle(),
     service.from("cohorts").select("id, name, created_at").order("created_at", { ascending: false }),
     service.from("credit_grants").select("id, user_id, cohort_id, amount, expires_at, ended_at, note, created_at").is("ended_at", null).order("created_at", { ascending: false }).limit(50),
     service.from("stripe_problems").select("event_id, reason, at").order("at", { ascending: false }).limit(20),
+    // Month-end returns the ledger couldn't finish (e.g. a course without an owner); a row goes away once it is done.
+    service.from("ledger_problems").select("key, reason, at").order("at", { ascending: false }).limit(20),
   ]);
   const cohortName = new Map((cohorts ?? []).map((c) => [c.id as string, c.name as string]));
 
@@ -135,6 +137,17 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
           <ul className="mt-2 divide-y rounded border text-sm">
             {(problems ?? []).map((p) => (
               <li key={p.event_id as string} className="p-2">{p.event_id as string} · {p.reason as string} · {new Date(p.at as string).toLocaleString()}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <h2 className="text-lg font-medium">Course allowances that need a look</h2>
+        {(ledgerProblems ?? []).length === 0 ? <p className="mt-2 text-sm text-gray-600">None.</p> : (
+          <ul className="mt-2 divide-y rounded border text-sm">
+            {(ledgerProblems ?? []).map((p) => (
+              <li key={p.key as string} className="p-2">{p.reason as string} · {new Date(p.at as string).toLocaleString()}</li>
             ))}
           </ul>
         )}

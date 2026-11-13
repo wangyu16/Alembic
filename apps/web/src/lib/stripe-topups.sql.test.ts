@@ -140,4 +140,24 @@ describe("Stripe top-ups", () => {
     await svc(`select public.ledger_stripe_problem('evt_p', 'paid amount differs from the checkout')`);
     expect((await svc<{ n: string }>(`select count(*) as n from public.stripe_problems`)).rows[0]!.n).toBe(1);
   });
+  it("L.12 two events of the same second: the larger refund total wins; a reinstatement wins over a withdrawal (G8 L1)", async () => {
+    const u = await seedUser(db, "sameS");
+    await created("cs_g8", u, 1000);
+    await paid("cs_g8", "evt_g8", "pi_g8", 1000, u);
+    expect(await bal(u)).toBeGreaterThan(0);
+    await refunded("pi_g8", 300, 1_700_000_000);
+    await refunded("pi_g8", 1000, 1_700_000_000); // the full refund, stamped the same second
+    expect(await bal(u)).toBe(0);
+    await refunded("pi_g8", 300, 1_700_000_000); // the smaller total, resent: no effect
+    expect(await bal(u)).toBe(0);
+    const v = await seedUser(db, "sameD");
+    await created("cs_g8d", v, 1000);
+    await paid("cs_g8d", "evt_g8d", "pi_g8d", 1000, v);
+    const full = await bal(v);
+    await dispute("pi_g8d", "dp_g8d", 1000, true, 1_700_000_100);
+    await dispute("pi_g8d", "dp_g8d", 1000, false, 1_700_000_100); // won in the same second
+    expect(await bal(v)).toBe(full);
+    await dispute("pi_g8d", "dp_g8d", 1000, true, 1_700_000_100); // the withdrawal, resent: no effect
+    expect(await bal(v)).toBe(full);
+  });
 });

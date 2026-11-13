@@ -8,6 +8,11 @@ let op: string;
 const svc = <T,>(sql: string, p: unknown[] = []) => asRole(db, "service_role", () => db.query<T>(sql, p));
 async function attempt(fn: () => Promise<unknown>): Promise<string> { try { await fn(); return "ok"; } catch (e) { return (e as Error).message; } }
 const h = (c: string) => c.repeat(64);
+/** Time passes past a finished run's settle delay, and the orphan sweep runs. */
+const settle = async (job: string) => {
+  await db.query(`update public.holds set release_after = now() - interval '1 second' where job_id = $1`, [job]);
+  await svc(`select public.ledger_sweep_orphans()`);
+};
 const demoBalance = async () => Number((await svc<{ b: string }>(`select public.ledger_balance(id) as b from public.ledger_accounts where kind = 'demo-budget' and month = date_trunc('month', now())::date`)).rows[0]?.b ?? 0);
 
 beforeAll(async () => {
@@ -28,6 +33,8 @@ describe("try mode", () => {
     expect(await demoBalance()).toBe(8);
     await svc(`select public.ledger_capture($1, 'msg_1', 0.5)`, [job]);
     await svc(`select public.try_finish($1)`, [job]);
+    expect(await demoBalance()).toBe(8); // held until no call can still be running (G8 M2)
+    await settle(job);
     expect(await demoBalance()).toBe(9.5);
     expect((await svc<{ s: string }>(`select status as s from public.ai_jobs where id = $1`, [job])).rows[0]!.s).toBe("done");
   });
@@ -43,5 +50,24 @@ describe("try mode", () => {
     const u = await seedUser(db, "visitor");
     expect(await attempt(() => asRole(db, "anon", () => db.query(`select public.try_start($1, $2, 1)`, [h("d"), h("5")])))).not.toBe("ok");
     expect(await attempt(() => asRole(db, "authenticated", () => db.query(`select public.try_start($1, $2, 1)`, [h("d"), h("5")]), u))).not.toBe("ok");
+  });
+  it("L.19 a call still running when the browser gave up is charged to the run's hold, and a small debt doesn't turn later visitors away", async () => {
+    const before = await demoBalance();
+    const job = (await svc<{ j: string }>(`select public.try_start($1, $2, 2) as j`, [h("e"), h("6")])).rows[0]!.j;
+    await svc(`select public.try_finish($1)`, [job]);
+    // Nothing released yet: the sweep leaves the hold alone until its settle delay (longer than the gateway's longest call).
+    await svc(`select public.ledger_sweep_orphans()`);
+    expect((await svc<{ s: string }>(`select status as s from public.holds where job_id = $1`, [job])).rows[0]!.s).toBe("open");
+    await svc(`select public.ledger_capture($1, 'msg_late', 0.5)`, [job]); // the in-flight call lands now
+    const debt = async () => Number((await svc<{ d: string }>(`select debt as d from public.ledger_accounts where kind = 'demo-budget' and month = date_trunc('month', now())::date`)).rows[0]!.d);
+    expect(await debt()).toBe(0);
+    await settle(job);
+    expect(await demoBalance()).toBe(before - 0.5);
+    // Should the demo budget still end up with a little debt, it only lowers what is left: the next visitor gets a run.
+    await db.query(`update public.ledger_accounts set debt = 0.3 where kind = 'demo-budget' and month = date_trunc('month', now())::date`);
+    expect(await attempt(() => svc(`select public.try_start($1, $2, 2)`, [h("f"), h("7")]))).toBe("ok");
+    // …but not past the money: balance − debt below the estimate is still refused.
+    const left = await demoBalance();
+    expect(await attempt(() => svc(`select public.try_start($1, $2, $3)`, [h("9"), h("8"), left + 0.1]))).toMatch(/Not enough credit/);
   });
 });

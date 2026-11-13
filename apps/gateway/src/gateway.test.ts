@@ -195,3 +195,35 @@ describe("review round 3", () => {
     expect((await handleMessages(req(ok), d)).status).toBe(200); // not stuck at 429
   });
 });
+
+describe("ledger G8 round 1", () => {
+  it("L.18 usage that can't be recorded: retried, then the job is held (no further calls) until a background retry records and charges it", async () => {
+    let dbUp = false;
+    const logs: string[] = [];
+    const d = deps({
+      recordUsage: vi.fn(async () => { if (!dbUp) throw new Error("db blip"); return true; }),
+      retryDelaysMs: [0, 0],
+      pendingRetryMs: 5,
+      log: (m: string) => { logs.push(m); },
+    });
+    expect((await handleMessages(req(ok), d)).status).toBe(200); // the answer was already paid for upstream
+    expect(d.recordUsage).toHaveBeenCalledTimes(3); // one try + two quick retries
+    expect(logs.some((l) => l.startsWith("UNRECORDED_USAGE") && l.includes(d.job) && l.includes("msg_1"))).toBe(true);
+    // The job can't spend more on calls nobody recorded.
+    expect((await handleMessages(req(ok), d)).status).toBe(503);
+    expect(d.upstream).toHaveBeenCalledTimes(1);
+    expect(d.capture).not.toHaveBeenCalled();
+    dbUp = true;
+    await vi.waitFor(() => expect(d.capture).toHaveBeenCalledWith(d.job, "msg_1", expect.closeTo(0.02, 6)));
+    await vi.waitFor(async () => expect((await handleMessages(req(ok), d)).status).toBe(200)); // recorded: free again
+  });
+
+  it("L.22 credits are rounded up to 4 decimals before they are recorded (the retry path stores what the live path charges)", async () => {
+    // One input token on Haiku 5.5 is a tenth of a ten-thousandth of a credit: it costs one step, never zero (round-to-nearest gave 0).
+    const d = deps({ upstream: vi.fn(async () => new Response(JSON.stringify({ id: "msg_r", usage: { input_tokens: 1, output_tokens: 0 } }))) });
+    expect((await handleMessages(req(ok), d)).status).toBe(200);
+    const credits = vi.mocked(d.recordUsage).mock.calls[0]![5];
+    expect(credits).toBe(0.0001);
+    expect(d.capture).toHaveBeenCalledWith(d.job, "msg_r", 0.0001);
+  });
+});

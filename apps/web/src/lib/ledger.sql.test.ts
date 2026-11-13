@@ -182,3 +182,84 @@ describe("L.2 property: the balance always equals the entry sum", () => {
     }
   });
 });
+
+describe("G8 round 1 (ledger audit)", () => {
+  it("L.22 a hold's estimate is rounded up to 4 decimals: hold and release never make credit", async () => {
+    const u = await seedUser(db, "g8round");
+    await svc(`select public.ledger_topup($1, 1, 'evt_g8round')`, [u]);
+    for (let i = 0; i < 5; i++) {
+      const j = await job(u);
+      await hold(u, j, 0.00005);
+      expect(Number((await one<{ d: string }>(`select drawn as d from public.holds where job_id = $1`, [j])).d)).toBe(0.0001);
+      await release(j);
+    }
+    const j = await job(u);
+    await hold(u, j, 0.5);
+    expect(await one<{ ok: boolean }>(`select public.ledger_extend($1, 0.00005, 'x') as ok`, [j])).toEqual({ ok: true });
+    expect(Number((await one<{ d: string }>(`select drawn as d from public.holds where job_id = $1`, [j])).d)).toBe(0.5001);
+    await release(j);
+    expect(await balance(u)).toBe(1);
+  });
+
+  it("L.7 a refund goes back to the lots the hold drew from: granted credit stays granted and keeps its expiry", async () => {
+    const u = await seedUser(db, "g8refund");
+    await svc(`select public.ledger_grant($1, $2, 10, now() + interval '1 day', 'g')`, [op, u]);
+    const j = await job(u);
+    await hold(u, j, 10);
+    await capture(j, "c1", 10);
+    await release(j);
+    await svc(`select public.ledger_refund($1, 'c1', 'platform fault')`, [j]);
+    const lots = (await svc<{ k: string; r: string; e: string | null }>(
+      `select credit_kind k, remaining r, expires_at e from public.credit_lots where account_id = public.ledger_user_account($1) and remaining > 0`, [u])).rows;
+    expect(lots).toHaveLength(1);
+    expect(lots[0]!.k).toBe("granted");
+    expect(Number(lots[0]!.r)).toBe(10);
+    expect(lots[0]!.e).not.toBeNull();
+    // Refund before release, then release: the lots get back exactly what the hold took, no more.
+    const j2 = await job(u);
+    await hold(u, j2, 6);
+    await capture(j2, "c1", 2);
+    await svc(`select public.ledger_refund($1, 'c1', 'fault')`, [j2]);
+    await release(j2);
+    expect(await balance(u)).toBe(10);
+    // A refund into a lot that has expired meanwhile expires at once.
+    const j3 = await job(u);
+    await hold(u, j3, 4);
+    await capture(j3, "c1", 4);
+    await release(j3);
+    await db.query(`update public.credit_lots set expires_at = now() - interval '1 second' where account_id = public.ledger_user_account($1)`, [u]);
+    await svc(`select public.ledger_refund($1, 'c1', 'fault')`, [j3]);
+    expect(await balance(u)).toBe(0);
+    expect(Number((await one<{ n: string }>(`select count(*) as n from public.ledger_entries where idempotency_key like 'expiry:refund:' || $1 || '%'`, [j3])).n)).toBe(1);
+  });
+
+  it("L.24 extend re-reads the hold under the account lock (a release that won the race makes it return false)", async () => {
+    // PGlite is one connection, so the race itself can't run here; the claim is checked on the function's text:
+    // after the lock, the hold is read again and anything but an open hold returns false.
+    const def = (await one<{ d: string }>(`select pg_get_functiondef('public.ledger_extend(uuid, numeric, text)'::regprocedure) as d`)).d;
+    const afterLock = def.slice(def.indexOf("for update"));
+    expect(afterLock).toMatch(/select \* into h from public\.holds where id = h\.id;\s*if h\.status <> 'open' then return false;/);
+    // And on a released hold it refuses.
+    const u = await seedUser(db, "g8ext");
+    await svc(`select public.ledger_topup($1, 5, 'evt_g8ext')`, [u]);
+    const j = await job(u);
+    await hold(u, j, 1);
+    await release(j);
+    expect(await one<{ ok: boolean }>(`select public.ledger_extend($1, 1, 'y') as ok`, [j])).toEqual({ ok: false });
+    expect(await balance(u)).toBe(5);
+  });
+
+  // Expected failure, kept strict (it.fails): the deputy-draft billing option (§4: the owner pays a deputy's
+  // "approve and draft materials" only if the owner turned that on) isn't built yet. Open item in ledger-v3 §10.
+  it.fails("L.25 a deputy's draft is charged to the owner only if the owner opted in", async () => {
+    const owner = await seedUser(db, "g8own");
+    const deputy = await seedUser(db, "g8dep");
+    const pkg = await seedPackage(db, { owner });
+    await db.query(`insert into public.course_members (package_id, user_id, role, deputy_until) values ($1, $2, 'co-author', now() + interval '7 days')`, [pkg, deputy]);
+    await svc(`select public.ledger_topup($1, 10, 'evt_g8own')`, [owner]);
+    const ownerAcc = (await one<{ a: string }>(`select public.ledger_user_account($1) as a`, [owner])).a;
+    const j = (await one<{ id: string }>(`insert into public.ai_jobs (package_id, payer_account_id, invoker_id, kind) values ($1, $2, $3, 'deputy-draft') returning id`, [pkg, ownerAcc, deputy])).id;
+    // The owner never turned the option on: the hold must be refused.
+    expect(await attempt(() => hold(deputy, j, 1))).toBe("refused");
+  });
+});
