@@ -106,7 +106,8 @@ export interface PublishStore {
   acknowledge(packageId: string, publicSha: string): Promise<void>;
   anyCommittedRun(packageId: string): Promise<boolean>;
   pendingRun(packageId: string, runId: string): Promise<{ id: string; intendedFiles: PublishedRecord[] } | null>;
-  insertPendingRun(run: { id: string; packageId: string; by: string; workingSha: string; publicParent: string | null; choices: unknown; intendedFiles: PublishedRecord[] }): Promise<void>;
+  /** `publicManifest`: the public alembic.json this run commits (what Discover lists; discover-v3 DV.3). */
+  insertPendingRun(run: { id: string; packageId: string; by: string; workingSha: string; publicParent: string | null; choices: unknown; intendedFiles: PublishedRecord[]; publicManifest?: unknown }): Promise<void>;
   markCommitted(runId: string, publicSha: string, files: PublishedRecord[], results: unknown): Promise<void>;
   publishedFiles(packageId: string): Promise<PublishedRecord[]>;
   /** Bring public drift into the working repo (a system queue row); resolves when it ended. */
@@ -401,6 +402,10 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     }
   }
 
+  // The public manifest exactly as committed: Discover lists a course from it and nothing else (discover-v3 DV.3).
+  const publicManifestText = assembled.files.get("alembic.json")?.text;
+  const publicManifest = publicManifestText !== undefined ? (JSON.parse(publicManifestText) as unknown) : null;
+
   const extras = { ...(leftOut.length ? { leftOut } : {}), ...(htmlAsText.length ? { htmlAsText } : {}), ...(i.broughtIn?.length ? { broughtIn: i.broughtIn } : {}) };
 
   // 10. Record pending, then one commit to the public repo (CAS on P, retried).
@@ -420,7 +425,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     }
     // Nothing would change: record the run on the current head, with no commit (no empty commits).
     if (attempt === 0 && deletions.length === 0 && (await sameAsTree(current.entries, files))) {
-      await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records });
+      await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records, publicManifest });
       pendingInserted = true;
       await store.markCommitted(i.runId, P, records, { unchanged: true, kept: assembled.kept });
       finished = true;
@@ -428,7 +433,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
       return { status: "committed", runId: i.runId, publicSha: P, published: [...assembled.publishedChapters], kept: assembled.kept, unchanged: true, ...extras };
     }
     if (attempt === 0) {
-      await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records });
+      await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records, publicManifest });
       pendingInserted = true;
     }
     try {

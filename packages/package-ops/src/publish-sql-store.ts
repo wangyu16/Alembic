@@ -53,11 +53,13 @@ export class SqlPublishStore implements PublishStore {
     return (rows[0]?.n ?? 0) > 0;
   }
 
-  async insertPendingRun(r: { id: string; packageId: string; by: string; workingSha: string; publicParent: string | null; choices: unknown; intendedFiles: PublishedRecord[] }): Promise<void> {
+  /** The public manifest is kept with the intent, so a run recovered from its trailer carries it too (discover-v3 DV.3). */
+  async insertPendingRun(r: { id: string; packageId: string; by: string; workingSha: string; publicParent: string | null; choices: unknown; intendedFiles: PublishedRecord[]; publicManifest?: unknown }): Promise<void> {
+    const pm = r.publicManifest && typeof r.publicManifest === "object" && !Array.isArray(r.publicManifest) ? json(r.publicManifest) : null;
     await this.sql.query(
-      `insert into public.publish_runs (id, package_id, by_user, working_sha, public_parent, status, choices, intended)
-       values ($1, $2, $3, $4, $5, 'pending', $6::text::jsonb, $7::text::jsonb)`,
-      [r.id, r.packageId, r.by, r.workingSha, r.publicParent, json(r.choices), json(r.intendedFiles)]);
+      `insert into public.publish_runs (id, package_id, by_user, working_sha, public_parent, status, choices, intended, public_manifest)
+       values ($1, $2, $3, $4, $5, 'pending', $6::text::jsonb, $7::text::jsonb, $8::text::jsonb)`,
+      [r.id, r.packageId, r.by, r.workingSha, r.publicParent, json(r.choices), json(r.intendedFiles), pm]);
   }
 
   /** The run and the per-file records change together: one statement, so a crash leaves both or neither. */

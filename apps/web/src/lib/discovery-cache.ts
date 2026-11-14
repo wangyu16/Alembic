@@ -10,6 +10,7 @@ import {
 } from "@alembic/package-contract";
 import { createPublicClient } from "@/lib/supabase/public";
 import { createServiceClient } from "@/lib/supabase/service";
+import { courseShapeOf, type CourseShape } from "@/lib/course-chapter-links";
 import {
   searchCourses,
   searchElements,
@@ -188,29 +189,32 @@ export async function cachedCourseElements(
 }
 
 /**
- * The manifest's chapter list (`chapters[]`: slug + title) of a course the
- * caller has ALREADY confirmed is listed (`cachedCourse` returned it) — the
- * slugs the course page needs to link each chapter to its page on the
- * student site (`lib/course-chapter-links.ts`). The discovery index carries
- * titles only, so this reads `packages.manifest -> chapters` with the service
- * client: one column path of one listed course, public course structure that
- * its student site already shows. Never throws; null when unavailable.
+ * What a listed course page needs from the course itself, beyond the listing
+ * row, read for a course the caller has ALREADY confirmed is listed
+ * (`cachedCourse` returned it):
+ *  - `chapters`: the old model's manifest chapter list (`chapters[]`: slug +
+ *    title), so the page can link each chapter to its page on the student
+ *    site (`lib/course-chapter-links.ts`);
+ *  - `v3`: the course is of the new model. Its listing comes only from what
+ *    its Publish produced (docs/specs/v3/discover-v3.md DV.3), so its working
+ *    manifest is never read for the page: `chapters` is null (titles stay
+ *    plain text) and Adapt goes to the new model's adapt (DV.9).
+ * Service client: one column path of one listed course. Never throws.
  */
-export async function cachedListedCourseChapters(packageId: string): Promise<unknown> {
+export async function cachedListedCourseShape(packageId: string): Promise<CourseShape> {
   const client = createServiceClient();
-  if (!client) return null;
+  if (!client) return { chapters: null, v3: false };
   try {
-    return await cached(["course-chapters", packageId], async () => {
+    return await cached(["course-shape", packageId], async () => {
       const { data, error } = await client
         .from("packages")
-        .select("chapters:manifest->chapters")
+        .select("chapters:manifest->chapters, model:manifest->>schemaVersion")
         .eq("id", packageId)
         .limit(1);
       if (error) throw new Unavailable();
-      const row = (data as Array<{ chapters?: unknown }> | null)?.[0];
-      return row?.chapters ?? null;
+      return courseShapeOf((data as Array<{ chapters?: unknown; model?: unknown }> | null)?.[0]);
     });
   } catch {
-    return null;
+    return { chapters: null, v3: false };
   }
 }

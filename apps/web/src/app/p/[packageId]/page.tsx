@@ -9,7 +9,7 @@ import {
   cachedAdaptations,
   cachedCourse,
   cachedCourseElements,
-  cachedListedCourseChapters,
+  cachedListedCourseShape,
 } from "@/lib/discovery-cache";
 import { chapterLinks } from "@/lib/course-chapter-links";
 import {
@@ -61,12 +61,14 @@ export default async function CoursePage({
   const course = await cachedCourse(packageId);
   if (!course) notFound();
 
-  const [elements, adaptations, source, manifestChapters] = await Promise.all([
+  const [elements, adaptations, source, shape] = await Promise.all([
     cachedCourseElements(course.package_id),
     cachedAdaptations(course.package_id),
     course.adapted_from_package_id ? cachedCourse(course.adapted_from_package_id) : null,
-    course.chapter_titles.length > 0 ? cachedListedCourseChapters(course.package_id) : null,
+    cachedListedCourseShape(course.package_id),
   ]);
+  // A v3 course (discover-v3 DV.9): titles only, and Adapt is the new model's whole-course copy.
+  const manifestChapters = shape.chapters;
   // Each chapter's page on the student site, when it can be trusted.
   const chapterHrefs = chapterLinks(course.site_url, course.chapter_titles, manifestChapters);
 
@@ -81,7 +83,7 @@ export default async function CoursePage({
     data: { user },
   } = await session.auth.getUser();
   let targets: CourseAdaptTarget[] = [];
-  if (user) {
+  if (user && !shape.v3) {
     const { data } = await session
       .from("packages")
       .select("id, title, manifest")
@@ -153,6 +155,7 @@ export default async function CoursePage({
           {course.discipline && <span>{capitalize(course.discipline)}</span>}
           {course.level && <span>{capitalize(course.level)}</span>}
           {ctx["instructor"] && <span>{ctx["instructor"]}</span>}
+          {ctx["audience"] && <span>For {ctx["audience"]}</span>}
           {identity.length > 0 && <span>{identity.join(" · ")}</span>}
           <span>{plural(course.chapter_count, "chapter")}</span>
           {badge && <span className={badge.className}>{badge.label}</span>}
@@ -309,6 +312,10 @@ export default async function CoursePage({
         <h2 id="adapt-h" className="font-serif text-2xl text-ink">
           Adapt this course
         </h2>
+        {shape.v3 ? (
+          <V3Adapt packageId={course.package_id} signedIn={Boolean(user)} />
+        ) : (
+        <>
         <p className="text-sm text-muted">
           Copy the sections of one of its chapters into one of your own chapters, then make them
           fit your students. Attribution and the license travel with them.
@@ -338,6 +345,8 @@ export default async function CoursePage({
             targets={targets}
           />
         )}
+        </>
+        )}
       </section>
 
       <footer className="flex flex-wrap items-start justify-between gap-2 text-xs text-faint">
@@ -352,5 +361,39 @@ export default async function CoursePage({
         />
       </footer>
     </main>
+  );
+}
+
+/**
+ * Adapt for a v3 course (adapt-suggest-update-v3 §6 decision 3, discover-v3 DV.9): the same whole-course copy as the
+ * workspace's "Adapt a published course", opened there with this course chosen.
+ */
+function v3AdaptHref(packageId: string): string {
+  return `/workspace?adapt=${encodeURIComponent(packageId)}#adapt`;
+}
+
+function V3Adapt({ packageId, signedIn }: { packageId: string; signedIn: boolean }) {
+  const href = v3AdaptHref(packageId);
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Make your own copy of the whole course to change for your students. It is credited to this course, and its
+        license travels with it.
+      </p>
+      <p className="text-sm">
+        {signedIn ? (
+          <Link href={href} className="btn btn-primary btn-sm" data-testid="adapt-v3">
+            Adapt the whole course
+          </Link>
+        ) : (
+          <>
+            <Link href={signInHref(href)} className="link" data-testid="adapt-v3">
+              Sign in
+            </Link>{" "}
+            to adapt it into a course of your own.
+          </>
+        )}
+      </p>
+    </>
   );
 }

@@ -13,7 +13,7 @@ version rule. It never judges what a suggestion or an update says.
 | v3 course creation | `createCourseRepoV3`, `makeCourseRepo`, `recordNewCourse`, `planCourseImport` (bring-in, checks every file as a write) | yes: an adaptation is a new course made the same way, from the original's published files |
 | v3 manifest | `adaptedFrom` dropped (SITE-TYPE-CONTRACT §12); no `upstream` field (§18.2 asks for one; FC-15 not amended) | — |
 | File identity | `uid:` in the FC-18 header, written by starters; **no v3 reader**, no uid→path table; `published_files`, `doc_versions` are keyed by path | — |
-| Discover for v3 courses | **None**: no v3 course is ever projected into `discovery_courses`; `/p/<id>` 404s for a v3 course; no Course sharing panel. Only shared figures/sections (`shared_elements`, `/e/<id>`) | — |
+| Discover for v3 courses | **None** at the time: no v3 course was projected into `discovery_courses`; `/p/<id>` 404'd for a v3 course. Only shared figures/sections (`shared_elements`, `/e/<id>`). **Built 2026-11-13 (S3): `discover-v3.md`** — listed from what Publish produced; `/p/<id>`'s Adapt opens the action of §2 | — |
 | Write path | the queue (`enqueueSync`, `course-committer.ts`), the version rule (`decideFile`: base current → lands; older → combined by block or Both changed; base unknown → Both changed, nothing lost) | yes: accepting a suggestion and taking an update are ordinary syncs with a base version |
 | Needs you | `0040_v3_needs_you.sql`: kinds `suggestion`, `update` exist, owner/deputy decide them; `suggestion` is used by bring-in (`from: "bring-in"`), `update` by the course type's offer (`from: "course-type"`) | yes: new `from` values `adopter`, `upstream`, `upstream-notice` |
 | Assistant jobs | `agent_jobs` with sizes and holds (`JOB_SIZES`, cost shown first) | yes: "Let the assistant combine" |
@@ -126,7 +126,7 @@ is a service-role function taking the actor (`suggestion_send`, `_withdraw`,
    them is what lets the version rule combine updates and suggestions by block.
 3. **Adapting needs no Discover listing** (v3 listing doesn't exist yet): any
    published, open-licence, unarchived v3 course can be adapted by its address.
-   When v3 listing lands, Discover's Adapt calls the same action.
+   When v3 listing lands, Discover's Adapt calls the same action (done 2026-11-13: discover-v3 §6, DV.9).
 4. **Licence of a copy = the original's**, fixed at adaptation; a later change
    must pass `canAdapt`.
 5. **Who suggests back:** owner or deputy of the adapted course (co-authors ask them).
