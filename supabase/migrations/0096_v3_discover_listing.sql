@@ -52,6 +52,18 @@
 --   Cost: discovery_courses.listed + publish_runs_committed index; the read
 --      policy and search check only the live conditions per row.
 --
+-- AUDIT ROUND 2 (spec §9), folded in here too:
+--   M-a copies follow what the original is now, compared with what each copy
+--      shows (discovery_v3_refresh_copies), also after a failed refresh of the
+--      original: discovery_v3_refresh_failed recounts its original and queues
+--      the copies that show something else.
+--   M-b a copy's refresh recounts its original only when the copy's listing
+--      comes or goes (a cascade over N copies was O(N²)).
+--   L-a the background drain's failure branches (discovery_refresh_ids,
+--      discovery_flush_one; redefined verbatim + "v3" lines) take a v3 listing
+--      down too, keeping the back-off.
+--   L-b deleting a v3 course refreshes its copies (no FK on upstream_id).
+--
 -- GRANTS. New helpers closed to the API roles; discovery_course_listable and
 -- discovery_element_listable keep their grants (create or replace). One new
 -- policy predicate, discovery_consent_listable, is executable by anon and
@@ -244,10 +256,16 @@ begin
 end;
 $$;
 
--- A course's listing changed what its copies show of it (title, website, owner,
--- listed or not): refresh its copies' listings. Bounded: the first 20 now, the
--- rest through the pending queue (drained in the background).
-create or replace function public.discovery_v3_refresh_copies(p_package_id text)
+-- Refresh the copies whose listing shows something else of this course than
+-- what it is now (title, website, owner; nothing while it isn't listed).
+-- Audit r2 (M-a): compared with what each copy's listing shows, not with this
+-- course's own previous row, so a copy left stale by a failed refresh of the
+-- original (its row already gone) still follows; a copy that shows the right
+-- thing is not touched. Copies with no v3 listing have nothing to show (they
+-- read the original afresh when they are listed). Bounded: the first 20 now,
+-- the rest through the pending queue (drained in the background);
+-- p_pend_only queues all of them (the failure path, §4b).
+create or replace function public.discovery_v3_refresh_copies(p_package_id text, p_pend_only boolean default false)
 returns void
 language plpgsql
 security definer
@@ -256,14 +274,26 @@ as $$
 declare
   v_id text;
   v_n integer := 0;
+  v_title text;
+  v_url text;
+  v_owner text;
 begin
+  if p_package_id is null
+     or not exists (select 1 from public.course_upstreams u where u.upstream_id = p_package_id) then
+    return;
+  end if;
+  select o.title, o.url, nullif(o.owner_name, '') into v_title, v_url, v_owner
+  from public.discovery_v3_original(p_package_id) o;
   for v_id in
     select u.package_id from public.course_upstreams u
+    join public.discovery_courses c on c.package_id = u.package_id and c.listed
     where u.upstream_id = p_package_id
+      and (c.adapted_from_package_id, c.adapted_from_title, c.adapted_from_url, c.adapted_from_attribution)
+          is distinct from (left(p_package_id, 200), v_title, v_url, v_owner)
     order by u.package_id
   loop
     v_n := v_n + 1;
-    if v_n <= 20 then
+    if v_n <= 20 and not coalesce(p_pend_only, false) then
       perform public.discovery_refresh_safe(v_id, false, '{}');
     else
       perform public.discovery_pend(v_id, false, '{}');
@@ -307,8 +337,7 @@ declare
   v_repo text;
   v_fingerprint text;
   v_upstream text;
-  v_before text;
-  v_after text;
+  v_was_listed boolean;
 begin
   if p_package_id is null then
     return;
@@ -326,17 +355,19 @@ begin
   delete from public.discovery_elements where package_id = p_package_id;
 
   select u.upstream_id into v_upstream from public.course_upstreams u where u.package_id = p_package_id;
-  -- What its copies show of it, before (audit r1, M1: they follow a change).
-  select row(c.title, c.site_url, c.course_context ->> 'instructor')::text into v_before
-  from public.discovery_courses c where c.package_id = p_package_id;
+  -- Audit r2 (M-b): its original's count of copies changes only when this
+  -- listing comes or goes, so the original is recounted only then (a recount
+  -- per copy refresh made a cascade over N copies O(N²)).
+  v_was_listed := exists (select 1 from public.discovery_courses c where c.package_id = p_package_id and c.listed);
 
   select * into v_pkg from public.packages where id = p_package_id;
   if not found or not public.discovery_v3_listable(p_package_id) then
     delete from public.discovery_courses where package_id = p_package_id;
-    perform public.discovery_v3_recount(v_upstream);
-    if v_before is not null then
-      perform public.discovery_v3_refresh_copies(p_package_id);
+    if v_was_listed then
+      perform public.discovery_v3_recount(v_upstream);
     end if;
+    -- audit r2 (M-a): every copy that still shows it follows
+    perform public.discovery_v3_refresh_copies(p_package_id);
     return;
   end if;
 
@@ -445,13 +476,12 @@ begin
     is distinct from
         (excluded.fingerprint, excluded.adaptation_count, excluded.listed_at, excluded.updated_at, excluded.element_count, excluded.completeness, excluded.listed);
 
-  perform public.discovery_v3_recount(v_upstream);
-
-  select row(c.title, c.site_url, c.course_context ->> 'instructor')::text into v_after
-  from public.discovery_courses c where c.package_id = p_package_id;
-  if v_after is distinct from v_before then
-    perform public.discovery_v3_refresh_copies(p_package_id);
+  if not v_was_listed then
+    perform public.discovery_v3_recount(v_upstream);
   end if;
+
+  -- audit r1 (M1) / r2 (M-a): copies that show something else of it follow
+  perform public.discovery_v3_refresh_copies(p_package_id);
 end;
 $$;
 
@@ -872,6 +902,22 @@ begin
   end if;
   delete from public.discovery_courses where package_id = p_package_id;
   perform public.discovery_pend(p_package_id, false, '{}');
+  -- Audit r2 (M-a): what the rest of Discover shows of it follows too. Its
+  -- original's count (this listing is gone), and its copies that show
+  -- something else of it than it is now (queued: the drain refreshes them).
+  -- Best effort, each on its own: the listing is down and queued either way.
+  begin
+    perform public.discovery_v3_recount((select u.upstream_id from public.course_upstreams u where u.package_id = p_package_id));
+  exception when others then
+    raise warning 'discovery: could not recount the original of %: %', p_package_id, sqlerrm;
+  end;
+  begin
+    perform public.discovery_v3_refresh_copies(p_package_id, true);
+  exception when others then
+    -- comparing failed: queue every copy
+    perform public.discovery_pend(u.package_id, false, '{}')
+    from public.course_upstreams u where u.upstream_id = p_package_id;
+  end;
 exception when others then
   raise warning 'discovery: could not queue the v3 refresh of %: %', p_package_id, sqlerrm;
 end;
@@ -958,6 +1004,244 @@ begin
     v_n := v_n + 1;
   end loop;
   return v_n;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 4b'. The background drain's own failure paths (audit r2, L-a). The drain
+--     (discovery_flush_one, through discovery_refresh_ids for a scoped entry)
+--     catches a failed refresh and backs off, but left a v3 listing as it was
+--     (a licence closed, a chapter withdrawn, an original gone, still shown).
+--     Each failure branch now also takes the v3 listing down
+--     (discovery_v3_refresh_failed: a no-op for an old-model course; its
+--     re-queue merges into the entry being drained without resetting the
+--     back-off: discovery_pend). discovery_refresh_ids (0031_loop_r4b_1 §4)
+--     and discovery_flush_one (0033_loop_r5_1, its latest definition),
+--     verbatim, with the lines marked "v3".
+-- ---------------------------------------------------------------------------
+create or replace function public.discovery_refresh_ids(
+  p_package_id text,
+  p_content boolean,
+  p_doc_ids text[],
+  p_deadline timestamptz,
+  out ok boolean,
+  out left_ids text[],
+  out error text
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_i integer := 0;
+  v_n integer := coalesce(cardinality(p_doc_ids), 0);
+begin
+  ok := true;
+  left_ids := '{}';
+  error := null;
+  begin
+    perform public.discovery_refresh_package(p_package_id, p_content, coalesce(p_doc_ids, '{}'));
+    return;
+  exception when others then
+    error := left(sqlerrm, 500);
+    perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+  end;
+  if v_n = 0 then
+    ok := false;
+    return;
+  end if;
+  -- one id at a time: what refreshes is done, what fails stays
+  while v_i < v_n loop
+    v_i := v_i + 1;
+    if pg_catalog.clock_timestamp() >= p_deadline then
+      left_ids := left_ids || p_doc_ids[v_i:v_n];
+      exit;
+    end if;
+    begin
+      perform public.discovery_refresh_package(p_package_id, p_content, array[p_doc_ids[v_i]]);
+    exception when others then
+      left_ids := left_ids || p_doc_ids[v_i];
+      error := left(sqlerrm, 500);
+    end;
+  end loop;
+  ok := cardinality(left_ids) = 0;
+end;
+$$;
+
+create or replace function public.discovery_flush_one(
+  p_package_id text,
+  p_budget interval default interval '2 seconds'
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_q public.discovery_pending%rowtype;
+  v_start timestamptz := clock_timestamp();
+  v_deadline timestamptz;
+  v_chunk text[];
+  v_last text;
+  v_failed text[] := '{}';
+  v_err text;
+  v_r record;
+  -- r5: this drain already counted its failure (attempts + 1, back-off set)
+  v_bumped boolean := false;
+begin
+  v_deadline := v_start + coalesce(p_budget, interval '2 seconds');
+  -- r3c (M3-1): the package's projector lock, up front and without waiting.
+  -- Held, the chunks below take it re-entrantly and can never queue into this
+  -- entry; not available (another refresh of this package is running), the
+  -- entry is left exactly as it is for the next drain.
+  if coalesce(current_setting('alembic.discovery_nolock', true), '') <> 'on'
+     and not public.discovery_try_lock(p_package_id) then
+    return false;
+  end if;
+
+  select * into v_q from public.discovery_pending
+  where package_id = p_package_id
+  for update skip locked;
+  if not found then
+    return not exists (select 1 from public.discovery_pending where package_id = p_package_id);
+  end if;
+  -- r3c (M3-2): an entry that failed waits out its back-off (r4b: new work
+  -- merged into it cleared next_attempt_at — discovery_pend).
+  if v_q.next_attempt_at is not null and v_q.next_attempt_at > now() then
+    return false;
+  end if;
+
+  begin
+    -- r4b: chunks an earlier whole drain set aside, id by id
+    if v_q.held_doc_ids is not null then
+      select * into v_r from public.discovery_refresh_ids(p_package_id, v_q.content, v_q.held_doc_ids, v_deadline);
+      if not v_r.ok then
+        -- r5 (P5.A.1.w): record what is still held and the failure, then FALL
+        -- THROUGH to the entry's own work (it used to stop here, for good)
+        update public.discovery_pending
+        set held_doc_ids = nullif(v_r.left_ids, '{}'),
+            attempts = attempts + 1,
+            last_error = v_r.error,
+            next_attempt_at = now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour'),
+            drained_at = clock_timestamp()
+        where package_id = p_package_id;
+        v_bumped := true;
+      else
+        update public.discovery_pending set held_doc_ids = null where package_id = p_package_id;
+      end if;
+    end if;
+
+    if v_q.doc_ids is not null then
+      -- a scoped entry: one refresh; r4b: split id by id when it fails
+      select * into v_r from public.discovery_refresh_ids(p_package_id, v_q.content, v_q.doc_ids, v_deadline);
+      if v_r.ok and not exists (select 1 from public.discovery_pending
+                                where package_id = p_package_id and held_doc_ids is not null) then
+        delete from public.discovery_pending where package_id = p_package_id;
+        return not exists (select 1 from public.discovery_pending where package_id = p_package_id);
+      end if;
+      -- r5: what is owed = the ids that failed (or the deadline left) plus the
+      -- held ids still failing; one failure per drain
+      update public.discovery_pending
+      set doc_ids = array(select distinct u from unnest(v_r.left_ids || coalesce(held_doc_ids, '{}')) as u order by u),
+          held_doc_ids = null,
+          attempts = attempts + (case when v_bumped or v_r.ok then 0 else 1 end),
+          last_error = coalesce(v_r.error, last_error),
+          next_attempt_at = case when v_bumped or v_r.ok then next_attempt_at
+            else now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour') end,
+          drained_at = clock_timestamp()
+      where package_id = p_package_id;
+      return false;
+    end if;
+
+    v_last := v_q.cursor_doc_id;
+    loop
+      select array_agg(i order by i) into v_chunk
+      from (
+        select i from (
+          select d.doc_id as i from public.documents d where d.package_id = p_package_id
+          union
+          select e.doc_id from public.discovery_elements e where e.package_id = p_package_id
+        ) u
+        where v_last is null or i > v_last
+        order by i
+        limit 1000
+      ) s;
+      exit when v_chunk is null;
+      -- r4b: each chunk in its own sub-transaction; a chunk that fails is set
+      -- aside (retried id by id later) and the drain moves on
+      begin
+        perform public.discovery_refresh_package(p_package_id, v_q.content, v_chunk);
+      exception when others then
+        v_failed := v_failed || v_chunk;
+        v_err := left(sqlerrm, 500);
+        perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+      end;
+      v_last := v_chunk[cardinality(v_chunk)];
+      if clock_timestamp() >= v_deadline then
+        update public.discovery_pending
+        set cursor_doc_id = v_last,
+            drained_at = clock_timestamp(),
+            held_doc_ids = case when cardinality(v_failed) > 0
+              then array(select distinct u from unnest(coalesce(held_doc_ids, '{}') || v_failed) as u order by u)
+              else held_doc_ids end,
+            attempts = attempts + (case when v_err is null or v_bumped then 0 else 1 end),
+            last_error = coalesce(v_err, last_error),
+            next_attempt_at = case when v_err is null or v_bumped then next_attempt_at
+              else now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour') end
+        where package_id = p_package_id;
+        return false;
+      end if;
+    end loop;
+    -- every element done: the course row (element_count) last — r4b: in its
+    -- own sub-transaction, so a failure keeps this pass's chunks and the cursor
+    begin
+      perform public.discovery_refresh_package(p_package_id, v_q.content, '{}');
+    exception when others then
+      perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+      update public.discovery_pending
+      set cursor_doc_id = v_last,
+          held_doc_ids = case when cardinality(v_failed) > 0
+            then array(select distinct u from unnest(coalesce(held_doc_ids, '{}') || v_failed) as u order by u)
+            else held_doc_ids end,
+          attempts = attempts + (case when v_bumped then 0 else 1 end),
+          last_error = left(sqlerrm, 500),
+          next_attempt_at = case when v_bumped then next_attempt_at
+            else now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour') end,
+          drained_at = clock_timestamp()
+      where package_id = p_package_id;
+      return false;
+    end;
+    if cardinality(v_failed) > 0
+       or exists (select 1 from public.discovery_pending
+                  where package_id = p_package_id and held_doc_ids is not null) then
+      -- r4b: what is left is exactly the ids whose chunks failed — a scoped
+      -- entry; r5: and the held ids still failing
+      update public.discovery_pending
+      set doc_ids = array(select distinct u from unnest(coalesce(held_doc_ids, '{}') || v_failed) as u order by u),
+          held_doc_ids = null,
+          cursor_doc_id = null,
+          attempts = attempts + (case when v_bumped then 0 else 1 end),
+          last_error = coalesce(v_err, last_error),
+          next_attempt_at = case when v_bumped then next_attempt_at
+            else now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour') end,
+          drained_at = clock_timestamp()
+      where package_id = p_package_id;
+      return false;
+    end if;
+    delete from public.discovery_pending where package_id = p_package_id;
+    return not exists (select 1 from public.discovery_pending where package_id = p_package_id);
+  exception when others then
+    perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+    update public.discovery_pending
+    set attempts = attempts + 1,
+        last_error = left(sqlerrm, 500),
+        -- r3c (M3-2): back off 1, 2, 4 … minutes, at most an hour
+        next_attempt_at = now() + least(interval '1 minute' * power(2, least(attempts, 10)), interval '1 hour'),
+        drained_at = clock_timestamp()
+    where package_id = p_package_id;
+    raise warning 'discovery: pending refresh of % failed: %', p_package_id, sqlerrm;
+    return false;
+  end;
 end;
 $$;
 
@@ -1334,6 +1618,29 @@ create trigger discovery_profiles
   after update of display_name, github_username on public.profiles
   for each row execute function public.discovery_on_profiles();
 
+-- An original deleted outright (no foreign key from course_upstreams.upstream_id,
+-- 0079): its copies stop naming it (audit r2, L-b). Best effort: a failure
+-- never fails the delete.
+create or replace function public.discovery_on_v3_package_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  begin
+    perform public.discovery_v3_refresh_copies(old.id);
+  exception when others then
+    raise warning 'discovery: could not refresh the copies of deleted %: %', old.id, sqlerrm;
+  end;
+  return null;
+end;
+$$;
+create trigger discovery_v3_package_delete
+  after delete on public.packages
+  for each row when (old.manifest ->> 'schemaVersion' = '3')
+  execute function public.discovery_on_v3_package_delete();
+
 -- ---------------------------------------------------------------------------
 -- 7. Grants: every new function closed to the API roles.
 -- ---------------------------------------------------------------------------
@@ -1347,8 +1654,11 @@ revoke all on function public.discovery_on_publish_runs() from public, anon, aut
 revoke all on function public.discovery_on_course_watch() from public, anon, authenticated;
 revoke all on function public.discovery_on_course_upstreams() from public, anon, authenticated;
 revoke all on function public.discovery_v3_original(text) from public, anon, authenticated;
-revoke all on function public.discovery_v3_refresh_copies(text) from public, anon, authenticated;
+revoke all on function public.discovery_v3_refresh_copies(text, boolean) from public, anon, authenticated;
 revoke all on function public.discovery_v3_refresh_failed(text) from public, anon, authenticated;
 revoke all on function public.discovery_refresh_safe(text, boolean, text[]) from public, anon, authenticated;
 revoke all on function public.discovery_drain_queue() from public, anon, authenticated;
 revoke all on function public.discovery_on_profiles() from public, anon, authenticated;
+revoke all on function public.discovery_on_v3_package_delete() from public, anon, authenticated;
+revoke all on function public.discovery_refresh_ids(text, boolean, text[], timestamptz) from public, anon, authenticated;
+revoke all on function public.discovery_flush_one(text, interval) from public, anon, authenticated;

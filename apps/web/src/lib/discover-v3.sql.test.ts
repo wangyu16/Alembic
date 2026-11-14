@@ -264,7 +264,8 @@ describe("DV.8 mechanism stays closed", () => {
   it("the v3 helpers are not callable by the API roles", async () => {
     for (const fn of ["discovery_v3_listable(text)", "discovery_refresh_v3(text)", "discovery_v3_adaptations(text)",
       "discovery_v3_recount(text)", "discovery_v3_last_run(text)", "discovery_v3_original(text)",
-      "discovery_v3_refresh_copies(text)", "discovery_v3_refresh_failed(text)"]) {
+      "discovery_v3_refresh_copies(text, boolean)", "discovery_v3_refresh_failed(text)",
+      "discovery_on_v3_package_delete()"]) {
       for (const role of ["anon", "authenticated"]) {
         const ok = (await db.query<{ ok: boolean }>(`select has_function_privilege($1, $2, 'execute') ok`, [role, `public.${fn}`])).rows[0]!.ok;
         expect(ok, `${role} ${fn}`).toBe(false);
@@ -460,5 +461,127 @@ describe("audit r1 cost (DV.8): listings carry their own flag; the latest-run lo
     expect((await db.query<{ listed: boolean | null }>(`select listed from public.discovery_courses where package_id = $1`, [old])).rows[0]!.listed).toBeNull();
     const idx = (await db.query<{ def: string }>(`select indexdef def from pg_indexes where tablename = 'publish_runs' and indexname = 'publish_runs_committed'`)).rows[0];
     expect(idx?.def).toMatch(/\(package_id, committed_at DESC/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Audit round 2 (spec §9).
+// ---------------------------------------------------------------------------
+let rawSeq = 0;
+/** A site-built committed run recorded straight in SQL (bulk setups; no Publish job). */
+async function rawRun(id: string, manifest: Record<string, unknown>) {
+  await sql.query(
+    `insert into public.publish_runs (id, package_id, by_user, working_sha, status, public_sha, public_manifest, committed_at, results)
+     values ($1, $2, (select owner_id from public.packages where id = $2), 'w', 'site-built', $3, $4::text::jsonb, clock_timestamp(), $5::text::jsonb)`,
+    [`00000000-0000-4000-9200-${(++rawSeq).toString(16).padStart(12, "0")}`, id, "c".repeat(40), JSON.stringify(manifest),
+     JSON.stringify({ site: { url: `https://educator.github.io/${id}-site/` } })]);
+}
+const v3pm = (title: string, over: Record<string, unknown> = {}) =>
+  ({ schemaVersion: 3, title, license: "CC-BY-4.0", units: [{ slug: "a", title: "Alpha" }], ...over });
+
+describe("audit r2 M-a (DV.6): copies follow an original whose refresh failed", () => {
+  it("the original's refresh fails as it leaves Discover; after the drain its copy names 'another course'", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const copy = await newCourse(other);
+    await linkCopy(copy, orig, "Gas Laws for Everyone");
+    await publish(copy);
+    expect((await policyRow(copy.id))!["adapted_from_title"]).toBe("Gas Laws for Everyone");
+    // The original's next refresh fails once (at the delete of its listing).
+    await db.query(`create sequence public.r2_ma_seq`);
+    await db.query(`create function public.r2_ma_fail() returns trigger language plpgsql as $$
+      begin if old.package_id = '${orig.id}' and nextval('public.r2_ma_seq') = 1 then raise exception 'r2_ma'; end if; return old; end $$`);
+    await db.query(`create trigger r2_ma_fail before delete on public.discovery_courses for each row execute function public.r2_ma_fail()`);
+    try {
+      await publish(orig, { site: false, over: { license: "ALL-RIGHTS-RESERVED" } });
+    } finally {
+      await db.query(`drop trigger r2_ma_fail on public.discovery_courses`);
+    }
+    expect(await policyRow(orig.id)).toBeUndefined();
+    await sql.query(`select public.discovery_flush_pending(50)`);
+    expect(await policyRow(copy.id)).toMatchObject({
+      adapted_from_package_id: orig.id, adapted_from_title: null, adapted_from_url: null, adapted_from_attribution: null,
+    });
+  });
+});
+
+describe("audit r2 M-b (DV.8): a copy's refresh recounts its original only when the copy's listing comes or goes", () => {
+  it("renaming a popular original refreshes its copies without recounting it per copy", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const n = 40;
+    const ids = Array.from({ length: n }, (_, i) => `pkg-r2mb-${String(i).padStart(3, "0")}`);
+    await db.query(`insert into public.packages (id, owner_id, title, manifest, storage, public_repo)
+      select x, $1, 'C', jsonb_build_object('schemaVersion', 3, 'title', 'C'), 'github', jsonb_build_object('owner', 'Educator', 'name', x || '-site')
+      from unnest($2::text[]) x`, [other, ids]);
+    for (const id of ids) await rawRun(id, v3pm("Copy " + id));
+    await sql.query(`insert into public.course_upstreams (package_id, upstream_id, upstream_title, adapted_by, adapted_public_sha, adopted_licence, licence)
+      select x, $2, 'R', $1::uuid, repeat('b', 40), 'CC-BY-4.0', 'CC-BY-4.0' from unnest($3::text[]) x`, [other, orig.id, ids]);
+    await sql.query(`select public.discovery_flush_pending(1000, interval '10 minutes')`);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(n);
+    await db.query(`begin`);
+    try {
+      // Count the recounts (in this transaction only, rolled back): the same body, plus a tally.
+      await db.query(`create table public.r2_mb_calls (n int)`);
+      await db.query(`grant all on public.r2_mb_calls to service_role`);
+      const def = (await db.query<{ d: string }>(`select pg_get_functiondef('public.discovery_v3_recount(text)'::regprocedure) d`)).rows[0]!.d;
+      await db.exec(def.replace(/AS \$function\$\n/, "AS $function$\ninsert into public.r2_mb_calls values (1);\n"));
+      await rawRun(orig.id, v3pm("Gas Laws, Popular"));
+      await sql.query(`select public.discovery_flush_pending(1000, interval '10 minutes')`);
+      const calls = (await db.query<{ calls: number }>(`select count(*)::int calls from public.r2_mb_calls`)).rows[0]!.calls;
+      const followed = (await db.query<{ n: number }>(
+        `select count(*)::int n from public.discovery_courses where package_id = any($1) and adapted_from_title = 'Gas Laws, Popular'`, [ids])).rows[0]!.n;
+      expect(followed).toBe(n);
+      expect(calls).toBeLessThanOrEqual(2); // the original's own refreshes at most; never one per copy
+    } finally {
+      await db.query(`rollback`);
+    }
+    // A copy that leaves Discover is still uncounted at once.
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [ids[0]]);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(n - 1);
+  });
+});
+
+describe("audit r2 L-a (DV.8): a failed refresh in the background drain takes a v3 listing down", () => {
+  it("the stale listing goes, the back-off is kept, and a later drain repairs it", async () => {
+    const c = await newCourse();
+    await publish(c, { over: { title: "Drainstale Before" } });
+    // A Publish whose refresh is only queued (the listing still shows the old title) ...
+    await db.query(`begin`);
+    await db.query(`select set_config('alembic.discovery_cancelled', 'on', true)`);
+    await rawRun(c.id, v3pm("Drainstale After"));
+    await db.query(`commit`);
+    expect((await policyRow(c.id))!["title"]).toBe("Drainstale Before");
+    expect(await pendingFor([c.id])).toBe(1);
+    // ... and the drain's refresh of it fails.
+    await db.query(`alter table public.discovery_courses add constraint r2_la check (title <> 'Drainstale After') not valid`);
+    try {
+      await sql.query(`select public.discovery_flush_pending(50)`);
+    } finally {
+      await db.query(`alter table public.discovery_courses drop constraint r2_la`);
+    }
+    expect(await policyRow(c.id)).toBeUndefined(); // never the stale listing
+    const q = (await db.query<{ attempts: number; next_attempt_at: string | null }>(
+      `select attempts, next_attempt_at from public.discovery_pending where package_id = $1`, [c.id])).rows[0];
+    expect(q?.attempts).toBe(1);
+    expect(q?.next_attempt_at).not.toBeNull(); // backs off as before
+    await db.query(`update public.discovery_pending set next_attempt_at = null where package_id = $1`, [c.id]);
+    await sql.query(`select public.discovery_flush_pending(50)`);
+    expect((await policyRow(c.id))!["title"]).toBe("Drainstale After");
+  });
+});
+
+describe("audit r2 L-b (DV.6): deleting an original clears what its copies show", () => {
+  it("a deleted v3 original leaves its copy naming 'another course'", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const copy = await newCourse(other);
+    await linkCopy(copy, orig, "Gas Laws for Everyone");
+    await publish(copy);
+    expect((await policyRow(copy.id))!["adapted_from_title"]).toBe("Gas Laws for Everyone");
+    await db.query(`delete from public.packages where id = $1`, [orig.id]);
+    expect(await policyRow(copy.id)).toMatchObject({
+      adapted_from_package_id: orig.id, adapted_from_title: null, adapted_from_url: null, adapted_from_attribution: null,
+    });
   });
 });

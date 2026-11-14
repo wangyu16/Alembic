@@ -1,6 +1,6 @@
 # v3 courses on Discover (S3) — mini-spec
 
-**Status:** built 2026-11-13, audit round 1 fixed (§9) (S3, the E4 open item "v3 courses on Discover"); migration
+**Status:** built 2026-11-13, audit rounds 1 and 2 fixed (§9) (S3, the E4 open item "v3 courses on Discover"); migration
 `0096_v3_discover_listing.sql` NOT applied. Frame: family `docs/SITE-TYPE-CONTRACT.md` §11
 ("Discovery reads only what the definition declares … It ranks nothing by content"),
 `publisher-v3.md`, `element-sharing-v3.md` §5, `adapt-suggest-update-v3.md` §6 decision 3.
@@ -124,9 +124,9 @@ model's chapter-into-chapter picker is not offered for a v3 course.
 | DV.3 | Only what Publish produced: the run records exactly the committed public manifest (also for an unchanged run and a run recovered from its trailer); draft chapters, statuses, repositories, unpublished edits and private files are never listed or searchable; a full rebuild projects the same and recreates a lost listing; an old element row of a v3 course is never public | same, "DV.3", "audit r1 M2", "audit r1 L5"; `packages/package-ops/src/publish-job.discover.test.ts` |
 | DV.4 | A later Publish updates the listing (title, chapters, updated time; first listed time kept); a published licence that isn't open takes it off | `discover-v3.sql.test.ts` "DV.4" |
 | DV.5 | Archive, no recorded public copy, and an open leak take it off (search, facets and the read policy behind `/p`, the feed and the sitemaps); restore and a closed leak bring it back | same, "DV.5" |
-| DV.6 | A copy names its original as the original is listed (title of its last Publish, website, owner), following its changes, and names no title when it isn't listed; the original counts copies by other people that are listed; the lineage trigger fires only when the link changes | same, "DV.6", "audit r1 M1", "audit r1 L1", "audit r1 L4" |
+| DV.6 | A copy names its original as the original is listed (title of its last Publish, website, owner), following its changes (also after a failed refresh of the original, and its deletion), and names no title when it isn't listed; the original counts copies by other people that are listed; the lineage trigger fires only when the link changes | same, "DV.6", "audit r1 M1", "audit r1 L1", "audit r1 L4", "audit r2 M-a", "audit r2 L-b" |
 | DV.7 | Old-model and v3 listings are found side by side; an old consent row never lists a v3 course and is never public for one; the old listing step refuses a v3 course | same, "DV.7", "audit r1 L6"; `apps/web/src/lib/v3-listing.test.ts`; existing discovery suites unchanged (`loop-r2-cor`, `discovery-search`, `listing-consent`, `package-trust`, `rpc-limits`, …) |
-| DV.8 | The v3 helpers are closed to the API roles; a failing projection never fails the Publish record, takes the listing down and queues a retry that repairs it; listings carry their `listed` flag and the latest-run lookup is indexed | same, "DV.8", "audit r1 M2", "audit r1 cost" |
+| DV.8 | The v3 helpers are closed to the API roles; a failing projection (in the write, or in the background drain) never fails the Publish record, takes the listing down and queues a retry that repairs it, keeping the drain's back-off; listings carry their `listed` flag and the latest-run lookup is indexed; a copy's refresh recounts its original only when the copy's listing comes or goes | same, "DV.8", "audit r1 M2", "audit r1 cost", "audit r2 L-a", "audit r2 M-b" |
 | DV.9 | A v3 course page never reads the working manifest's chapters and offers the workspace's whole-course Adapt | `apps/web/src/lib/course-chapter-links.test.ts` "a v3 course's page" |
 
 ## 8. Owner questions
@@ -171,3 +171,24 @@ of the same process.
 
 `rpc-limits` inventory: + `discovery_consent_listable` (a read-policy predicate, as
 `discovery_course_listable`).
+
+### Round 2 (audit 2026-11-13, of ec9655e) — fixed in 0096 (edited in place; not applied anywhere)
+
+| Finding | Fix | Probe → test |
+|---|---|---|
+| M-a a copy kept naming its original after the original's refresh failed as it left Discover: copies were refreshed only when the original's own row changed, and the failed refresh had already deleted that row, so the drain saw "no row before, no row after" | `discovery_v3_refresh_copies` compares what each copy's listing shows (original id, title, website, owner) with what the original is now (`discovery_v3_original`) and refreshes only the copies that differ; `discovery_refresh_v3` calls it on every refresh (listed or not); `discovery_v3_refresh_failed` also recounts the course's original and queues its differing copies (all of them if comparing fails) | probe G → "audit r2 M-a" |
+| M-b each copy refresh recounted its original (`discovery_v3_adaptations` over all N copies): a cascade over N copies was O(N²) | a copy's refresh recounts its original only when the copy's listing comes or goes (row listed before vs after); the failure path recounts once | probe F → "audit r2 M-b" (recount calls ≤ 2 for 40 copies; was 41) |
+| L-a the background drain's failure branches (`discovery_flush_one`, `discovery_refresh_ids`) left a v3 listing as it was | each branch also calls `discovery_v3_refresh_failed` (a no-op for an old-model course); its re-queue merges into the entry without resetting the back-off. Both functions redefined verbatim in 0096 with lines marked "v3" | probe B → "audit r2 L-a" |
+| L-b deleting an original left its copies naming it (`course_upstreams.upstream_id` has no foreign key) | `discovery_v3_package_delete` trigger (after delete of a v3 course): refresh its copies; best effort | probe A "delete" → "audit r2 L-b" |
+
+Probe F (PGlite, an original renamed with N listed copies by others; 20 copies refreshed at Publish,
+the rest drained; ms):
+
+| N | publish before | drain before | publish after | drain after |
+|---|---|---|---|---|
+| 50 | 435 | 709 | 314 | 268 |
+| 150 | 867 | 6380 | 107 | 540 |
+| 300 | 2215 | 19276 | 126 | 1446 |
+
+Grants: `discovery_on_v3_package_delete` closed to the API roles; `discovery_v3_refresh_copies`
+is now `(text, boolean)`.
