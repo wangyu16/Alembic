@@ -20,9 +20,11 @@ const sql = {
   query: <T,>(text: string, params?: unknown[]) => asRole(db, "service_role", () => db.query<T>(text, params)),
 };
 
-function fakeRepo(initial: Record<string, string>): WorkingRepo & { file(p: string): string | null; moves: number } {
-  const commits = [{ sha: "c0", parent: null as string | null, files: new Map(Object.entries(initial)), message: "init", alembic: false }];
-  let head = "c0";
+/** `hex`: commit ids as GitHub's (40 hex: the line keeps only such ids). */
+const idOf = (n: number, hex: boolean) => (hex ? createHash("sha1").update(`c${n}`).digest("hex") : `c${n}`);
+function fakeRepo(initial: Record<string, string>, hex = false): WorkingRepo & { file(p: string): string | null; moves: number; headId(): string } {
+  const commits = [{ sha: idOf(0, hex), parent: null as string | null, files: new Map(Object.entries(initial)), message: "init", alembic: false }];
+  let head = idOf(0, hex);
   const by = (s: string) => commits.find((c) => c.sha === s)!;
   return {
     moves: 0,
@@ -32,12 +34,13 @@ function fakeRepo(initial: Record<string, string>): WorkingRepo & { file(p: stri
     async commitChain({ expectedHead, steps, beforeMove }) {
       if (expectedHead !== head) throw new Error("moved");
       let parent = head; let files = new Map(by(head).files); const shas: string[] = []; const staged: typeof commits = [];
-      for (const s of steps) { files = new Map(files); for (const f of s.files) "blobSha" in f ? files.set(f.path, `blob:${f.blobSha}`) : f.content === null ? files.delete(f.path) : files.set(f.path, f.content); const sha = `c${commits.length + staged.length}`; staged.push({ sha, parent, files, message: s.message, alembic: false }); shas.push(sha); parent = sha; }
+      for (const s of steps) { files = new Map(files); for (const f of s.files) "blobSha" in f ? files.set(f.path, `blob:${f.blobSha}`) : f.content === null ? files.delete(f.path) : files.set(f.path, f.content); const sha = idOf(commits.length + staged.length, hex); staged.push({ sha, parent, files, message: s.message, alembic: false }); shas.push(sha); parent = sha; }
       await beforeMove?.(shas);
       commits.push(...staged);
       head = parent; this.moves++; return { commitShas: shas, head };
     },
     file(p) { return by(head).files.get(p) ?? null; },
+    headId() { return head; },
   };
 }
 
@@ -102,12 +105,10 @@ describe("waiting for Door C over the real queue SQL (door-c-v3 §2, G5 r2)", ()
   it("[DC.13] a held save gives its attempt back, waits 30 s each time, and hurries Door C's look at the course (M-C, L-C)", async () => {
     const pkg = await seedPackage(db, { owner });
     const store = new SqlQueueStore(sql);
-    // Alembic's last commit is not under the head: a change made on GitHub Door C hasn't handled yet.
-    const held: QueueStore = Object.assign(Object.create(store) as SqlQueueStore, {
-      baseText: async () => undefined, lineAnchors: async () => ["alembic-last"],
-    });
+    // The line is not the branch's head: a change made on GitHub Door C hasn't judged yet.
+    const held: QueueStore = Object.assign(Object.create(store) as SqlQueueStore, { baseText: async () => undefined });
     const repo = Object.assign(fakeRepo({ "study-guide/a.md": "# A\n" }), { isAncestor: async () => false });
-    await sql.query(`insert into public.course_watch (package_id, swept_at) values ($1, now() - interval '10 minutes')`, [pkg]);
+    await sql.query(`insert into public.course_watch (package_id, swept_at, line_head) values ($1, now() - interval '10 minutes', $2)`, [pkg, "a".repeat(40)]);
     const id = await store.insert({ packageId: pkg, kind: "sync", idem: "held", actorId: owner, payload: { files: [{ path: "study-guide/b.md", baseVersion: null, text: "# B\n" }], fromOpenEditor: true } });
     for (let n = 0; n < 5; n++) {
       await sql.query(`update public.write_queue set next_attempt_at = now() where id = $1`, [id]);
@@ -119,6 +120,9 @@ describe("waiting for Door C over the real queue SQL (door-c-v3 §2, G5 r2)", ()
     expect(row.wait).toBeGreaterThan(20);
     expect(row.wait).toBeLessThanOrEqual(30);
     expect(repo.moves).toBe(0);
+    // Monitoring sees the wait from its first hold (G5 r3 L-1): held_since stays while it is held.
+    const since = (await sql.query<{ age: number }>(`select extract(epoch from now() - held_since)::int as age from public.write_queue where id = $1`, [id])).rows[0]!;
+    expect(since.age).toBeGreaterThanOrEqual(0);
     // The sweep looks at the course next pass (at most once a minute from holds).
     expect((await sql.query<{ swept_at: string | null }>(`select swept_at from public.course_watch where package_id = $1`, [pkg])).rows[0]!.swept_at).toBeNull();
     await sql.query(`update public.course_watch set swept_at = now() - interval '30 seconds' where package_id = $1`, [pkg]);
@@ -150,5 +154,50 @@ describe("Door C undo (system rows with force)", () => {
       { kind: "system", status: "done", outcome: "landed" },
       { kind: "sync", status: "done", outcome: "both-changed" },
     ]);
+  });
+});
+
+describe("the line over the real queue SQL (door-c-v3 §2, G5 r3)", () => {
+  it("[DC.24] line_head changes only by compare-and-set; a new course's first version is its line; the committer moves it to each row's commit", async () => {
+    const pkg = await seedPackage(db, { owner });
+    const store = new SqlQueueStore(sql);
+    expect(await store.line(pkg)).toEqual({ head: null, own: null });
+    const a = "a".repeat(40), b = "b".repeat(40), c = "c".repeat(40);
+    await store.recordOwnCommit(pkg, a, "first");
+    expect(await store.line(pkg)).toEqual({ head: a, own: null });
+    expect(await store.advanceLine(pkg, null, b)).toBe(false); // there is one: not from null
+    expect(await store.advanceLine(pkg, b, c)).toBe(false); // not from where it isn't
+    expect(await store.advanceLine(pkg, a, b)).toBe(true);
+    expect((await store.line(pkg))!.head).toBe(b);
+    // The committer builds only on the line, and moves it to its commit.
+    const repo = fakeRepo({ "study-guide/a.md": "# A\n" }, true);
+    const q: QueueStore = Object.assign(Object.create(store) as SqlQueueStore, { baseText: async () => undefined });
+    await sql.query(`delete from public.write_queue where package_id = $1`, [pkg]);
+    await sql.query(`update public.course_watch set line_head = null where package_id = $1`, [pkg]); // no line yet, no own commit: built on
+    await store.insert({ packageId: pkg, kind: "sync", idem: "l1", actorId: owner, payload: { files: [{ path: "study-guide/b.md", baseVersion: null, text: "# B\n" }], fromOpenEditor: true } });
+    await drainCourse(pkg, "w1", q, repo);
+    expect(repo.moves).toBe(1);
+    expect((await store.line(pkg))!.head).toBe(repo.headId());
+  });
+
+  it("[DC.25] a held row at the front never keeps Door C's own row (over the head) waiting behind it: that row is claimed out of order and lands", async () => {
+    const pkg = await seedPackage(db, { owner });
+    const store = new SqlQueueStore(sql);
+    const q: QueueStore = Object.assign(Object.create(store) as SqlQueueStore, { baseText: async () => undefined });
+    const repo = Object.assign(fakeRepo({ "study-guide/a.md": "# A\n" }, true), { isAncestor: async () => false });
+    const c0 = repo.headId();
+    await sql.query(`insert into public.course_watch (package_id, line_head) values ($1, $2)`, [pkg, "a".repeat(40)]);
+    // Publish's drift row (priority 1) first, then Door C's restore over the head the course is at.
+    await store.insert({ packageId: pkg, kind: "system", idem: "drift:x", priority: 1, payload: { files: [{ path: "study-guide/a.md", baseVersion: null, text: "# Drift\n" }] } });
+    await store.insert({ packageId: pkg, kind: "system", idem: `undo:${c0}`, priority: 1, payload: { files: [{ path: "study-guide/a.md", baseVersion: null, text: "# Put back\n" }], force: true, over: c0 } });
+    await drainCourse(pkg, "w1", q, repo);
+    const st = (await sql.query<{ idem_key: string; status: string }>(`select idem_key, status from public.write_queue where package_id = $1 order by seq`, [pkg])).rows;
+    expect(st).toEqual([{ idem_key: "system:drift:x", status: "retry" }, { idem_key: `system:undo:${c0}`, status: "done" }]);
+    expect(repo.file("study-guide/a.md")).toBe("# Put back\n");
+    expect((await store.line(pkg))!.head).toBe(repo.headId());
+    // Now on the line: the drift row goes.
+    await sql.query(`update public.write_queue set next_attempt_at = now() where package_id = $1`, [pkg]);
+    await drainCourse(pkg, "w1", q, repo);
+    expect((await sql.query<{ status: string }>(`select status from public.write_queue where idem_key = 'system:drift:x' and package_id = $1`, [pkg])).rows[0]!.status).toBe("done");
   });
 });

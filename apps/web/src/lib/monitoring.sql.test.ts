@@ -72,6 +72,16 @@ describe("monitor_signals", () => {
     await db.query(`delete from public.write_queue`);
   });
 
+  it("[C9.2][DC.13] a save held for Door C counts from its first hold, though each hold moves its next try on (G5 r3 L-1)", async () => {
+    await queueRow(pkg, "retry", 30, 1); // not due yet, as every hold leaves it
+    expect((await signals()).write_queue_oldest_s).toBeNull();
+    await db.query(`update public.write_queue set held_since = now() - interval '20 minutes' where package_id = $1`, [pkg]);
+    const s = await signals();
+    expect(s.write_queue_oldest_s).toBeGreaterThanOrEqual(20 * 60 - 2);
+    expect(s.write_queue_oldest_s).toBeLessThan(21 * 60);
+    await db.query(`delete from public.write_queue`);
+  });
+
   it("[C9.2] GitHub pushes: failing now, or given up within the hour", async () => {
     await db.query(`insert into public.github_events (delivery_id, event, attempts, last_error, processed_at, received_at) values
       ('d1', 'push', 2, 'boom', null, now()),

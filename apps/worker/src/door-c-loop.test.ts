@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyOutside } from "@alembic/package-ops";
 import { CompareIncompleteError } from "@alembic/github-bridge";
-import { changedBetween, doorCPass, EDITED_ITEMS_MAX, editedItems, newestOwnCommit, notWhileRecording, pushedByAlembic } from "./door-c-loop";
+import { changedBetween, doorCPass, EDITED_ITEMS_MAX, editedItems, notWhileRecording, pushedByAlembic } from "./door-c-loop";
 
 const tree = (files: Record<string, string>) => ({ entries: Object.entries(files).map(([path, sha]) => ({ path, mode: "100644", type: "blob", sha })), truncated: false });
 
@@ -27,21 +27,6 @@ describe("Door C at real-course size", () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.payload["title"]).toBe("280 files were changed on GitHub by yu");
     expect(editedItems(edits.slice(0, EDITED_ITEMS_MAX), new Map(), "yu", "A")).toHaveLength(EDITED_ITEMS_MAX);
-  });
-});
-
-describe("Alembic's last commit for the force-push check (write-batching round 3)", () => {
-  // History: c1 (a batch's row, recovered after a crash) ← s1 (a priority system row committed on top of it meanwhile).
-  const parent: Record<string, string> = { s1: "c1", c1: "c0" };
-  const isAncestor = async (a: string, b: string) => { for (let x: string | undefined = b; x; x = parent[x]) if (x === a) return true; return false; };
-  it("a recovered row finished after a row that committed on top of it: the newer commit is Alembic's last", async () => {
-    expect(await newestOwnCommit(["c1", "s1"], isAncestor)).toBe("s1");
-  });
-  it("a recovered row whose commit is the newest stays; one candidate or none is taken as it is; GitHub not answering is thrown (the event is retried)", async () => {
-    expect(await newestOwnCommit(["s1", "c1"], isAncestor)).toBe("s1");
-    expect(await newestOwnCommit(["c1"], isAncestor)).toBe("c1");
-    expect(await newestOwnCommit([], isAncestor)).toBeNull();
-    await expect(newestOwnCommit(["c1", "s1"], async () => { throw new Error("GitHub down"); })).rejects.toThrow("GitHub down");
   });
 });
 

@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Role } from "@alembic/package-contract";
-import { BATCH_MAX, drainCourse, HeadMoved, MAX_ATTEMPTS, processRow, WAITING_FOR_DOOR_C, type ChainEntry, type QueueRow, type QueueStore, type RowStatus, type WorkingRepo } from "./course-committer";
+import { BATCH_MAX, DOOR_C_SUPERSEDED, drainCourse, HeadMoved, MAX_ATTEMPTS, processRow, WAITING_FOR_DOOR_C, type ChainEntry, type QueueRow, type QueueStore, type RowStatus, type WorkingRepo } from "./course-committer";
 
 const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const sg = (...s: string[]) => "# T\n\n" + s.map((x, i) => `## S${i}\n\n${x}\n\n`).join("");
@@ -197,6 +197,13 @@ class MemQueue implements QueueStore {
     if (r && r.payload.files.some((f) => f.blob || f.movedFrom) && !this.handsOverUploads) return undefined;
     if (!r || r.kind !== "sync" || !(r.status === "queued" || (r.status === "retry" && r.nextAt <= Date.now()))) return undefined;
     return this.claim(r);
+  }
+  /** As SqlQueueStore.nextOver: Door C's own row, out of order. */
+  async nextOver(p: string, holder: string, fence: string) {
+    if (this.dead || !this.holds(holder, fence)) return undefined;
+    const r = this.rows.filter((x) => x.packageId === p && x.kind === "system" && typeof x.payload.over === "string" &&
+      (x.status === "queued" || (x.status === "retry" && x.nextAt <= Date.now()))).sort((a, b) => a.seq - b.seq)[0];
+    return r ? this.claim(r) : undefined;
   }
   async claimCurrent(id: string, holder: string, fence: string, attempts: number) {
     const r = this.rows.find((x) => x.id === id)!;
@@ -781,38 +788,89 @@ describe("applying waiting saves together (write-batching-v3)", () => {
   });
 });
 
-describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
-  it("[DC.13] a head that dropped Alembic's last commit is never built on until Door C handled it; Door C's own restore is; then saves go on (one by one and in a batch)", async () => {
+describe("the line (door-c-v3 §2, G5 r3)", () => {
+  /** As SqlQueueStore: line_head, changed only by compare-and-set. */
+  const withLine = (q: MemQueue, head: string | null, own: string | null = null) => {
+    const l = { head, moves: [] as string[] };
+    (q as QueueStore).line = async () => ({ head: l.head, own: l.head ? null : own });
+    (q as QueueStore).advanceLine = async (_p: string, from: string | null, to: string) => {
+      if (l.head !== from) return false;
+      l.head = to;
+      l.moves.push(to);
+      return true;
+    };
+    return l;
+  };
+  const rewrite = (repo: FakeRepo) => {
+    repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, sg("rewritten", "two", "three")], ["concepts/gases.md", "plan\n"]]), message: "rewrite" });
+    repo.headSha = "rw";
+  };
+  const doorC = (id: string, over: string, text: string): Omit<QueueRow, "attempts"> =>
+    ({ id, packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, over, files: [{ path: G, baseVersion: null, text }] } });
+
+  it("[DC.13][DC.24] the line follows every move (one by one and in a batch): it is the row's own newest commit", async () => {
+    for (const batching of [false, true]) {
+      const { repo, q } = setup(batching);
+      const l = withLine(q, repo.headSha);
+      q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
+      q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
+      await drainCourse(P, "w", q, repo);
+      expect(l.head).toBe(repo.headSha);
+      expect(l.moves).toHaveLength(batching ? 1 : 2);
+    }
+  });
+
+  it("[DC.13][DC.25] a head that isn't the line is never built on: saves, course operations and forced system rows (a source's pointer) all wait; Door C's own row over that exact head lands and becomes the line; then saves go on (H-2, PC)", async () => {
     for (const batching of [false, true]) {
       const { repo, q } = setup(batching);
       q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
       await drainCourse(P, "w", q, repo);
-      const mine = repo.headSha; // Alembic's last commit
-      let anchors = [mine];
-      (q as QueueStore).lineAnchors = async () => anchors;
-      // Someone rewrites the course on GitHub: the new head doesn't hold Alembic's last commit.
-      repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, sg("rewritten", "two", "three")], ["concepts/gases.md", "plan\n"]]), message: "rewrite" });
-      repo.headSha = "rw";
+      const l = withLine(q, repo.headSha);
+      rewrite(repo);
+      // A forced system row that isn't Door C's (a source's pointer, sources.ts) is held like any other row (H-2).
+      q.add({ id: "s1", packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, files: [{ path: "sources/x.json", baseVersion: null, text: "{}" }] } }, 1);
       q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
       q.add(sync("r3", "co", "study-guide/other.md", null, "# Other\n"));
       await drainCourse(P, "w", q, repo);
       expect(repo.headSha).toBe("rw"); // nothing built on it
-      expect(q.row("r2").status).toBe("retry");
-      expect(q.row("r2").error).toBe(WAITING_FOR_DOOR_C);
-      expect(q.row("r3").status).toBe("queued");
-      // Door C's restore (a forced system row) is what handles it: it is never held.
-      q.add({ id: "u1", packageId: P, kind: "system", actorId: null, invokerId: null, payload: { force: true, files: [{ path: G, baseVersion: null, text: sg("ONE", "two", "three") }] } }, 1);
+      expect(q.row("s1")).toMatchObject({ status: "retry", error: WAITING_FOR_DOOR_C });
+      // Door C's row over another head (the course moved on again) is refused: Door C judges the newer head.
+      q.add(doorC("u0", "c0", sg("ONE", "two", "three")), 1);
+      q.due();
+      await drainCourse(P, "w", q, repo, 1);
+      expect(q.row("u0")).toMatchObject({ status: "refused" });
+      expect((q.row("u0").result as { reason: string }).reason).toBe(DOOR_C_SUPERSEDED);
+      expect(l.head).not.toBe("rw");
+      // Door C's restore over exactly this head lands, and the line is its commit.
+      q.add(doorC("u1", "rw", sg("ONE", "two", "three")), 1);
       q.due();
       await drainCourse(P, "w", q, repo, 1);
       expect(q.row("u1").status).toBe("done");
       expect(repo.file(G)).toBe(sg("ONE", "two", "three"));
-      // Its commit is Alembic's last: the saves go on.
-      anchors = [repo.headSha];
+      expect(l.head).toBe(repo.headSha);
       q.due();
       await drainCourse(P, "w", q, repo);
-      expect([q.row("r2").status, q.row("r3").status]).toEqual(["done", "done"]);
+      expect([q.row("s1").status, q.row("r2").status, q.row("r3").status]).toEqual(["done", "done", "done"]);
       expect(repo.file("study-guide/new.md")).toBe("# New\n");
+      expect(l.head).toBe(repo.headSha);
     }
+  });
+
+  it("[DC.13] Door C's row with nothing to write makes the head it was over the line; one that fails does too (saves never wait for ever)", async () => {
+    const { repo, q } = setup(false);
+    const l = withLine(q, "c0");
+    repo.push({ "study-guide/x.md": "x" });
+    const pushed = repo.headSha;
+    q.add(doorC("u1", pushed, base), 1); // the head holds exactly that already
+    await drainCourse(P, "w", q, repo, 1);
+    expect(q.row("u1").status).toBe("done");
+    expect(l.head).toBe(pushed);
+    repo.push({ "study-guide/y.md": "y" });
+    const p2 = repo.headSha;
+    q.add({ ...doorC("u2", p2, base), payload: { force: true, over: p2, files: [{ path: "../bad", baseVersion: null, text: "x" }] } }, 1);
+    await drainCourse(P, "w", q, repo, 1);
+    expect(q.row("u2").status).toBe("refused");
+    expect(l.head).toBe(p2);
   });
 
   it("[DC.13] a long wait for Door C uses up no tries: afterwards an ordinary error is retried, never fails the save at once (G5 r2 M-C)", async () => {
@@ -820,9 +878,7 @@ describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
       const { repo, q } = setup(batching);
       q.add(sync("r0", "owner", "study-guide/p0.md", null, "x\n"));
       await drainCourse(P, "w", q, repo);
-      const mine = repo.headSha;
-      let anchors = [mine];
-      (q as QueueStore).lineAnchors = async () => anchors;
+      const l = withLine(q, repo.headSha);
       repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, base]]), message: "rewrite" });
       repo.headSha = "rw";
       q.add(sync("r1", "owner", "study-guide/new.md", null, "# New\n"));
@@ -830,7 +886,7 @@ describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
       expect(q.row("r1")).toMatchObject({ status: "retry", attempts: 0, error: WAITING_FOR_DOOR_C });
       expect(q.row("r1").nextAt - Date.now()).toBeLessThanOrEqual(30_000); // the wait never grows
       expect(q.held.length).toBe(30);
-      anchors = ["rw"]; // Door C handled it
+      l.head = "rw"; // Door C judged it (reported, the head accepted as the line)
       repo.moveError = new Error("Something unexpected");
       q.due(); await drainCourse(P, "w", q, repo);
       expect(q.row("r1").status).toBe("retry"); // one ordinary error: tried again, as on a first try
@@ -841,16 +897,10 @@ describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
     }
   });
 
-  it("[DC.13] a normal save costs no more GitHub calls with Door C's line than without it (G5 r2 T2a)", async () => {
-    const count = async (batching: boolean, anchors: boolean) => {
+  it("[DC.13] a normal save costs no more GitHub calls with the line than without it (G5 r2 T2a)", async () => {
+    const count = async (batching: boolean, line: boolean) => {
       const { repo, q } = setup(batching);
-      if (anchors) {
-        (q as QueueStore).lineAnchors = async () => {
-          const done = q.rows.filter((r) => r.status === "done" && (r.result as { commits?: string[] })?.commits?.length);
-          const last = done.at(-1);
-          return last ? [(last.result as { commits: string[] }).commits.at(-1)!] : [];
-        };
-      }
+      if (line) withLine(q, repo.headSha);
       q.add(sync("r0", "owner", "study-guide/p0.md", null, "x\n"));
       await drainCourse(P, "w", q, repo);
       const g0 = repo.gh;
@@ -864,20 +914,36 @@ describe("Door C's line (door-c-v3 §2, G5 r1 H1b)", () => {
     for (const batching of [false, true]) expect(await count(batching, true)).toBe(await count(batching, false));
   });
 
-  it("[DC.13] an ordinary push on top of Alembic's last commit is built on as before; no anchor known: no check", async () => {
+  it("[DC.13] an ordinary push on GitHub waits until Door C took it into the line; no line yet: built on unless Alembic's newest commit is missing; no line kept: no check", async () => {
     const { repo, q } = setup(false);
     q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
     await drainCourse(P, "w", q, repo);
-    (q as QueueStore).lineAnchors = async () => [repo.headSha];
+    const mine = repo.headSha;
+    const l = withLine(q, mine);
     repo.push({ "study-guide/x.md": "x" });
     q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
     await drainCourse(P, "w", q, repo);
+    expect(q.row("r2").status).toBe("retry");
+    l.head = repo.headSha; // Door C: an ordinary push, now the line
+    q.due(); await drainCourse(P, "w", q, repo);
     expect(q.row("r2").status).toBe("done");
-    (q as QueueStore).lineAnchors = async () => [];
-    repo.commits.push({ sha: "rw", parent: "c0", files: new Map([[G, base]]), message: "rewrite" });
-    repo.headSha = "rw";
+    // No line yet (a course from before the line was kept): Alembic's newest commit in the head's history → built on, and the line is set.
+    const n = withLine(q, null, repo.headSha);
+    repo.push({ "study-guide/y.md": "y" });
     q.add(sync("r3", "co", "study-guide/other.md", null, "# Other\n"));
     await drainCourse(P, "w", q, repo);
     expect(q.row("r3").status).toBe("done");
+    expect(n.head).toBe(repo.headSha);
+    // Alembic's newest commit dropped by the head: held for the first look.
+    const m = withLine(q, null, mine);
+    rewrite(repo);
+    q.add(sync("r4", "co", "study-guide/four.md", null, "# Four\n"));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("r4").status).toBe("retry");
+    expect(m.head).toBeNull();
+    // No line kept at all (before migration 0094): no check.
+    (q as QueueStore).line = async () => null;
+    q.due(); await drainCourse(P, "w", q, repo);
+    expect(q.row("r4").status).toBe("done");
   });
 });

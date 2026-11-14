@@ -55,6 +55,12 @@ export interface RowPayload {
   files: RowFile[];
   /** System rows only (Door C undo): write each file exactly as given, without the version rule. */
   force?: boolean;
+  /**
+   * Door C's own rows (an undo, a restore after a rewrite): the exact head they write over (door-c-v3 §2). Built only on
+   * that head, whatever the line says (the line moves to their commit); the head moved on: refused (Door C judges the
+   * newer change). Only Door C sets it.
+   */
+  over?: string;
   fromOpenEditor?: boolean;
   /** Paths that already have an open Both-changed item involving another person. */
   openItemsWithOther?: string[];
@@ -98,12 +104,13 @@ export interface QueueStore {
   /** Record the commits built for this attempt, before the ref moves. */
   recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
   /**
-   * Where rows may be built (door-c-v3 §2, G5 r1 H1b): the head must be, or descend from, each of these commits
-   * (Alembic's own last commit, or the head Door C last finished handling when that came later). A head that doesn't
-   * is a change made on GitHub Door C hasn't handled yet (a force-push that dropped Alembic's work): the row waits.
-   * Not given (or empty): no check.
+   * The course's line (door-c-v3 §2, G5 r3): `head`, the accepted current version of the working repo (line_head;
+   * null: none recorded yet), and, only when there is none, `own`, Alembic's newest finished commit. Rows are built
+   * only on the line. Not given (or null): no check.
    */
-  lineAnchors?(packageId: string): Promise<string[]>;
+  line?(packageId: string): Promise<{ head: string | null; own: string | null } | null>;
+  /** Move the line from `from` to `to` by compare-and-set (after a ref move); false when it was no longer `from`. */
+  advanceLine?(packageId: string, from: string | null, to: string): Promise<boolean>;
   /**
    * Write batching (write-batching-v3 rule 1): claim the row `next` would return once the rows in `claimed` are
    * finished, but only when it is a `sync` row that is queued (or due for retry) and depends on nothing; otherwise
@@ -116,6 +123,12 @@ export interface QueueStore {
    * claim already lost is left alone.
    */
   release?(rowId: string, holder: string, fence: string, attempts: number): Promise<void>;
+  /**
+   * Door C's own row (`over`, door-c-v3 §2), claimed out of order: the oldest one queued or due, claimed as `next`
+   * claims. Asked when the row at the front waits off the line, so the row that moves the line is never kept behind
+   * it (G5 r3). Not given: rows are taken in order only.
+   */
+  nextOver?(packageId: string, holder: string, fence: string): Promise<QueueRow | undefined>;
   /**
    * A row waiting for Door C (door-c-v3 §2, G5 r2 M-C): back to wait `retryAfterSeconds`, the attempt given back as
    * `release` does (held cycles are not tries and don't grow the back-off), and Door C's look at the course hurried
@@ -337,26 +350,42 @@ export interface ProcessOptions {
   claim?: { holder: string; fence: string };
   /** The row's deep landed check was already made in this attempt (a batch decided again): look at recent history only. */
   landedChecked?: boolean;
-  /** The head this attempt builds on was already checked against Door C's line (a batch checks its start once). */
+  /** The head this attempt builds on was already checked against the line, and the move sets it (a batch: once). */
   lineChecked?: boolean;
 }
 
 /** Why a row waits while a change made on GitHub is being checked (door-c-v3 §2): plain words, the save stays "saving". */
 export const WAITING_FOR_DOOR_C = "waiting while changes made on GitHub are checked";
 
+/** Door C moved on: a row of Door C's written over a head that is no longer the branch's head. */
+export const DOOR_C_SUPERSEDED = "the course changed again on GitHub; the newer change is checked instead";
+
 /**
- * Door C's line (door-c-v3 §2, G5 r1 H1b): a row is never built on a head that doesn't descend from Alembic's last
- * commit until Door C has handled the push that made it (a force-push that dropped Alembic's work would otherwise be
- * built on, and the lost version never restored). Door C's own restore (a forced system row) is what handles it, so it
- * is never held. Null: go ahead.
+ * The line (door-c-v3 §2, G5 r3): rows are built only on the course's accepted current version (line_head), read from
+ * the database (no GitHub call). The branch's head anywhere else is a change made on GitHub Door C hasn't judged yet:
+ * every row waits (system rows, Publish's, course operations too), except Door C's own row declaring the exact head it
+ * writes over (`over`). No line yet: rows go ahead unless Alembic's newest commit is missing from the head's history
+ * (then the first look judges it). Returns where the line was (the move sets it from there), a wait, or null (no line
+ * kept, or checked by the batch already).
  */
-async function offLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, opts: ProcessOptions): Promise<RowResult | null> {
-  if (opts.lineChecked || (row.kind === "system" && row.payload.force === true) || !store.lineAnchors || !repo.isAncestor) return null;
-  const anchors = await store.lineAnchors(row.packageId);
-  for (const a of anchors) {
-    if (a !== head && !(await repo.isAncestor(a, head))) return { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30, held: true };
+type LineCheck = { from: string | null } | { wait: RowResult } | null;
+async function checkLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, opts: ProcessOptions): Promise<LineCheck> {
+  if (opts.lineChecked || !store.line) return null;
+  const line = await store.line(row.packageId);
+  if (!line) return null;
+  const held: LineCheck = { wait: { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30, held: true } };
+  if (row.kind === "system" && row.payload.force === true && typeof row.payload.over === "string") {
+    return head === row.payload.over ? { from: line.head } : { wait: { status: "refused", reason: DOOR_C_SUPERSEDED } };
   }
-  return null;
+  if (line.head !== null) return line.head === head ? { from: line.head } : held;
+  if (line.own && line.own !== head && repo.isAncestor && !(await repo.isAncestor(line.own, head))) return held;
+  return { from: null };
+}
+
+/** After a ref move: the line is the row's newest commit (compare-and-set; a lost race is the other writer's to judge). */
+async function moveLine(store: QueueStore, packageId: string, line: LineCheck, to: string | undefined): Promise<void> {
+  if (!line || !("from" in line) || !to || !store.advanceLine) return;
+  await store.advanceLine(packageId, line.from, to).catch(() => false); // never fails a landed row; Door C's sweep heals it
 }
 
 /**
@@ -409,8 +438,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
 
     for (let round = 0; round < MAX_REDECIDE; round++) {
       const head = await repo.head();
-      const waiting = await offLine(row, store, repo, head, opts);
-      if (waiting) return waiting;
+      const line = await checkLine(row, store, repo, head, opts);
+      if (line && "wait" in line) return line.wait;
       const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
       // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
       const special = await decideFilesOnTree(row, store, repo, head);
@@ -504,6 +533,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       }))];
       if (kept.length === 0 && top.length === 0) {
         const competing = round > 0 ? await alreadyLanded(row, repo, false) : null; // a competing attempt landed it (G2 r3)
+        // Door C's row with nothing to write: the head it was over already is what it wanted, so it is the line.
+        if (!competing && row.payload.over) await moveLine(store, row.packageId, line, head);
         return competing ?? { status: "done", result: { head, commits: [], files } };
       }
 
@@ -552,6 +583,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
             built = shas;
           },
         });
+        await moveLine(store, row.packageId, line, out.commitShas.at(-1));
         return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: the head it replaced
       } catch (e) {
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
@@ -559,7 +591,10 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         // moved head, when a replayed update met a push after the first had landed): then it is done.
         const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
         const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
-        if (shas && typeof now === "object") return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        if (shas && typeof now === "object") {
+          await moveLine(store, row.packageId, line, shas.at(-1));
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        }
         if (now === "unknown") return UNSURE;
         if (isHeadMoved(e)) continue; // decide again on the new head (re-scanning first)
         throw e;
@@ -791,8 +826,8 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
     if (!repo.listPaths) return { status: "failed", error: "this repository can't list files" };
     for (let round = 0; round < MAX_REDECIDE; round++) {
       const head = await repo.head();
-      const waiting = await offLine(row, store, repo, head, opts);
-      if (waiting) return waiting;
+      const line = await checkLine(row, store, repo, head, opts);
+      if (line && "wait" in line) return line.wait;
       const [manifestText, paths] = await Promise.all([repo.readFile(head, "alembic.json"), repo.listPaths(head)]);
       // What some operations need from the repo: the removed chapter as it was, the current citation file.
       const ctx: Parameters<typeof applyCourseOp>[4] = {};
@@ -847,12 +882,16 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
             built = shas;
           },
         });
+        await moveLine(store, row.packageId, line, out.commitShas.at(-1));
         return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: what a restore reads (§13.4)
       } catch (e) {
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
         const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
         const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
-        if (shas && typeof now === "object") return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        if (shas && typeof now === "object") {
+          await moveLine(store, row.packageId, line, shas.at(-1));
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        }
         if (now === "unknown") return UNSURE;
         if (isHeadMoved(e)) continue;
         throw e;
@@ -924,6 +963,12 @@ async function attempt(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts
 }
 
 async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence: string, r: RowResult): Promise<void> {
+  // Door C's row ending without writing (refused for its own reason, or failed): the head it was over is taken as the
+  // line, so saves don't wait for ever (the failure shows among failed saves); superseded: Door C judges the newer head.
+  if (row.payload.over && (r.status === "failed" || (r.status === "refused" && r.reason !== DOOR_C_SUPERSEDED)) && store.line && store.advanceLine) {
+    const l = await store.line(row.packageId).catch(() => null);
+    if (l) await store.advanceLine(row.packageId, l.head, row.payload.over).catch(() => false);
+  }
   if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
   else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
   else if (r.status === "failed") await store.finish({ id: row.id, holder, fence, status: "failed", error: r.error });
@@ -991,7 +1036,10 @@ export async function drainCourse(packageId: string, holder: string, store: Queu
     if (batchable(row) && !ALONE.has(row.id) && store.nextInBatch && repo.buildChain && repo.moveRef) {
       const b = await drainBatch(row, packageId, holder, fence, store, repo, Math.min(BATCH_MAX, limit - done), opts);
       done += b.finished;
-      if (b.stop) break;
+      if (b.stop) {
+        if (b.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+        break;
+      }
       if (!b.carry) continue;
       // A row the store handed the batch that may not join one (an upload): already claimed, it goes next, alone.
       if ((await store.acquire(packageId, holder)) !== fence) break; // lease lost: the next holder reclaims it
@@ -1009,10 +1057,26 @@ export async function drainCourse(packageId: string, holder: string, store: Queu
     ALONE.delete(row.id);
     const r = await attempt(row, store, repo, opts, { holder, fence });
     await finishRow(store, row, holder, fence, r);
-    if (r.status === "retry") break; // strict order: the course waits for this row
+    if (r.status === "retry") {
+      if (r.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+      break; // strict order: the course waits for this row
+    }
     done++;
   }
   return done;
+}
+
+/**
+ * The front row waits off the line: Door C's own row over the head (what moves the line) runs anyway, out of order,
+ * so nothing waits for ever behind a held row (G5 r3). 1 when it finished.
+ */
+async function doorCRow(packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, opts: DrainOptions): Promise<number> {
+  if (!store.nextOver || (await store.acquire(packageId, holder)) !== fence) return 0;
+  const row = await store.nextOver(packageId, holder, fence);
+  if (!row) return 0;
+  const r = await attempt(row, store, repo, opts, { holder, fence });
+  await finishRow(store, row, holder, fence, r);
+  return r.status === "retry" ? 0 : 1;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -1121,7 +1185,7 @@ function batchRepo(real: WorkingRepo, start: string) {
  */
 async function drainBatch(
   first: QueueRow, packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, max: number, opts: DrainOptions,
-): Promise<{ finished: number; stop: boolean; carry?: QueueRow }> {
+): Promise<{ finished: number; stop: boolean; carry?: QueueRow; held?: boolean }> {
   const rows: QueueRow[] = [first];
   /** A claimed row that may not join the batch (the store should never hand one over; if it does, it goes next, alone). */
   let carry: QueueRow | undefined;
@@ -1181,11 +1245,13 @@ async function drainBatch(
     results = [];
     stopAt = null;
     let lineWait: RowResult | null = null;
+    let line: LineCheck = null;
     try {
       start = await repo.head();
-      // Door C's line (door-c-v3 §2), checked once on the head the batch starts from: its rows build on that head or
-      // on the batch's own commits on top of it.
-      lineWait = await offLine(rows[0]!, store, repo, start, opts);
+      // The line (door-c-v3 §2), checked once on the head the batch starts from: its rows build on that head or on the
+      // batch's own commits on top of it, and the one move sets the line to its last commit.
+      line = await checkLine(rows[0]!, store, repo, start, opts);
+      if (line && "wait" in line) lineWait = line.wait;
     } catch (e) {
       if (!(await renew())) return leaseLost;
       let finished = 0;
@@ -1220,7 +1286,7 @@ async function drainBatch(
         else await putBack(rows[i]!);
       }
       if (carry) await putBack(carry);
-      return { finished, stop: true };
+      return { finished, stop: true, held: lineWait.status === "retry" };
     }
     const b = batchRepo(repo, start);
     // The versions this batch's earlier rows wrote are merge bases for the later ones, as the worker would have
@@ -1321,6 +1387,7 @@ async function drainBatch(
           return endAll((row) => outcomeOfError(e, row));
         }
       }
+      await moveLine(store, packageId, line, target);
     }
 
     // The branch holds the batch: record each row's own outcome, in order. Every done row reports the branch's head

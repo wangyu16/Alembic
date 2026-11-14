@@ -78,6 +78,31 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
   }
 
   /**
+   * Door C's own row (`payload.over`, door-c-v3 §2) claimed out of order, the oldest queued or due one, as
+   * committer_next claims a row: asked when the front row waits off the line (G5 r3), so the row that moves the line
+   * is never kept behind it.
+   */
+  async nextOver(packageId: string, holder: string, fence: string): Promise<QueueRow | undefined> {
+    const { rows } = await this.sql.query<Raw>(
+      `with cand as (
+         select q.id from public.write_queue q
+          where q.package_id = $1 and q.kind = 'system' and jsonb_typeof(q.payload->'over') = 'string'
+            and (q.status = 'queued' or (q.status = 'retry' and q.next_attempt_at <= now()))
+          order by q.seq limit 1
+          for update
+       )
+       update public.write_queue w
+          set status = 'processing', attempts = w.attempts + 1
+         from cand
+        where w.id = cand.id and public.committer_holds($1, $2, $3::bigint)
+       returning w.id, w.package_id, w.kind, w.actor_id, w.invoker_id, w.attempts, w.abandons, w.planned_shas, w.created_at, w.payload`,
+      [packageId, holder, fence],
+    );
+    const r = rows[0];
+    return r ? this.toRow(r) : undefined;
+  }
+
+  /**
    * Write batching: give back a claim that was not used (a row claimed for a batch but not decided, or decided on
    * commits that did not land): queued again with its attempt not counted, so it is neither abandoned nor closer to
    * failing. Only this attempt's own claim, under the live lease; anything else is left as it is.
@@ -94,17 +119,24 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
   /**
    * A row waiting for Door C (door-c-v3 §2): back to wait, the attempt given back (a held cycle is not a try, and
    * doesn't grow the back-off: G5 r2 M-C), and the course's catch-up sweep nudged so the wait is a minute or two,
-   * not up to 15 (L-C). Fenced as `release`; the outage mark is not moved (a hold is not an outage).
+   * not up to 15 (L-C). Fenced as `release`; the outage mark is not moved (a hold is not an outage). `held_since`
+   * (0095) keeps the time of the wait's first hold, so monitoring sees how long it has waited (G5 r3 L-1).
    */
   async hold(i: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }): Promise<void> {
-    const { rows } = await this.sql.query<{ package_id: string }>(
-      `update public.write_queue w set status = 'retry', attempts = greatest(w.attempts - 1, 0), last_error = $5,
-              next_attempt_at = now() + make_interval(secs => $6), finished_at = null
-        where w.id = $1 and w.status = 'processing' and w.attempts = $4
+    const set = `status = 'retry', attempts = greatest(w.attempts - 1, 0), last_error = $5,
+              next_attempt_at = now() + make_interval(secs => $6), finished_at = null`;
+    const where = `where w.id = $1 and w.status = 'processing' and w.attempts = $4
           and public.committer_holds(w.package_id, $2, $3::bigint)
-        returning w.package_id`,
-      [i.id, i.holder, i.fence, i.attempts, i.error, i.retryAfterSeconds],
-    );
+        returning w.package_id`;
+    const params = [i.id, i.holder, i.fence, i.attempts, i.error, i.retryAfterSeconds];
+    let rows: Array<{ package_id: string }>;
+    try {
+      ({ rows } = await this.sql.query<{ package_id: string }>(
+        `update public.write_queue w set ${set}, held_since = coalesce(w.held_since, now()) ${where}`, params));
+    } catch (e) {
+      if ((e as { code?: unknown })?.code !== "42703") throw e; // before migration 0095: no held_since
+      ({ rows } = await this.sql.query<{ package_id: string }>(`update public.write_queue w set ${set} ${where}`, params));
+    }
     if (!rows[0]) return;
     try {
       await this.sql.query(
@@ -115,6 +147,39 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     } catch (e) {
       if ((e as { code?: unknown })?.code !== "42P01") throw e; // before migration 0094: nothing to nudge
     }
+  }
+
+  /**
+   * The course's line (door-c-v3 §2, G5 r3): `head` is line_head, the working repo's accepted current version; `own`
+   * (only when there is no line yet) Alembic's newest finished commit, for the first look. Null before migration 0094
+   * (no line kept: nothing is checked).
+   */
+  async line(packageId: string): Promise<{ head: string | null; own: string | null } | null> {
+    let head: string | null;
+    try {
+      const { rows } = await this.sql.query<{ head: string | null }>(`select line_head as head from public.course_watch where package_id = $1`, [packageId]);
+      head = rows[0]?.head ?? null;
+    } catch (e) {
+      const code = (e as { code?: unknown })?.code;
+      if (code === "42P01" || code === "42703") return null;
+      throw e;
+    }
+    return { head, own: head ? null : await this.lastOwnCommit(packageId) };
+  }
+
+  /**
+   * Move the course's line from `from` (null: none yet) to `to`, by compare-and-set (door-c-v3 §2): false when it was
+   * no longer `from` (someone else moved it first). The only way line_head changes.
+   */
+  async advanceLine(packageId: string, from: string | null, to: string): Promise<boolean> {
+    const { rows } = from === null
+      ? await this.sql.query<{ ok: number }>(
+          `insert into public.course_watch (package_id, line_head) values ($1, $2)
+           on conflict (package_id) do update set line_head = excluded.line_head where course_watch.line_head is null returning 1 as ok`,
+          [packageId, to])
+      : await this.sql.query<{ ok: number }>(
+          `update public.course_watch set line_head = $3 where package_id = $1 and line_head = $2 returning 1 as ok`, [packageId, from, to]);
+    return rows.length > 0;
   }
 
   /**
@@ -144,47 +209,6 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     const r = rows[0];
     if (!r?.sha) return r?.head ? [r.head] : [];
     return r.recovered === true && r.other && r.other !== r.sha ? [r.sha, r.other] : [r.sha];
-  }
-
-  /**
-   * Alembic's recent own commits (the last commit of each finished row that made any), newest finished first, with
-   * whether the row was recovered (found landed after a crash). Door C's restore target (door-c-v3 §2, G5 r1 H1)
-   * skips those that came after a force-push and keeps the newest of the rest.
-   */
-  async recentOwnCommits(packageId: string, limit = 5): Promise<Array<{ sha: string; recovered: boolean }>> {
-    const { rows } = await this.sql.query<{ sha: string; recovered: boolean }>(
-      `select result->'commits'->>-1 as sha, coalesce(result->>'recovered', '') = 'true' as recovered
-         from public.write_queue
-        where package_id = $1 and status = 'done' and (result->'commits'->>-1) is not null
-        order by finished_at desc nulls last, seq desc limit $2`,
-      [packageId, limit],
-    );
-    return rows.map((r) => ({ sha: r.sha, recovered: r.recovered === true }));
-  }
-
-  /**
-   * Where the committer may build (door-c-v3 §2, G5 r1 H1b): the branch's head must be (or descend from) every one of
-   * these. Alembic's own last commit(s), unless Door C finished handling a later push (it handled the head it recorded
-   * after Alembic's last commit finished: the time it handled it, never the time the push was received, G5 r2 L-A):
-   * then that head. Empty when nothing is known yet.
-   */
-  async lineAnchors(packageId: string): Promise<string[]> {
-    const own = await this.lastOwnCommits(packageId);
-    let seen: { head: string | null; newer: boolean } | undefined;
-    try {
-      const { rows } = await this.sql.query<{ head: string | null; newer: boolean | null }>(
-        `select w.working_head as head,
-                coalesce(w.working_handled_at, w.working_seen_at) >= coalesce((select max(q.finished_at) from public.write_queue q
-                   where q.package_id = w.package_id and q.status = 'done' and (q.result->'commits'->>-1) is not null), '-infinity'::timestamptz) as newer
-           from public.course_watch w where w.package_id = $1`,
-        [packageId],
-      );
-      seen = rows[0] ? { head: rows[0].head, newer: rows[0].newer === true } : undefined;
-    } catch (e) {
-      if ((e as { code?: unknown })?.code !== "42P01") throw e; // before migration 0094: Alembic's own commits only
-    }
-    if (seen?.head && (seen.newer || own.length === 0)) return [seen.head];
-    return own;
   }
 
   /** Alembic's last commit when the order of the candidates needn't be asked (the first of `lastOwnCommits`). */
@@ -230,6 +254,12 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
       i.error ?? null,
       i.retryAfterSeconds ?? null,
     ]);
+    // An ordinary retry ends a wait for Door C (0095, G5 r3 L-1): the next hold starts a new one.
+    if (i.status === "retry") {
+      await this.sql.query(`update public.write_queue set held_since = null where id = $1 and held_since is not null`, [i.id]).catch((e: unknown) => {
+        if ((e as { code?: unknown })?.code !== "42703") throw e; // before migration 0095
+      });
+    }
   }
 
   async claimCurrent(rowId: string, holder: string, fence: string, attempts: number): Promise<boolean> {
@@ -294,6 +324,10 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
        values ($1, 'system', $2, $3::text::jsonb, 'done', $4::text::jsonb) on conflict do nothing`,
       [packageId, `own:${sha}`, JSON.stringify({ files: [], summary }), JSON.stringify({ head: sha, commits: [sha], files: [] })],
     );
+    // A new course's first version is its line (door-c-v3 §2), unless one is kept already.
+    await this.advanceLine(packageId, null, sha).catch((e: unknown) => {
+      if ((e as { code?: unknown })?.code !== "42P01" && (e as { code?: unknown })?.code !== "42703") throw e; // before migration 0094
+    });
   }
 
   async insert(i: { packageId: string; kind: RowKind; idem: string; payload: QueueRow["payload"]; actorId?: string | null; invokerId?: string | null; pusher?: string | null; priority?: 0 | 1; dependsOn?: string | null }): Promise<string> {
