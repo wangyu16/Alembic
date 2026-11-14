@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   formatBlock,
-  parseStudyGuide,
   serializeStudyGuide,
   type StudyGuideBlock,
 } from "./block-source";
+import { parseStudyGuide } from "./block-parse";
 
 describe("parseStudyGuide", () => {
   it("splits H2-bounded blocks and extracts IDs", () => {

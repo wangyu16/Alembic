@@ -21,11 +21,11 @@ import {
   newBlockId,
   newPackageId,
   parseManifest,
-  parseStudyGuide,
   type AdaptationSource,
   type License,
   type PackageManifest,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { extractSource, getKindByExtension, hasCarrier } from "@alembic/carriers";
 import { isForkText, remintForkIdentities } from "./fork-remint";
 import type { PackageFile, PackageStore } from "./store";

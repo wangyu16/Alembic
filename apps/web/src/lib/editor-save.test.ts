@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseStudyGuide, BLOCK_ID_PATTERN } from "@alembic/package-contract";
+import { BLOCK_ID_PATTERN } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import {
   CommitFailedError,
   CommitUnavailableError,

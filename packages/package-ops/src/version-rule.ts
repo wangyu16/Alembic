@@ -5,14 +5,13 @@
  * and acts on the decision.
  *
  * How a file combines comes from the site type definition (`edits`, contract
- * §5) and, since A5, from the blocks orz-markdown sees (`splitBlocks`,
+ * §5); since A5 the blocks are orz-markdown's (`splitBlocks`,
  * `orz-markdown/carrier` 2.8.0, FC-02 "Stability limits"; RULES §2.4: Alembic
- * scans no Markdown itself): a Markdown document (FC-18 kinds md, slides,
- * paged by file name) whose `edits` is `sections` or `whole` combines block by block —
- * `##` sections for md and paged (headings of level ≤ 2), one block per slide
- * for slides; any other text file (`whole`) is one block, so a concurrent
- * change keeps both versions; `keep-both` never combines; `binary` (figures)
- * never combines.
+ * scans no Markdown itself): `sections` combines by `##` section; `blocks`
+ * combines by the block orz-markdown sees for the file's kind (slides per
+ * slide, other Markdown per `##` section); `whole` is one block, so a
+ * concurrent change keeps both versions; `keep-both` never combines; `binary`
+ * (figures) never combines.
  */
 
 import { blockFingerprint, canonicalize, kindFromFilename, splitBlocks as orzSplitBlocks, type Kind } from "orz-markdown/carrier";
@@ -23,17 +22,18 @@ import { isRecordsPath, sha256Hex } from "@alembic/package-contract";
  * -------------------------------------------------------------------------- */
 
 /** How a file combines: the definition's `edits`, or `binary` for a figure. */
-export type FileKind = "sections" | "whole" | "keep-both" | "binary";
+export type FileKind = "sections" | "blocks" | "whole" | "keep-both" | "binary";
 
 /**
  * The orz kind a file's text is split as (A5), or null when it combines as one
- * block: a Markdown document by its file name (FC-18 kinds), a `sections` file
- * of any other name as `md`; a `whole` file that is not Markdown is one block.
+ * block: `sections` always as `md` (`##` sections); `blocks` by the kind its
+ * Markdown file name gives (FC-18), one block for a file that is not Markdown;
+ * `whole`, `keep-both` and `binary` never split.
  */
 export function blockKind(path: string, kind: FileKind): Kind | null {
-  if (kind === "binary" || kind === "keep-both") return null;
-  if (/\.md$/i.test(path)) return kindFromFilename(path) ?? "md";
-  return kind === "sections" ? "md" : null;
+  if (kind === "sections") return "md";
+  if (kind === "blocks" && /\.md$/i.test(path)) return kindFromFilename(path) ?? "md";
+  return null;
 }
 
 /** One block of a text: its own bytes, its merge key and its FC-02 id. */

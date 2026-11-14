@@ -5,7 +5,8 @@
   "description": "Alembic package contract: schema, layers, block identity, two-repo invariant, release gates. Pure TypeScript \u2014 no IO.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./block-parse": "./src/block-parse.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

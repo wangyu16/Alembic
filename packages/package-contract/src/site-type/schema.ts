@@ -19,7 +19,7 @@ const SitePath = z.string().min(1).max(200).regex(/^(?!\/)(?!.*\/\/)(?!.*(?:^|\/
 const PackageFile = SitePath;
 
 export const Who = z.enum(["editor", "lead", "fixed"]);
-export const Edits = z.enum(["sections", "whole", "keep-both"]);
+export const Edits = z.enum(["sections", "blocks", "whole", "keep-both"]);
 export const Format = z.enum(["md", "slides", "paged"]);
 
 const DocumentDef = z.object({

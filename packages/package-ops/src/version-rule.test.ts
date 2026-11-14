@@ -22,10 +22,11 @@ describe("splitBlocks", () => {
   it("does not split inside code fences", async () => {
     expect(splitBlocks("## A\n```\n## inside\n```\n## B\n", "sections")).toHaveLength(2);
   });
-  it("treats a text file that is not Markdown, and plan files, as one block (A5: Markdown `whole` documents split by block)", async () => {
-    expect(splitBlocks("---\nslide\n---\nslide2\n", "whole", "data/notes.txt")).toHaveLength(1);
+  it("treats `whole` and plan files as one block, whatever the text (A5: only `sections` and `blocks` split)", async () => {
+    expect(splitBlocks("---\nslide\n---\nslide2\n", "whole")).toHaveLength(1);
+    expect(splitBlocks("## A\n\na\n\n## B\n\nb\n", "whole", "README.md")).toHaveLength(1);
     expect(splitBlocks("## A\n\na\n\n## B\n\nb\n", "keep-both", "concepts/gases.md")).toHaveLength(1);
-    expect(splitBlocks("## A\n\na\n\n## B\n\nb\n", "whole", "README.md")).toHaveLength(2);
+    expect(splitBlocks("## A\n\na\n\n## B\n\nb\n", "blocks", "README.md")).toHaveLength(2);
   });
 });
 

@@ -111,6 +111,7 @@
             "type": "string",
             "enum": [
               "sections",
+              "blocks",
               "whole",
               "keep-both"
             ]
@@ -159,6 +160,7 @@
             "type": "string",
             "enum": [
               "sections",
+              "blocks",
               "whole",
               "keep-both"
             ]

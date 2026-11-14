@@ -21,10 +21,10 @@ import { describe, expect, it } from "vitest";
 import {
   assertPathAllowedInEitherContract,
   formatBlockMarker,
-  parseStudyGuide,
   repoForPath,
   validateBlockIds,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { embedSource, extractSource } from "@alembic/carriers";
 import { forkPackage } from "./adaptation";
 import { extractEmbeddedUid, remintEmbeddedUid } from "./document-registry";

@@ -6,7 +6,7 @@ import {
   MAX_PACKAGE_ZIP_BYTES,
   MAX_PACKAGE_ZIP_LABEL,
   packageTooLargeMessage,
-} from "@alembic/package-ops";
+} from "@alembic/package-ops/package-size"; // client-safe subpath (the index holds server code, A5)
 
 interface Issue {
   path?: string;

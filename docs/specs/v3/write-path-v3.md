@@ -134,17 +134,18 @@ from `orz-markdown/carrier`; FC-02 "Stability limits", orz-markdown CLAIMS
 B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 `package-ops/src/version-rule.ts` (`blockKind`, `textParts`, `mergeText`).
 
-- **Which files, cut how.** The definition's `edits` still decides first
-  (`keep-both` never combines; figures never combine). A file whose name is
-  Markdown (`*.md`) is split by the kind its name gives (FC-18
-  `kindFromFilename`): `md` and `paged` into `##` sections (`unit:
-  'section', depth: 2`: headings of level 1–2 start a block, the header and
-  a preamble are their own blocks), `slides` one block per slide. This holds
-  for `sections` **and** `whole`: since A5 every Markdown document (study
-  guide, practice, slides, README, …) combines by block; `whole` is one
-  block only for a text file that is not Markdown (an SVG, CSV, JSON, …).
-  (Before A5, only `sections` files combined, at `##` lines outside
-  backtick/tilde fences; everything else was one block.)
+- **Which files, cut how.** The definition's `edits` decides (contract §5):
+  `sections` splits into `##` sections (as `md`: `unit: 'section', depth:
+  2`; headings of level 1–2 start a block, the header and a preamble are
+  their own blocks); `blocks` (added 2026-11-14, additive) splits a Markdown
+  file (`*.md`) by the kind its name gives (FC-18 `kindFromFilename`): `md`
+  and `paged` into `##` sections, `slides` one block per slide; a file that
+  is not Markdown is one block. `whole` stays one block (a concurrent change
+  keeps both versions), `keep-both` never combines, figures never combine.
+  The bundled course type is unchanged: study guides and practice are
+  `sections`, slides and the README `whole`; a type adopting `blocks` for
+  more of its documents is the type owner's decision. (Before A5, `sections`
+  cut at `##` lines outside backtick/tilde fences, by Alembic's own scan.)
 - **Keys.** A block's merge key is the fingerprint of its canonical form
   (`canonicalize` per block, cached): line endings, blank-line runs,
   trailing spaces, table padding, bullet and emphasis markers never make
@@ -171,7 +172,16 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   stripping; the parser's id wins, else a well-formed marker's (no id is
   dropped by a re-parse). A fork re-mints the id of every line it reads as a
   section heading (`fork-remint.ts` rule 1).
-- **Where it applies:** the write path's version rule (two people editing
+- **Client bundles.** orz-markdown (markdown-it, KaTeX, …) stays out of
+  them: `parseStudyGuide` is exported only as
+  `@alembic/package-contract/block-parse` (not from the index), and client
+  components import package-ops through client-safe subpaths
+  (`@alembic/package-ops/collections`, `/package-size`), not its index.
+  Measured with the production build: with the parser in the contract's
+  index every route grew by about 855 kB; as built, no route's first-load
+  JS grows and the client chunks total 7.29 MB (7.83 MB before A5).
+- **Where it applies** (for kinds whose type chooses `sections` or
+  `blocks`): the write path's version rule (two people editing
   one document), accepting a suggestion and taking an update (queued syncs
   with a base version, adapt-suggest-update-v3 §3–§4), and Door C's edited
   elsewhere (a push to the working repo is current; the next sync is
@@ -180,7 +190,7 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 | Claim | Test |
 |---|---|
 | A5.1 study guides: on the existing fixtures (the type package's starter, the fork fixture, the version-rule fixture, a rich guide with header, fence, math, container, table), every pair of section edits, deletions and insertions that combined before A5 combines to the identical text; none that conflicted before loses text (both kept, or combined only where the old split glued header and title into one block); the `##` cut points are the same | `version-rule.a5.test.ts` [A5.1] |
-| A5.2 every Markdown kind combines by block: slides slide by slide (same slide on both sides → both kept), README and paged by section; a non-Markdown text file stays one block; plan files never combine | `version-rule.a5.test.ts` [A5.2]; `version-rule.test.ts` |
+| A5.2 a type that chooses `blocks`: slides combine slide by slide (same slide on both sides → both kept), README and paged by section, non-Markdown text one block; `whole` keeps its meaning (slides and Markdown included: both kept); plan files never combine; the bundled course type is unchanged | `version-rule.a5.test.ts` [A5.2]; `version-rule.test.ts` |
 | A5.3 whitespace-only differences (trailing spaces, blank-line runs, CR LF) never conflict with a real edit of the same block; whitespace-only edits of different blocks are both written | `version-rule.a5.test.ts` [A5.3] |
 | A5.4 a change of block boundaries is a conflict: an unclosed fence or a broken heading against an edit of a swallowed or joined block → both kept; an id that would be carried twice → both kept; a non-final block always ends with a blank line before the other side's block | `version-rule.a5.test.ts` [A5.4] |
 | A5.5 never lose text (property, 300 random concurrent edit pairs: edits, deletions, insertions, whitespace, broken headings, unclosed fences): a combined result holds every change either side still has and every base section neither deleted; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5] |

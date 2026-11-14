@@ -5,10 +5,10 @@ import { redirect } from "next/navigation";
 import {
   LicenseSchema,
   serializeStudyGuide,
-  parseStudyGuide,
   type License,
   DOC_ID_SOURCE,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import {
   adaptBlocksInto,
   adaptGivenBlocksInto,

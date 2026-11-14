@@ -10,9 +10,9 @@
 import {
   assertPathAllowedInEitherContract,
   assertPublicMarkdownReferences,
-  parseStudyGuide,
   type RepoKind,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import type { PackageFile, PackageStore } from "./store";
 import { prepareStudyGuideSave } from "./study-guide";
 import { MANIFEST_FILE, ManifestFileRefusedError } from "./write-through";

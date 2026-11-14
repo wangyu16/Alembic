@@ -140,30 +140,40 @@ describe("A5.1 study guides: the same results as before A5 on the existing fixtu
   });
 });
 
-describe("A5.2 every Markdown kind combines by block", () => {
+describe("A5.2 a type that chooses `blocks` combines by orz-markdown's blocks; `whole` stays whole", () => {
   const deck = (...slides: string[]) =>
     "{{nyml\nkind: document\nformat: 1\ncarrier: slides\ntitle: Gases\nuid: doc-abcdefghijkl\n}}\n\n" + slides.map((s, k) => `<!-- slide -->\n## Slide ${k + 1}\n\n${s}\n\n`).join("");
+  const md = (a: string, b: string) => `# About\n\nIntro.\n\n## Who\n\n${a}\n\n## What\n\n${b}\n`;
 
-  it("[A5.2] slides combine slide by slide; the same slide changed on both sides keeps both", async () => {
-    expect(blockKind("slides/gases.slides.md", "whole")).toBe("slides");
+  it("[A5.2] `blocks`: slides combine slide by slide; the same slide changed on both sides keeps both", async () => {
+    expect(blockKind("slides/gases.slides.md", "blocks")).toBe("slides");
     const base = deck("a", "b", "c");
-    const d = await decide("slides/gases.slides.md", "whole", base, deck("A", "b", "c"), deck("a", "b", "C"));
+    const d = await decide("slides/gases.slides.md", "blocks", base, deck("A", "b", "c"), deck("a", "b", "C"));
     expect(d).toEqual({ outcome: "combined", write: deck("A", "b", "C") });
-    expect(splitBlocks(base, "whole", "slides/gases.slides.md")).toHaveLength(4); // header + 3 slides
-    expect(await decide("slides/gases.slides.md", "whole", base, deck("A", "b", "c"), deck("AA", "b", "c"))).toMatchObject({ outcome: "both-changed", reason: "same-block" });
+    expect(splitBlocks(base, "blocks", "slides/gases.slides.md")).toHaveLength(4); // header + 3 slides
+    expect(await decide("slides/gases.slides.md", "blocks", base, deck("A", "b", "c"), deck("AA", "b", "c"))).toMatchObject({ outcome: "both-changed", reason: "same-block" });
   });
 
-  it("[A5.2] a README and other `whole` Markdown documents combine by section; paged by section", async () => {
-    const md = (a: string, b: string) => `# About\n\nIntro.\n\n## Who\n\n${a}\n\n## What\n\n${b}\n`;
-    expect(await decide("README.md", "whole", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
-    expect(blockKind("units/a.paged.md", "whole")).toBe("paged");
-    expect(await decide("handouts/a.paged.md", "whole", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
+  it("[A5.2] `blocks`: other Markdown (md, paged) by `##` section; a text file that is not Markdown is one block", async () => {
+    expect(await decide("README.md", "blocks", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
+    expect(blockKind("handouts/a.paged.md", "blocks")).toBe("paged");
+    expect(await decide("handouts/a.paged.md", "blocks", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
+    expect(blockKind("assets/x.ketcher.svg", "blocks")).toBeNull();
+    expect(await decide("data/a.csv", "blocks", "a\nb\n", "A\nb\n", "a\nB\n")).toMatchObject({ outcome: "both-changed", reason: "same-block" });
   });
 
-  it("[A5.2] a text file that is not Markdown stays one block; plan files never combine", async () => {
-    expect(blockKind("assets/x.ketcher.svg", "whole")).toBeNull();
-    expect(await decide("data/a.csv", "whole", "a\nb\n", "A\nb\n", "a\nB\n")).toMatchObject({ outcome: "both-changed", reason: "same-block" });
+  it("[A5.2] `whole` keeps its meaning: any concurrent change keeps both versions, slides and Markdown included; plan files never combine", async () => {
+    expect(blockKind("slides/gases.slides.md", "whole")).toBeNull();
+    expect(await decide("slides/gases.slides.md", "whole", deck("a", "b"), deck("A", "b"), deck("a", "B"))).toMatchObject({ outcome: "both-changed", reason: "same-block" });
+    expect(await decide("README.md", "whole", md("x", "y"), md("X", "y"), md("x", "Y"))).toMatchObject({ outcome: "both-changed", reason: "same-block" });
     expect(await decide("concepts/gases.md", "keep-both", sg("a", "b"), sg("A", "b"), sg("a", "B"))).toMatchObject({ outcome: "both-changed", reason: "plan-file" });
+  });
+
+  it("[A5.2] the bundled course type is unchanged: slides and README stay `whole` until the type opts into `blocks`", async () => {
+    const { kindForPath } = await import("./course-committer");
+    expect(kindForPath("slides/gases.slides.md")).toBe("whole");
+    expect(kindForPath("README.md")).toBe("whole");
+    expect(kindForPath("study-guide/gases.md")).toBe("sections");
   });
 });
 

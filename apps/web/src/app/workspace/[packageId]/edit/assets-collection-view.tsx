@@ -15,11 +15,13 @@ import {
   type HandlingClass,
 } from "@alembic/package-contract";
 import { permalinkUrl } from "@/lib/app-url";
-import {
-  collectionItemPath,
-  type CollectionScopeTree,
-  type FileLeaf,
-  type FolderNode,
+// The client imports the collections module only: the package index also holds server code (the version rule
+// uses orz-markdown, which must not reach this bundle, A5).
+import { collectionItemPath } from "@alembic/package-ops/collections";
+import type {
+  CollectionScopeTree,
+  FileLeaf,
+  FolderNode,
 } from "@alembic/package-ops";
 import { isBinaryPath } from "@/lib/collection-upload";
 import {

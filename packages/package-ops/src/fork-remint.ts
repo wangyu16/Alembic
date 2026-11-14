@@ -61,7 +61,8 @@
  * output in any input order (ids are minted in path order).
  */
 
-import { BLOCK_ID_PATTERN, newDocId, studyGuideHeadingLines } from "@alembic/package-contract";
+import { BLOCK_ID_PATTERN, newDocId } from "@alembic/package-contract";
+import { studyGuideHeadingLines } from "@alembic/package-contract/block-parse";
 import { extractEmbeddedUid, remintEmbeddedUid } from "./document-registry";
 import type { PackageFile } from "./store";
 

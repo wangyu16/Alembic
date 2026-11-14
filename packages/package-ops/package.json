@@ -6,7 +6,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./coursewerk-release": "./src/coursewerk-release.ts"
+    "./coursewerk-release": "./src/coursewerk-release.ts",
+    "./collections": "./src/collections.ts",
+    "./package-size": "./src/package-size.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

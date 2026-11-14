@@ -14,7 +14,7 @@ version rule. It never judges what a suggestion or an update says.
 | v3 manifest | `adaptedFrom` dropped (SITE-TYPE-CONTRACT §12); no `upstream` field (§18.2 asks for one; FC-15 not amended) | — |
 | File identity | `uid:` in the FC-18 header, written by starters; **no v3 reader**, no uid→path table; `published_files`, `doc_versions` are keyed by path | — |
 | Discover for v3 courses | **None** at the time: no v3 course was projected into `discovery_courses`; `/p/<id>` 404'd for a v3 course. Only shared figures/sections (`shared_elements`, `/e/<id>`). **Built 2026-11-13 (S3): `discover-v3.md`** — listed from what Publish produced; `/p/<id>`'s Adapt opens the action of §2 | — |
-| Write path | the queue (`enqueueSync`, `course-committer.ts`), the version rule (`decideFile`: base current → lands; older → combined by block or Both changed; base unknown → Both changed, nothing lost). Since A5 (2026-11-14) every Markdown document combines by block — study guides and other `.md` documents by `##` section, slides slide by slide — with orz-markdown's blocks (write-path-v3 §4.1); before, only study guides and practice did and every other kind was one block | yes: accepting a suggestion and taking an update are ordinary syncs with a base version |
+| Write path | the queue (`enqueueSync`, `course-committer.ts`), the version rule (`decideFile`: base current → lands; older → combined by block or Both changed; base unknown → Both changed, nothing lost). Since A5 (2026-11-14) blocks are orz-markdown's (write-path-v3 §4.1): kinds whose type chooses `sections` combine by `##` section, kinds whose type chooses `blocks` by orz block (slides per slide); `whole` kinds stay one block. The bundled course type: study guides and practice by section, everything else whole | yes: accepting a suggestion and taking an update are ordinary syncs with a base version |
 | Needs you | `0040_v3_needs_you.sql`: kinds `suggestion`, `update` exist, owner/deputy decide them; `suggestion` is used by bring-in (`from: "bring-in"`), `update` by the course type's offer (`from: "course-type"`) | yes: new `from` values `adopter`, `upstream`, `upstream-notice` |
 | Assistant jobs | `agent_jobs` with sizes and holds (`JOB_SIZES`, cost shown first) | yes: "Let the assistant combine" |
 
@@ -66,8 +66,8 @@ the upstream link it records.
   accepted; nothing starts a job.
 - **Accept** (owner/deputy of the original): queued as an ordinary sync by the
   accepter, base = the suggestion's base version, so the version rule applies
-  (lands, combines by block — for every Markdown kind since A5, write-path-v3
-  §4.1 — or Both changed with nothing lost). History reads
+  (lands, combines by block for kinds whose type chooses `sections` or
+  `blocks`, write-path-v3 §4.1, or Both changed with nothing lost). History reads
   "Suggestion from <name> accepted". **Decline** with an optional note. The
   decision is taken first under the row lock, then the change is queued; a failed
   queue reopens the suggestion.
