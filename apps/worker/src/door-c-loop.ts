@@ -191,14 +191,15 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
   const after = ev.after_sha!;
   const kept = await new SqlQueueStore(sql).line(packageId);
   if (!kept) return; // before migration 0094: no line kept
-  const line = kept.head;
+  let line = kept.head;
   judged(line);
   if (line === after) return; // the line already (Alembic's own commit, or a push judged before)
   const isAnc = (a: string, b: string) => client.isAncestor(coords, a, b);
   if (ours) {
-    // Alembic's own push: the committer moves the line itself; one it couldn't (a crash between its move and that) is
-    // taken into the line here.
-    if (line && !(await finishedOwn(sql, packageId, after)) && (await isAnc(line, after))) await moveLineTo(sql, packageId, line, after);
+    // Alembic's own push: the committer moves the line itself; one it couldn't (a crash between its move and that, or
+    // a failed write of the line) is taken into the line here (G5 r4 M1), unless the line is already a newer own commit
+    // (no call then).
+    if (line && !(await ownNewer(sql, packageId, line, after)) && (await isAnc(line, after))) await moveLineTo(sql, packageId, line, after);
     return;
   }
   // A late webhook for a push the sweep already handled (door-c-v3 §4): nothing new to say.
@@ -208,7 +209,16 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
           and lower(repo_full_name) = lower($1) and commit_ids @> array[$2]::text[]`, [ev.repo_full_name, after]);
     if ((covered[0]?.n ?? 0) > 0) return;
   }
-  const base = line ?? (await firstLookBase(sql, packageId, kept.own));
+  // The line lags Alembic's own commit (G5 r4 M1: a crash between the committer's move and its line write): the push's
+  // own before is Alembic's, on top of the line, so it is taken into the line first and the push judged from there
+  // (Alembic's own write is never undone, nor blamed on the next pusher). Only when before isn't the line (rare).
+  const before = ev.before_sha;
+  if (line && before && before !== line && before !== after && !ZERO.test(before) && (await knownShas(sql, packageId)).has(before) && (await isAnc(line, before))) {
+    await moveLineTo(sql, packageId, line, before);
+    line = before;
+    judged(line);
+  }
+  const base = line ?? (await firstLookBase(sql, packageId, await newestOwn(sql, client, coords, packageId)));
   if (!base || base === after || (await isAnc(base, after))) {
     // Ordinary: what changed since the line (all of it, also pushes whose events come later or were lost).
     const outside = outsideCommits(ev.commit_ids, await knownShas(sql, packageId));
@@ -216,7 +226,9 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
     if (!undone) await moveLineTo(sql, packageId, line, after);
     return;
   }
-  if (line && (await isAnc(after, line))) return; // already in the line (an earlier push, or the head a restore was built on)
+  // The head is in the line's history: a late or repeated event, or `main` set back to an older version (G5 r4 H1: a
+  // rewrite like any other). GitHub's head says which (one call, only on this rare path).
+  if (line && (await isAnc(after, line)) && (await client.getRefSha(coords, "heads/main")) !== after) return;
   try {
     await onRewrite(cfg, packageId, client, coords, ev, base, line);
   } catch (e) {
@@ -226,12 +238,27 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
   }
 }
 
-/** Is `sha` the commit of a row Alembic finished (the committer moved the line to it, or past it)? */
-async function finishedOwn(sql: SqlClient, packageId: string, sha: string): Promise<boolean> {
+/**
+ * Is the line `line` a commit of a row Alembic finished after (or with) the one that wrote `sha`? Then the committer
+ * moved the line past `sha` and an own push's late webhook needs nothing (no GitHub call).
+ */
+async function ownNewer(sql: SqlClient, packageId: string, line: string, sha: string): Promise<boolean> {
   const { rows } = await sql.query<{ n: number }>(
-    `select count(*)::int as n from public.write_queue where package_id = $1 and status = 'done' and jsonb_typeof(result->'commits') = 'array' and result->'commits' ? $2`,
-    [packageId, sha]);
+    `with l as (select seq from public.write_queue where package_id = $1 and status = 'done' and jsonb_typeof(result->'commits') = 'array' and result->'commits' ? $2),
+          s as (select seq from public.write_queue where package_id = $1 and status = 'done' and jsonb_typeof(result->'commits') = 'array' and result->'commits' ? $3)
+     select count(*)::int as n from l, s where l.seq >= s.seq`, [packageId, line, sha]);
   return (rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * Alembic's newest commit on the branch, for the first look (G5 r4 L3): the newest finished row's, unless that row
+ * was recovered late after a row that committed on top of it; then the one of the two that descends from the other
+ * (one call, only then).
+ */
+async function newestOwn(sql: SqlClient, client: DoorCClient, coords: RepoCoords, packageId: string): Promise<string | null> {
+  const own = await new SqlQueueStore(sql).lastOwnCommits(packageId);
+  if (own.length < 2) return own[0] ?? null;
+  return (await client.isAncestor(coords, own[0]!, own[1]!)) ? own[1]! : own[0]!;
 }
 
 /**
@@ -560,9 +587,13 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const after = ev.after_sha!;
   // Not while the committer is recording changes for this course (its newest commit may be on its way to the line).
   await notWhileRecording(sql, packageId);
-  const who = pusherName(ev.pusher_login);
+  // A push on top of a rewrite whose restore hasn't landed yet (G5 r4 L1) is part of that rewrite, not a new one: it is
+  // put back with it under the first pusher's name, and what this push changed after it is kept (below).
+  const prior = await pendingRestoreUnder(sql, client, coords, packageId, after);
+  const key = await rewriteKey(sql, packageId, after, base);
+  const who = pusherName(prior ? prior.pusher : ev.pusher_login);
   const title = `Changes made on GitHub by ${who} replaced the course's latest versions`;
-  const report = (t: string, detail: string) => raise(sql, packageId, `force:${after}`, { title: t, detail: detail.slice(0, 900), pusher: who, materials: false }, null, true);
+  const report = (t: string, detail: string) => raise(sql, packageId, `force:${key}`, { title: t, detail: detail.slice(0, 900), pusher: who, materials: false }, null, true);
   const accept = async () => {
     // The push's own changes, when its before is in its history (the line was what went missing, not the push's base).
     if (ev.before_sha && !ZERO.test(ev.before_sha) && ev.before_sha !== base && (await client.isAncestor(coords, ev.before_sha, after))) {
@@ -584,16 +615,36 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const snapshot = snap.name;
   const entries = (t: typeof mineT) => new Map(t.entries.filter((e) => e.type !== "tree").map((e) => [e.path, e]));
   const mine = entries(mineT), theirs = entries(theirsT);
+  // What the later push changed after the rewrite's head: its ordinary page edits are kept (nothing of the line is lost:
+  // the snapshot holds it); anything else it changed is put back with the rest (its versions stay in History).
+  const later = prior ? await keptAfter(client, coords, prior.over, after, theirsT) : { kept: [] as string[], statusOf: new Map<string, string>() };
+  const keep = new Set(later.kept);
   const differ = mineT.truncated || theirsT.truncated ? null : [...new Set([...mine.keys(), ...theirs.keys()])]
-    .filter((p) => !p.startsWith(".github/"))
+    .filter((p) => !p.startsWith(".github/") && !keep.has(p))
     .filter((p) => `${mine.get(p)?.mode}:${mine.get(p)?.sha}` !== `${theirs.get(p)?.mode}:${theirs.get(p)?.sha}`);
+  const laterWho = pusherName(ev.pusher_login);
+  const sayLater = async () => {
+    if (!prior) return;
+    for (const item of editedItems(later.kept, later.statusOf, laterWho, after)) await raise(sql, packageId, item.dedupe, { ...item.payload, pusher: laterWho, commit: after }, item.target);
+    const putBack = [...later.statusOf.keys()].filter((p) => !keep.has(p) && !p.startsWith(".github/"));
+    if (putBack.length) {
+      await raise(sql, packageId, `force:${key}:later`, {
+        title: `Changes made on GitHub by ${laterWho} came on top of the changes Alembic is putting back`,
+        detail: `${names(putBack)} ${putBack.length === 1 ? "was" : "were"} put back with them; what ${laterWho} changed stays in History.`.slice(0, 900),
+        pusher: laterWho, materials: false,
+      }, null);
+    }
+  };
   if (!differ || differ.length > MAX_RESTORE_FILES) {
     await report(title, `${differ ? `${differ.length} files differ` : "The course has too many files"}: too many to put back automatically. ${snap.tagged
       ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”; restore it from History to bring it back.`
       : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub: restore it from History soon, or ask Alembic support for help.`}`);
     return accept();
   }
-  if (differ.length === 0) return moveLineTo(sql, packageId, line, after); // the same content: nothing to put back
+  if (differ.length === 0) {
+    await sayLater();
+    return moveLineTo(sql, packageId, line, after); // the same content: nothing to put back
+  }
   const files: RowFile[] = await mapLimit(differ, READ_CONCURRENCY, async (path): Promise<RowFile> => {
     const m = mine.get(path);
     if (!m || m.type !== "blob") return { path, baseVersion: null, text: null }; // added by the rewrite: removed
@@ -611,11 +662,53 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const kept = snap.tagged
     ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”, and what ${who} changed stays in History.`
     : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub, so its earlier versions may not stay there for good: ask Alembic support to keep them safe.`;
-  await report(`${title}; Alembic put them back`, `${files.length} file${files.length === 1 ? "" : "s"} restored. ${kept}`);
+  // The first rewrite's item already said so (L1); a rewrite of its own is said now.
+  if (!prior) await report(`${title}; Alembic put them back`, `${files.length} file${files.length === 1 ? "" : "s"} restored. ${kept}`);
+  await sayLater();
   await new SqlQueueStore(sql).insert({
-    packageId, kind: "system", idem: undoKey(after), priority: 1, pusher: ev.pusher_login,
-    payload: { files, force: true, over: after, summary: `Put back the course's latest versions after changes made on GitHub (by ${who})` },
+    packageId, kind: "system", idem: undoKey(key), priority: 1, pusher: prior ? prior.pusher : ev.pusher_login,
+    payload: { files, force: true, over: after, snapshot, summary: `Put back the course's latest versions after changes made on GitHub (by ${who})` },
   });
+}
+
+/**
+ * The key of a rewrite's row and item (`undo:<key>`, `force:<key>`): the head, unless a row of that key already ended
+ * (`main` set back to a head judged before, against another line: G5 r4 H1): then the head and the line it drops, so
+ * it is put back again and said again, while handling the same push twice still finds its one row and item.
+ */
+async function rewriteKey(sql: SqlClient, packageId: string, after: string, base: string): Promise<string> {
+  const { rows } = await sql.query<{ n: number }>(
+    `select count(*)::int as n from public.write_queue where package_id = $1 and kind = 'system' and idem_key = $2 and status in ('done', 'refused', 'failed')`,
+    [packageId, `system:${undoKey(after)}`]);
+  return (rows[0]?.n ?? 0) > 0 ? `${after}:${base.slice(0, 12)}` : after;
+}
+
+/**
+ * Door C's restore still waiting to land whose head (`over`) is in the history of `after` (G5 r4 L1): `after` was pushed
+ * on top of the rewrite it puts back. One call per waiting row (usually none or one), only on a rewrite.
+ */
+async function pendingRestoreUnder(sql: SqlClient, client: DoorCClient, coords: RepoCoords, packageId: string, after: string): Promise<{ over: string; pusher: string | null } | null> {
+  const { rows } = await sql.query<{ over: string; pusher: string | null }>(
+    `select payload->>'over' as over, pusher_login as pusher from public.write_queue
+      where package_id = $1 and kind = 'system' and status in ('queued', 'retry') and jsonb_typeof(payload->'over') = 'string'
+        and jsonb_typeof(payload->'snapshot') = 'string' order by seq desc`, [packageId]);
+  for (const r of rows) if (r.over !== after && (await client.isAncestor(coords, r.over, after))) return r;
+  return null;
+}
+
+/**
+ * What a push on top of a rewrite changed after the rewrite's head `over` (G5 r4 L1), and which of it is kept when the
+ * rewrite is put back: ordinary page text added or changed (never Alembic's files, the course settings, licence or
+ * server files, figures, deletions: these are put back with the rest, their versions stay in History).
+ */
+async function keptAfter(client: DoorCClient, coords: RepoCoords, over: string, after: string, tree: { entries: Array<{ path: string; mode: string; type: string }> }): Promise<{ kept: string[]; statusOf: Map<string, string> }> {
+  const changed = await changedBetween(client, coords, over, after);
+  const modeOf = new Map(tree.entries.map((e) => [e.path, e.type === "commit" ? "160000" : e.mode]));
+  const verdict = classifyOutside(changed.map((c) => ({ path: c.path, mode: c.status === "removed" ? null : (modeOf.get(c.path) ?? "100644") })));
+  const statusOf = new Map(changed.map((c) => [c.path, c.status]));
+  const kept = verdict.edits.filter((p) => statusOf.get(p) !== "removed" && TEXT.test(p) && fileKind(p) === "text" && !isSvgPath(p) &&
+    p !== "alembic.json" && !licenceFileNames().has(p) && !activeProfile.serverOnlyFiles.includes(p));
+  return { kept, statusOf };
 }
 
 /** Why Publish stops while a leak is open (door-c-v3 §3). */
@@ -918,14 +1011,26 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
   const record = async (coords: RepoCoords, i: { before: string; after: string; forced: boolean; pusher: string | null; commits: string[]; lost?: string }) => {
     // A rewrite found by Alembic's own line names what it dropped: the same head after another lost commit is news.
     const id = `sweep:${coords.owner}/${coords.repo}:${i.after}${i.lost ? `:${i.lost}` : ""}`;
-    const { rows } = await sql.query<{ delivery_id: string }>(
+    const insert = async (deliveryId: string) => (await sql.query<{ delivery_id: string }>(
       `insert into public.github_events (delivery_id, event, installation_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids, source)
        values ($1, 'push', $2, $3, 'refs/heads/main', $4, $5, $6, $7, $8::text[], 'sweep') on conflict (delivery_id) do nothing returning delivery_id`,
-      [id, Number(c.installation_id), `${coords.owner}/${coords.repo}`, i.before, i.after, i.forced, i.pusher, i.commits]);
-    n += rows.length;
+      [deliveryId, Number(c.installation_id), `${coords.owner}/${coords.repo}`, i.before, i.after, i.forced, i.pusher, i.commits])).rows.length;
+    // The same head seen again against another line (G5 r4 H1: `main` set back to a version judged before, after a
+    // restore): its own event, named by the line it is judged against.
+    n += (await insert(id)) || (!i.lost && working && coords.repo === working.repo ? await insert(`${id}:${i.before}`) : 0);
   };
   const swept = async (coords: RepoCoords, head: string) => {
     const { rows } = await sql.query<{ n: number }>(`select count(*)::int as n from public.github_events where delivery_id = $1`, [`sweep:${coords.owner}/${coords.repo}:${head}`]);
+    return (rows[0]?.n ?? 0) > 0;
+  };
+  /**
+   * The working repo: an event for this head judged against this line already (G5 r4 H1: never only by the head, so a
+   * course whose head went back to a version seen before is looked at again once its line moved).
+   */
+  const sweptAgainst = async (coords: RepoCoords, head: string, against: string) => {
+    const { rows } = await sql.query<{ n: number }>(
+      `select count(*)::int as n from public.github_events where source = 'sweep' and lower(repo_full_name) = lower($1) and after_sha = $2 and before_sha = $3`,
+      [`${coords.owner}/${coords.repo}`, head, against]);
     return (rows[0]?.n ?? 0) > 0;
   };
 
@@ -938,11 +1043,11 @@ async function sweepCourse(cfg: DoorCConfig, c: SweepCourse): Promise<number> {
     if (!line) {
       // The first look: the head is the line (nothing before it is replayed: it would duplicate items), unless Alembic's
       // newest commit is missing from its history (a rewrite before the first look): then a rewrite, once.
-      const base = await firstLookBase(sql, c.id, await store.lastOwnCommit(c.id));
+      const base = await firstLookBase(sql, c.id, await newestOwn(sql, client, working, c.id));
       if (base && base !== head && !(await isAnc(base, head))) {
         await record(working, { before: base, after: head, forced: true, lost: base, commits: [head], pusher: (await activityPusher(client, working, bot, head, true)).login });
       } else await store.advanceLine(c.id, null, head);
-    } else if (!(await swept(working, head))) {
+    } else if (!(await sweptAgainst(working, head, line))) {
       const listed = await client.listCommits(working, { sha: head, perPage: 100 });
       const at = listed.findIndex((x) => x.sha === line);
       let commits = (at >= 0 ? listed.slice(0, at) : listed).map((x) => x.sha);

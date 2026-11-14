@@ -1025,6 +1025,213 @@ describe("gate G5 round 3: one recorded line (door-c-v3 §10)", () => {
   });
 });
 
+describe("gate G5 round 4 (door-c-v3 §11)", () => {
+  const notDue = () => db.query(`insert into public.course_watch (package_id, swept_at) select id, now() from public.packages
+                                  on conflict (package_id) do update set swept_at = now()`);
+  const forceItems = async (pkg: string) => (await items(pkg)).filter((i) => i.dedupe_key.startsWith("force:"));
+  const qOf = () => { const store = new SqlQueueStore(cfg.sql); return { store, q: Object.assign(Object.create(store) as SqlQueueStore, { baseText: async () => undefined }) as QueueStore }; };
+  const due = (id: string) => db.query(`update public.write_queue set next_attempt_at = now() where package_id = $1`, [id]);
+  const textAt = (c: Course, p: string) => {
+    const e = c.working.commits.get(c.working.main!)!.files.get(p);
+    return e ? new TextDecoder().decode(c.working.blobs.get(e.sha)) : null;
+  };
+  const save = (c: Course, idem: string, path: string, text: string) => new SqlQueueStore(cfg.sql).insert({
+    packageId: c.id, kind: "sync", idem, actorId: owner, payload: { files: [{ path, baseVersion: null, text }], fromOpenEditor: true } });
+  const statusOf = async (c: Course, idem: string) => (await db.query<{ status: string }>(`select status from public.write_queue where package_id = $1 and idem_key = $2`, [c.id, idem])).rows[0]?.status;
+
+  it("[DC.28] main set back to an older version (in the line's history) is a rewrite: kept, put back, and the waiting save lands (H1, K1)", async () => {
+    await notDue();
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest save (only copy)\n" });
+    await own(c.id, a1);
+    await setWatch(c.id, { public_head: c.p0 });
+    c.working.main = c.a0; // set back to a0
+    c.working.activity = [{ before: a1, after: c.a0, type: "force_push", login: "mallory" }];
+    await push(c.wName, { before: a1, after: c.a0, forced: true, commits: [] });
+    await save(c, "save:k1", "study-guide/ch2.md", "# new\n");
+    await doorCPass(cfg);
+    expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+    const its = await forceItems(c.id);
+    expect(its.map((i) => i.dedupe_key)).toEqual([`force:${c.a0}`]);
+    expect(its[0]!.payload.title).toMatch(/by mallory .*put them back/);
+    expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
+    const { q } = qOf();
+    for (let n = 0; n < 2; n++) { await due(c.id); await drainCourse(c.id, "w", q, workingRepoOf(c.working)); }
+    expect(await statusOf(c, "sync:save:k1")).toBe("done");
+    expect(textAt(c, "study-guide/ch1.md")).toBe("# Teacher's latest save (only copy)\n");
+    expect(textAt(c, "study-guide/ch2.md")).toBe("# new\n");
+    expect((await watch(c.id))!.line_head).toBe(c.working.main);
+    // A late webhook for the earlier push (its head now in the line, GitHub's head elsewhere): nothing.
+    await push(c.wName, { before: c.a0, after: a1, pusher: BOT });
+    await push(c.wName, { before: a1, after: c.a0, forced: true, commits: [] });
+    await doorCPass(cfg);
+    expect(await forceItems(c.id)).toHaveLength(1);
+  });
+
+  it("[DC.28] the same, webhook lost: the sweep finds it (H1, K2)", async () => {
+    await notDue();
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# latest\n" });
+    await own(c.id, a1);
+    await setWatch(c.id, { public_head: c.p0, swept_at: HOUR_AGO });
+    c.working.main = c.a0;
+    c.working.activity = [{ before: a1, after: c.a0, type: "force_push", login: "mallory" }];
+    expect(await doorCSweep(cfg)).toBe(1);
+    await doorCPass(cfg);
+    expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+    expect((await rows(c.id, `system:undo:${c.a0}`)).map((r) => r.payload.files.map((f) => [f.path, f.text]))).toEqual([[["study-guide/ch1.md", "# latest\n"]]]);
+  });
+
+  it("[DC.28] after a restore landed, the same rewritten head pushed again is put back again: never skipped, by a webhook or by the sweep (H1, K3)", async () => {
+    await notDue();
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic\n" });
+    await own(c.id, a1);
+    await setWatch(c.id, { public_head: c.p0 });
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    const { q } = qOf();
+    await drainCourse(c.id, "w", q, workingRepoOf(c.working));
+    const r = c.working.main!;
+    expect(r).not.toBe(f);
+    // The rewriter pushes the same head again; the webhook is lost: the sweep finds it.
+    const again = async (prev: string) => {
+      c.working.main = f;
+      c.working.activity = [{ before: prev, after: f, type: "force_push", login: "mallory" }];
+      await setWatch(c.id, { swept_at: HOUR_AGO });
+      expect(await doorCSweep(cfg)).toBe(1);
+      await doorCPass(cfg);
+      // Not recorded again while its restore waits.
+      await setWatch(c.id, { swept_at: HOUR_AGO });
+      expect(await doorCSweep(cfg)).toBe(0);
+    };
+    await again(r);
+    await save(c, "save:k3", "study-guide/ch2.md", "# two\n");
+    expect((await forceItems(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`, `force:${f}:${r.slice(0, 12)}`]);
+    expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([a1, r]);
+    for (let n = 0; n < 2; n++) { await due(c.id); await drainCourse(c.id, "w", q, workingRepoOf(c.working)); }
+    expect(await statusOf(c, "sync:save:k3")).toBe("done");
+    expect(textAt(c, "study-guide/ch1.md")).toBe("# Alembic\n");
+    const r2 = c.working.main!;
+    expect((await watch(c.id))!.line_head).toBe(r2);
+    // Once more: the sweep saw this head before (against another line), and still looks at it.
+    await again(r2);
+    await due(c.id);
+    await drainCourse(c.id, "w", q, workingRepoOf(c.working));
+    expect(textAt(c, "study-guide/ch1.md")).toBe("# Alembic\n");
+    expect(c.working.main).not.toBe(r2);
+    expect((await watch(c.id))!.line_head).toBe(c.working.main);
+    // A redelivery of the first push adds nothing.
+    await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    expect(await forceItems(c.id)).toHaveLength(3);
+  });
+
+  it("[DC.29] the line lagging Alembic's own commit (a crash before the line was written): an outside push on top is judged from Alembic's commit, never undoing it nor blaming the pusher (M1, C1)", async () => {
+    await notDue();
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const a1 = c.working.commit(c.a0, { "private/sources/s1.json": "{\"title\":\"Alembic's record\"}\n", "study-guide/ch2.md": "# Teacher's save\n" });
+    await own(c.id, a1, false); // finished, the line not moved
+    const x = c.working.commit(a1, { "study-guide/ch1.md": "# mallory's ordinary edit\n" });
+    await push(c.wName, { before: a1, after: x, commits: [x] });
+    await doorCPass(cfg);
+    expect(await rows(c.id, `system:undo:%`)).toEqual([]);
+    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`edited:study-guide/ch1.md:${x}`]);
+    expect((await watch(c.id))!.line_head).toBe(x);
+    expect(textAt(c, "private/sources/s1.json")).not.toBeNull();
+  });
+
+  it("[DC.29] Alembic's own push whose line wasn't written is taken into the line at its webhook, without the sweep (M1, C2)", async () => {
+    await notDue();
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const a1 = c.working.commit(c.a0, { "study-guide/ch2.md": "# save\n" });
+    await own(c.id, a1, false);
+    await push(c.wName, { before: c.a0, after: a1, pusher: BOT });
+    await doorCPass(cfg);
+    expect((await watch(c.id))!.line_head).toBe(a1);
+    // The committer moved the line past it already: no GitHub call.
+    const a2 = c.working.commit(a1, { "study-guide/ch2.md": "# save 2\n" });
+    await own(c.id, a2);
+    gh.calls.length = 0;
+    await push(c.wName, { before: c.a0, after: a1, pusher: BOT });
+    await doorCPass(cfg);
+    expect(gh.calls).toEqual([]);
+    expect((await watch(c.id))!.line_head).toBe(a2);
+  });
+
+  it("[DC.30] a push on top of a rewrite before its restore lands belongs to that rewrite: one item naming the first pusher, the later page kept and reported as its pusher's (L1, R2)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: a1, after: f, forced: true, pusher: "mallory" });
+    await doorCPass(cfg);
+    const g = c.working.commit(f, { "study-guide/ch3.md": "# co-author page\n", ".alembic/x.json": "{}" });
+    await push(c.wName, { before: f, after: g, pusher: "coauthor" });
+    await doorCPass(cfg);
+    const its = await items(c.id);
+    expect(its.filter((i) => i.dedupe_key.startsWith("force:") && !i.dedupe_key.endsWith(":later")).map((i) => i.payload.title)).toEqual([
+      "Changes made on GitHub by mallory replaced the course's latest versions; Alembic put them back"]);
+    expect(its.map((i) => i.dedupe_key)).toContain(`edited:study-guide/ch3.md:${g}`);
+    expect(its.find((i) => i.dedupe_key === `force:${g}:later`)?.payload.title).toMatch(/by coauthor/);
+    for (const i of its) expect(`${i.payload.title} ${i.payload.detail ?? ""}`).not.toMatch(GIT_WORDS);
+    const { q } = qOf();
+    await drainCourse(c.id, "w", q, workingRepoOf(c.working));
+    expect(textAt(c, "study-guide/ch3.md")).toBe("# co-author page\n");
+    expect(textAt(c, "study-guide/ch1.md")).toBe("# Alembic\n");
+    expect(textAt(c, ".alembic/x.json")).toBeNull();
+    expect((await watch(c.id))!.line_head).toBe(c.working.main);
+    expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
+  });
+
+  it("[DC.31] Door C's row that couldn't be written: the owner is told the earlier version is kept (named) but wasn't written back (L2)", async () => {
+    const c = await course();
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Alembic\n" });
+    await own(c.id, a1);
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# Rewritten\n" });
+    await push(c.wName, { before: a1, after: f, forced: true });
+    await doorCPass(cfg);
+    // GitHub refuses the write for good (a 422).
+    const refusing = (repo: WorkingRepo): WorkingRepo => ({ ...repo, async commitChain() { throw Object.assign(new Error("Unprocessable"), { status: 422 }); } });
+    const { q } = qOf();
+    await drainCourse(c.id, "w", q, refusing(workingRepoOf(c.working)));
+    expect(await statusOf(c, `system:undo:${f}`)).toBe("refused");
+    const follow = (await items(c.id)).find((i) => i.dedupe_key === `force:${f}:not-written`);
+    expect(follow?.interrupt).toBe(true);
+    expect(follow?.payload.detail).toMatch(/kept as the snapshot “Before changes made on GitHub/);
+    expect(`${follow!.payload.title} ${follow!.payload.detail}`).not.toMatch(GIT_WORDS);
+    expect((await watch(c.id))!.line_head).toBe(f);
+    // An ordinary push's undo that couldn't be written: said too.
+    const x = c.working.commit(f, { ".alembic/evil.json": "{}" });
+    await push(c.wName, { before: f, after: x, pusher: "yu" });
+    await doorCPass(cfg);
+    await drainCourse(c.id, "w", q, refusing(workingRepoOf(c.working)));
+    expect((await items(c.id)).find((i) => i.dedupe_key === `undo:${x}:not-written`)?.payload.title).toMatch(/couldn't be undone/);
+  });
+
+  it("[DC.32] the first look compares with Alembic's newest commit on the branch, not the newest row finished (a recovered one is older) (L3)", async () => {
+    await notDue();
+    const c = await course();
+    const r1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# r1\n" });
+    const r2 = c.working.commit(r1, { "study-guide/ch1.md": "# r2, Alembic's newest\n" });
+    const ins = (sha: string, recovered: boolean, ago: string) => db.query(
+      `insert into public.write_queue (package_id, kind, payload, idem_key, status, result, finished_at) values ($1, 'system', '{}', $2, 'done', $3::text::jsonb, now() + $4::interval)`,
+      [c.id, `system:l3-${sha.slice(0, 8)}`, JSON.stringify({ commits: [sha], recovered }), ago]);
+    await ins(r2, false, "1 minute");
+    await ins(r1, true, "2 minutes"); // recovered after r2 finished
+    const f = c.working.commit(r1, { "study-guide/ch2.md": "# dropped r2\n" });
+    c.working.activity = [{ before: r2, after: f, type: "force_push", login: "mallory" }];
+    await setWatch(c.id, { line_head: null, public_head: c.p0, swept_at: HOUR_AGO });
+    expect(await doorCSweep(cfg)).toBe(1);
+    await doorCPass(cfg);
+    expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([r2]);
+    expect((await forceItems(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+  });
+});
+
 describe("what the sweep leaves alone (door-c-v3 §4)", () => {
   let db2: PGlite;
   afterAll(async () => { await db2?.close(); });

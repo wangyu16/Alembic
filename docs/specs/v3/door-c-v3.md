@@ -1,6 +1,6 @@
 # Door C v3 — the rest (force-push restore, public-repo watcher, catch-up sweep)
 
-**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line). Design source:
+**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 fixes). Design source:
 `ALEMBIC-WORKSPACE-DESIGN.md` §7.3 (Door C), §8.4 #21, §9.4 (leak procedure);
 `queue-and-jobs-v3.md` §4 (undo, force-push restore). What was already live:
 webhook receiver (0048), re-fetch, own-write filter, undo of forbidden content,
@@ -48,14 +48,28 @@ has one `line_head`, changed only by compare-and-set (`SqlQueueStore.advanceLine
    (one call, only then), and the move sets the line. A Door C row with nothing to
    write, or one that ends refused for its own reason or failed, makes the head it
    was over the line (saves never wait for ever; the failure shows among failed
-   saves). A new course's first version is its line (`recordOwnCommit`).
+   saves), and the owner, told earlier the changes were put back or undone, gets one
+   follow-up item (`force:<key>:not-written` / `undo:<head>:not-written`): the earlier
+   version is kept (the snapshot named) but couldn't be written back (G5 r4 L2).
+   A new course's first version is its line (`recordOwnCommit`).
+   The line's write after a move is tried twice, then logged, never swallowed; a row
+   found landed after a crash (recovered) moves the line to its last commit when the
+   line is in its history (one call, only then), one by one and in a batch (a held
+   batch's front row that was tried before is tried alone, which finds it landed)
+   (G5 r4 M1).
 2. **Door C judges every push to the working `main` only by "is `line_head` an
    ancestor of the new head?"** (never GitHub's `forced` flag, the recorded own
    commits or any time). Yes → an **ordinary push**: checked against the line
    (forbidden content undone, Edited elsewhere), then `line_head` = the head, or,
    when something is undone, the undo row (`over` the head) lands and its commit
    becomes the line. The head already in the line (a late or repeated event) →
-   nothing. No → a **rewrite**, handled exactly once: the version at the line is
+   nothing, unless GitHub's head **is** that older head (`main` set back to a version
+   in the line's history: one call to read the head, only on this path): a rewrite
+   like any other (G5 r4 H1). The line lagging Alembic's own commit (a crash before
+   the line's write): when the push's `before` is Alembic's own commit on top of the
+   line, the line moves to it first and the push is judged from there, so Alembic's
+   own write is never undone nor blamed on the pusher (G5 r4 M1).
+   No → a **rewrite**, handled exactly once: the version at the line is
    kept as a snapshot and put back by one row over the new head (it lands → the
    line is its commit); or, when it can't be put back (more than 200 files, the
    version at the line gone from GitHub, a tree too large to list, set aside after
@@ -65,11 +79,23 @@ has one `line_head`, changed only by compare-and-set (`SqlQueueStore.advanceLine
    is in its history (the line was what went missing), what the push changed is
    still checked. Alembic's own pushes (the App) need nothing: the committer moved
    the line; one it couldn't (a crash between its move and that) is taken into the
-   line when the line is in its history. An ordinary outside push costs one extra
+   line when the line is in its history (also when the row finished meanwhile; no call
+   when the line is already a newer own commit). A rewrite's row and item are keyed
+   by its head (`undo:<head>`, `force:<head>`), or by the head and the line it drops
+   when a row of that key already ended (the same head pushed again after a restore),
+   so it is put back again. A push on top of a rewrite whose restore hasn't landed
+   (a waiting Door C restore whose head is in its history) is part of that rewrite
+   (G5 r4 L1): put back with it by one row over the new head, under the first pusher's
+   name and item; its ordinary page edits after the rewrite's head are kept (Edited
+   elsewhere, naming its pusher); anything else it changed is put back with the rest
+   and said plainly (its versions stay in History). An ordinary outside push costs one extra
    call (`isAncestor`); Alembic's own pushes none.
 3. **The first look** (no `line_head`), the sweep's (§4) and a push's alike: the
-   head becomes the line, unless Alembic's newest finished commit exists and is
-   not in its history: then a rewrite, once (against that commit).
+   head becomes the line, unless Alembic's newest commit exists and is
+   not in its history: then a rewrite, once (against that commit). Alembic's newest
+   commit is the newest finished row's, unless that row was recovered late after a
+   row that committed on top of it: then the one of the two that descends from the
+   other (`lastOwnCommits`, one call, G5 r4 L3).
    **Deploy rule:** a rewrite the Door C before the line already reported (an
    interrupting `force:` item raised after Alembic's newest finished commit) is
    accepted at the first look: the head becomes the line, nothing is restored. On
@@ -168,7 +194,10 @@ saved. Per course:
   Alembic's own commits and not forced → the line moves to the head, nothing else.
   Otherwise 1 call to GitHub's repository activity for the pusher (the build
   plan's recommended option; unknown → "someone"), and a synthetic event is
-  recorded for Door C, which judges it by the line like any push.
+  recorded for Door C, which judges it by the line like any push. "Recorded already"
+  is per head **and line** (G5 r4 H1): the same head seen again against another line
+  (set back after a restore) is a new event (`sweep:<repo>:<head>:<line>`), so a held
+  course is never left unlooked at.
 - **Public repo:** 1 call (`heads/main`). No recorded head yet: the head is
   checked once (a synthetic event with nothing before it: the head's files are
   checked for private files, no items for edits), never trusted. Same as
@@ -223,7 +252,12 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 | DC.24 | `line_head` changes only by compare-and-set; it follows every move of the committer (one by one, a batch: once); a new course's first version is its line | `course-committer.batch.test.ts`, `course-committer.sql.test.ts` |
 | DC.25 | a held row at the front never keeps Door C's own row waiting behind it (claimed out of order); a Door C row over another head is refused; one with nothing to write, or ending refused/failed, makes its head the line | `course-committer.batch.test.ts`, `course-committer.sql.test.ts`, `door-c-watch.sql.test.ts` |
 | DC.26 | a rewrite that can't be put back (too many files, the line gone from GitHub) is reported once and taken as the line: later ordinary pushes are checked as ordinary, never judged a rewrite or restored over | `door-c-watch.sql.test.ts` |
-| DC.27 | the first look accepts a rewrite the earlier Door C already reported (deploy rule) | `door-c-watch.sql.test.ts` | `door-c-watch.sql.test.ts` |
+| DC.27 | the first look accepts a rewrite the earlier Door C already reported (deploy rule) | `door-c-watch.sql.test.ts` |
+| DC.28 | `main` set back to an older version in the line's history (webhook or sweep, also the same head again after a restore) is a rewrite: kept, put back, waiting saves land; a late event for a head in the line adds nothing | `door-c-watch.sql.test.ts` |
+| DC.29 | the line lagging Alembic's own commit never undoes it nor blames the next pusher; Alembic's own push and a recovered row take the line in (one by one and in a batch); a failed line write is tried again and logged | `door-c-watch.sql.test.ts`, `course-committer.batch.test.ts` |
+| DC.30 | a push on top of a rewrite before its restore lands is that rewrite's: one item naming the first pusher, the later page edits kept and named as their pusher's | `door-c-watch.sql.test.ts` |
+| DC.31 | Door C's row ending refused or failed: one follow-up item, the earlier version kept (named) but not written back | `door-c-watch.sql.test.ts` |
+| DC.32 | the first look compares with Alembic's newest commit on the branch (a recovered row finished late is older) | `door-c-watch.sql.test.ts` |
 
 ## 6. Decisions taken here
 
@@ -334,3 +368,22 @@ L-B, M-A (DC.22, DC.23), M-C and T2a (`course-committer.batch` DC.13). Migration
 0094 edited in place (not applied anywhere: `line_head` replaces the working
 columns; `leak_commits` may be empty); **0095** new (0090–0093 are applied on
 testing): `write_queue.held_since` and `monitor_signals`.
+
+## 11. Round entry — G5 round 4, 2026-11-13
+
+Audit of `c82f597`; probes `/tmp/doorc-audit4/src/lib/probe.test.ts` (K1–K3, C1, C2,
+PA′, PB′, PD′, R2; output `out1.txt`). Each finding became a repo test of the correct
+behaviour (failing before the fix).
+
+| Finding | Fix | Claim |
+|---|---|---|
+| H1 (high) `main` set back to an older head in the line's history was skipped as "already in the line": saves waited for ever, the last save gone with no snapshot (K1, K2 by the sweep, K3 the rewritten head pushed again after a restore) | on that path GitHub's head is read (one call): it is the pushed head → a rewrite against the line; else a late event. A rewrite's row/item key adds the dropped line when a row of the head's key already ended; the sweep's "recorded already" is per head and line | DC.28 |
+| M1 the line lagged Alembic's own commit (a recovered row finished without moving it; the batch held it; the line write's failure swallowed), and Door C then undid Alembic's own write and blamed the next pusher (C1, C2) | a recovered row moves the line (CAS, line in its history); a held batch's front row tried before is tried alone; the line write retried, then logged; Door C takes a push's own `before` into the line first when it is Alembic's commit on top of the line; Alembic's own push moves the line also when its row finished (no call when the line is a newer own commit) | DC.29 |
+| L1 a second push on a rewritten head before the restore landed was a new rewrite blamed on its pusher, its new page undone (R2) | attributed to the waiting restore's rewrite; its ordinary page edits after the rewrite's head kept (Edited elsewhere); anything else put back and said plainly | DC.30 |
+| L2 the owner's item said "put back"/"undone" when Door C's row ended refused or failed | one follow-up item on the same key family (`…:not-written`), naming the snapshot | DC.31 |
+| L3 the first look compared with an older own commit (the newest finished row was a late-recovered one) | `lastOwnCommits`, the descendant kept (one call, first look only) | DC.32 |
+
+PA′, PB′ (round 3's H-1) and PD′ (costs) were already right. Normal saves: no extra
+GitHub call (T2a green); the new calls are only on the rare paths named above.
+Restore rows carry `payload.snapshot` (the name, for L2). Migrations 0094 and 0095
+unchanged (neither applied anywhere).

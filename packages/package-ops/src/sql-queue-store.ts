@@ -150,6 +150,34 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
   }
 
   /**
+   * Door C's row ended without writing (G5 r4 L2): one follow-up item in the family of the one that said the changes
+   * were put back (`force:<head>…`) or undone (`undo:<head>…`): the earlier version was kept (the snapshot named) but
+   * couldn't be written back. No Git words.
+   */
+  async doorCNotWritten(row: QueueRow): Promise<void> {
+    const over = row.payload.over;
+    if (!over) return;
+    const snapshot = row.payload.snapshot;
+    const key = /^system:undo:(.+)$/.exec(await this.idemOf(row.id))?.[1] ?? over;
+    const payload = snapshot
+      ? {
+          title: "Alembic couldn't put back the course's latest versions after changes made on GitHub",
+          detail: `The course as it was is kept as the snapshot “${snapshot}”, but it couldn't be written back. Restore it from History to bring it back, or ask Alembic support for help.`,
+        }
+      : {
+          title: "Changes on GitHub couldn't be undone",
+          detail: "The earlier versions were kept in History, but Alembic couldn't write them back, so the changes made on GitHub are still in the course. Restore the pages from History, or ask Alembic support for help.",
+        };
+    await this.sql.query(`select public.needs_you_raise($1, 'edited-elsewhere', 'platform', $2, $3::text::jsonb, null, null, $4)`,
+      [row.packageId, `${snapshot ? "force" : "undo"}:${key}:not-written`, JSON.stringify({ ...payload, materials: false }), !!snapshot]);
+  }
+
+  private async idemOf(id: string): Promise<string> {
+    const { rows } = await this.sql.query<{ k: string }>(`select idem_key as k from public.write_queue where id = $1`, [id]);
+    return rows[0]?.k ?? "";
+  }
+
+  /**
    * The course's line (door-c-v3 §2, G5 r3): `head` is line_head, the working repo's accepted current version; `own`
    * (only when there is no line yet) Alembic's newest finished commit, for the first look. Null before migration 0094
    * (no line kept: nothing is checked).

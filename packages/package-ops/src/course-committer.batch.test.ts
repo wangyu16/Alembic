@@ -7,7 +7,7 @@
  * records the versions it wrote (doc_versions) at the row's own commit, and baseText answers from those records.
  */
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Role } from "@alembic/package-contract";
 import { BATCH_MAX, DOOR_C_SUPERSEDED, drainCourse, HeadMoved, MAX_ATTEMPTS, processRow, WAITING_FOR_DOOR_C, type ChainEntry, type QueueRow, type QueueStore, type RowStatus, type WorkingRepo } from "./course-committer";
 
@@ -895,6 +895,48 @@ describe("the line (door-c-v3 §2, G5 r3)", () => {
       q.due(); await drainCourse(P, "w", q, repo);
       expect(q.row("r1").status).toBe("done");
     }
+  });
+
+  it("[DC.29] a crash between the branch's move and the line's write: the row found landed takes the line to its commit, one by one and in a batch, with no Door C (G5 r4 M1)", async () => {
+    for (const batching of [false, true]) {
+      const { repo, q } = setup(batching);
+      const l = withLine(q, repo.headSha);
+      const qs = q as QueueStore;
+      const real = qs.advanceLine!.bind(q);
+      // The worker dies right after the move: the line is never written, the rows are never finished.
+      qs.advanceLine = async () => { q.dead = true; throw new Error("worker killed"); };
+      q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
+      q.add(sync("r2", "co", "study-guide/new.md", null, "# New\n"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await drainCourse(P, "w", q, repo);
+      expect(warn).toHaveBeenCalled(); // never swallowed silently
+      warn.mockRestore();
+      expect(l.head).toBe("c0");
+      expect(repo.headSha).not.toBe("c0");
+      qs.advanceLine = real;
+      q.dead = false;
+      q.holder = null;
+      q.due();
+      await drainCourse(P, "w2", q, repo);
+      q.due();
+      await drainCourse(P, "w2", q, repo);
+      expect(q.rows.filter((r) => r.id === "r1" || r.id === "r2").map((r) => r.status)).toEqual(["done", "done"]);
+      expect(l.head).toBe(repo.headSha);
+      expect(repo.history().filter((c) => c.message.includes("Alembic-Write: r1\n"))).toHaveLength(1);
+    }
+  });
+
+  it("[DC.24] a failed write of the line is tried again (G5 r4 M1)", async () => {
+    const { repo, q } = setup(false);
+    const l = withLine(q, repo.headSha);
+    const qs = q as QueueStore;
+      const real = qs.advanceLine!.bind(q);
+    let fails = 1;
+    qs.advanceLine = async (p, from, to) => { if (fails-- > 0) throw new Error("connection reset"); return real(p, from, to); };
+    q.add(sync("r1", "owner", G, base, sg("ONE", "two", "three")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("r1").status).toBe("done");
+    expect(l.head).toBe(repo.headSha);
   });
 
   it("[DC.13] a normal save costs no more GitHub calls with the line than without it (G5 r2 T2a)", async () => {

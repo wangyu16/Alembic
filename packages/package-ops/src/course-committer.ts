@@ -61,6 +61,11 @@ export interface RowPayload {
    * newer change). Only Door C sets it.
    */
   over?: string;
+  /**
+   * Door C's restore after a rewrite (door-c-v3 §2): the name of the snapshot keeping the course as it was, for the
+   * owner's follow-up item when the row ends without writing (G5 r4 L2).
+   */
+  snapshot?: string;
   fromOpenEditor?: boolean;
   /** Paths that already have an open Both-changed item involving another person. */
   openItemsWithOther?: string[];
@@ -135,6 +140,12 @@ export interface QueueStore {
    * (L-C). Fenced; a claim already lost is left alone. Not given: finished as an ordinary retry.
    */
   hold?(input: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }): Promise<void>;
+  /**
+   * Door C's row (`over`) ended without writing, refused for its own reason or failed (G5 r4 L2): the owner, told
+   * earlier that the changes were put back or undone, is told they couldn't be written back (naming the snapshot that
+   * keeps the earlier version). Never fails the row.
+   */
+  doorCNotWritten?(row: QueueRow): Promise<void>;
 }
 
 export interface WorkingRepo {
@@ -385,7 +396,43 @@ async function checkLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, he
 /** After a ref move: the line is the row's newest commit (compare-and-set; a lost race is the other writer's to judge). */
 async function moveLine(store: QueueStore, packageId: string, line: LineCheck, to: string | undefined): Promise<void> {
   if (!line || !("from" in line) || !to || !store.advanceLine) return;
-  await store.advanceLine(packageId, line.from, to).catch(() => false); // never fails a landed row; Door C's sweep heals it
+  await writeLine(store, packageId, line.from, to);
+}
+
+/**
+ * The line's compare-and-set after a landed move: never fails the landed row, but a failed write is tried once more
+ * and then logged, never swallowed (G5 r4 M1); the line then lags Alembic's own commit, which Door C takes into it
+ * (the next push's before, Alembic's own push, the sweep) and a recovered row takes too.
+ */
+async function writeLine(store: QueueStore, packageId: string, from: string | null, to: string): Promise<boolean> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await store.advanceLine!(packageId, from, to);
+    } catch (e) {
+      if (tries >= 1) {
+        console.warn(`course ${packageId}: the line couldn't be moved to ${to.slice(0, 12)} (${e instanceof Error ? e.message : String(e)}); Door C takes it in later`);
+        return false;
+      }
+    }
+  }
+}
+
+/**
+ * A row found landed after a crash (recovered): when the line is in the history of its last commit (the crash fell
+ * between the move and the line's write), the line moves to it by compare-and-set (G5 r4 M1). One question to GitHub,
+ * only for a recovered row whose commit isn't the line.
+ */
+async function lineToRecovered(store: QueueStore, repo: WorkingRepo, row: QueueRow, r: RowResult): Promise<void> {
+  if (r.status !== "done" || r.result.recovered !== true || !store.line || !store.advanceLine) return;
+  const last = r.result.commits.at(-1);
+  if (!last) return;
+  try {
+    const l = await store.line(row.packageId);
+    if (!l?.head || l.head === last || !repo.isAncestor || !(await repo.isAncestor(l.head, last))) return;
+    await writeLine(store, row.packageId, l.head, last);
+  } catch (e) {
+    console.warn(`course ${row.packageId}: the line couldn't be checked after a recovered change (${e instanceof Error ? e.message : String(e)})`);
+  }
 }
 
 /**
@@ -429,7 +476,10 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
 
     // 1. Already landed? (crash after the ref move, or a stale holder.)
     const landed = await alreadyLanded(row, repo, opts.landedChecked !== true);
-    if (landed) return landed;
+    if (landed) {
+      await lineToRecovered(store, repo, row, landed);
+      return landed;
+    }
     if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
 
     // 2. Still allowed?
@@ -804,7 +854,10 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
     const op = parseCourseOp(row.payload.op);
     if (!op) return { status: "refused", reason: "not a course operation" };
     const landed = await alreadyLanded(row, repo);
-    if (landed) return landed;
+    if (landed) {
+      await lineToRecovered(store, repo, row, landed);
+      return landed;
+    }
     if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
     if (!row.actorId) return { status: "refused", reason: "no actor" };
     const role = await store.roleOf(row.packageId, row.actorId);
@@ -967,7 +1020,9 @@ async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence
   // line, so saves don't wait for ever (the failure shows among failed saves); superseded: Door C judges the newer head.
   if (row.payload.over && (r.status === "failed" || (r.status === "refused" && r.reason !== DOOR_C_SUPERSEDED)) && store.line && store.advanceLine) {
     const l = await store.line(row.packageId).catch(() => null);
-    if (l) await store.advanceLine(row.packageId, l.head, row.payload.over).catch(() => false);
+    if (l) await writeLine(store, row.packageId, l.head, row.payload.over);
+    // The owner was told the changes were put back (or undone): say they couldn't be written back (G5 r4 L2).
+    await store.doorCNotWritten?.(row).catch((e: unknown) => console.warn(`course ${row.packageId}: ${e instanceof Error ? e.message : String(e)}`));
   }
   if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
   else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
@@ -1277,16 +1332,23 @@ async function drainBatch(
       // A change made on GitHub not handled yet: the whole batch waits, the front row as one by one, the rest uncounted.
       if (!(await renew())) return leaseLost;
       let finished = 0;
+      let held = lineWait.status === "retry";
       for (let i = 0; i < rows.length; i++) {
         const r = earlier[i];
         if (r?.status === "done" && r.result.recovered === true) {
           await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, at: r.result.at ?? r.result.commits.at(-1) ?? r.result.head } });
           finished++;
-        } else if (i === 0 && round === 0) await finishRow(store, rows[0]!, holder, fence, lineWait);
-        else await putBack(rows[i]!);
+        } else if (i === 0 && round === 0) {
+          // Tried before (its commits may be on the branch already: a crash between the move and the line, G5 r4 M1):
+          // tried alone, which finds it landed and takes the line to it; otherwise it waits as one by one.
+          const r = rows[0]!.plannedShas?.length ? await attempt(rows[0]!, store, repo, opts, claim) : lineWait;
+          await finishRow(store, rows[0]!, holder, fence, r);
+          if (r.status !== "retry") finished++;
+          held = r.status === "retry" && r.held === true;
+        } else await putBack(rows[i]!);
       }
       if (carry) await putBack(carry);
-      return { finished, stop: true, held: lineWait.status === "retry" };
+      return { finished, stop: finished === 0, held };
     }
     const b = batchRepo(repo, start);
     // The versions this batch's earlier rows wrote are merge bases for the later ones, as the worker would have
