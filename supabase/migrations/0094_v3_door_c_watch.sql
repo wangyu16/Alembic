@@ -3,7 +3,8 @@
 --
 -- course_watch: the course's line (line_head: the working repo's accepted current
 -- version, changed only by compare-and-set: the committer after each move, Door C
--- after each push it judged; door-c-v3 §2, G5 r3 redesign), the last public head
+-- after each push it judged; door-c-v3 §2, G5 r3 redesign), when Alembic stopped
+-- putting the course back for an hour (the per-course limit, G5 r5), the last public head
 -- Door C handled, when the sweep last looked, and an open leak (private-space files
 -- found in the public repo: Publish stops and website builds wait until it closes).
 -- No line yet (a course from before this migration): the first look sets it
@@ -26,6 +27,7 @@ create table public.course_watch (
   leak_commits    text[] check (cardinality(leak_commits) <= 20), -- commits where it was seen (first + latest); none: a check that couldn't be finished (G5 r3 L-2)
   leak_found_at   timestamptz,
   leak_closed_at  timestamptz,
+  rewrites_paused_at timestamptz, -- the per-course limit (G5 r5): Alembic stopped putting the course back for an hour
   check ((leak_found_at is null) = (leak_commits is null))
 );
 create index course_watch_swept on public.course_watch (swept_at nulls first);
@@ -35,5 +37,3 @@ revoke all on public.course_watch from anon, authenticated;
 
 alter table public.github_events
   add column source text not null default 'webhook' check (source in ('webhook', 'sweep'));
--- Door C asks whether a processed sweep event already listed a late webhook's head.
-create index github_events_sweep_commits on public.github_events using gin (commit_ids) where source = 'sweep';

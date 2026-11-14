@@ -867,9 +867,16 @@ describe("the line (door-c-v3 §2, G5 r3)", () => {
     expect(l.head).toBe(pushed);
     repo.push({ "study-guide/y.md": "y" });
     const p2 = repo.headSha;
-    q.add({ ...doorC("u2", p2, base), payload: { force: true, over: p2, files: [{ path: "../bad", baseVersion: null, text: "x" }] } }, 1);
+    q.add({ ...doorC("u2", p2, base), payload: { force: true, over: p2, line: pushed, files: [{ path: "../bad", baseVersion: null, text: "x" }] } }, 1);
     await drainCourse(P, "w", q, repo, 1);
     expect(q.row("u2").status).toBe("refused");
+    expect(l.head).toBe(p2);
+    // Only from the line it was judged against (G5 r5 L-A): one judged against an older line leaves the line as it is.
+    repo.push({ "study-guide/z.md": "z" });
+    const p3 = repo.headSha;
+    q.add({ ...doorC("u3", p3, base), payload: { force: true, over: p3, line: pushed, files: [{ path: "../bad", baseVersion: null, text: "x" }] } }, 1);
+    await drainCourse(P, "w", q, repo, 1);
+    expect(q.row("u3").status).toBe("refused");
     expect(l.head).toBe(p2);
   });
 

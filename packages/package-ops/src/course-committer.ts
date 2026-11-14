@@ -62,6 +62,12 @@ export interface RowPayload {
    */
   over?: string;
   /**
+   * Door C's own rows: the line they were judged against (G5 r5; null: no line yet). Built only while the line is still
+   * that (else superseded: Door C judges anew); ending without writing moves the line to `over` only by compare-and-set
+   * from it (L-A). Absent on rows from before: neither is checked, and the line is left as it is.
+   */
+  line?: string | null;
+  /**
    * Door C's restore after a rewrite (door-c-v3 §2): the name of the snapshot keeping the course as it was, for the
    * owner's follow-up item when the row ends without writing (G5 r4 L2).
    */
@@ -386,7 +392,9 @@ async function checkLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, he
   if (!line) return null;
   const held: LineCheck = { wait: { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30, held: true } };
   if (row.kind === "system" && row.payload.force === true && typeof row.payload.over === "string") {
-    return head === row.payload.over ? { from: line.head } : { wait: { status: "refused", reason: DOOR_C_SUPERSEDED } };
+    // Over that exact head, and the line still the one it was judged against (G5 r5): else Door C judges anew.
+    const judged = !("line" in row.payload) || (row.payload.line ?? null) === line.head;
+    return head === row.payload.over && judged ? { from: line.head } : { wait: { status: "refused", reason: DOOR_C_SUPERSEDED } };
   }
   if (line.head !== null) return line.head === head ? { from: line.head } : held;
   if (line.own && line.own !== head && repo.isAncestor && !(await repo.isAncestor(line.own, head))) return held;
@@ -1018,11 +1026,14 @@ async function attempt(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts
 async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence: string, r: RowResult): Promise<void> {
   // Door C's row ending without writing (refused for its own reason, or failed): the head it was over is taken as the
   // line, so saves don't wait for ever (the failure shows among failed saves); superseded: Door C judges the newer head.
+  // Only by compare-and-set from the line the row was judged against (G5 r5 L-A): a line that moved on since (Door C
+  // judged a newer head) is left as it is, and the row's news is stale (no item). A row without it (from before): the
+  // line is left; the sweep looks at a waiting course again.
   if (row.payload.over && (r.status === "failed" || (r.status === "refused" && r.reason !== DOOR_C_SUPERSEDED)) && store.line && store.advanceLine) {
-    const l = await store.line(row.packageId).catch(() => null);
-    if (l) await writeLine(store, row.packageId, l.head, row.payload.over);
+    const judged = "line" in row.payload;
+    const moved = judged && (await writeLine(store, row.packageId, row.payload.line ?? null, row.payload.over));
     // The owner was told the changes were put back (or undone): say they couldn't be written back (G5 r4 L2).
-    await store.doorCNotWritten?.(row).catch((e: unknown) => console.warn(`course ${row.packageId}: ${e instanceof Error ? e.message : String(e)}`));
+    if (moved || !judged) await store.doorCNotWritten?.(row).catch((e: unknown) => console.warn(`course ${row.packageId}: ${e instanceof Error ? e.message : String(e)}`));
   }
   if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
   else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
