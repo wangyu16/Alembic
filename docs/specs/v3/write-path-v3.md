@@ -115,7 +115,12 @@ working-repo writes are ordinary queue rows (`queue-and-jobs-v3.md` §5).
    - changes are disjoint if no block is changed, deleted or has an insert
      at the same anchor in both sides, nor an insert bordering the other
      side's change;
-   - reorders count as changes to every moved block;
+   - reorders count as changes to every moved block: a block one side
+     deletes and re-inserts elsewhere is moved by it, and any change of it
+     by the other side (an identical deletion, a different move) is a
+     conflict; only the same move on both sides is the same change. A block
+     both sides insert in different ways (the same new block in two places,
+     an edited block moved to two places) is a conflict too (A5 audit M1/M2);
    - the FC-18 header is one block; the preamble before the first block is
      one block (W-8).
    Disjoint → combined text (each side's own bytes, §4.1), re-split check,
@@ -152,7 +157,11 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   two versions of a block differ. A block changed on neither side by key
   is written from the current version, or from the incoming one when only
   that side changed its bytes. Each side's own block text is written; the
-  combined text is not canonicalized.
+  combined text is not canonicalized. So an edit that does not change the
+  render loses its bytes to the other side's edit of the same block: against
+  a real edit, the real edit's bytes are written; when both sides' versions
+  of a block render the same (same key), current's bytes are written and
+  incoming's are dropped (A5 audit L1).
 - **Joins.** A block followed in the result by one it did not precede in
   its own version ends with a blank line first (a last block without a
   final newline gets one).
@@ -169,9 +178,27 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   top-level ATX `##` heading the parser reads (not inside code, a container,
   a list or a quote; a CR LF line ends a line); `#` and setext headings stay
   in the text around them, as before. The title keeps the tolerant marker
-  stripping; the parser's id wins, else a well-formed marker's (no id is
-  dropped by a re-parse). A fork re-mints the id of every line it reads as a
-  section heading (`fork-remint.ts` rule 1).
+  stripping; the parser's id wins, else a well-formed marker's; a
+  well-formed marker that is not the parser's (a heading with two) stays in
+  the title, so no id is dropped by a re-parse (A5 audit L3). A fork re-mints
+  the id of every line it reads as a section heading (`fork-remint.ts` rule
+  1), and what is code to it is the parser's too (rule 6: fenced and
+  indented code blocks from the same orz-markdown parse, at any depth, and
+  inline code spans; A5 audit L2).
+- **Unclosed constructs.** An unclosed `:::`, `<!--` or `$$` (like an
+  unclosed fence) folds every later section into the open one until it is
+  closed: no text is lost (it is that section's body), but id-keyed features
+  (adaptation lineage, upstream updates, permalinks to a later section) do
+  not find those sections meanwhile, and find them again once it is closed.
+- **Adaptation drift after A5.** Upstream-change detection compares a hash
+  of the source section's title and body recorded at adaptation time. For a
+  document with `##` lines inside containers, lists, quotes or unusual fences
+  (an indented closer, a longer fence holding a shorter one), the sections
+  read since A5 differ from those read before, so a hash recorded before A5
+  can differ once: a one-time spurious "source changed" offer, which taking
+  or keeping clears. Comparing canonical text instead would not prevent it
+  (the section boundaries changed, not the whitespace) and would change
+  every stored hash, so the comparison stays as it is (A5 audit L4).
 - **Client bundles.** orz-markdown (markdown-it, KaTeX, …) stays out of
   them: `parseStudyGuide` is exported only as
   `@alembic/package-contract/block-parse` (not from the index), and client
@@ -193,8 +220,8 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 | A5.2 a type that chooses `blocks`: slides combine slide by slide (same slide on both sides → both kept), README and paged by section, non-Markdown text one block; `whole` keeps its meaning (slides and Markdown included: both kept); plan files never combine; the bundled course type is unchanged | `version-rule.a5.test.ts` [A5.2]; `version-rule.test.ts` |
 | A5.3 whitespace-only differences (trailing spaces, blank-line runs, CR LF) never conflict with a real edit of the same block; whitespace-only edits of different blocks are both written | `version-rule.a5.test.ts` [A5.3] |
 | A5.4 a change of block boundaries is a conflict: an unclosed fence or a broken heading against an edit of a swallowed or joined block → both kept; an id that would be carried twice → both kept; a non-final block always ends with a blank line before the other side's block | `version-rule.a5.test.ts` [A5.4] |
-| A5.5 never lose text (property, 300 random concurrent edit pairs: edits, deletions, insertions, whitespace, broken headings, unclosed fences): a combined result holds every change either side still has and every base section neither deleted; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5] |
-| A5.6 study-guide sections are the parser's (`##` in a container/list/quote/fence is not one; indented closing fences close; CR LF headings; `{{attrs[id="…"]}}`); titles as before; parsing costs one orz-markdown split (no more than twice its time); a fork re-mints ids on those headings | `block-source.test.ts`, `block-source.r5.test.ts`, `fork.r5.test.ts` [A5.6] |
+| A5.5 never lose text (property, 300 random concurrent edit pairs: edits, deletions, insertions, moves, duplicates, whitespace, broken headings, unclosed fences): a combined result holds every change either side still has and every base section neither deleted, and per block key has exactly current + incoming − base copies (none resurrected or duplicated; or the count both sides agree on); a move never undoes the other side's deletion, two different moves never write a block twice; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5] |
+| A5.6 study-guide sections are the parser's (`##` in a container/list/quote/fence is not one; indented closing fences close; CR LF headings; `{{attrs[id="…"]}}`); titles as before; a heading with two well-formed markers keeps both ids; parsing costs one orz-markdown split (no more than twice its time); a fork re-mints ids on those headings, and its code is the parser's (links after an indented closer are rewritten, markers in a longer fence are not) | `block-source.test.ts`, `block-source.r5.test.ts`, `fork.r5.test.ts`, `fork.r4.test.ts` [A5.6] |
 
 ## 5. Both changed
 
@@ -291,3 +318,22 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 | F-2 version identity | §3.2 step 2 |
 | F-3 chain commits | §5, §8 |
 | A4.5 untestable on PGlite | §9: real Postgres |
+
+## 11. A5 audit round 1 (2026-11-14)
+
+Audit of A5 (`7182b48`, `33287cd`); probes in `/tmp/a5-audit/`. Each finding
+is a repo test bound to a claim, failing before the fix.
+
+| Finding | Resolution | Test |
+|---|---|---|
+| M1 a move on one side undid the other side's deletion (the deleted block came back): the identical deletion was deduped as "the same change" | `mergeKeys`: a base block a side deletes and re-inserts is moved by it; a hunk of the other side touching it (an identical deletion included) is not deduped, so it conflicts, unless both sides made the same move (§4 rule 5) | `version-rule.a5.test.ts` [A5.5][M1] |
+| M2 two different moves of the same block wrote it twice | as M1; and a block inserted by both sides in different ways is a conflict | `version-rule.a5.test.ts` [A5.5][M2]; property [A5.5] now checks result = current + incoming − base per key over moves, deletions, duplicates |
+| L1 when both sides' edits render the same, one side's bytes are dropped silently | stated in §4.1 Keys (current's bytes when render-equal; a real edit beats a render-neutral one) | doc |
+| L2 `fork-remint.ts` read fences by the pre-A5 column-0 rule (`PARSER_FENCE`/`PARSER_H2`): after an indented closer the rest of the file was code (links to re-minted ids not rewritten), and a longer fence holding a shorter one ended early (markers in real code re-minted) | code blocks come from the same orz-markdown parse (`kitParser` block tokens: `fence`, `code_block`, any depth); inline code spans as before, outside them; rule 6 comment rewritten. The round-5 differential test of the old container-fence scan is removed with the scan (P5.B.1.ad keeps its timing and quote/list-fence tests); two cases of the r4 test that expected the old reading of `~~~~ … ~~~` and an under-indented list fence now expect orz-markdown's (code, untouched) | `fork.r5.test.ts` [A5.6][L2] ×2; `fork.r4.test.ts` [P5.B.1.z] |
+| L3 a heading with two well-formed markers lost the tolerant one's id when the parser read the other | the unread well-formed marker stays in the title (serialize writes it back; a re-parse gives the same block) | `block-source.test.ts` [A5.6][L3] |
+| L4 unclosed `:::`/`<!--`/`$$`, and pre-A5 drift hashes | documented in §4.1 (Unclosed constructs; Adaptation drift after A5); canonical comparison not adopted (it would not help, and would change every stored hash) | doc |
+
+Note: `fork.r4.test.ts` [P5.B.1.ab] (2 MB fork under 1 s) runs at about
+0.9–1.0 s since A5 (the orz-markdown section split of the 2 MB text is most
+of it); L2's parse is skipped for a text with no possible code block, and
+adds no measurable time there.

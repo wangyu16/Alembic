@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { blockKind, decideFile, mergeText, splitBlocks, type FileChangeInput, type FileKind } from "./version-rule";
+import { blockKind, decideFile, mergeBlocks, mergeText, splitBlocks, textParts, type FileChangeInput, type FileKind } from "./version-rule";
 
 const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const decide = (path: string, kind: FileKind, base: string, current: string, incoming: string, extra: Partial<FileChangeInput> = {}) =>
@@ -241,15 +241,22 @@ describe("A5.5 never lose text (property)", () => {
     let s = seed >>> 0;
     return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
   }
-  type Op = { kind: "edit" | "delete" | "insert" | "space" | "break" | "fence"; at: number; token: string };
+  type Op = { kind: "edit" | "delete" | "insert" | "space" | "break" | "fence" | "move" | "duplicate"; at: number; token: string };
+  /** Per block key, how many times each version has it (the auditor's oracle: result = current + incoming − base). */
+  const counts = (t: string) => {
+    const m = new Map<string, number>();
+    for (const p of textParts(t, "md")) m.set(p.key, (m.get(p.key) ?? 0) + 1);
+    return m;
+  };
 
-  it("[A5.5] random concurrent edits: combined keeps every change of both sides; a conflict keeps both versions", async () => {
+  it("[A5.5] random concurrent edits, moves, deletions, duplicates: combined keeps every change of both sides and resurrects or duplicates no block; a conflict keeps both versions", async () => {
     const rand = rng(20261114);
     let combined = 0;
     let conflicts = 0;
     for (let round = 0; round < 300; round++) {
       const n = 3 + Math.floor(rand() * 4);
-      const sections = Array.from({ length: n }, (_, k) => ({ head: `## T${k}{{attrs[#blk-sect${String(k).padStart(4, "0")}]}}`, body: `Body ${k} text.` }));
+      // Every other section carries no id (a move of an id-less block is what audit M2 found written twice).
+      const sections = Array.from({ length: n }, (_, k) => ({ head: k % 2 ? `## T${k}` : `## T${k}{{attrs[#blk-sect${String(k).padStart(4, "0")}]}}`, body: `Body ${k} text.` }));
       const render = (ss: Array<{ head: string; body: string }>) => "# Title\n\nIntro.\n\n" + ss.map((s) => `${s.head}\n\n${s.body}\n\n`).join("");
       const base = render(sections);
       const side = (tag: string) => {
@@ -260,12 +267,14 @@ describe("A5.5 never lose text (property)", () => {
           const r = rand();
           const at = Math.floor(rand() * ss.length);
           const token = `${tag}${round}x${k}`;
-          if (r < 0.45) { ss[at]!.body += ` ${token}`; ops.push({ kind: "edit", at, token }); }
-          else if (r < 0.6) { ops.push({ kind: "delete", at, token: ss[at]!.body }); ss.splice(at, 1); }
-          else if (r < 0.8) { ss.splice(at + 1, 0, { head: `## ${token}`, body: `New ${token}.` }); ops.push({ kind: "insert", at, token }); }
-          else if (r < 0.9) { ss[at]!.body += "   "; ops.push({ kind: "space", at, token: "" }); }
-          else if (r < 0.95) { ss[at]!.head = ss[at]!.head.replace(/^## /, ""); ops.push({ kind: "break", at, token: ss[at]!.head }); }
-          else { ss[at]!.body += `\n\n\`\`\`\n${token}`; ops.push({ kind: "fence", at, token }); }
+          if (r < 0.35) { ss[at]!.body += ` ${token}`; ops.push({ kind: "edit", at, token }); }
+          else if (r < 0.5) { ops.push({ kind: "delete", at, token: ss[at]!.body }); ss.splice(at, 1); }
+          else if (r < 0.65) { ss.splice(at + 1, 0, { head: `## ${token}`, body: `New ${token}.` }); ops.push({ kind: "insert", at, token }); }
+          else if (r < 0.72) { ss[at]!.body += "   "; ops.push({ kind: "space", at, token: "" }); }
+          else if (r < 0.78) { ss[at]!.head = ss[at]!.head.replace(/^## /, ""); ops.push({ kind: "break", at, token: ss[at]!.head }); }
+          else if (r < 0.83) { ss[at]!.body += `\n\n\`\`\`\n${token}`; ops.push({ kind: "fence", at, token }); }
+          else if (r < 0.93) { const [x] = ss.splice(at, 1); ss.splice(Math.floor(rand() * (ss.length + 1)), 0, x!); ops.push({ kind: "move", at, token: "" }); }
+          else { ss.splice(at, 0, { ...ss[at]! }); ops.push({ kind: "duplicate", at, token: "" }); }
         }
         return { text: render(ss), ops };
       };
@@ -290,8 +299,52 @@ describe("A5.5 never lose text (property)", () => {
       // A base section neither side deleted is still there, by its id.
       const deleted = [...c.ops, ...i.ops].filter((o) => o.kind === "delete").map((o) => o.token);
       for (const s of sections) if (!deleted.some((t) => t.startsWith(s.body))) expect(d.write).toContain(s.body);
+      // No block resurrected or duplicated, none lost: per key, result = current + incoming − base (or the
+      // count both sides agree on).
+      const [B, C, I, R] = [base, c.text, i.text, d.write].map(counts) as [Map<string, number>, Map<string, number>, Map<string, number>, Map<string, number>];
+      for (const k of new Set([...B.keys(), ...C.keys(), ...I.keys(), ...R.keys()])) {
+        const [b, cc, ii, rr] = [B, C, I, R].map((m) => m.get(k) ?? 0) as [number, number, number, number];
+        if (cc === ii && rr === cc) continue;
+        expect(rr, `block ${k}: base ${b}, current ${cc}, incoming ${ii}\n${base}\n---\n${c.text}\n---\n${i.text}`).toBe(Math.max(cc + ii - b, 0));
+      }
     }
     expect(combined).toBeGreaterThan(50);
     expect(conflicts).toBeGreaterThan(20);
+  });
+});
+
+describe("A5 audit round 1: moves (§4 rule 5, reorders count as changes to every moved block)", () => {
+  const T = "# Gases\n\nIntro.\n\n";
+  const A = "## A{{attrs[#blk-aaaaaaaa1]}}\n\nAlpha.\n\n";
+  const B = "## B\n\nBeta.\n\n";
+  const Bid = "## B{{attrs[#blk-bbbbbbbb2]}}\n\nBeta.\n\n";
+  const C = "## C\n\nGamma.\n\n";
+
+  it("[A5.5][M1] a move on one side never undoes the other side's deletion (the deleted block is not resurrected)", async () => {
+    expect(mergeBlocks(["A", "B", "C"], ["A", "C"], ["B", "A", "C"])).toBeNull();
+    expect(mergeBlocks(["A", "B", "C", "D"], ["A", "C", "D"], ["A", "C", "D", "B"])).toBeNull();
+    for (const b of [B, Bid]) {
+      const d = await decide("study-guide/u1.md", "sections", T + A + b + C, T + A + C, T + b + A + C);
+      expect(d.outcome).toBe("both-changed");
+    }
+    const S = (n: string) => `<!-- slide -->\n\n## ${n}\n\ntext ${n}\n\n`;
+    const slides = await decide("slides/u1.slides.md", "blocks", S("a") + S("b") + S("c"), S("a") + S("b"), S("c") + S("a") + S("b"));
+    expect(slides.outcome).toBe("both-changed");
+  });
+
+  it("[A5.5][M2] two different moves of the same block never write it twice", async () => {
+    expect(mergeBlocks(["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"])).toBeNull();
+    expect(mergeBlocks(["A", "B", "C"], ["A", "C", "B"], ["C", "A", "B"])).toBeNull();
+    // An edited block moved to different places on both sides.
+    expect(mergeBlocks(["A", "B", "C"], ["C'", "A", "B"], ["A", "C'", "B"])).toBeNull();
+    for (const [c, i] of [[T + A + C + B, T + B + A + C], [T + A + C + B, T + C + A + B]] as const) {
+      const d = await decide("study-guide/u1.md", "sections", T + A + B + C, c, i);
+      expect(d.outcome).toBe("both-changed");
+    }
+  });
+
+  it("[A5.5] the same move made on both sides (a resent move) still lands as one block; a move beside an unrelated edit combines", async () => {
+    expect(mergeBlocks(["A", "B", "C"], ["B", "A", "C"], ["B", "A", "C"])).toEqual(["B", "A", "C"]);
+    expect(mergeBlocks(["A", "B", "C", "D"], ["B", "A", "C", "D"], ["A", "B", "C", "D'"])).toEqual(["B", "A", "C", "D'"]);
   });
 });

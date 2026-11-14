@@ -17,7 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { formatBlockMarker } from "@alembic/package-contract";
 import { forkPackage } from "./adaptation";
-import { codeSpans, matchContainerFence, markdownCodeSpans, openTags } from "./fork-remint";
+import { codeSpans, markdownCodeSpans, openTags } from "./fork-remint";
 import type { PackageFile } from "./store";
 
 const M = formatBlockMarker;
@@ -72,10 +72,6 @@ describe("fork code detection is linear (round 5, P5.B.1.ad)", () => {
   });
 });
 
-/** The pattern the scan replaces (round 4), for the differential test. Short lines only. */
-const OLD_CONTAINER_FENCE =
-  /^((?:[ \t]{0,3}>[ \t]?)*)([ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?([ \t]*)(`{3,}|~{3,})(.*)$/;
-
 /** Deterministic PRNG so a failure reproduces. */
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -86,36 +82,6 @@ function rng(seed: number) {
 }
 
 describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
-  it("[P5.B.1.ad] the fence scan agrees with the round-4 pattern on every short line", () => {
-    const alphabet = [" ", "\t", ">", "`", "~", "-", "*", "+", "1", "9", ".", ")", "x", "\r", " ", "```", "~~~", "> ", "   "];
-    const rand = rng(20261024);
-    const lines = new Set<string>();
-    for (let i = 0; i < 60_000; i++) {
-      const n = Math.floor(rand() * 12);
-      let s = "";
-      for (let k = 0; k < n; k++) s += alphabet[Math.floor(rand() * alphabet.length)];
-      lines.add(s);
-    }
-    for (const extra of ["```", "> ```js", ">    > ```", "     ```", "1. ```", "1234567890. ```", " - ~~~~ x", "```js\r", "> \t```", ">>```", "1)\t```a`b"])
-      lines.add(extra);
-    for (const line of lines) {
-      const old = OLD_CONTAINER_FENCE.exec(line);
-      const cur = matchContainerFence(line);
-      if (old === null) {
-        expect(cur, JSON.stringify(line)).toBeNull();
-        continue;
-      }
-      expect(cur, JSON.stringify(line)).toEqual({
-        quotes: old[1]!,
-        lead: old[2]!,
-        marker: old[3],
-        fence: old[5]!,
-        info: old[6]!,
-      });
-      expect(old[4], JSON.stringify(line)).toBe(""); // the second run was always empty
-    }
-  });
-
   it("[P5.B.1.ad] the open-tag scan agrees with the round-4 patterns", () => {
     const rand = rng(7);
     const parts = ["<code", "<pre", "<script", "<CODE", "<codex", " id='orz-src'", ">", " ", "a", "<", "\n", "</code>"];
@@ -142,6 +108,28 @@ describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
     const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
     expect(out).not.toContain(M("blk-next00000001"));
     expect(out).toContain("## Next{{attrs[#blk-");
+  });
+
+  it("[A5.6][L2] code is orz-markdown's: after a fence the parser closes with an indented closer, links to re-minted ids are rewritten", () => {
+    const A = "blk-aaaaaaaa1";
+    const src = [`## A${M(A)}`, "", "```", "code", "  ```", "", `## B${M("blk-bbbbbbbb2")}`, "", "See [A](#" + A + ") and `#" + A + "`.", ""].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    const fresh = /^## A\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/.exec(out)![1]!;
+    expect(fresh).not.toBe(A);
+    expect(out).toContain(`See [A](#${fresh})`);
+    expect(out).toContain("`#" + A + "`"); // inline code is still code
+  });
+
+  it("[A5.6][L2] code is orz-markdown's: a marker inside a longer fence that holds a shorter one is not touched", () => {
+    const src = [`## A${M(I)}`, "", "````md", "```", `### Ex${M(I)}`, `see #${I}`, "````", "", `Link [A](#${I}).`, ""].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    expect(out.split("\n")[0]).not.toBe(`## A${M(I)}`);
+    expect(out).toContain(`### Ex${M(I)}\nsee #${I}\n`);
+    expect(out).not.toContain(`Link [A](#${I})`);
+    // The code regions are the parser's: the fence, a fence in a container, indented code.
+    const md = ["para `x`", "", "::: info", "```", "in", "```", ":::", "", "    indented", "", "````", "```", "````", ""].join("\n");
+    const spans = markdownCodeSpans(md).map((s) => md.slice(s.start, s.end)).sort();
+    expect(spans).toEqual(["````\n```\n````", "```\nin\n```", "`x`", "    indented"].sort());
   });
 
   it("[P5.B.1.ad] fences inside quotes and lists are still code; a parser heading never is", () => {

@@ -49,7 +49,10 @@ function findAnyBlockMarker(text: string): { index: number; length: number; id: 
 function blockFromHeading(headingText: string, bodyText: string, parserId: string | null): StudyGuideBlock {
   const marker = findAnyBlockMarker(headingText);
   const raw = marker?.id;
-  let title = marker ? headingText.slice(0, marker.index) + headingText.slice(marker.index + marker.length) : headingText;
+  // A well-formed marker that is not the one the parser reads (a heading with two) stays in the title, so its id
+  // is not dropped by a re-parse either (A5 audit L3): serializing writes it back, and the parser's id after it.
+  const unread = marker !== null && parserId !== null && raw !== parserId && BLOCK_ID_PATTERN.test(raw!);
+  let title = marker && !unread ? headingText.slice(0, marker.index) + headingText.slice(marker.index + marker.length) : headingText;
   // The parser's id (explicit `{{attrs[#…]}}` or `{{attrs[id="…"]}}`): its marker is not title text either.
   if (parserId) title = title.replace(`{{attrs[#${parserId}]}}`, "").replace(`{{attrs[id="${parserId}"]}}`, "");
   // An id the parser didn't read (a marker it doesn't take as the heading's attrs) is still the block's: ids are

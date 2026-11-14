@@ -135,4 +135,17 @@ describe("parseStudyGuide reads sections from orz-markdown's splitBlocks (A5.6)"
     expect(blocks).toEqual([{ id: "blk-abcdefgh1234", title: "Heat", body: "body" }]);
     expect(serializeStudyGuide("", blocks)).toBe("## Heat{{attrs[#blk-abcdefgh1234]}}\n\nbody\n");
   });
+
+  it("[A5.6][L3] a heading with two well-formed markers: the one the parser does not read stays in the title, so a re-parse drops no id", () => {
+    const src = "## X{{attrs[#blk-aaaaaaaa1]}}{{attrs[#blk-bbbbbbbb2]}}\n\nt\n";
+    const { blocks } = parseStudyGuide(src);
+    expect(blocks).toHaveLength(1);
+    const ids = [blocks[0]!.id, ...[...blocks[0]!.title.matchAll(/blk-[a-z0-9]+/g)].map((m) => m[0])];
+    expect(ids.sort()).toEqual(["blk-aaaaaaaa1", "blk-bbbbbbbb2"]);
+    // Serialize and read again: the same block, both ids kept.
+    const again = parseStudyGuide(serializeStudyGuide("", blocks));
+    expect(again.blocks).toEqual(blocks);
+    // A malformed marker beside the parser's id is still stripped (its block takes the parser's id).
+    expect(parseStudyGuide("## Y{{attrs[#blk-bad-id]}}{{attrs[#blk-cccccccc3]}}\n").blocks).toEqual([{ id: "blk-cccccccc3", title: "Y", body: "" }]);
+  });
 });

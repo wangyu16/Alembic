@@ -220,16 +220,18 @@ describe("code and links, as the study-guide parser reads them (loop r4, MEDIUM-
       parserIdsFresh(src, out);
     }
 
-    // A heading the parser counts is re-minted even right after a list item's
-    // indented fence, and a fence closed the parser's way (~~~~ by ~~~).
+    // Code is orz-markdown's (A5 audit L2): a fence opened right after a list item (indented less than its
+    // content) and a ~~~~ fence (not closed by ~~~) hold the `##` line, so the parser reads no heading there and
+    // its marker is code, untouched; every heading the parser does read is re-minted.
     for (const src of [
       [`## Intro${M(I)}`, "", "1. Write:", "  ```", `## Example${M("blk-example00001")} see #blk-example00001`, "  ```"],
       [`## Intro${M(I)}`, "", "~~~~", "~~~", `## Ex${M("blk-example00001")}`, "~~~~"],
     ].map((l) => l.join("\n"))) {
       const r = fork([["study-guide/ch1.md", src]]);
       const out = get(r, "study-guide/ch1.md");
-      const ex = newId(r, "study-guide/ch1.md", "blk-example00001");
-      expect(out).toContain(`${M(ex)}`);
+      expect(r.lineage.some((l) => l.sourceBlockId === "blk-example00001")).toBe(false);
+      expect(out).toContain(M("blk-example00001"));
+      expect(out.split("\n")[0]).toBe(`## Intro${M(newId(r, "study-guide/ch1.md", I))}`);
       parserIdsFresh(src, out);
     }
   });

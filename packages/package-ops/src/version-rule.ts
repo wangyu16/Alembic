@@ -177,9 +177,39 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
     return xs.every((w, k) => w === ys[k]);
   };
   const hc = ac.hunks;
-  // The same change made on both sides (a resent edit) is not a conflict (G2 finding 2).
-  const hi = ai.hunks.filter((y) => !hc.some((x) => same(x, y)));
+  // Moves (§4 rule 5: "reorders count as changes to every moved block"). The alignment shows a move as a
+  // deletion plus an insertion of the same key elsewhere; a base block a side deletes and re-inserts is moved
+  // by that side. A deletion of it on the other side is then not "the same change" (A5 audit M1: a move must
+  // not undo the other side's deletion), nor is a different move of it (M2: written twice).
+  const movedBy = (hunks: readonly Hunk[], side: readonly string[]) => {
+    const inserted = new Set(hunks.flatMap((h) => keysOf(h, side)));
+    const moved = new Set<number>();
+    for (const h of hunks) for (let p = h.start; p < h.end; p++) if (inserted.has(base[p]!)) moved.add(p);
+    return moved;
+  };
+  const movedC = movedBy(hc, current);
+  const movedI = movedBy(ai.hunks, incoming);
+  const carrying = (hunks: readonly Hunk[], side: readonly string[], key: string) => hunks.filter((h) => keysOf(h, side).includes(key));
+  /** Both sides moved base block `p` the same way (a resent move): deleted on both, re-inserted by the same hunks. */
+  const sameMove = (p: number) => {
+    if (!movedC.has(p) || !movedI.has(p)) return false;
+    const xs = carrying(hc, current, base[p]!);
+    const ys = carrying(ai.hunks, incoming, base[p]!);
+    return xs.length === ys.length && xs.every((x, k) => same(x, ys[k]!));
+  };
+  /** The moved base blocks a hunk touches: one it deletes or replaces, or one whose key it inserts. */
+  const movesIn = (h: Hunk, side: readonly string[]) => {
+    const keys = new Set(keysOf(h, side));
+    return [...new Set([...movedC, ...movedI])].filter((p) => (p >= h.start && p < h.end) || keys.has(base[p]!));
+  };
+  // The same change made on both sides (a resent edit) is not a conflict (G2 finding 2), unless it is part of
+  // a move that the other side did not make the same way.
+  const hi = ai.hunks.filter((y) => !(hc.some((x) => same(x, y)) && movesIn(y, incoming).every(sameMove)));
   for (const a of hc) for (const b of hi) if (conflicts(a, b)) return null;
+  // The same block inserted by both sides in different ways (a different move of an edited block, or the same
+  // new block in two places) would be written twice: a conflict.
+  const insertedC = new Set(hc.flatMap((h) => keysOf(h, current)));
+  if (hi.some((y) => keysOf(y, incoming).some((k) => insertedC.has(k)))) return null;
   const all = [...hc.map((h) => ({ ...h, side: "current" as const })), ...hi.map((h) => ({ ...h, side: "incoming" as const }))].sort(
     (x, y) => x.start - y.start || x.end - y.end || (x.side === y.side ? 0 : x.side === "current" ? -1 : 1),
   );
