@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { runPublish, SqlPublishStore } from "@alembic/package-ops";
 import { FakePublic, working } from "../../../../packages/package-ops/src/publish-fakes";
-import { asRole, freshDatabase, listPackage, seedPackage, seedUser } from "./discovery-pglite";
+import { asRole, freshDatabase, listPackage, seedDoc, seedPackage, seedUser } from "./discovery-pglite";
 
 let db: PGlite;
 let owner: string;
@@ -263,7 +263,8 @@ describe("DV.7 old listings and v3 listings coexist until the cut-over", () => {
 describe("DV.8 mechanism stays closed", () => {
   it("the v3 helpers are not callable by the API roles", async () => {
     for (const fn of ["discovery_v3_listable(text)", "discovery_refresh_v3(text)", "discovery_v3_adaptations(text)",
-      "discovery_v3_recount(text)", "discovery_v3_last_run(text)"]) {
+      "discovery_v3_recount(text)", "discovery_v3_last_run(text)", "discovery_v3_original(text)",
+      "discovery_v3_refresh_copies(text)", "discovery_v3_refresh_failed(text)"]) {
       for (const role of ["anon", "authenticated"]) {
         const ok = (await db.query<{ ok: boolean }>(`select has_function_privilege($1, $2, 'execute') ok`, [role, `public.${fn}`])).rows[0]!.ok;
         expect(ok, `${role} ${fn}`).toBe(false);
@@ -281,5 +282,183 @@ describe("DV.8 mechanism stays closed", () => {
     } finally {
       await db.query(`alter table public.discovery_courses drop constraint dv8_probe`);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Audit round 1 (spec §9). Each finding is a probe bound to a claim.
+// ---------------------------------------------------------------------------
+const linkCopy = (copy: Course, orig: Course, title: string, upstreamOwner: string | null = orig.owner) =>
+  sql.query(
+    `insert into public.course_upstreams (package_id, upstream_id, upstream_title, upstream_owner, adapted_by, adapted_public_sha, adopted_licence, licence)
+     values ($1, $2, $3, $4, $5, $6, 'CC-BY-4.0', 'CC-BY-4.0')`, [copy.id, orig.id, title, upstreamOwner, copy.owner, "b".repeat(40)]);
+const pendingFor = async (ids: string[]) =>
+  (await db.query<{ n: number }>(`select count(*)::int n from public.discovery_pending where package_id = any($1)`, [ids])).rows[0]!.n;
+
+describe("audit r1 M1 (DV.6): 'adapted from' is what the original published, never the copy's own record", () => {
+  it("title, website and owner come from the original's listing; an unlisted original is 'another course'", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const copy = await newCourse(other);
+    // The copy's record carries an unpublished working title and a wrong owner (upstream.json is the copy's to edit).
+    await linkCopy(copy, orig, "Unpublished Working Rename", other);
+    await publish(copy);
+    expect(await policyRow(copy.id)).toMatchObject({
+      adapted_from_package_id: orig.id, adapted_from_title: "Gas Laws for Everyone",
+      adapted_from_url: `https://educator.github.io/${orig.id}-site/`, adapted_from_attribution: "Dr. Ada Owner",
+    });
+    // The original publishes a new title: the copy's credit follows.
+    await publish(orig, { over: { title: "Gas Laws, Revised" } });
+    expect((await policyRow(copy.id))!["adapted_from_title"]).toBe("Gas Laws, Revised");
+    // The original leaves Discover: the copy names no title, website or owner of it.
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [orig.id]);
+    expect(await policyRow(copy.id)).toMatchObject({
+      adapted_from_package_id: orig.id, adapted_from_title: null, adapted_from_url: null, adapted_from_attribution: null,
+    });
+    await db.query(`update public.packages set archived_at = null where id = $1`, [orig.id]);
+    expect((await policyRow(copy.id))!["adapted_from_title"]).toBe("Gas Laws, Revised");
+  });
+
+  it("an original that never published: no title from the copy's record", async () => {
+    const orig = await newCourse();
+    const copy = await newCourse(other);
+    await linkCopy(copy, orig, "Secret Working Title");
+    await publish(copy);
+    const row = (await policyRow(copy.id))!;
+    expect(row["adapted_from_title"]).toBeNull();
+    expect(JSON.stringify(row)).not.toContain("Secret Working Title");
+  });
+});
+
+describe("audit r1 M2 (DV.3, DV.8): a v3 listing is repaired", () => {
+  it("DV.3 a full rebuild recreates a lost v3 listing", async () => {
+    const c = await newCourse();
+    await publish(c);
+    await db.query(`delete from public.discovery_courses where package_id = $1`, [c.id]);
+    expect(await policyRow(c.id)).toBeUndefined();
+    const report = (await sql.query<{ package_id: string; ok: boolean }>(`select * from public.discovery_rebuild_report()`)).rows;
+    expect(report.find((r) => r.package_id === c.id)?.ok).toBe(true);
+    expect(await policyRow(c.id)).toMatchObject({ title: "Gas Laws for Everyone", chapter_titles: ["Boyle and Charles"] });
+  });
+
+  it("DV.8 a failed refresh at a later Publish takes the old listing down and queues a retry that repairs it", async () => {
+    const c = await newCourse();
+    await publish(c, { over: { units: [{ slug: "ch1", title: "Withdrawnchapter" }] } });
+    expect((await policyRow(c.id))!["chapter_titles"]).toEqual(["Withdrawnchapter"]);
+    await db.query(`alter table public.discovery_courses add constraint dv8_r1 check (title <> 'Refresh Fails Once') not valid`);
+    try {
+      await publish(c, { over: { title: "Refresh Fails Once" } });
+    } finally {
+      await db.query(`alter table public.discovery_courses drop constraint dv8_r1`);
+    }
+    expect(await policyRow(c.id)).toBeUndefined(); // never the stale listing
+    expect((await search("withdrawnchapter")).map((r) => r["package_id"])).not.toContain(c.id);
+    expect(await pendingFor([c.id])).toBe(1);
+    await sql.query(`select public.discovery_flush_pending(50)`);
+    expect(await policyRow(c.id)).toMatchObject({ title: "Refresh Fails Once", chapter_titles: ["Boyle and Charles"] });
+    expect(await pendingFor([c.id])).toBe(0);
+  });
+});
+
+describe("audit r1 L1 (DV.6): only listed copies are counted", () => {
+  it("a copy with a licence that isn't open, an unpublished copy and a leak-paused copy don't count", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const closed = await newCourse(other);
+    await linkCopy(closed, orig, "Gas Laws for Everyone");
+    await publish(closed, { over: { license: "ALL-RIGHTS-RESERVED" } });
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(0);
+    const open = await newCourse(other);
+    await linkCopy(open, orig, "Gas Laws for Everyone");
+    await publish(open);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(1);
+    await sql.query(`insert into public.course_watch (package_id, leak_paths, leak_commits, leak_found_at) values ($1, '{private/x.md}', '{${"a".repeat(40)}}', now())`, [open.id]);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(0);
+    await sql.query(`update public.course_watch set leak_closed_at = now() where package_id = $1`, [open.id]);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(1);
+    await db.query(`update public.packages set public_repo = null where id = $1`, [open.id]);
+    expect((await policyRow(orig.id))!["adaptation_count"]).toBe(0);
+  });
+});
+
+describe("audit r1 L3 (DV.1): the owner's credit follows a name change", () => {
+  it("renaming the owner refreshes their listings and the credit their copies show", async () => {
+    const someone = await seedUser(db, "renamer");
+    await db.query(`update public.profiles set display_name = 'Before Name' where id = $1`, [someone]);
+    const orig = await newCourse(someone);
+    await publish(orig);
+    const copy = await newCourse(other);
+    await linkCopy(copy, orig, "Gas Laws for Everyone");
+    await publish(copy);
+    expect((await policyRow(orig.id))!["course_context"]).toMatchObject({ instructor: "Before Name" });
+    await db.query(`update public.profiles set display_name = 'After Name' where id = $1`, [someone]);
+    expect((await policyRow(orig.id))!["course_context"]).toMatchObject({ instructor: "After Name" });
+    expect((await policyRow(copy.id))!["adapted_from_attribution"]).toBe("After Name");
+    expect((await search("after name")).map((r) => r["package_id"])).toContain(orig.id);
+  });
+});
+
+describe("audit r1 L4 (DV.6): the lineage trigger fires only on what the listing reads", () => {
+  it("bookkeeping updates of course_upstreams refresh nothing; a changed link does", async () => {
+    const orig = await newCourse();
+    await publish(orig);
+    const copy = await newCourse(other);
+    await linkCopy(copy, orig, "Gas Laws for Everyone");
+    const probe = async (set: string) => {
+      await db.query(`begin`);
+      try {
+        // Every refresh in this transaction is queued instead of run, so the queue shows what fired.
+        await db.query(`select set_config('alembic.discovery_cancelled', 'on', true)`);
+        await sql.query(`update public.course_upstreams set ${set} where package_id = $1`, [copy.id]);
+        return await pendingFor([copy.id, orig.id]);
+      } finally {
+        await db.query(`rollback`);
+      }
+    };
+    // The listing reads only the link (upstream_id); the record's title, owner, licence and checks are not read.
+    expect(await probe(`checked_public_sha = '${"d".repeat(40)}', licence = 'CC-BY-SA-4.0', upstream_title = 'Renamed Record', upstream_owner = null`)).toBe(0);
+    expect(await probe(`upstream_id = 'pkg-somewhere-else'`)).toBe(2);
+  });
+});
+
+describe("audit r1 L5 (DV.3): an old element row of a v3 course is never public", () => {
+  it("a leftover discovery_elements row is neither readable nor searchable", async () => {
+    const c = await newCourse();
+    await publish(c);
+    const doc = await seedDoc(db, { packageId: c.id, description: "Leftoverelement curve figure" });
+    await db.query(
+      `insert into public.discovery_elements (doc_id, package_id, repo, space, kind, permalink_class, path, title, license, package_title, listed_at, updated_at, fingerprint, search_text, search_vector)
+       select d.doc_id, d.package_id, 'public', d.space, d.kind, d.permalink_class, d.path, 'Leftoverelement curve figure', 'CC-BY-4.0', 'x', now(), now(), 'f',
+              'Leftoverelement curve figure', to_tsvector('english', 'Leftoverelement curve figure')
+       from public.documents d where d.doc_id = $1
+       on conflict (doc_id) do nothing`, [doc]);
+    expect((await db.query(`select 1 from public.discovery_elements where doc_id = $1`, [doc])).rows.length).toBe(1);
+    const read = await asRole(db, "anon", () => db.query(`select doc_id from public.discovery_elements where doc_id = $1`, [doc]));
+    expect(read.rows).toEqual([]);
+    const found = await asRole(db, "anon", () => db.query<{ doc_id: string }>(`select doc_id from public.discovery_search_elements(p_q => 'leftoverelement')`));
+    expect(found.rows.map((r) => r.doc_id)).not.toContain(doc);
+  });
+});
+
+describe("audit r1 L6 (DV.7): an old consent row of a v3 course stays private", () => {
+  it("the public can't read a leftover 'List publicly' row of a listed v3 course", async () => {
+    const c = await newCourse();
+    await listPackage(db, c.id, owner);
+    await publish(c);
+    expect(await listed(c.id)).toBe(true);
+    const read = await asRole(db, "anon", () => db.query(`select package_id from public.portal_registrations where package_id = $1`, [c.id]));
+    expect(read.rows).toEqual([]);
+  });
+});
+
+describe("audit r1 cost (DV.8): listings carry their own flag; the latest-run lookup is indexed", () => {
+  it("a v3 listing is flagged listed; an old-model one is not; the run index exists", async () => {
+    const c = await newCourse();
+    await publish(c);
+    expect((await db.query<{ listed: boolean | null }>(`select listed from public.discovery_courses where package_id = $1`, [c.id])).rows[0]!.listed).toBe(true);
+    const old = await seedPackage(db, { owner, title: "Flag Oldmodel Course", listed: true });
+    expect((await db.query<{ listed: boolean | null }>(`select listed from public.discovery_courses where package_id = $1`, [old])).rows[0]!.listed).toBeNull();
+    const idx = (await db.query<{ def: string }>(`select indexdef def from pg_indexes where tablename = 'publish_runs' and indexname = 'publish_runs_committed'`)).rows[0];
+    expect(idx?.def).toMatch(/\(package_id, committed_at DESC/);
   });
 });

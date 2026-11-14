@@ -18,7 +18,8 @@
 --   2. discovery_v3_listable(id): v3, not archived, a recorded public copy,
 --      the latest committed run's public manifest with a title and an open
 --      licence, a website built at least once, and no open leak (course_watch,
---      0094). discovery_course_listable (the read policy) asks it for v3.
+--      0094). The projector asks it; the read policy checks the row the
+--      projector wrote plus the live conditions (audit r1, cost).
 --   3. discovery_refresh_v3(id): the course row from the public manifest
 --      (title; details description / subject / level / audience; licence;
 --      units' titles), the website address, the owner's name as credit, the
@@ -37,8 +38,24 @@
 -- Old (v2) listings and v3 listings coexist in the one table until the
 -- cut-over (A1).
 --
--- GRANTS. New helpers closed to the API roles (rpc-limits inventory
--- unchanged); discovery_course_listable keeps its grants (create or replace).
+-- AUDIT ROUND 1 (spec §9), folded in here (not applied anywhere yet):
+--   M1 "adapted from" is the original as it is listed (discovery_v3_original),
+--      never the copy's own record; copies follow a change of the original.
+--   M2 a failed v3 refresh takes the listing down and queues the course
+--      (discovery_v3_refresh_failed, from the best-effort wrapper, the
+--      deferred drain and the rebuild); the rebuild includes v3 courses.
+--   L1 only listed copies are counted.  L3 a rename refreshes the owner's
+--      listings (profiles trigger).  L4 the lineage trigger fires only when the
+--      link changes.  L5 element rows of v3 courses are never public (+ sweep).
+--   L6 an old consent row of a v3 course is not public
+--      (discovery_consent_listable in the portal_registrations read policy).
+--   Cost: discovery_courses.listed + publish_runs_committed index; the read
+--      policy and search check only the live conditions per row.
+--
+-- GRANTS. New helpers closed to the API roles; discovery_course_listable and
+-- discovery_element_listable keep their grants (create or replace). One new
+-- policy predicate, discovery_consent_listable, is executable by anon and
+-- authenticated (a read policy calls it; rpc-limits inventory updated).
 --
 -- READ-ONLY PRE-CHECK: none. DEPLOY ORDER: after 0094 (course_watch) and
 -- 0095; before the worker/web code that writes publish_runs.public_manifest.
@@ -50,6 +67,19 @@
 -- ---------------------------------------------------------------------------
 alter table public.publish_runs add column if not exists public_manifest jsonb
   check (public_manifest is null or (jsonb_typeof(public_manifest) = 'object' and length(public_manifest::text) <= 200000));
+
+-- Audit r1 (cost): the latest committed run of a course, by index.
+create index if not exists publish_runs_committed
+  on public.publish_runs (package_id, committed_at desc nulls last, created_at desc)
+  where status in ('committed', 'site-built', 'site-failed') and public_sha is not null;
+
+-- Audit r1 (cost): true on a row the v3 projector wrote (the course passed
+-- discovery_v3_listable at its last refresh; a course that no longer passes has
+-- no row: the projector deletes it, and a failed refresh deletes it too, §4b).
+-- Null on an old-model row (its rule is checked live, as before). Search, the
+-- facets and the read policy read this flag plus the cheap live conditions
+-- (archive, public copy, leak) instead of re-deriving the whole v3 rule per row.
+alter table public.discovery_courses add column if not exists listed boolean;
 
 -- ---------------------------------------------------------------------------
 -- 2. Listability of a v3 course.
@@ -100,8 +130,12 @@ as $$
   )
 $$;
 
--- The read policy's predicate: v3 courses by their own rule, the rest as
--- 0025_loop_r1_2 (unchanged).
+-- The read policy's predicate (also discovery_course_matches' live set).
+-- v3: a row the v3 projector wrote (listed) and, live, not archived, a public
+-- copy recorded, no open leak: what can change without a Publish is checked
+-- here; what only a Publish changes (licence, title, website built) was
+-- checked by the projector (audit r1, cost). Old model: 0025_loop_r1_2's rule,
+-- unchanged.
 create or replace function public.discovery_course_listable(p_package_id text)
 returns boolean
 language sql
@@ -109,25 +143,56 @@ stable
 security definer
 set search_path = ''
 as $$
-  select case
-    when exists (select 1 from public.packages v
-                 where v.id = p_package_id and v.manifest ->> 'schemaVersion' = '3')
-      then public.discovery_v3_listable(p_package_id)
-    else exists (
-      select 1
-      from public.packages p
-      join public.portal_registrations r on r.package_id = p.id and r.owner_id = p.owner_id
-      where p.id = p_package_id
-        and p.storage = 'github'
+  select coalesce((
+    select case
+      when p.manifest ->> 'schemaVersion' = '3' then
+        p.archived_at is null
+        and coalesce(p.public_repo ->> 'owner', '') <> ''
+        and coalesce(p.public_repo ->> 'name', '') <> ''
+        and exists (select 1 from public.discovery_courses c where c.package_id = p.id and c.listed)
+        and not exists (select 1 from public.course_watch w
+                        where w.package_id = p.id
+                          and w.leak_found_at is not null and w.leak_closed_at is null)
+      else
+        p.storage = 'github'
         and p.archived_at is null
         and public.discovery_open_license(p.manifest ->> 'license')
         and coalesce(p.public_repo ->> 'owner', '') <> ''
         and coalesce(p.public_repo ->> 'name', '') <> ''
-    )
-  end
+        and exists (select 1 from public.portal_registrations r
+                    where r.package_id = p.id and r.owner_id = p.owner_id)
+    end
+    from public.packages p
+    where p.id = p_package_id
+  ), false)
 $$;
 
--- Published copies made by other people (course_upstreams; not archived).
+-- Audit r1 (L6): the old "List publicly" consent row is public only for an
+-- old-model course; a leftover row of a v3 course stays its owner's.
+create or replace function public.discovery_consent_listable(p_package_id text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select not exists (select 1 from public.packages v
+                     where v.id = p_package_id and v.manifest ->> 'schemaVersion' = '3')
+     and public.discovery_course_listable(p_package_id)
+$$;
+revoke all on function public.discovery_consent_listable(text) from public;
+grant execute on function public.discovery_consent_listable(text) to anon, authenticated, service_role;
+
+drop policy if exists "public reads listable courses" on public.portal_registrations;
+create policy "public reads listable courses" on public.portal_registrations
+  for select using (
+    public.discovery_consent_listable(package_id)
+    or public.caller_owns_package(package_id)
+  );
+
+-- Copies made by other people that are listed themselves (audit r1, L1: an
+-- unlisted copy, a copy whose licence isn't open, or a leak-paused copy is not
+-- counted).
 create or replace function public.discovery_v3_adaptations(p_package_id text)
 returns integer
 language sql
@@ -140,11 +205,71 @@ as $$
   join public.packages c on c.id = u.package_id
   join public.packages o on o.id = p_package_id
   where u.upstream_id = p_package_id
-    and c.archived_at is null
     and c.owner_id is distinct from o.owner_id
-    and exists (select 1 from public.publish_runs r
-                where r.package_id = c.id and r.status in ('committed', 'site-built', 'site-failed')
-                  and r.public_sha is not null)
+    and public.discovery_v3_listable(c.id)
+$$;
+
+-- What a copy names as its original (audit r1, M1): only what the original's
+-- last Publish put on Discover — its public manifest's title, its website, its
+-- owner's name — and only while the original is listed itself. Otherwise
+-- nothing ("Adapted from another course"): never the copy's own record
+-- (course_upstreams.upstream_title is the copy's to edit, and may be the
+-- original's unpublished working title).
+create or replace function public.discovery_v3_original(p_upstream_id text,
+  out title text, out url text, out owner_name text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_repo jsonb;
+begin
+  if p_upstream_id is null or not public.discovery_v3_listable(p_upstream_id) then
+    return;
+  end if;
+  select left(btrim(l.public_manifest ->> 'title'), 500) into title from public.discovery_v3_last_run(p_upstream_id) l;
+  select left(nullif(btrim(coalesce(nullif(btrim(op.display_name), ''), op.github_username, '')), ''), 500), o.public_repo
+    into owner_name, v_repo
+  from public.packages o
+  left join public.profiles op on op.id = o.owner_id
+  where o.id = p_upstream_id;
+  select left(s.results -> 'site' ->> 'url', 500) into url
+  from public.publish_runs s
+  where s.package_id = p_upstream_id and s.status = 'site-built'
+    and coalesce(s.results -> 'site' ->> 'url', '') like 'https://%'
+  order by s.committed_at desc nulls last, s.created_at desc
+  limit 1;
+  url := coalesce(url, left('https://' || lower(v_repo ->> 'owner') || '.github.io/' || (v_repo ->> 'name') || '/', 500));
+end;
+$$;
+
+-- A course's listing changed what its copies show of it (title, website, owner,
+-- listed or not): refresh its copies' listings. Bounded: the first 20 now, the
+-- rest through the pending queue (drained in the background).
+create or replace function public.discovery_v3_refresh_copies(p_package_id text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id text;
+  v_n integer := 0;
+begin
+  for v_id in
+    select u.package_id from public.course_upstreams u
+    where u.upstream_id = p_package_id
+    order by u.package_id
+  loop
+    v_n := v_n + 1;
+    if v_n <= 20 then
+      perform public.discovery_refresh_safe(v_id, false, '{}');
+    else
+      perform public.discovery_pend(v_id, false, '{}');
+    end if;
+  end loop;
+end;
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -177,12 +302,13 @@ declare
   v_up_id text;
   v_up_title text;
   v_up_owner text;
-  v_up_repo jsonb;
   v_up_url text;
   v_owner text;
   v_repo text;
   v_fingerprint text;
   v_upstream text;
+  v_before text;
+  v_after text;
 begin
   if p_package_id is null then
     return;
@@ -200,11 +326,17 @@ begin
   delete from public.discovery_elements where package_id = p_package_id;
 
   select u.upstream_id into v_upstream from public.course_upstreams u where u.package_id = p_package_id;
+  -- What its copies show of it, before (audit r1, M1: they follow a change).
+  select row(c.title, c.site_url, c.course_context ->> 'instructor')::text into v_before
+  from public.discovery_courses c where c.package_id = p_package_id;
 
   select * into v_pkg from public.packages where id = p_package_id;
   if not found or not public.discovery_v3_listable(p_package_id) then
     delete from public.discovery_courses where package_id = p_package_id;
     perform public.discovery_v3_recount(v_upstream);
+    if v_before is not null then
+      perform public.discovery_v3_refresh_copies(p_package_id);
+    end if;
     return;
   end if;
 
@@ -245,17 +377,11 @@ begin
     'audience', nullif(v_audience, ''),
     'instructor', nullif(v_author, '')));
 
-  -- Adapted from (course_upstreams; the credit outlives the original's row).
-  select u.upstream_id, left(u.upstream_title, 500),
-         left(btrim(coalesce(nullif(btrim(op.display_name), ''), op.github_username, '')), 500),
-         o.public_repo
-    into v_up_id, v_up_title, v_up_owner, v_up_repo
-  from public.course_upstreams u
-  left join public.profiles op on op.id = u.upstream_owner
-  left join public.packages o on o.id = u.upstream_id
-  where u.package_id = p_package_id;
-  v_up_url := case when coalesce(v_up_repo ->> 'owner', '') <> '' and coalesce(v_up_repo ->> 'name', '') <> ''
-                   then 'https://' || lower(v_up_repo ->> 'owner') || '.github.io/' || (v_up_repo ->> 'name') || '/' end;
+  -- Adapted from (course_upstreams: the link only). Title, website and owner
+  -- are the original's as it is listed, or none (audit r1, M1).
+  v_up_id := v_upstream;
+  select o.title, o.url, o.owner_name into v_up_title, v_up_url, v_up_owner
+  from public.discovery_v3_original(v_upstream) o;
 
   v_owner := v_pkg.public_repo ->> 'owner';
   v_repo := v_pkg.public_repo ->> 'name';
@@ -270,7 +396,7 @@ begin
     chapter_count, element_count, adapted_from_package_id, adapted_from_title,
     adapted_from_url, adapted_from_attribution, adaptation_count,
     public_repo_url, site_url, listed_at, updated_at, completeness,
-    fingerprint, search_text, search_vector
+    fingerprint, search_text, search_vector, listed
   ) values (
     p_package_id, v_title, v_description, '{}', v_chapters, '{}',
     v_discipline, v_level, v_context, v_license, 'unknown',
@@ -284,7 +410,8 @@ begin
     left(concat_ws(' ', v_title, array_to_string(v_chapters, ' '), v_discipline, v_level, nullif(v_audience, '')), 4000),
     setweight(to_tsvector('english', v_title), 'A')
       || setweight(to_tsvector('english', concat_ws(' ', array_to_string(v_chapters, ' '), v_discipline, v_level)), 'B')
-      || setweight(to_tsvector('english', concat_ws(' ', v_description, nullif(v_audience, ''), nullif(v_author, ''))), 'C')
+      || setweight(to_tsvector('english', concat_ws(' ', v_description, nullif(v_audience, ''), nullif(v_author, ''))), 'C'),
+    true
   )
   on conflict (package_id) do update set
     title = excluded.title,
@@ -312,12 +439,19 @@ begin
     fingerprint = excluded.fingerprint,
     search_text = excluded.search_text,
     search_vector = excluded.search_vector,
+    listed = excluded.listed,
     projected_at = now()
-  where (dc.fingerprint, dc.adaptation_count, dc.listed_at, dc.updated_at, dc.element_count, dc.completeness)
+  where (dc.fingerprint, dc.adaptation_count, dc.listed_at, dc.updated_at, dc.element_count, dc.completeness, dc.listed)
     is distinct from
-        (excluded.fingerprint, excluded.adaptation_count, excluded.listed_at, excluded.updated_at, excluded.element_count, excluded.completeness);
+        (excluded.fingerprint, excluded.adaptation_count, excluded.listed_at, excluded.updated_at, excluded.element_count, excluded.completeness, excluded.listed);
 
   perform public.discovery_v3_recount(v_upstream);
+
+  select row(c.title, c.site_url, c.course_context ->> 'instructor')::text into v_after
+  from public.discovery_courses c where c.package_id = p_package_id;
+  if v_after is distinct from v_before then
+    perform public.discovery_v3_refresh_copies(p_package_id);
+  end if;
 end;
 $$;
 
@@ -716,6 +850,288 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 4b. Repair (audit r1, M2). A v3 refresh that fails (best effort: the write
+--     that triggered it still commits) takes the course's listing down — never
+--     an out-of-date listing (a licence closed, a chapter withdrawn) — and
+--     queues the course in discovery_pending, so the existing drain
+--     (discovery_flush_pending, pg_cron) projects it again. The best-effort
+--     wrapper and the deferred drain (0029_loop_r2c_1, verbatim, one line
+--     each marked "v3") call it; a full rebuild includes every v3 course with
+--     a committed Publish.
+-- ---------------------------------------------------------------------------
+create or replace function public.discovery_v3_refresh_failed(p_package_id text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if p_package_id is null or not exists (select 1 from public.packages v
+       where v.id = p_package_id and v.manifest ->> 'schemaVersion' = '3') then
+    return;
+  end if;
+  delete from public.discovery_courses where package_id = p_package_id;
+  perform public.discovery_pend(p_package_id, false, '{}');
+exception when others then
+  raise warning 'discovery: could not queue the v3 refresh of %: %', p_package_id, sqlerrm;
+end;
+$$;
+
+create or replace function public.discovery_refresh_safe(
+  p_package_id text,
+  p_content_changed boolean default false,
+  p_doc_ids text[] default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if p_package_id is null then
+    return;
+  end if;
+  if coalesce(current_setting('alembic.discovery_defer', true), '') = 'on' then
+    begin
+      insert into public.discovery_refresh_queue as q (txid, package_id, content, doc_ids)
+      values (txid_current(), p_package_id, coalesce(p_content_changed, false), p_doc_ids)
+      on conflict (txid, package_id) do update set
+        content = q.content or excluded.content,
+        doc_ids = case
+          when q.doc_ids is null or excluded.doc_ids is null then null
+          else array(select distinct u from unnest(q.doc_ids || excluded.doc_ids) as u order by u)
+        end;
+      return;
+    exception when others then
+      raise warning 'discovery: could not defer the refresh of %: %', p_package_id, sqlerrm;
+      -- fall through: refresh now
+    end;
+  end if;
+  begin
+    perform public.discovery_refresh_bounded(p_package_id, p_content_changed, p_doc_ids);
+  exception
+    when query_canceled then
+      perform set_config('alembic.discovery_cancelled', 'on', true);
+      perform public.discovery_pend(p_package_id, p_content_changed, p_doc_ids);
+      perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+      raise warning 'discovery: refresh of % cancelled; queued', p_package_id;
+    when others then
+      raise warning 'discovery: refresh of % failed: %', p_package_id, sqlerrm;
+      perform public.discovery_v3_refresh_failed(p_package_id); -- v3
+  end;
+end;
+$$;
+
+create or replace function public.discovery_drain_queue()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+  v_n integer := 0;
+begin
+  if txid_current_if_assigned() is null then
+    return 0; -- nothing written, so nothing queued
+  end if;
+  for r in
+    with q as (
+      delete from public.discovery_refresh_queue
+      where txid = txid_current()
+      returning package_id, content, doc_ids
+    )
+    select * from q order by package_id
+  loop
+    begin
+      perform public.discovery_refresh_bounded(r.package_id, r.content, r.doc_ids);
+    exception
+      when query_canceled then
+        perform set_config('alembic.discovery_cancelled', 'on', true);
+        perform public.discovery_pend(r.package_id, r.content, r.doc_ids);
+        perform public.discovery_v3_refresh_failed(r.package_id); -- v3
+        raise warning 'discovery: refresh of % cancelled; queued', r.package_id;
+      when others then
+        raise warning 'discovery: refresh of % failed: %', r.package_id, sqlerrm;
+        perform public.discovery_v3_refresh_failed(r.package_id); -- v3
+    end;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end;
+$$;
+
+-- 0029_loop_r2c_1 §6, with v3 courses with a committed Publish among the
+-- candidates (and a failed one queued, as above). Marked "v3".
+create or replace function public.discovery_rebuild_report()
+returns table (package_id text, ok boolean, error text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id text;
+begin
+  perform set_config('alembic.discovery_nolock', 'on', true);
+  delete from public.discovery_courses c where not public.discovery_course_listable(c.package_id);
+  delete from public.discovery_elements e where not public.discovery_element_listable(e.doc_id);
+  for v_id in
+    select p.id
+    from public.packages p
+    where (p.storage = 'github'
+      and p.archived_at is null
+      and (
+        exists (select 1 from public.portal_registrations r where r.package_id = p.id)
+        or exists (select 1 from public.documents d where d.package_id = p.id and d.discoverable)
+      ))
+      -- v3: every course with a committed Publish
+      or (p.manifest ->> 'schemaVersion' = '3'
+          and p.archived_at is null
+          and exists (select 1 from public.publish_runs r
+                      where r.package_id = p.id and r.status in ('committed', 'site-built', 'site-failed')
+                        and r.public_sha is not null))
+    order by p.id
+  loop
+    begin
+      perform public.discovery_refresh_package(v_id, false);
+      delete from public.discovery_pending q where q.package_id = v_id;
+      package_id := v_id; ok := true; error := null;
+    exception when others then
+      raise warning 'discovery: rebuild of % failed: %', v_id, sqlerrm;
+      perform public.discovery_v3_refresh_failed(v_id); -- v3
+      package_id := v_id; ok := false; error := left(sqlerrm, 500);
+    end;
+    return next;
+  end loop;
+  -- what is left pending belongs to packages that are no longer candidates
+  delete from public.discovery_pending q
+  where not exists (select 1 from public.packages p where p.id = q.package_id);
+  perform set_config('alembic.discovery_nolock', 'off', true);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 4c. Old element rows of a v3 course are never public (audit r1, L5): a v3
+--     course's shared figures and sections are listed from shared_elements.
+--     discovery_element_listable (0022) and discovery_element_matches (0035),
+--     verbatim with one line each marked "v3"; and a one-time sweep.
+-- ---------------------------------------------------------------------------
+create or replace function public.discovery_element_listable(p_doc_id text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.documents d
+    join public.packages p on p.id = d.package_id
+    where d.doc_id = p_doc_id
+      and d.discoverable
+      and not d.tombstoned
+      and d.repo = 'public'
+      and d.space not in ('private', 'current')
+      and p.storage = 'github'
+      and p.archived_at is null
+      and coalesce(p.manifest ->> 'schemaVersion', '') <> '3' -- v3
+  )
+$$;
+
+-- (load pg_trgm so its setting below is known, as 0035)
+select extensions.similarity('a', 'a');
+
+create or replace function public.discovery_element_matches(p_q text)
+returns table (doc_id text, path text, relevance double precision)
+language sql
+stable
+security definer
+set search_path = ''
+set pg_trgm.word_similarity_threshold = 0.45
+as $$
+  with q as materialized (
+    select v.q, v.q <> '' as has_q,
+           case when v.q <> '' then websearch_to_tsquery('english', v.q) end as web,
+           public.discovery_prefix_query(v.q) as prefix,
+           (select count(*) from public.discovery_query_words(v.q))::integer as n_words,
+           case when v.q <> '' then public.discovery_transposed_query(v.q) end as transposed
+    from (select left(btrim(coalesce(p_q, '')), 200) as q) v
+  ),
+  words as materialized (
+    select w.tok, w.web, w.prefix from q cross join public.discovery_query_words(q.q) w
+  ),
+  live as not materialized (
+    select e.doc_id, d.path, e.search_vector, e.search_text
+    from public.discovery_elements e
+    join public.documents d on d.doc_id = e.doc_id
+    join public.packages p on p.id = d.package_id
+    where d.discoverable
+      and not d.tombstoned
+      and d.repo = 'public'
+      and d.space not in ('private', 'current')
+      and p.storage = 'github'
+      and p.archived_at is null
+      and coalesce(p.manifest ->> 'schemaVersion', '') <> '3' -- v3
+  ),
+  tiered as (
+    select m.doc_id, m.path, m.search_vector, m.search_text,
+           case when coalesce(m.search_vector @@ q.web, false)
+                  or (q.n_words > 0 and m.n_hit = q.n_words)
+                  or (q.n_words = 0 and m.phrase_hit) then 1
+                when m.phrase_hit or m.n_hit > 0 then 2 end as tier
+    from (
+      select l.doc_id, l.path, l.search_vector, l.search_text,
+             coalesce(l.search_vector @@ q.web
+                      or l.search_vector @@ q.prefix
+                      or q.q operator(extensions.<%) l.search_text, false) as phrase_hit,
+             h.n_hit
+      from live l
+      cross join q
+      cross join lateral (
+        select count(*)::integer as n_hit
+        from words t
+        where l.search_vector @@ t.web
+           or l.search_vector @@ t.prefix
+           or t.tok operator(extensions.<%) l.search_text
+      ) h
+      where q.has_q
+    ) m
+    cross join q
+  ),
+  hits as (select * from tiered where tier is not null)
+  -- no query: every listed element
+  select l.doc_id, l.path, 1.0::double precision
+  from live l cross join q
+  where not q.has_q
+  union all
+  -- the best non-empty tier: all words, else any word
+  select h.doc_id, h.path,
+         public.discovery_relevance(h.search_vector, h.search_text, q.web, q.prefix, q.q)
+  from hits h cross join q
+  where h.tier = (select min(tier) from hits)
+  union all
+  -- nothing matched: one adjacent-letter transposition per word
+  select l.doc_id, l.path,
+         public.discovery_relevance(l.search_vector, l.search_text, q.transposed, q.prefix, q.q)
+  from live l cross join q
+  where q.has_q
+    and q.transposed is not null
+    and not exists (select 1 from hits)
+    and l.search_vector @@ q.transposed
+$$;
+revoke all on function public.discovery_element_matches(text) from public, anon, authenticated;
+
+-- One-time sweep: element rows of v3 courses, and any old-model course row of
+-- a v3 course (the v3 projector writes its own, listed = true, at its next
+-- refresh or rebuild).
+delete from public.discovery_elements e
+using public.packages p
+where p.id = e.package_id and p.manifest ->> 'schemaVersion' = '3';
+delete from public.discovery_courses c
+using public.packages p
+where p.id = c.package_id and p.manifest ->> 'schemaVersion' = '3' and c.listed is null;
+
+-- ---------------------------------------------------------------------------
 -- 5. Search: the 0035 definition; the live set adds listable v3 rows.
 -- ---------------------------------------------------------------------------
 select extensions.similarity('a', 'a');
@@ -751,7 +1167,15 @@ as $$
       and coalesce(p.public_repo ->> 'name', '') <> ''
       and exists (select 1 from public.portal_registrations r
                   where r.package_id = c.package_id and r.owner_id = p.owner_id))
-       or (p.manifest ->> 'schemaVersion' = '3' and public.discovery_v3_listable(c.package_id))
+       -- v3 (audit r1, cost): discovery_course_listable's v3 branch, inline
+       or (c.listed
+           and p.manifest ->> 'schemaVersion' = '3'
+           and p.archived_at is null
+           and coalesce(p.public_repo ->> 'owner', '') <> ''
+           and coalesce(p.public_repo ->> 'name', '') <> ''
+           and not exists (select 1 from public.course_watch w
+                           where w.package_id = c.package_id
+                             and w.leak_found_at is not null and w.leak_closed_at is null))
   ),
   tiered as (
     select m.package_id, m.search_vector, m.search_text,
@@ -850,6 +1274,13 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- The listing reads only the link itself (audit r1, L4): an update of the
+  -- record's other columns (its title and owner as recorded, licences, the
+  -- compare bookkeeping) refreshes nothing.
+  if tg_op = 'UPDATE' and new.package_id is not distinct from old.package_id
+     and new.upstream_id is not distinct from old.upstream_id then
+    return null;
+  end if;
   if tg_op in ('UPDATE', 'DELETE') then
     perform public.discovery_refresh_safe(old.package_id, false, '{}');
     perform public.discovery_refresh_safe(old.upstream_id, false, '{}');
@@ -865,6 +1296,44 @@ create trigger discovery_course_upstreams
   after insert or update or delete on public.course_upstreams
   for each row execute function public.discovery_on_course_upstreams();
 
+-- The owner's name is the credit on their v3 listings (and on their copies'
+-- "adapted from", through discovery_v3_refresh_copies): a rename refreshes
+-- them (audit r1, L3). Bounded: the first 20 now, the rest queued.
+create or replace function public.discovery_on_profiles()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id text;
+  v_n integer := 0;
+begin
+  if new.display_name is not distinct from old.display_name
+     and new.github_username is not distinct from old.github_username then
+    return null;
+  end if;
+  for v_id in
+    select c.package_id
+    from public.discovery_courses c
+    join public.packages p on p.id = c.package_id
+    where p.owner_id = new.id and c.listed
+    order by c.package_id
+  loop
+    v_n := v_n + 1;
+    if v_n <= 20 then
+      perform public.discovery_refresh_safe(v_id, false, '{}');
+    else
+      perform public.discovery_pend(v_id, false, '{}');
+    end if;
+  end loop;
+  return null;
+end;
+$$;
+create trigger discovery_profiles
+  after update of display_name, github_username on public.profiles
+  for each row execute function public.discovery_on_profiles();
+
 -- ---------------------------------------------------------------------------
 -- 7. Grants: every new function closed to the API roles.
 -- ---------------------------------------------------------------------------
@@ -877,3 +1346,9 @@ revoke all on function public.discovery_refresh_package(text, boolean, text[]) f
 revoke all on function public.discovery_on_publish_runs() from public, anon, authenticated;
 revoke all on function public.discovery_on_course_watch() from public, anon, authenticated;
 revoke all on function public.discovery_on_course_upstreams() from public, anon, authenticated;
+revoke all on function public.discovery_v3_original(text) from public, anon, authenticated;
+revoke all on function public.discovery_v3_refresh_copies(text) from public, anon, authenticated;
+revoke all on function public.discovery_v3_refresh_failed(text) from public, anon, authenticated;
+revoke all on function public.discovery_refresh_safe(text, boolean, text[]) from public, anon, authenticated;
+revoke all on function public.discovery_drain_queue() from public, anon, authenticated;
+revoke all on function public.discovery_on_profiles() from public, anon, authenticated;
