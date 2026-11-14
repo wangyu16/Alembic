@@ -1,16 +1,21 @@
 /**
- * The version rule (docs/specs/v3/write-path-v3.md §4–§5): what happens when
- * a change arrives for one file. Pure — the course committer supplies the
- * three texts (base, current at the working-repo head, incoming) and acts on
- * the decision.
+ * The version rule (docs/specs/v3/write-path-v3.md §4–§5, §4.1 blocks): what
+ * happens when a change arrives for one file. Pure — the course committer
+ * supplies the three texts (base, current at the working-repo head, incoming)
+ * and acts on the decision.
  *
  * How a file combines comes from the site type definition (`edits`, contract
- * §5): `sections` split at H2 headings outside code fences (block splitting is
- * interim until orz-markdown exports `splitBlocks`, request K3); `whole` is one
- * block, so a concurrent change keeps both versions; `keep-both` never
- * combines; `binary` (figures) never combines.
+ * §5) and, since A5, from the blocks orz-markdown sees (`splitBlocks`,
+ * `orz-markdown/carrier` 2.8.0, FC-02 "Stability limits"; RULES §2.4: Alembic
+ * scans no Markdown itself): a Markdown document (FC-18 kinds md, slides,
+ * paged by file name) whose `edits` is `sections` or `whole` combines block by block —
+ * `##` sections for md and paged (headings of level ≤ 2), one block per slide
+ * for slides; any other text file (`whole`) is one block, so a concurrent
+ * change keeps both versions; `keep-both` never combines; `binary` (figures)
+ * never combines.
  */
 
+import { blockFingerprint, canonicalize, kindFromFilename, splitBlocks as orzSplitBlocks, type Kind } from "orz-markdown/carrier";
 import { isRecordsPath, sha256Hex } from "@alembic/package-contract";
 
 /* -------------------------------------------------------------------------- *
@@ -20,28 +25,57 @@ import { isRecordsPath, sha256Hex } from "@alembic/package-contract";
 /** How a file combines: the definition's `edits`, or `binary` for a figure. */
 export type FileKind = "sections" | "whole" | "keep-both" | "binary";
 
-/** Split into segments that concatenate back to the exact input. */
-export function splitBlocks(text: string, kind: FileKind): string[] {
-  if (kind !== "sections") return text === "" ? [] : [text];
-  const lines = text.split(/(?<=\n)/); // keep line endings
-  const out: string[] = [];
-  let cur = "";
-  let fence: string | null = null;
-  for (const line of lines) {
-    const bare = line.replace(/\r?\n$/, "");
-    const f = /^(```|~~~)/.exec(bare);
-    if (f) {
-      if (fence === null) fence = f[1]!;
-      else if (bare.startsWith(fence)) fence = null;
+/**
+ * The orz kind a file's text is split as (A5), or null when it combines as one
+ * block: a Markdown document by its file name (FC-18 kinds), a `sections` file
+ * of any other name as `md`; a `whole` file that is not Markdown is one block.
+ */
+export function blockKind(path: string, kind: FileKind): Kind | null {
+  if (kind === "binary" || kind === "keep-both") return null;
+  if (/\.md$/i.test(path)) return kindFromFilename(path) ?? "md";
+  return kind === "sections" ? "md" : null;
+}
+
+/** One block of a text: its own bytes, its merge key and its FC-02 id. */
+export interface TextPart {
+  text: string;
+  /** The fingerprint of the block's canonical form: whitespace-only differences give the same key. */
+  key: string;
+  id: string | null;
+  duplicate: boolean;
+}
+
+/** How a kind is cut: `##` sections (md, paged; a preamble before the first), one block per slide. */
+const splitOptions = (kind: Kind) => ({ kind, unit: "section" as const, depth: 2 });
+
+/** The canonical fingerprint of a block's text (cached: most blocks are the same in all three versions). */
+function keyOf(text: string, kind: Kind, cache: Map<string, string>): string {
+  const k = `${kind}\u0000${text}`;
+  let key = cache.get(k);
+  if (key === undefined) {
+    try {
+      key = blockFingerprint(canonicalize(text, kind));
+    } catch {
+      key = blockFingerprint(text); // never stop a save on the canonical form: compare the bytes
     }
-    if (fence === null && !f && /^##\s+\S/.test(bare) && cur !== "") {
-      out.push(cur);
-      cur = "";
-    }
-    cur += line;
+    cache.set(k, key);
   }
-  if (cur !== "") out.push(cur);
-  return out;
+  return key;
+}
+
+/** The blocks of a text as orz-markdown splits it; one block (or none) when it has no orz kind. */
+export function textParts(text: string, kind: Kind | null, cache = new Map<string, string>()): TextPart[] {
+  if (text === "") return [];
+  if (kind === null) return [{ text, key: `raw:${text}`, id: null, duplicate: false }];
+  return orzSplitBlocks(text, splitOptions(kind)).map((b) => {
+    const t = text.slice(b.start, b.end);
+    return { text: t, key: keyOf(t, kind, cache), id: b.id, duplicate: b.duplicate === true };
+  });
+}
+
+/** Split into segments that concatenate back to the exact input (`path` names the kind; see `blockKind`). */
+export function splitBlocks(text: string, kind: FileKind, path = "document.md"): string[] {
+  return textParts(text, blockKind(path, kind)).map((p) => p.text);
 }
 
 /* -------------------------------------------------------------------------- *
@@ -49,14 +83,14 @@ export function splitBlocks(text: string, kind: FileKind): string[] {
  * -------------------------------------------------------------------------- */
 
 interface Hunk {
-  /** Base range [start, end) replaced by `with`. start === end is an insertion at `start`. */
+  /** Base range [start, end) replaced by `with` (indices into the other side). start === end is an insertion at `start`. */
   start: number;
   end: number;
-  with: string[];
+  with: number[];
 }
 
-/** Hunks turning `base` into `other`, from a longest-common-subsequence alignment. */
-function hunks(base: string[], other: string[]): Hunk[] {
+/** Hunks turning `base` into `other`, and which base block each unchanged one of `other` is, from an LCS alignment. */
+function align(base: readonly string[], other: readonly string[]): { hunks: Hunk[]; match: Map<number, number> } {
   const n = base.length;
   const m = other.length;
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
@@ -66,6 +100,7 @@ function hunks(base: string[], other: string[]): Hunk[] {
     }
   }
   const out: Hunk[] = [];
+  const match = new Map<number, number>();
   let i = 0;
   let j = 0;
   let open: Hunk | null = null;
@@ -76,11 +111,12 @@ function hunks(base: string[], other: string[]): Hunk[] {
   while (i < n || j < m) {
     if (i < n && j < m && base[i] === other[j]) {
       flush();
+      match.set(i, j);
       i++;
       j++;
     } else if (j < m && (i === n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
       open ??= { start: i, end: i, with: [] };
-      open.with.push(other[j]!);
+      open.with.push(j);
       j++;
     } else {
       open ??= { start: i, end: i, with: [] };
@@ -92,11 +128,12 @@ function hunks(base: string[], other: string[]): Hunk[] {
   // A one-for-one replacement of k blocks is k independent block edits:
   // split it, so an identical edit resent alongside a new one is recognised
   // block by block (G2 finding 2).
-  return out.flatMap((hk) =>
+  const hunks = out.flatMap((hk) =>
     hk.end - hk.start === hk.with.length && hk.with.length > 1
       ? hk.with.map((w, k) => ({ start: hk.start + k, end: hk.start + k + 1, with: [w] }))
       : [hk],
   );
+  return { hunks, match };
 }
 
 /**
@@ -113,25 +150,106 @@ function conflicts(a: Hunk, b: Hunk): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
-/** Combine two edits of `base`; null if they touch the same block. */
-export function mergeBlocks(base: string[], current: string[], incoming: string[]): string[] | null {
-  const hc = hunks(base, current);
-  const same = (x: Hunk, y: Hunk) => x.start === y.start && x.end === y.end && x.with.length === y.with.length && x.with.every((w, k) => w === y.with[k]);
+/** Where a merged block comes from: a block of the current or the incoming version. */
+export interface MergedRef {
+  side: "current" | "incoming";
+  index: number;
+}
+
+/**
+ * Combine two edits of `base` over block keys; null if they touch the same
+ * block. A block unchanged on both sides is written from the current version,
+ * or from the incoming one when only that side changed its bytes (a
+ * whitespace-only edit, same key).
+ */
+export function mergeKeys(base: readonly string[], current: readonly string[], incoming: readonly string[], raw?: {
+  base: readonly string[];
+  current: readonly string[];
+  incoming: readonly string[];
+}): MergedRef[] | null {
+  const ac = align(base, current);
+  const ai = align(base, incoming);
+  const keysOf = (h: Hunk, side: readonly string[]) => h.with.map((w) => side[w]);
+  const same = (x: Hunk, y: Hunk) => {
+    if (x.start !== y.start || x.end !== y.end || x.with.length !== y.with.length) return false;
+    const xs = keysOf(x, current);
+    const ys = keysOf(y, incoming);
+    return xs.every((w, k) => w === ys[k]);
+  };
+  const hc = ac.hunks;
   // The same change made on both sides (a resent edit) is not a conflict (G2 finding 2).
-  const hi = hunks(base, incoming).filter((y) => !hc.some((x) => same(x, y)));
+  const hi = ai.hunks.filter((y) => !hc.some((x) => same(x, y)));
   for (const a of hc) for (const b of hi) if (conflicts(a, b)) return null;
-  const all = [...hc.map((h) => ({ ...h, side: 0 })), ...hi.map((h) => ({ ...h, side: 1 }))].sort(
-    (x, y) => x.start - y.start || x.end - y.end || x.side - y.side,
+  const all = [...hc.map((h) => ({ ...h, side: "current" as const })), ...hi.map((h) => ({ ...h, side: "incoming" as const }))].sort(
+    (x, y) => x.start - y.start || x.end - y.end || (x.side === y.side ? 0 : x.side === "current" ? -1 : 1),
   );
-  const out: string[] = [];
+  const out: MergedRef[] = [];
+  const unchanged = (pos: number) => {
+    const c = ac.match.get(pos)!;
+    const i = ai.match.get(pos);
+    // Only the incoming side touched its bytes (same key): keep that side's bytes.
+    if (raw && i !== undefined && raw.current[c] === raw.base[pos] && raw.incoming[i] !== raw.base[pos]) out.push({ side: "incoming", index: i });
+    else out.push({ side: "current", index: c });
+  };
   let pos = 0;
   for (const h of all) {
-    while (pos < h.start) out.push(base[pos++]!);
-    out.push(...h.with);
+    while (pos < h.start) unchanged(pos++);
+    for (const w of h.with) out.push({ side: h.side, index: w });
     pos = Math.max(pos, h.end);
   }
-  while (pos < base.length) out.push(base[pos++]!);
+  while (pos < base.length) unchanged(pos++);
   return out;
+}
+
+/** Combine two edits of `base` (blocks compared by their text); null if they touch the same block. */
+export function mergeBlocks(base: string[], current: string[], incoming: string[]): string[] | null {
+  const refs = mergeKeys(base, current, incoming);
+  return refs === null ? null : refs.map((r) => (r.side === "current" ? current : incoming)[r.index]!);
+}
+
+/** A block followed by one it was not followed by in its own version ends with a blank line (else they would join). */
+function withBlankLineAfter(text: string): string {
+  if (/\n[ \t]*\r?\n$/.test(text) || /^[ \t\r\n]*$/.test(text)) return text;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  return text.endsWith("\n") ? text + eol : text + eol + eol;
+}
+
+export type MergeResult = { ok: true; text: string } | { ok: false; reason: "same-block" | "block-boundaries" };
+
+/**
+ * Combine two concurrent edits of one text block by block (A5, write-path-v3
+ * §4.1). Blocks are compared by the fingerprint of their canonical form, so
+ * whitespace-only differences never conflict; each side's own bytes are
+ * written. The result is split again: blocks that would join, or an id carried
+ * twice that neither side carries twice, is a conflict (FC-02 stability limits,
+ * CLAIMS B.3), never a silent merge.
+ */
+export function mergeText(baseText: string, currentText: string, incomingText: string, kind: Kind | null): MergeResult {
+  const cache = new Map<string, string>();
+  const b = textParts(baseText, kind, cache);
+  const c = textParts(currentText, kind, cache);
+  const i = textParts(incomingText, kind, cache);
+  const keys = (ps: TextPart[]) => ps.map((p) => p.key);
+  const texts = (ps: TextPart[]) => ps.map((p) => p.text);
+  const refs = mergeKeys(keys(b), keys(c), keys(i), { base: texts(b), current: texts(c), incoming: texts(i) });
+  if (refs === null) return { ok: false, reason: "same-block" };
+  const part = (r: MergedRef) => (r.side === "current" ? c : i)[r.index]!;
+  const written = refs.map((r, k) => {
+    const next = refs[k + 1];
+    const t = part(r).text;
+    const followsInItsVersion = next !== undefined && next.side === r.side && next.index === r.index + 1;
+    return next === undefined || followsInItsVersion ? t : withBlankLineAfter(t);
+  });
+  const text = written.join("");
+  if (kind === null) return { ok: true, text };
+  // Re-split: the merged text must have exactly the blocks written, else boundaries moved (B.3).
+  const again = orzSplitBlocks(text, splitOptions(kind));
+  if (again.length !== written.length || again.some((blk, k) => blk.fingerprint !== blockFingerprint(written[k]!))) {
+    return { ok: false, reason: "block-boundaries" };
+  }
+  const carriedTwice = new Set([...c, ...i].filter((p) => p.duplicate).map((p) => p.id));
+  if (again.some((blk) => blk.duplicate === true && !carriedTwice.has(blk.id))) return { ok: false, reason: "same-block" };
+  return { ok: true, text };
 }
 
 /* -------------------------------------------------------------------------- *
@@ -175,7 +293,9 @@ export type BothReason =
   | "restore-vs-edit"
   | "edit-vs-delete"
   | "create-exists"
-  | "invalid-combination";
+  | "invalid-combination"
+  /** The combined text would split differently than its blocks (blocks joining: FC-02 stability limits). */
+  | "block-boundaries";
 
 const NEVER_COMBINED: readonly FileKind[] = ["keep-both"];
 
@@ -222,10 +342,10 @@ export async function decideFile(c: FileChangeInput): Promise<FileDecision> {
   // Rule 2: no base text, no combination.
   if (c.baseText === undefined || c.baseText === null || (await sha256Hex(c.baseText)) !== c.baseVersion) return both("base-unavailable");
 
-  // Rule 5: combine at block level.
-  const merged = mergeBlocks(splitBlocks(c.baseText, c.kind), splitBlocks(c.currentText, c.kind), splitBlocks(c.incomingText, c.kind));
-  if (merged === null) return both("same-block");
-  const text = merged.join("");
+  // Rule 5: combine at block level (§4.1).
+  const merged = mergeText(c.baseText, c.currentText, c.incomingText, blockKind(c.path, c.kind));
+  if (!merged.ok) return both(merged.reason);
+  const text = merged.text;
   if (c.validate && !c.validate(text)) return both("invalid-combination");
   return { outcome: "combined", write: text };
 }

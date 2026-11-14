@@ -107,23 +107,84 @@ working-repo writes are ordinary queue rows (`queue-and-jobs-v3.md` §5).
    stays on top regardless of `fromOpenEditor` (the plan's approved text
    must not change by a race); an Approve item shows both and a combined
    proposal if one exists (W-4).
-5. **Other text files:** `splitBlocks` base/current/incoming (A5).
-   Three-way merge at block level, defined as:
-   - a block is identified by its FC-02 id, else by its position among
+5. **Other text files:** split base/current/incoming into blocks (§4.1,
+   A5). Three-way merge at block level, defined as:
+   - a block is identified by its key (the fingerprint of its canonical
+     form, which carries its FC-02 id), and placed by its position among
      unchanged neighbours (anchor = the previous unchanged block);
    - changes are disjoint if no block is changed, deleted or has an insert
-     at the same anchor in both sides;
+     at the same anchor in both sides, nor an insert bordering the other
+     side's change;
    - reorders count as changes to every moved block;
    - the FC-18 header is one block; the preamble before the first block is
      one block (W-8).
-   Disjoint → combined text, `canonicalize`, format-validate → **combined**.
-   Otherwise → **both-changed**.
+   Disjoint → combined text (each side's own bytes, §4.1), re-split check,
+   format-validate → **combined**. Otherwise → **both-changed**.
 6. **Binary files** → base ≠ current → both-changed.
 7. **Records** under `private/coursewerk/` → only from `changeset` rows of
    the harness; refused elsewhere.
 8. **`alembic.json`** → not writable through `sync`; only the course
    operations (package-contract-v3 §13: `courseop` rows applied at the head;
    amended 2026-10-29, replacing `updateManifest`) (W-10).
+
+### 4.1 Blocks (A5, orz-markdown 2.8.0)
+
+Blocks are orz-markdown's (`splitBlocks`, `canonicalize`, `blockFingerprint`
+from `orz-markdown/carrier`; FC-02 "Stability limits", orz-markdown CLAIMS
+B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
+`package-ops/src/version-rule.ts` (`blockKind`, `textParts`, `mergeText`).
+
+- **Which files, cut how.** The definition's `edits` still decides first
+  (`keep-both` never combines; figures never combine). A file whose name is
+  Markdown (`*.md`) is split by the kind its name gives (FC-18
+  `kindFromFilename`): `md` and `paged` into `##` sections (`unit:
+  'section', depth: 2`: headings of level 1–2 start a block, the header and
+  a preamble are their own blocks), `slides` one block per slide. This holds
+  for `sections` **and** `whole`: since A5 every Markdown document (study
+  guide, practice, slides, README, …) combines by block; `whole` is one
+  block only for a text file that is not Markdown (an SVG, CSV, JSON, …).
+  (Before A5, only `sections` files combined, at `##` lines outside
+  backtick/tilde fences; everything else was one block.)
+- **Keys.** A block's merge key is the fingerprint of its canonical form
+  (`canonicalize` per block, cached): line endings, blank-line runs,
+  trailing spaces, table padding, bullet and emphasis markers never make
+  two versions of a block differ. A block changed on neither side by key
+  is written from the current version, or from the incoming one when only
+  that side changed its bytes. Each side's own block text is written; the
+  combined text is not canonicalized.
+- **Joins.** A block followed in the result by one it did not precede in
+  its own version ends with a blank line first (a last block without a
+  final newline gets one).
+- **Boundaries (B.3).** Edits that change where blocks start (a broken
+  heading or slide marker, an unclosed fence, `$$`, `:::` or comment that
+  swallows what follows) show as one changed block covering all it
+  swallowed, so a change by the other side to any of them is a conflict.
+  The combined text is split again: if its blocks are not exactly the blocks
+  written, the result is **both-changed** (`block-boundaries`); an FC-02 id
+  carried twice in the result that neither side carried twice is
+  **both-changed** (`same-block`).
+- **Study-guide sections** (`parseStudyGuide`, package-contract) take their
+  boundaries and ids from the same `splitBlocks`: a section starts at a
+  top-level ATX `##` heading the parser reads (not inside code, a container,
+  a list or a quote; a CR LF line ends a line); `#` and setext headings stay
+  in the text around them, as before. The title keeps the tolerant marker
+  stripping; the parser's id wins, else a well-formed marker's (no id is
+  dropped by a re-parse). A fork re-mints the id of every line it reads as a
+  section heading (`fork-remint.ts` rule 1).
+- **Where it applies:** the write path's version rule (two people editing
+  one document), accepting a suggestion and taking an update (queued syncs
+  with a base version, adapt-suggest-update-v3 §3–§4), and Door C's edited
+  elsewhere (a push to the working repo is current; the next sync is
+  decided by this rule).
+
+| Claim | Test |
+|---|---|
+| A5.1 study guides: on the existing fixtures (the type package's starter, the fork fixture, the version-rule fixture, a rich guide with header, fence, math, container, table), every pair of section edits, deletions and insertions that combined before A5 combines to the identical text; none that conflicted before loses text (both kept, or combined only where the old split glued header and title into one block); the `##` cut points are the same | `version-rule.a5.test.ts` [A5.1] |
+| A5.2 every Markdown kind combines by block: slides slide by slide (same slide on both sides → both kept), README and paged by section; a non-Markdown text file stays one block; plan files never combine | `version-rule.a5.test.ts` [A5.2]; `version-rule.test.ts` |
+| A5.3 whitespace-only differences (trailing spaces, blank-line runs, CR LF) never conflict with a real edit of the same block; whitespace-only edits of different blocks are both written | `version-rule.a5.test.ts` [A5.3] |
+| A5.4 a change of block boundaries is a conflict: an unclosed fence or a broken heading against an edit of a swallowed or joined block → both kept; an id that would be carried twice → both kept; a non-final block always ends with a blank line before the other side's block | `version-rule.a5.test.ts` [A5.4] |
+| A5.5 never lose text (property, 300 random concurrent edit pairs: edits, deletions, insertions, whitespace, broken headings, unclosed fences): a combined result holds every change either side still has and every base section neither deleted; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5] |
+| A5.6 study-guide sections are the parser's (`##` in a container/list/quote/fence is not one; indented closing fences close; CR LF headings; `{{attrs[id="…"]}}`); titles as before; parsing costs one orz-markdown split (no more than twice its time); a fork re-mints ids on those headings | `block-source.test.ts`, `block-source.r5.test.ts`, `fork.r5.test.ts` [A5.6] |
 
 ## 5. Both changed
 

@@ -16,6 +16,7 @@
     "@alembic/ai-assist": "workspace:*",
     "@alembic/carriers": "workspace:*",
     "@alembic/package-contract": "workspace:*",
-    "@alembic/renderer": "workspace:*"
+    "@alembic/renderer": "workspace:*",
+    "orz-markdown": "^2.8.0"
   }
 }

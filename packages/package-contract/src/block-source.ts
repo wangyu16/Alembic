@@ -4,14 +4,19 @@
  * Block identity lives in the plain-text source as the native attrs marker
  * `{{attrs[#blk-…]}}` on a heading (confirmed canonical form, see the M0
  * spike). This module is the contract's owner of that surface syntax: it
- * splits source into heading-bounded blocks and serializes them back, with
- * NO markdown parser dependency — pure text operations keep the contract pure.
+ * reads source as heading-bounded blocks and serializes them back.
  *
  * The default block unit is the H2-bounded section (per the contract). Content
  * before the first H2 is preserved as a preamble; sub-headings (H3+) stay
  * within their section's body.
+ *
+ * Where sections start, and their FC-02 ids, come from orz-markdown's
+ * `splitBlocks` (`orz-markdown/carrier` 2.8.0; RULES §2.4, Alembic A5): a
+ * section starts at a top-level ATX `##` heading the parser reads as one —
+ * never inside code, a container, a list or a quote. Still pure (no IO).
  */
 
+import { splitBlocks } from "orz-markdown/carrier";
 import { BLOCK_ID_PATTERN } from "./blocks";
 
 export interface StudyGuideBlock {
@@ -29,14 +34,6 @@ export interface ParsedStudyGuide {
   blocks: StudyGuideBlock[];
 }
 
-/**
- * An H2 heading line; capture its text. Equivalent to `/^##\s+(.*)$/` (the
- * first `\s+` takes every space, so the text starts at a non-space) but
- * without that pattern's backtracking: on `## ` + 32k spaces + `x\r` it tried
- * every split of the spaces — 6 s (round 5, P5.B.1.ad).
- */
-const H2_RE = /^##\s+(\S.*)?$/;
-const FENCE_RE = /^(```|~~~)/;
 /** The canonical (well-formed) block-ID marker; capture the ID. */
 export const BLOCK_MARKER_RE = /\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/;
 /**
@@ -76,63 +73,100 @@ export function formatBlockMarker(id: string): string {
   return `{{attrs[#${id}]}}`;
 }
 
-function blockFromHeading(headingText: string, bodyLines: string[]): StudyGuideBlock {
+function blockFromHeading(headingText: string, bodyText: string, parserId: string | null): StudyGuideBlock {
   const marker = findAnyBlockMarker(headingText);
   const raw = marker?.id;
-  const id = raw && BLOCK_ID_PATTERN.test(raw) ? raw : null;
-  const title = (
-    marker ? headingText.slice(0, marker.index) + headingText.slice(marker.index + marker.length) : headingText
-  ).trim();
-  const body = bodyLines.join("\n").trim();
-  return { id, title, body };
+  let title = marker ? headingText.slice(0, marker.index) + headingText.slice(marker.index + marker.length) : headingText;
+  // The parser's id (explicit `{{attrs[#…]}}` or `{{attrs[id="…"]}}`): its marker is not title text either.
+  if (parserId) title = title.replace(`{{attrs[#${parserId}]}}`, "").replace(`{{attrs[id="${parserId}"]}}`, "");
+  // An id the parser didn't read (a marker it doesn't take as the heading's attrs) is still the block's: ids are
+  // never dropped by a re-parse (CLAUDE.md rule 7).
+  const id = parserId ?? (raw && BLOCK_ID_PATTERN.test(raw) ? raw : null);
+  return { id, title: title.trim(), body: bodyText.trim() };
 }
 
 /**
+ * A section heading the parser found is an ATX `##` heading (level 2). A
+ * level-1 heading (`#`, or setext `===`) and a setext level-2 heading stay in
+ * the text around them, as before A5.
+ */
+const ATX_H2 = /^ {0,3}##(?![^ \t\r\n])/;
+
+/**
  * Parse a study-guide markdown file into its preamble and H2-bounded blocks.
- * Code fences are respected — a `## ` line inside a fence is not a heading.
+ * Sections and ids come from `splitBlocks` (code fences, containers, lists and
+ * quotes are the parser's: a `## ` line inside one is not a heading); the
+ * title keeps the tolerant marker stripping (a malformed marker is removed and
+ * its block is anonymous).
  */
 export function parseStudyGuide(source: string): ParsedStudyGuide {
-  const lines = source.split("\n");
-  const preambleLines: string[] = [];
+  let preamble = "";
   const blocks: StudyGuideBlock[] = [];
-
-  let currentHeading: string | null = null;
-  let currentBody: string[] = [];
-  let inFence = false;
-  let fence = "";
-
+  let open: { heading: string; parserId: string | null; rest: string } | null = null;
   const flush = () => {
-    if (currentHeading !== null) {
-      blocks.push(blockFromHeading(currentHeading, currentBody));
-      currentHeading = null;
-      currentBody = [];
-    }
+    if (open) blocks.push(blockFromHeading(open.heading, open.rest, open.parserId));
+    open = null;
   };
-
-  for (const line of lines) {
-    const fenceMatch = line.match(FENCE_RE);
-    if (fenceMatch) {
-      if (!inFence) {
-        inFence = true;
-        fence = fenceMatch[1]!;
-      } else if (line.startsWith(fence)) {
-        inFence = false;
-      }
-    }
-
-    const headingMatch = !inFence ? line.match(H2_RE) : null;
-    if (headingMatch) {
+  for (const part of studyGuideParts(source)) {
+    if (part.heading !== null) {
       flush();
-      currentHeading = headingMatch[1] ?? "";
-    } else if (currentHeading !== null) {
-      currentBody.push(line);
-    } else {
-      preambleLines.push(line);
-    }
+      open = { heading: part.heading, parserId: part.id, rest: part.rest };
+    } else if (open) open.rest += part.text; // a level-1 or setext heading inside a section: its body
+    else preamble += part.text;
   }
   flush();
+  return { preamble: preamble.trim(), blocks };
+}
 
-  return { preamble: preambleLines.join("\n").trim(), blocks };
+interface StudyGuidePart {
+  text: string;
+  /** Offset of the part in the source. */
+  start: number;
+  /** A section's heading line text after `##` (null: not a section start); its end offset; the text after it. */
+  heading: string | null;
+  headingEnd: number;
+  id: string | null;
+  rest: string;
+}
+
+/** The last few texts read (a save or a fork reads the same text more than once: one parse each). */
+const recent: Array<{ source: string; parts: StudyGuidePart[] }> = [];
+
+function studyGuideParts(source: string): StudyGuidePart[] {
+  const hit = recent.find((r) => r.source === source);
+  if (hit) return hit.parts;
+  const parts = readParts(source);
+  recent.unshift({ source, parts });
+  if (recent.length > 4) recent.pop();
+  return parts;
+}
+
+function readParts(source: string): StudyGuidePart[] {
+  return splitBlocks(source, { kind: "md", unit: "section", depth: 2 }).map((b) => {
+    const text = source.slice(b.start, b.end);
+    const nl = text.indexOf("\n");
+    const first = (nl === -1 ? text : text.slice(0, nl)).replace(/\r$/, "");
+    const isH2 = b.type === "section" && ATX_H2.test(first);
+    return {
+      text,
+      start: b.start,
+      heading: isH2 ? first.replace(ATX_H2, "") : null,
+      headingEnd: b.start + first.length,
+      id: b.id,
+      rest: nl === -1 ? "" : text.slice(nl + 1),
+    };
+  });
+}
+
+/**
+ * The lines `parseStudyGuide` reads as section headings, as offsets into the
+ * source (`[start, end)`, the line without its line ending). A fork re-mints
+ * the block id on every one of them (fork-remint rule 1).
+ */
+export function studyGuideHeadingLines(source: string): Array<{ start: number; end: number }> {
+  return studyGuideParts(source)
+    .filter((p) => p.heading !== null)
+    .map((p) => ({ start: p.start, end: p.headingEnd }));
 }
 
 /** Serialize one block to canonical orz-markdown source (heading + body). */

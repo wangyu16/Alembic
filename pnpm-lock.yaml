@@ -151,8 +151,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/renderer
       orz-markdown:
-        specifier: 2.7.1
-        version: 2.7.1
+        specifier: 2.8.0
+        version: 2.8.0
       orz-mdhtml:
         specifier: 1.2.0
         version: 1.2.0
@@ -161,7 +161,7 @@ importers:
         version: 1.2.0
       orz-site:
         specifier: 0.1.0
-        version: 0.1.0(orz-markdown@2.7.1)(orz-mdhtml@1.2.0)(orz-paged@1.2.0)(orz-slides@1.2.0)
+        version: 0.1.0(orz-markdown@2.8.0)(orz-mdhtml@1.2.0)(orz-paged@1.2.0)(orz-slides@1.2.0)
       orz-slides:
         specifier: 1.2.0
         version: 1.2.0
@@ -241,6 +241,9 @@ importers:
 
   packages/package-contract:
     dependencies:
+      orz-markdown:
+        specifier: ^2.8.0
+        version: 2.8.0
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -259,6 +262,9 @@ importers:
       '@alembic/renderer':
         specifier: workspace:*
         version: link:../renderer
+      orz-markdown:
+        specifier: ^2.8.0
+        version: 2.8.0
 
   packages/renderer:
     dependencies:
@@ -269,8 +275,8 @@ importers:
         specifier: workspace:*
         version: link:../package-contract
       orz-markdown:
-        specifier: ^2.7.1
-        version: 2.7.1
+        specifier: ^2.8.0
+        version: 2.8.0
     devDependencies:
       '@types/markdown-it':
         specifier: ^14.1.2
@@ -2764,6 +2770,15 @@ packages:
       playwright-core:
         optional: true
 
+  orz-markdown@2.8.0:
+    resolution: {integrity: sha512-98VlK/nyonVwjJRXBdRpDaQ3dF1Irq5Hd/fgfpChFN+V8+WPoIf0KpwBUuzJogYyUr3Ly9n4xHDOeVki0XnHbQ==}
+    engines: {node: '>=20.16'}
+    peerDependencies:
+      playwright-core: '>=1.40.0'
+    peerDependenciesMeta:
+      playwright-core:
+        optional: true
+
   orz-mdhtml-browser@1.2.0:
     resolution: {integrity: sha512-5xhaguGWGSWZCVnk/+uTM9zVjyNVOZv5xgPmE4gzuVRpd39+RN9Vs7Wrg43lBscYAfq0GRm9sOMfaQWIOHGgKQ==}
 
@@ -4981,8 +4996,8 @@ snapshots:
       '@next/eslint-plugin-next': 16.2.9
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0))
-      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks: 7.1.1(eslint@9.39.4(jiti@2.7.0))
@@ -5004,7 +5019,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       '@nolyfill/is-core-module': 1.0.39
       debug: 4.4.3
@@ -5015,22 +5030,22 @@ snapshots:
       tinyglobby: 0.2.17
       unrs-resolver: 1.12.2
     optionalDependencies:
-      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.13.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-module-utils@2.13.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
       '@typescript-eslint/parser': 8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.4(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
-  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       '@rtsao/scc': 1.1.0
       array-includes: 3.1.9
@@ -5041,7 +5056,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.13.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-module-utils: 2.13.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.16.2
       is-glob: 4.0.3
@@ -5922,6 +5937,24 @@ snapshots:
       node-emoji: 2.2.0
       qrcode-svg: 1.1.0
 
+  orz-markdown@2.8.0:
+    dependencies:
+      '@traptitech/markdown-it-katex': 3.6.0
+      '@types/markdown-it': 14.1.2
+      katex: 0.16.47
+      markdown-it: 14.3.3
+      markdown-it-anchor: 9.2.0(@types/markdown-it@14.1.2)(markdown-it@14.3.3)
+      markdown-it-cjk-breaks: 2.0.1
+      markdown-it-container: 4.0.0
+      markdown-it-footnote: 4.0.0
+      markdown-it-ins: 4.0.0
+      markdown-it-mark: 4.0.0
+      markdown-it-sub: 2.0.0
+      markdown-it-sup: 2.0.0
+      markdown-it-task-lists: 2.1.1
+      node-emoji: 2.2.0
+      qrcode-svg: 1.1.0
+
   orz-mdhtml-browser@1.2.0: {}
 
   orz-mdhtml@0.9.0(@types/markdown-it@14.1.2):
@@ -5932,7 +5965,7 @@ snapshots:
 
   orz-mdhtml@1.2.0:
     dependencies:
-      orz-markdown: 2.7.1
+      orz-markdown: 2.8.0
     transitivePeerDependencies:
       - playwright-core
 
@@ -5947,13 +5980,13 @@ snapshots:
 
   orz-paged@1.2.0:
     dependencies:
-      orz-markdown: 2.7.1
+      orz-markdown: 2.8.0
     transitivePeerDependencies:
       - playwright-core
 
-  orz-site@0.1.0(orz-markdown@2.7.1)(orz-mdhtml@1.2.0)(orz-paged@1.2.0)(orz-slides@1.2.0):
+  orz-site@0.1.0(orz-markdown@2.8.0)(orz-mdhtml@1.2.0)(orz-paged@1.2.0)(orz-slides@1.2.0):
     dependencies:
-      orz-markdown: 2.7.1
+      orz-markdown: 2.8.0
     optionalDependencies:
       orz-mdhtml: 1.2.0
       orz-paged: 1.2.0

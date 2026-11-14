@@ -1,0 +1,287 @@
+/**
+ * Claims A5.1–A5.6 of docs/specs/v3/write-path-v3.md §4.1: the version rule combines by the blocks orz-markdown
+ * sees (`splitBlocks` / `canonicalize` / `blockFingerprint`, orz-markdown 2.8.0, FC-02 "Stability limits").
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { blockKind, decideFile, mergeText, splitBlocks, type FileChangeInput, type FileKind } from "./version-rule";
+
+const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+const decide = (path: string, kind: FileKind, base: string, current: string, incoming: string, extra: Partial<FileChangeInput> = {}) =>
+  decideFile({ path, kind, baseVersion: h(base), baseText: base, currentText: current, incomingText: incoming, fromOpenEditor: false, ...extra });
+
+/* ------------------------------------------------------------------ *
+ * The merge before A5, kept here as the oracle for A5.1.
+ * ------------------------------------------------------------------ */
+function oldSplit(text: string): string[] {
+  const lines = text.split(/(?<=\n)/);
+  const out: string[] = [];
+  let cur = "";
+  let fence: string | null = null;
+  for (const line of lines) {
+    const bare = line.replace(/\r?\n$/, "");
+    const f = /^(```|~~~)/.exec(bare);
+    if (f) {
+      if (fence === null) fence = f[1]!;
+      else if (bare.startsWith(fence)) fence = null;
+    }
+    if (fence === null && !f && /^##\s+\S/.test(bare) && cur !== "") {
+      out.push(cur);
+      cur = "";
+    }
+    cur += line;
+  }
+  if (cur !== "") out.push(cur);
+  return out;
+}
+interface Hk { start: number; end: number; with: string[] }
+function oldHunks(base: string[], other: string[]): Hk[] {
+  const n = base.length, m = other.length;
+  const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = base[i] === other[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: Hk[] = [];
+  let i = 0, j = 0;
+  let open: Hk | null = null;
+  while (i < n || j < m) {
+    if (i < n && j < m && base[i] === other[j]) { if (open) out.push(open); open = null; i++; j++; }
+    else if (j < m && (i === n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) { open ??= { start: i, end: i, with: [] }; open.with.push(other[j]!); j++; }
+    else { open ??= { start: i, end: i, with: [] }; open.end = i + 1; i++; }
+  }
+  if (open) out.push(open);
+  return out.flatMap((hk) => (hk.end - hk.start === hk.with.length && hk.with.length > 1 ? hk.with.map((w, k) => ({ start: hk.start + k, end: hk.start + k + 1, with: [w] })) : [hk]));
+}
+function oldMerge(baseT: string, curT: string, incT: string): string | null {
+  const base = oldSplit(baseT), hc = oldHunks(base, oldSplit(curT));
+  const same = (x: Hk, y: Hk) => x.start === y.start && x.end === y.end && x.with.length === y.with.length && x.with.every((w, k) => w === y.with[k]);
+  const hi = oldHunks(base, oldSplit(incT)).filter((y) => !hc.some((x) => same(x, y)));
+  const conflicts = (a: Hk, b: Hk) => {
+    const aI = a.start === a.end, bI = b.start === b.end;
+    if (aI && bI) return a.start === b.start;
+    if (aI) return a.start >= b.start && a.start <= b.end;
+    if (bI) return b.start >= a.start && b.start <= a.end;
+    return a.start < b.end && b.start < a.end;
+  };
+  for (const a of hc) for (const b of hi) if (conflicts(a, b)) return null;
+  const all = [...hc.map((x) => ({ ...x, side: 0 })), ...hi.map((x) => ({ ...x, side: 1 }))].sort((x, y) => x.start - y.start || x.end - y.end || x.side - y.side);
+  const out: string[] = [];
+  let pos = 0;
+  for (const x of all) { while (pos < x.start) out.push(base[pos++]!); out.push(...x.with); pos = Math.max(pos, x.end); }
+  while (pos < base.length) out.push(base[pos++]!);
+  return out.join("");
+}
+
+/* ------------------------------------------------------------------ *
+ * Fixtures
+ * ------------------------------------------------------------------ */
+const starter = readFileSync(new URL("../../../type-packages/oer-course/1/starters/study-guide.md", import.meta.url), "utf8")
+  .replaceAll("{{title}}", "Gases").replaceAll("{{uid}}", "doc-abcdefghijkl");
+const forkFixture = readFileSync(new URL("./__fixtures__/fork-v2/study-guide/ch1.md", import.meta.url), "utf8");
+const sg = (...sections: string[]) => "# Gases\n\nIntro.\n\n" + sections.map((s, i) => `## S${i + 1}\n\n${s}\n\n`).join("");
+const rich = [
+  "{{nyml\nkind: document\nformat: 1\ntitle: Gases\nuid: doc-abcdefghijkl\n}}\n\n# Gases\n\nIntro with $x^2$.\n\n",
+  "## Pressure{{attrs[#blk-aaaaaaaa01]}}\n\nForce per area.\n\n```\n## not a heading\n```\n\n### Detail\n\n- a\n- b\n\n",
+  "## Volume{{attrs[#blk-bbbbbbbb02]}}\n\n$$\nV = nRT/P\n$$\n\n::: note\nA callout.\n:::\n\n",
+  "## Temperature{{attrs[#blk-cccccccc03]}}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n",
+  "## Moles{{attrs[#blk-dddddddd04]}}\n\nLast section.\n",
+].join("");
+const FIXTURES = [sg("one", "two", "three", "four"), starter, forkFixture, rich];
+
+/** The study guide's sections (old split), each edited, deleted, or with a section inserted after it. */
+function edits(text: string): Array<{ name: string; at: number; apply: (parts: string[]) => string[] }> {
+  const n = oldSplit(text).length;
+  const out: Array<{ name: string; at: number; apply: (parts: string[]) => string[] }> = [];
+  for (let k = 0; k < n; k++) {
+    out.push({ name: `edit ${k}`, at: k, apply: (p) => p.map((s, i) => (i === k ? s.replace(/\n*$/, (m) => `\nEdited ${k} here.\n${m || ""}`) : s)) });
+    if (k > 0) out.push({ name: `delete ${k}`, at: k, apply: (p) => p.filter((_, i) => i !== k) });
+    out.push({ name: `insert after ${k}`, at: k + 0.5, apply: (p) => [...p.slice(0, k + 1), `## New ${k}\n\nInserted ${k}.\n\n`, ...p.slice(k + 1)] });
+  }
+  return out;
+}
+
+describe("A5.1 study guides: the same results as before A5 on the existing fixtures", () => {
+  it("[A5.1] every pair of section edits that combined before combines to the identical text; none that conflicted before loses text now", async () => {
+    let compared = 0;
+    for (const base of FIXTURES) {
+      const parts = oldSplit(base);
+      // Each fixture's last section ends with a blank line, as an editor writes it: an append then changes no section.
+      if (!/\n\n$/.test(parts[parts.length - 1]!)) parts[parts.length - 1] = parts[parts.length - 1]!.replace(/\n*$/, "\n\n");
+      const b = parts.join("");
+      const es = edits(b);
+      for (const x of es) for (const y of es) {
+        const cur = x.apply(oldSplit(b)).join("");
+        const inc = y.apply(oldSplit(b)).join("");
+        if (cur === b || inc === b || cur === inc) continue;
+        const before = oldMerge(b, cur, inc);
+        const d = await decide("study-guide/gases.md", "sections", b, cur, inc);
+        if (before !== null) {
+          expect(d, `${x.name} / ${y.name}`).toEqual({ outcome: "combined", write: before });
+          compared++;
+        } else if (d.outcome === "both-changed") {
+          expect(new Set([d.top, d.kept])).toEqual(new Set([cur, inc]));
+        } else {
+          // Combined now, refused before: only where the old split glued the header to the title (finer blocks now).
+          expect(d.outcome, `${x.name} / ${y.name}`).toBe("combined");
+          expect(x.at === 0 || y.at === 0, `${x.name} / ${y.name}`).toBe(true);
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(300);
+  });
+
+  it("[A5.1] a study guide splits at the same `##` sections as before (the header and a `#` title are their own blocks now)", () => {
+    for (const t of FIXTURES) {
+      const now = splitBlocks(t, "sections", "study-guide/x.md");
+      expect(now.join("")).toBe(t);
+      const starts = (ps: string[]) => ps.map((_, k) => ps.slice(0, k).join("").length);
+      const before = new Set(starts(oldSplit(t)).filter((s) => /^##\s/.test(t.slice(s))));
+      expect(new Set(starts(now).filter((s) => /^##\s/.test(t.slice(s))))).toEqual(before);
+    }
+  });
+});
+
+describe("A5.2 every Markdown kind combines by block", () => {
+  const deck = (...slides: string[]) =>
+    "{{nyml\nkind: document\nformat: 1\ncarrier: slides\ntitle: Gases\nuid: doc-abcdefghijkl\n}}\n\n" + slides.map((s, k) => `<!-- slide -->\n## Slide ${k + 1}\n\n${s}\n\n`).join("");
+
+  it("[A5.2] slides combine slide by slide; the same slide changed on both sides keeps both", async () => {
+    expect(blockKind("slides/gases.slides.md", "whole")).toBe("slides");
+    const base = deck("a", "b", "c");
+    const d = await decide("slides/gases.slides.md", "whole", base, deck("A", "b", "c"), deck("a", "b", "C"));
+    expect(d).toEqual({ outcome: "combined", write: deck("A", "b", "C") });
+    expect(splitBlocks(base, "whole", "slides/gases.slides.md")).toHaveLength(4); // header + 3 slides
+    expect(await decide("slides/gases.slides.md", "whole", base, deck("A", "b", "c"), deck("AA", "b", "c"))).toMatchObject({ outcome: "both-changed", reason: "same-block" });
+  });
+
+  it("[A5.2] a README and other `whole` Markdown documents combine by section; paged by section", async () => {
+    const md = (a: string, b: string) => `# About\n\nIntro.\n\n## Who\n\n${a}\n\n## What\n\n${b}\n`;
+    expect(await decide("README.md", "whole", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
+    expect(blockKind("units/a.paged.md", "whole")).toBe("paged");
+    expect(await decide("handouts/a.paged.md", "whole", md("x", "y"), md("X", "y"), md("x", "Y"))).toEqual({ outcome: "combined", write: md("X", "Y") });
+  });
+
+  it("[A5.2] a text file that is not Markdown stays one block; plan files never combine", async () => {
+    expect(blockKind("assets/x.ketcher.svg", "whole")).toBeNull();
+    expect(await decide("data/a.csv", "whole", "a\nb\n", "A\nb\n", "a\nB\n")).toMatchObject({ outcome: "both-changed", reason: "same-block" });
+    expect(await decide("concepts/gases.md", "keep-both", sg("a", "b"), sg("A", "b"), sg("a", "B"))).toMatchObject({ outcome: "both-changed", reason: "plan-file" });
+  });
+});
+
+describe("A5.3 whitespace-only differences never conflict", () => {
+  // (Two or more spaces before a line break inside a paragraph are a hard break: not whitespace-only, so not used here.)
+  it("[A5.3] trailing spaces, blank-line runs and line endings on one side, a real edit of the same block on the other → combined, the edit written", async () => {
+    const base = sg("one\ntwo", "three");
+    const spaced = base.replace("## S1\n\none\ntwo", "## S1\n\n\n\none\ntwo   ");
+    const crlf = base.replace("## S1\n\none\ntwo\n\n", "## S1\r\n\r\none\r\ntwo\r\n\r\n");
+    const edited = sg("one\nTWO", "three");
+    for (const ws of [spaced, crlf]) {
+      expect(await decide("study-guide/g.md", "sections", base, ws, edited), JSON.stringify(ws)).toEqual({ outcome: "combined", write: edited });
+      expect(await decide("study-guide/g.md", "sections", base, edited, ws), JSON.stringify(ws)).toEqual({ outcome: "combined", write: edited });
+    }
+  });
+
+  it("[A5.3] whitespace-only edits of different blocks on both sides are both written (each side's own bytes)", async () => {
+    const base = sg("one", "two");
+    const cur = base.replace("one\n", "one  \n");
+    const inc = base.replace("two\n", "two\t\n");
+    const d = await decide("study-guide/g.md", "sections", base, cur, inc);
+    expect(d).toEqual({ outcome: "combined", write: base.replace("one\n", "one  \n").replace("two\n", "two\t\n") });
+  });
+});
+
+describe("A5.4 a change of block boundaries is a conflict (FC-02 stability limits, CLAIMS B.3)", () => {
+  it("[A5.4] an unclosed fence that swallows the sections after it, with an edit to one of them on the other side → both kept", async () => {
+    const base = sg("one", "two", "three");
+    const swallow = sg("one\n\n```", "two", "three");
+    const d = await decide("study-guide/g.md", "sections", base, swallow, sg("one", "two", "THREE"));
+    expect(d).toMatchObject({ outcome: "both-changed" });
+    if (d.outcome === "both-changed") expect(new Set([d.top, d.kept])).toEqual(new Set([swallow, sg("one", "two", "THREE")]));
+  });
+
+  it("[A5.4] a broken heading joins two sections: an edit to either on the other side → both kept", async () => {
+    const base = sg("one", "two", "three");
+    const broken = base.replace("## S2", "S2");
+    expect(await decide("study-guide/g.md", "sections", base, broken, sg("one", "TWO", "three"))).toMatchObject({ outcome: "both-changed" });
+    expect(await decide("study-guide/g.md", "sections", base, broken, sg("ONE", "two", "three"))).toMatchObject({ outcome: "both-changed" });
+    expect(await decide("study-guide/g.md", "sections", base, broken, sg("one", "two", "THREE"))).toEqual({ outcome: "combined", write: broken.replace("three", "THREE") });
+  });
+
+  it("[A5.4] the merged text is split again: a block id that would end up carried twice is a conflict", () => {
+    const base = sg("one", "two", "three");
+    const block = "## Shared{{attrs[#blk-zzzzzzzz01]}}\n\nSame.\n\n";
+    const parts = splitBlocks(base, "sections", "study-guide/g.md");
+    const cur = [...parts.slice(0, 2), block, ...parts.slice(2)].join("");
+    const inc = [...parts, block].join("");
+    expect(mergeText(base, cur, inc, "md")).toEqual({ ok: false, reason: "same-block" });
+  });
+
+  it("[A5.4] a non-final block from one side always ends with a blank line before a block from the other (no join)", () => {
+    const base = "## A\n\na\n\n## B\n\nb"; // no newline at the end
+    const cur = base + "\n## C\n\nc"; // B then C
+    const inc = base.replace("\n\nb", "\n\nB!"); // B edited, last
+    expect(mergeText(base, base + "\n\n## C\n\nc\n", "## A\n\nA!\n\n## B\n\nb", "md")).toEqual({ ok: true, text: "## A\n\nA!\n\n## B\n\nb\n\n## C\n\nc\n" });
+    // B kept from the current side (its own whitespace edit, no newline at the end), C inserted after it by the other.
+    expect(mergeText(base, "## A\n\nA!\n\n## B\n\nb  ", base + "\n\n## C\n\nc", "md")).toEqual({ ok: true, text: "## A\n\nA!\n\n## B\n\nb  \n\n## C\n\nc" });
+    expect(mergeText(base, cur, inc, "md").ok).toBe(false); // an insertion next to an edit: refuse to guess
+  });
+});
+
+describe("A5.5 never lose text (property)", () => {
+  function rng(seed: number) {
+    let s = seed >>> 0;
+    return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  }
+  type Op = { kind: "edit" | "delete" | "insert" | "space" | "break" | "fence"; at: number; token: string };
+
+  it("[A5.5] random concurrent edits: combined keeps every change of both sides; a conflict keeps both versions", async () => {
+    const rand = rng(20261114);
+    let combined = 0;
+    let conflicts = 0;
+    for (let round = 0; round < 300; round++) {
+      const n = 3 + Math.floor(rand() * 4);
+      const sections = Array.from({ length: n }, (_, k) => ({ head: `## T${k}{{attrs[#blk-sect${String(k).padStart(4, "0")}]}}`, body: `Body ${k} text.` }));
+      const render = (ss: Array<{ head: string; body: string }>) => "# Title\n\nIntro.\n\n" + ss.map((s) => `${s.head}\n\n${s.body}\n\n`).join("");
+      const base = render(sections);
+      const side = (tag: string) => {
+        const ss = sections.map((s) => ({ ...s }));
+        const ops: Op[] = [];
+        const count = 1 + Math.floor(rand() * 2);
+        for (let k = 0; k < count && ss.length > 1; k++) {
+          const r = rand();
+          const at = Math.floor(rand() * ss.length);
+          const token = `${tag}${round}x${k}`;
+          if (r < 0.45) { ss[at]!.body += ` ${token}`; ops.push({ kind: "edit", at, token }); }
+          else if (r < 0.6) { ops.push({ kind: "delete", at, token: ss[at]!.body }); ss.splice(at, 1); }
+          else if (r < 0.8) { ss.splice(at + 1, 0, { head: `## ${token}`, body: `New ${token}.` }); ops.push({ kind: "insert", at, token }); }
+          else if (r < 0.9) { ss[at]!.body += "   "; ops.push({ kind: "space", at, token: "" }); }
+          else if (r < 0.95) { ss[at]!.head = ss[at]!.head.replace(/^## /, ""); ops.push({ kind: "break", at, token: ss[at]!.head }); }
+          else { ss[at]!.body += `\n\n\`\`\`\n${token}`; ops.push({ kind: "fence", at, token }); }
+        }
+        return { text: render(ss), ops };
+      };
+      const c = side("cur");
+      const i = side("inc");
+      if (c.text === base || i.text === base || c.text === i.text) continue;
+      const d = await decide("study-guide/p.md", "sections", base, c.text, i.text);
+      if (d.outcome === "both-changed") {
+        conflicts++;
+        expect(new Set([d.top, d.kept])).toEqual(new Set([c.text, i.text]));
+        continue;
+      }
+      expect(d.outcome).toBe("combined");
+      if (d.outcome !== "combined") continue;
+      combined++;
+      for (const s of [c, i]) {
+        for (const op of s.ops) {
+          // (A later op of the same side may have removed it again: only what that side's text still has.)
+          if ((op.kind === "edit" || op.kind === "insert" || op.kind === "fence" || op.kind === "break") && s.text.includes(op.token)) expect(d.write, `${op.kind} ${op.token}`).toContain(op.token);
+        }
+      }
+      // A base section neither side deleted is still there, by its id.
+      const deleted = [...c.ops, ...i.ops].filter((o) => o.kind === "delete").map((o) => o.token);
+      for (const s of sections) if (!deleted.some((t) => t.startsWith(s.body))) expect(d.write).toContain(s.body);
+    }
+    expect(combined).toBeGreaterThan(50);
+    expect(conflicts).toBeGreaterThan(20);
+  });
+});

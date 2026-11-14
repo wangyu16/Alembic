@@ -114,3 +114,25 @@ describe("serializeStudyGuide / formatBlock", () => {
     expect(out.blocks[0]?.id).toBe("blk-aaaaaaaa");
   });
 });
+
+describe("parseStudyGuide reads sections from orz-markdown's splitBlocks (A5.6)", () => {
+  it("[A5.6] a `## ` line inside a container, a list or a quote is not a section; nor is a setext or `#` heading", () => {
+    const { preamble, blocks } = parseStudyGuide(
+      "{{nyml\nkind: document\nformat: 1\nuid: doc-abcdefghijkl\n}}\n\n# Title\n\n## A{{attrs[#blk-aaaaaaaa]}}\n\n::: note\n## inside\n:::\n\n> ## quoted\n\nSetext\n------\n\n# Again\n\n## B\n\nb\n",
+    );
+    expect(preamble).toBe("{{nyml\nkind: document\nformat: 1\nuid: doc-abcdefghijkl\n}}\n\n# Title");
+    expect(blocks.map((b) => b.title)).toEqual(["A", "B"]);
+    expect(blocks[0]!.body).toBe("::: note\n## inside\n:::\n\n> ## quoted\n\nSetext\n------\n\n# Again");
+  });
+
+  it("[A5.6] fences are the parser's: an indented closing fence closes, a longer opening fence needs a longer closer", () => {
+    expect(parseStudyGuide("## A\n\n```\ncode\n  ```\n\n## B\n").blocks.map((b) => b.title)).toEqual(["A", "B"]);
+    expect(parseStudyGuide("## A\n\n````\n```\n## not a heading\n````\n\n## B\n").blocks.map((b) => b.title)).toEqual(["A", "B"]);
+  });
+
+  it("[A5.6] an id written `{{attrs[id=\"…\"]}}` is the block's and is not title text; serialize writes the canonical marker", () => {
+    const { blocks } = parseStudyGuide('## Heat{{attrs[id="blk-abcdefgh1234"]}}\n\nbody\n');
+    expect(blocks).toEqual([{ id: "blk-abcdefgh1234", title: "Heat", body: "body" }]);
+    expect(serializeStudyGuide("", blocks)).toBe("## Heat{{attrs[#blk-abcdefgh1234]}}\n\nbody\n");
+  });
+});

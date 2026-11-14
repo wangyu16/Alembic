@@ -53,6 +53,7 @@ const CRAFTED: Array<[string, string]> = [
 
 describe("fork code detection is linear (round 5, P5.B.1.ad)", () => {
   it("[P5.B.1.ad] crafted quote / space / tab lines are read in under 50 ms each, by markdownCodeSpans and by a whole fork", () => {
+    fork([["study-guide/warm.md", "## W\n"]]); // the Markdown parser's one-time set-up (A5: sections are orz-markdown's) is not the claim
     for (const [name, line] of CRAFTED) {
       const md = `para\n\n${line}\n`;
       expect(time(() => markdownCodeSpans(md)), `${name}: markdownCodeSpans`).toBeLessThan(50);
@@ -134,6 +135,13 @@ describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
         expect(got, JSON.stringify(s)).toEqual(want);
       }
     }
+  });
+
+  it("[A5.6] a heading after a fence orz-markdown closes (indented closer) is a section: its id is re-minted", () => {
+    const src = [`## Intro${M(I)}`, "", "```", "code", "  ```", "", `## Next${M("blk-next00000001")}`, "", "text"].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    expect(out).not.toContain(M("blk-next00000001"));
+    expect(out).toContain("## Next{{attrs[#blk-");
   });
 
   it("[P5.B.1.ad] fences inside quotes and lists are still code; a parser heading never is", () => {

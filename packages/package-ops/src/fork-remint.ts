@@ -61,7 +61,7 @@
  * output in any input order (ids are minted in path order).
  */
 
-import { BLOCK_ID_PATTERN, newDocId } from "@alembic/package-contract";
+import { BLOCK_ID_PATTERN, newDocId, studyGuideHeadingLines } from "@alembic/package-contract";
 import { extractEmbeddedUid, remintEmbeddedUid } from "./document-registry";
 import type { PackageFile } from "./store";
 
@@ -461,12 +461,21 @@ export function markdownCodeSpans(text: string, from = 0, to = text.length): Spa
  */
 export function codeSpans(text: string, path = "x.md"): Span[] {
   let spans: Span[];
-  if (/\.(?:md|markdown)$/i.test(path)) spans = markdownCodeSpans(text);
-  else if (/\.(?:html?|svg|xml)$/i.test(path)) {
+  // Lines parseStudyGuide reads as section headings (orz-markdown's, A5) are never code (rule 1), wherever this
+  // scan's own fence rules would put them.
+  const headings: Span[] = [];
+  const defines = definesBlockIds(path);
+  if (/\.(?:md|markdown)$/i.test(path)) {
+    spans = markdownCodeSpans(text);
+    if (defines) headings.push(...studyGuideHeadingLines(text));
+  } else if (/\.(?:html?|svg|xml)$/i.test(path)) {
     const lower = text.toLowerCase();
     const islands = sourceIslands(text, lower);
     spans = htmlCodeSpans(text, lower, 0, text.length, islands);
-    for (const i of islands) spans.push(...markdownCodeSpans(text, i.start, i.end));
+    for (const i of islands) {
+      spans.push(...markdownCodeSpans(text, i.start, i.end));
+      if (defines) for (const h of studyGuideHeadingLines(text.slice(i.start, i.end))) headings.push({ start: i.start + h.start, end: i.start + h.end });
+    }
   } else spans = [];
   spans.sort((a, b) => a.start - b.start);
   const merged: Span[] = [];
@@ -475,7 +484,24 @@ export function codeSpans(text: string, path = "x.md"): Span[] {
     if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
     else merged.push({ ...s });
   }
-  return merged;
+  return headings.length ? withoutSpans(merged, headings) : merged;
+}
+
+/** `spans` (sorted, merged) minus the `holes` (sorted): a span a hole cuts becomes the parts around it. */
+function withoutSpans(spans: Span[], holes: Span[]): Span[] {
+  const out: Span[] = [];
+  let k = 0;
+  for (const s of spans) {
+    let start = s.start;
+    while (k < holes.length && holes[k]!.end <= start) k++;
+    for (let j = k; j < holes.length && holes[j]!.start < s.end; j++) {
+      const h = holes[j]!;
+      if (h.start > start) out.push({ start, end: h.start });
+      start = Math.max(start, h.end);
+    }
+    if (start < s.end) out.push({ start, end: s.end });
+  }
+  return out;
 }
 
 /** Does [start, end) overlap a code span? Binary search over merged spans. */

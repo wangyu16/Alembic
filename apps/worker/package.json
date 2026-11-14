@@ -18,7 +18,7 @@
     "@alembic/package-contract": "workspace:*",
     "@alembic/package-ops": "workspace:*",
     "@alembic/renderer": "workspace:*",
-    "orz-markdown": "2.7.1",
+    "orz-markdown": "2.8.0",
     "orz-mdhtml": "1.2.0",
     "orz-paged": "1.2.0",
     "orz-site": "0.1.0",
