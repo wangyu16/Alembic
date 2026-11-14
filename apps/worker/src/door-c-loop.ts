@@ -278,10 +278,11 @@ async function firstLookBase(sql: SqlClient, packageId: string, own: string | nu
  * something was undone: one row `undo:<key>` writes over the head (`over`), judged against the line `line` (recorded in
  * the row: G5 r5), and its commit becomes the line.
  */
-async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, before: string, line: string | null): Promise<boolean> {
+async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, before: string, line: string | null,
+  changedAlready?: Array<{ path: string; status: "added" | "modified" | "removed" }>): Promise<boolean> {
   const { sql } = cfg;
   const course = { id: packageId };
-  const changed = await changedBetween(client, coords, before, ev.after_sha!);
+  const changed = changedAlready ?? (await changedBetween(client, coords, before, ev.after_sha!));
   if (changed.length === 0) return false;
   const { entries, truncated: afterTruncated } = await client.listTreeEntries(coords, ev.after_sha!);
   const modeOf = new Map(entries.map((e) => [e.path, e.type === "commit" ? "160000" : e.mode]));
@@ -435,6 +436,28 @@ export async function changedBetween(
   }
 }
 
+/**
+ * What differs between two versions that need not be in one history (a rewrite taken as the line, spot-check r5 H):
+ * tree against tree. Null when `from` is gone from GitHub. A tree too large to list whole: GitHub's compare.
+ */
+async function treeChanges(client: DoorCClient, coords: RepoCoords, from: string, to: string): Promise<Array<{ path: string; status: "added" | "modified" | "removed" }> | null> {
+  let a: Awaited<ReturnType<DoorCClient["listTreeEntries"]>>;
+  try {
+    a = await client.listTreeEntries(coords, from);
+  } catch (e) {
+    if (e instanceof GitHubError && (e.status === 404 || e.status === 422)) return null;
+    throw e;
+  }
+  const b = await client.listTreeEntries(coords, to);
+  if (a.truncated || b.truncated) return changedBetween(client, coords, from, to);
+  const blobs = (t: typeof a) => new Map(t.entries.filter((x) => x.type !== "tree").map((x) => [x.path, `${x.mode}:${x.sha}`]));
+  const before = blobs(a), after = blobs(b);
+  const out: Array<{ path: string; status: "added" | "modified" | "removed" }> = [];
+  for (const [p, v] of after) if (!before.has(p)) out.push({ path: p, status: "added" }); else if (before.get(p) !== v) out.push({ path: p, status: "modified" });
+  for (const p of before.keys()) if (!after.has(p)) out.push({ path: p, status: "removed" });
+  return out;
+}
+
 /** Above this many edited files, one push raises one item, not one per file (RC.7). */
 export const EDITED_ITEMS_MAX = 20;
 
@@ -582,8 +605,9 @@ async function keepAsSnapshot(cfg: DoorCConfig, packageId: string, client: DoorC
  * - nothing differs: the new head is the line;
  * - it can't be put back (the version at the line gone from GitHub, more than MAX_RESTORE_FILES files differ, a tree
  *   too large to list): the owner is told, and the new head is taken as the line (GitHub's state is accepted; the
- *   lost version stays findable by its snapshot or History entry), so the rewrite is never judged again. What the push
- *   itself changed is still checked when its own before is in its history.
+ *   lost version stays findable by its snapshot or History entry), so the rewrite is never judged again. What it
+ *   brought is still checked against the content rules (the line's tree against the new head; spot-check r5): forbidden
+ *   content is undone by one row judged against the line, whose commit becomes the line.
  */
 async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, ev: Ev, base: string, line: string | null): Promise<void> {
   const { sql } = cfg;
@@ -601,12 +625,19 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const title = `Changes made on GitHub by ${who} replaced the course's latest versions`;
   const report = (t: string, detail: string) => raise(sql, packageId, `force:${key}`, { title: t, detail: detail.slice(0, 900), pusher: who, materials: false }, null, true);
   const accept = async () => {
-    // The push's own changes, when its before is in its history (the line was what went missing, not the push's base).
-    // An undo of them is judged against the head taken as the line.
-    if (ev.before_sha && !ZERO.test(ev.before_sha) && ev.before_sha !== base && (await client.isAncestor(coords, ev.before_sha, after))) {
-      if (outsideCommits(ev.commit_ids, await knownShas(sql, packageId)).length) await checkPush(cfg, packageId, client, coords, ev, ev.before_sha, after);
+    // A rewrite taken without being put back (the pause, or it can't be) is still checked against the content rules
+    // (spot-check r5 H): everything it brought, the tree at the line against the new head, never only the push's own
+    // commits. Forbidden content is undone by one row over the head judged against the current line, which stays
+    // where it is: the row's commit moves it by compare-and-set (spot-check r5 M; as an ordinary push). Nothing undone:
+    // the head is the line.
+    let undone = false;
+    const changed = await treeChanges(client, coords, base, after);
+    if (changed) undone = changed.length > 0 && (await checkPush(cfg, packageId, client, coords, ev, base, line, changed));
+    else if (ev.before_sha && !ZERO.test(ev.before_sha) && ev.before_sha !== base && (await client.isAncestor(coords, ev.before_sha, after))) {
+      // The line's version is gone from GitHub: the push's own changes, when its before is in its history.
+      if (outsideCommits(ev.commit_ids, await knownShas(sql, packageId)).length) undone = await checkPush(cfg, packageId, client, coords, ev, ev.before_sha, line);
     }
-    await moveLineTo(sql, packageId, line, after);
+    if (!undone) await moveLineTo(sql, packageId, line, after);
   };
   // The per-course limit (G5 r5, the owner's bounded construct): more than REWRITES_PER_HOUR rewrites put back within an
   // hour, and Alembic stops putting the course back for an hour: GitHub's head is taken as the line (the version dropped

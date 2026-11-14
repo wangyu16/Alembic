@@ -331,8 +331,10 @@ describe("restore after a force-push to the working repo (door-c-v3 §2)", () =>
     await push(c.wName, { before: c.a0, after: f, forced: true });
     await doorCPass(cfg);
     expect(await rows(c.id, `system:undo:%`)).toHaveLength(0);
-    const its = await items(c.id);
-    expect(its).toHaveLength(1);
+    const all = await items(c.id);
+    // The rewrite taken is still checked (DC.39): its page edits are Edited elsewhere, nothing undone.
+    expect(all.map((i) => i.dedupe_key).sort()).toEqual([`edited-many:${f}`, `force:${f}`]);
+    const its = all.filter((i) => i.dedupe_key === `force:${f}`);
     expect(its[0]!.payload.detail).toMatch(/too many to put back automatically/);
     expect(its[0]!.payload.detail).toContain("“Before changes made on GitHub (Nov 13, 2026)”");
     expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
@@ -849,7 +851,7 @@ describe("gate G5 round 2: a rewrite is judged against Alembic's own line (door-
     await db.query(`update public.github_events set received_at = now() - interval '2 seconds' where delivery_id = $1`, [ev]);
     await own(c.id, a1); // its row finished a moment after the push arrived
     await doorCPass(cfg);
-    expect((await items(c.id)).map((i) => i.dedupe_key)).toEqual([`force:${f}`]);
+    expect((await items(c.id)).map((i) => i.dedupe_key).sort()).toEqual([`edited-many:${f}`, `force:${f}`]); // its edits checked (DC.39)
     expect(await lineOf(c.id)).toBe(f); // reported, GitHub's state is the line: saves go on
   });
 
@@ -937,7 +939,7 @@ describe("gate G5 round 3: one recorded line (door-c-v3 §10)", () => {
     expect(c.working.tags.size).toBe(1);
   });
 
-  it("[DC.26] Alembic's last version gone from GitHub: said once, the head taken as the line, the push itself still checked; later pushes are ordinary (H-1, PB)", async () => {
+  it("[DC.26] Alembic's last version gone from GitHub: said once, the push itself still checked, the head taken as the line through its undo (DC.39); later pushes are ordinary (H-1, PB)", async () => {
     const c = await course();
     const ghost = createHash("sha1").update("ghost").digest("hex");
     await own(c.id, ghost);
@@ -946,9 +948,15 @@ describe("gate G5 round 3: one recorded line (door-c-v3 §10)", () => {
     await doorCPass(cfg);
     expect((await forceItems(c.id))[0]!.payload.detail).toMatch(/can't be found on GitHub any more/);
     expect((await rows(c.id, `system:undo:${x}`))[0]!.payload.files.map((q) => q.path)).toEqual([".alembic/evil.json"]);
-    expect((await watch(c.id))!.line_head).toBe(x);
-    const y = c.working.commit(x, { "study-guide/ch1.md": "# edit 2\n" });
-    await push(c.wName, { before: x, after: y, pusher: "yu" });
+    // Something undone: the line stays until the undo row lands, which moves it (spot-check r5 M).
+    expect((await watch(c.id))!.line_head).toBe(ghost);
+    await drainCourse(c.id, "w", Object.assign(Object.create(new SqlQueueStore(cfg.sql)) as SqlQueueStore, { baseText: async () => undefined }) as QueueStore, workingRepoOf(c.working));
+    const x2 = c.working.main!;
+    expect(x2).not.toBe(x);
+    expect(c.working.commits.get(x2)!.files.has(".alembic/evil.json")).toBe(false);
+    expect((await watch(c.id))!.line_head).toBe(x2);
+    const y = c.working.commit(x2, { "study-guide/ch1.md": "# edit 2\n" });
+    await push(c.wName, { before: x2, after: y, pusher: "yu" });
     await doorCPass(cfg);
     expect(await forceItems(c.id)).toHaveLength(1);
     expect((await items(c.id)).map((i) => i.dedupe_key)).toContain(`edited:study-guide/ch1.md:${y}`);
@@ -1489,6 +1497,66 @@ describe("gate G5 round 5 (door-c-v3 §12)", () => {
     await drainN(c, 1);
     expect(textAt(c, "study-guide/ch1.md")).toBe("# Alembic\n");
     expect(textAt(c, "study-guide/ch3.md")).toBe("# co-author page\n");
+  });
+});
+
+describe("spot-check after round 5: a rewrite taken without being put back is still checked (door-c-v3 §13)", () => {
+  const notDue = () => db.query(`insert into public.course_watch (package_id, swept_at) select id, now() from public.packages
+                                  on conflict (package_id) do update set swept_at = now()`);
+  const qOf = () => { const store = new SqlQueueStore(cfg.sql); return { store, q: Object.assign(Object.create(store) as SqlQueueStore, { baseText: async () => undefined }) as QueueStore }; };
+  const filesAtMain = (c: Course) => [...c.working.commits.get(c.working.main!)!.files.keys()];
+  const textAt = (c: Course, p: string) => {
+    const e = c.working.commits.get(c.working.main!)!.files.get(p);
+    return e ? new TextDecoder().decode(c.working.blobs.get(e.sha)) : null;
+  };
+
+  it("[DC.39] paused: a rewrite carrying forbidden content is taken, but what it brought is checked against the line and the forbidden content undone (H, S5)", async () => {
+    await notDue();
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    await setWatch(c.id, { rewrites_paused_at: { sql: "now()" } });
+    const f = c.working.commit(c.a0, { "study-guide/ch1.md": "# mallory\n", "private/sources/evil.json": "{}", ".alembic/x.json": "{}" });
+    await push(c.wName, { before: a1, after: f, forced: true, pusher: "mallory" });
+    await doorCPass(cfg);
+    // Judged against the line, which stays until the undo lands.
+    expect((await watch(c.id))!.line_head).toBe(a1);
+    expect(await rows(c.id, `system:undo:${f}%`)).toHaveLength(1);
+    const { q } = qOf();
+    await drainCourse(c.id, "w", q, workingRepoOf(c.working));
+    expect(filesAtMain(c)).not.toContain("private/sources/evil.json");
+    expect(filesAtMain(c)).not.toContain(".alembic/x.json");
+    expect(textAt(c, "study-guide/ch1.md")).toBe("# mallory\n"); // the rewrite itself is taken (the pause)
+    expect((await watch(c.id))!.line_head).toBe(c.working.main);
+    expect((await items(c.id)).some((i) => i.dedupe_key.startsWith(`undo:${f}`))).toBe(true);
+  });
+
+  it("[DC.39] paused, the push's before in its history: the undo row is judged against the current line, and Door C never moves the line under it (M, S6)", async () => {
+    await notDue();
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const a1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# Teacher's latest\n" });
+    await own(c.id, a1);
+    await setWatch(c.id, { rewrites_paused_at: { sql: "now()" } });
+    const f1 = c.working.commit(c.a0, { "study-guide/ch1.md": "# mallory\n" });
+    const f2 = c.working.commit(f1, { "private/sources/evil.json": "{}" });
+    await push(c.wName, { before: f1, after: f2, forced: true, commits: [f2] });
+    const { q } = qOf();
+    // The committer runs at the moment any line is written (before the fix: Door C's move to the head, after it had
+    // queued the undo row judged against that head: the row was refused as superseded and the content stayed).
+    const orig = cfg.sql.query;
+    let fired = false;
+    cfg.sql = { query: async (text: string, params?: unknown[]) => {
+      if (!fired && /update public.course_watch set line_head/.test(text) && params?.[0] === c.id) { fired = true; await drainCourse(c.id, "w", q, workingRepoOf(c.working)); }
+      return orig(text, params);
+    } } as typeof cfg.sql;
+    try { await doorCPass(cfg); } finally { cfg.sql = { query: orig } as typeof cfg.sql; }
+    await drainCourse(c.id, "w", q, workingRepoOf(c.working));
+    expect((await db.query<{ status: string; line: string | null }>(`select status, payload->>'line' as line from public.write_queue where package_id = $1 and idem_key like $2`,
+      [c.id, `system:undo:${f2}%`])).rows).toEqual([{ status: "done", line: a1 }]);
+    expect(filesAtMain(c)).not.toContain("private/sources/evil.json");
+    expect((await watch(c.id))!.line_head).toBe(c.working.main);
   });
 });
 

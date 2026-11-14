@@ -1,6 +1,6 @@
 # Door C v3 — the rest (force-push restore, public-repo watcher, catch-up sweep)
 
-**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes). Design source:
+**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes; spot-check after round 5, §13). Design source:
 `ALEMBIC-WORKSPACE-DESIGN.md` §7.3 (Door C), §8.4 #21, §9.4 (leak procedure);
 `queue-and-jobs-v3.md` §4 (undo, force-push restore). What was already live:
 webhook receiver (0048), re-fetch, own-write filter, undo of forbidden content,
@@ -81,9 +81,15 @@ has one `line_head`, changed only by compare-and-set (`SqlQueueStore.advanceLine
    version at the line gone from GitHub, a tree too large to list, set aside after
    10 failures), Door C **reports** it and sets `line_head` = the new head (GitHub's
    state is accepted; the lost version stays findable by its snapshot or History
-   entry). A rewrite is therefore never judged again. When the push's own `before`
-   is in its history (the line was what went missing), what the push changed is
-   still checked. Alembic's own pushes (the App) need nothing: the committer moved
+   entry). A rewrite is therefore never judged again. Rewrites accepted without
+   restore — during the pause or when they can't be put back — are still checked
+   against the content rules; forbidden content is undone (spot-check after r5): what
+   the rewrite brought is the line's tree against the new head (`listTreeEntries`; a
+   tree too large to list: GitHub's compare; the line's version gone from GitHub: what
+   the push changed, when its own `before` is in its history). The undo row is judged
+   against the current line, which stays where it is: the row's commit moves it by
+   compare-and-set (as an ordinary push); nothing undone: the head becomes the line.
+   Alembic's own pushes (the App) need nothing: the committer moved
    the line; one it couldn't (a crash between its move and that) is taken into the
    line when the line is in its history (also when the row finished meanwhile; no call
    when the line is already a newer own commit). **Door C's rows are keyed by the
@@ -115,7 +121,7 @@ has one `line_head`, changed only by compare-and-set (`SqlQueueStore.advanceLine
 **The per-course limit** (G5 r5, the owner's bounded construct): when a course has had
 more than 5 rewrites put back within an hour (a restore row each), Alembic **stops
 putting it back for an hour**: each further rewrite's head is taken as the line (what
-the push itself changed still checked as above), the version it drops is still kept as
+the rewrite brought still checked against the content rules, as above), the version it drops is still kept as
 a snapshot while fewer than 5 were kept that hour, and the owner gets **one**
 interrupting item: "Changes on GitHub keep replacing the course; Alembic stopped putting
 it back" (the earlier versions are in History). An hour after the pause began, rewrites
@@ -285,6 +291,7 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 | DC.36 | a late webhook is judged by the line, never skipped by head (`main` set back to a head a sweep event listed is restored) | `door-c-watch.sql.test.ts` |
 | DC.37 | `main` set back from Alembic's lagging own commit to the line keeps and puts back that commit | `door-c-watch.sql.test.ts` |
 | DC.38 | a push on top of a rewrite keeps only pages the rewrite left as at the line; others are put back and listed | `door-c-watch.sql.test.ts` |
+| DC.39 | a rewrite taken without restore (the pause, can't be put back) is checked against the line's tree; forbidden content undone by a row judged against the current line, never superseded by Door C's own line move | `door-c-watch.sql.test.ts` |
 
 ## 6. Decisions taken here
 
@@ -439,3 +446,18 @@ the fix).
 no extra GitHub call (T2a green); the new calls are only on the rare paths named above.
 Migration 0094 edited in place (not applied anywhere): `course_watch.rewrites_paused_at`,
 the sweep-commits index dropped. 0095 and 0096 not touched by this round.
+
+## 13. Spot-check after round 5, 2026-11-13
+
+Spot-check of `51bb5a1`; probes `/tmp/doorc-spot5/src/lib/probe.test.ts` (S5–S7; output
+`out.txt`, after the fix `out-fix.txt`). S7 (the limit) held.
+
+| Finding | Fix | Claim |
+|---|---|---|
+| H a rewrite accepted without restore (the pause; the rarer "can't put back" branches) was checked only by the push's own commits, and only when its `before` was in its history: forbidden content in the rewritten tree stayed for good (S5) | `accept()` checks the line's tree against the new head (`treeChanges`) with the content rules; one undo row judged against the current line | DC.39 |
+| M `accept()` queued the undo row judged against the new head, then moved the line to it: the committer could build in between and refuse the row as superseded (S6) | the current line passed; Door C moves the line only when nothing is undone, else the row's commit moves it by compare-and-set | DC.39 |
+
+No new GitHub call on ordinary pushes or saves; two tree listings only on the accepted-rewrite paths.
+Consequences: the "can't put back" paths now also raise Edited elsewhere for what the rewrite changed (DC.4, DC.13)
+and record its versions; with the line's version gone from GitHub (DC.26) the line stays on it until the undo lands (a
+push arriving before that is judged as another rewrite and checked by its own commits only; the undo row is claimed first).
