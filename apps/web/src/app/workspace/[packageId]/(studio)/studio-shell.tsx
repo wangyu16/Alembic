@@ -35,7 +35,9 @@ export function StudioShell(p: {
   // Unpinning from the outline leaves it open over the page; the rail button closes it.
   const pin = (v: boolean) => { setPinned(v); localStorage.setItem(PIN_KEY, v ? "1" : "0"); setOpen(!v); };
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const closeOutline = () => { setOpen(false); toggleRef.current?.focus(); };
+  // On a phone the outline button sits in the bar (the rail is hidden there): focus goes back to the one on screen.
+  const phoneToggleRef = useRef<HTMLButtonElement>(null);
+  const closeOutline = () => { setOpen(false); (toggleRef.current?.offsetParent ? toggleRef.current : phoneToggleRef.current)?.focus(); };
 
   // Where the person is: the open document (or its History), found in the outline.
   // With the side panel open (Assistant, Needs you) the address is the panel's; the page beneath is in `from`.
@@ -214,6 +216,15 @@ export function StudioShell(p: {
         </button>
       ) : null}
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge bg-surface px-2 text-sm sm:gap-3 sm:px-3">
+        {/* A phone has no room for the rail (blind read 2026-11-15): its outline button leads the bar instead. */}
+        <button
+          type="button" className="rounded-md p-2 text-muted hover:bg-elevated hover:text-ink aria-pressed:text-accent sm:hidden"
+          aria-pressed={open || pinned} aria-controls="studio-outline" title="Course outline" data-testid="studio-outline-toggle-phone"
+          ref={phoneToggleRef} onClick={() => { if (pinned) { pin(false); setOpen(false); } else setOpen((v) => !v); }}
+        >
+          <PanelLeft aria-hidden className="size-[18px]" />
+          <span className="sr-only">Course outline</span>
+        </button>
         <Link href="/workspace" className="hidden shrink-0 items-center rounded-md p-1 hover:bg-elevated sm:flex" title="All your courses">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/orz.svg" alt="Alembic" className="h-5 w-auto" />
@@ -281,7 +292,7 @@ export function StudioShell(p: {
       </header>
 
       <div className="relative flex min-h-0 flex-1">
-        <nav aria-label="Course" className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-edge bg-surface py-2">
+        <nav aria-label="Course" className="hidden w-11 shrink-0 flex-col items-center gap-1 border-r border-edge bg-surface py-2 sm:flex">
           <button
             type="button" className="rounded-md p-2 text-muted hover:bg-elevated hover:text-ink aria-pressed:text-accent"
             aria-pressed={open || pinned} aria-controls="studio-outline" title="Course outline" data-testid="studio-outline-toggle"
@@ -291,11 +302,11 @@ export function StudioShell(p: {
             <span className="sr-only">Course outline</span>
           </button>
         </nav>
-        {pinned ? <div className="w-72 shrink-0 border-r border-edge bg-surface">{outline}</div> : null}
+        {pinned ? <div className="absolute inset-y-0 left-0 z-30 w-72 max-w-[calc(100vw-1rem)] shrink-0 border-r border-edge bg-surface sm:static sm:max-w-none">{outline}</div> : null}
         {open && !pinned ? (
           <>
-            <button type="button" aria-label="Close the outline" className="absolute inset-0 left-11 z-20 cursor-default bg-canvas/40" onClick={closeOutline} />
-            <div className="absolute inset-y-0 left-11 z-30 w-72 max-w-[calc(100vw-3.5rem)] border-r border-edge bg-surface shadow-[4px_0_24px_-8px_rgb(0_0_0/0.35)] motion-safe:animate-[studio-slide_180ms_cubic-bezier(0.16,1,0.3,1)]">{outline}</div>
+            <button type="button" aria-label="Close the outline" className="absolute inset-0 left-0 z-20 cursor-default bg-canvas/40 sm:left-11" onClick={closeOutline} />
+            <div className="absolute inset-y-0 left-0 z-30 w-72 max-w-[calc(100vw-1rem)] sm:left-11 sm:max-w-[calc(100vw-3.5rem)] border-r border-edge bg-surface shadow-[4px_0_24px_-8px_rgb(0_0_0/0.35)] motion-safe:animate-[studio-slide_180ms_cubic-bezier(0.16,1,0.3,1)]">{outline}</div>
           </>
         ) : null}
         <div className="min-w-0 flex-1 overflow-auto pb-14 sm:pb-0" id="studio-page">{p.children}</div>

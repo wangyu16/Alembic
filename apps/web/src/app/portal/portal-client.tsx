@@ -116,7 +116,7 @@ export function ReportControl({
       <summary
         ref={summaryRef}
         aria-label={title ? `Report a problem with “${title}”` : "Report a problem"}
-        className="cursor-pointer list-none text-faint hover:text-ink [&::-webkit-details-marker]:hidden"
+        className="inline-block cursor-pointer list-none py-1 text-faint hover:text-ink [&::-webkit-details-marker]:hidden"
       >
         Report
       </summary>

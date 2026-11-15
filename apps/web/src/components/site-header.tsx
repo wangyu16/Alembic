@@ -65,7 +65,7 @@ export async function SiteHeader() {
           {/* Inline links from sm: up */}
           <div className="hidden items-center gap-5 sm:flex">
             {items.map((it) => (
-              <Link key={it.href} href={it.href} className="transition-colors hover:text-ink">
+              <Link key={it.href} href={it.href} className="inline-flex min-h-7 items-center py-1 transition-colors hover:text-ink">
                 {it.label}
               </Link>
             ))}

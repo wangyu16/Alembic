@@ -213,12 +213,12 @@ export function CourseResult({
         {badge && <span className={`text-xs ${badge.className}`}>{badge.label}</span>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
-        <a href={c.site_url} target="_blank" rel="noreferrer" className="link">
+        <a href={c.site_url} target="_blank" rel="noreferrer" className="link inline-block py-1">
           Visit site<span className="sr-only"> of {c.title} (opens in a new tab)</span> ↗
         </a>
         <Link
           href={`/p/${encodeURIComponent(c.package_id)}?adapt=1#adapt`}
-          className="text-muted hover:text-ink"
+          className="inline-block py-1 text-muted hover:text-ink"
         >
           Adapt<span className="sr-only"> {c.title}</span> →
         </Link>

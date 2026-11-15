@@ -17,7 +17,7 @@
 
   --ink:           #e6eaf3;
   --muted:         #9aa3b8;
-  --faint:         #717a91;
+  --faint:         #7d869c; /* 5.3:1 canvas, 5.0:1 surface, 4.55:1 elevated (blind read 2026-11-15: was 4.49 / 3.87) */
 
   --accent:        #d99a6c;
   --accent-hover:  #e5ad84;
@@ -49,7 +49,7 @@
 
   --ink:           #1b2030;
   --muted:         #5a6276;
-  --faint:         #868da0;
+  --faint:         #676e82; /* 4.9:1 canvas, 5.1:1 white, 4.6:1 elevated (was 3.2:1) */
 
   --accent:        #a4551e;
   --accent-hover:  #8a4a1c;
@@ -282,12 +282,12 @@ html[data-theme="light"] { color-scheme: light; }
    not per element. In the base layer: a control's own classes (.btn, utilities) still win; this only fills the gap.
    A minimum height only (audit 2 L3: added padding grew summaries already 24px tall to 28px). */
 @layer base {
-  @media (pointer: coarse) {
-    summary { min-height: 1.5rem; }
-    button { min-height: 1.5rem; }
-    /* A checkbox's or a choice's label is its tap target (the box itself is ~13px; hands-on re-check 2026-11-12). */
-    label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-height: 1.5rem; }
-  }
+  /* For every pointer, not only touch (blind read 2026-11-15: WCAG 2.5.8 asks 24px of a mouse target too). */
+  summary { min-height: 1.5rem; }
+  button { min-height: 1.5rem; }
+  /* A checkbox's or a choice's label is its tap target (hands-on re-check 2026-11-12); the box itself is 1rem. */
+  label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-height: 1.5rem; }
+  input[type="checkbox"], input[type="radio"] { width: 1rem; height: 1rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
