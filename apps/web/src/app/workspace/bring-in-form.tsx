@@ -102,7 +102,7 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
           <input ref={fileInput} type="file" accept=".zip,application/zip" required disabled={busy} onChange={(e) => pick(e.target.files?.[0] ?? null)} className="input" data-testid="bring-in-file" />
         </label>
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-          Course title <span className="text-muted">(optional: the folder&apos;s own title otherwise)</span>
+          Course title <span className="text-muted">(optional: the folder’s own title otherwise)</span>
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} disabled={busy} className="input" data-testid="bring-in-title" />
         </label>
       </div>

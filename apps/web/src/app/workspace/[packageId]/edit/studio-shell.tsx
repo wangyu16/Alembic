@@ -1455,7 +1455,7 @@ function CourseHome({
       <p className="max-w-prose text-xs text-faint">
         Free-form notes for you — concepts/topics, how they relate, and
         course-level learning objectives, in any structure you like. Markdown.
-        Never published: it doesn&apos;t appear on the course home page or
+        Never published: it doesn’t appear on the course home page or
         Discover.
       </p>
       {/* Not started yet: offer the outline as a click, never as pre-filled

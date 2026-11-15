@@ -33,7 +33,7 @@ export default async function UseElementPage({ params, searchParams }: { params:
       <h1 className="page-title mt-2">Use this element</h1>
       {m ? <p className="notice mt-4" role="status">{m}</p> : null}
       {!e ? <p className="mt-4">This element is no longer available.</p> : !open ? (
-        <p className="mt-4">This element&apos;s licence doesn&apos;t allow using it in another course. You can still link to it.</p>
+        <p className="mt-4">This element’s licence doesn’t allow using it in another course. You can still link to it.</p>
       ) : (
         <>
           <p className="mt-2 text-sm text-muted">“{e.title}” from {e.course.title}. It goes at the end of the page you choose, with its credit; you can move it from there.</p>

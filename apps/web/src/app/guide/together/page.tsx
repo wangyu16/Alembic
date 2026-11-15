@@ -39,7 +39,7 @@ export default function TogetherPage() {
               <tr className="border-b border-edge text-ink">
                 <th scope="col" className="py-2 pr-4 font-medium">Role</th>
                 <th scope="col" className="py-2 pr-4 font-medium">Can</th>
-                <th scope="col" className="py-2 font-medium">Can&rsquo;t</th>
+                <th scope="col" className="py-2 font-medium">Can’t</th>
               </tr>
             </thead>
             <tbody>
@@ -84,10 +84,10 @@ export default function TogetherPage() {
       <GuideSection heading="Accepting an invitation">
         <p>
           Open the link (it also arrives by email when Alembic knows their address). It
-          says <em>You&rsquo;re invited to work on a course</em>. Sign in with the GitHub
+          says <em>You’re invited to work on a course</em>. Sign in with the GitHub
           account the invitation was made for, then press{" "}
           <strong>Join the course</strong>. The course is now in your Workspace. If the
-          page says the invitation can&rsquo;t be used, it has expired, been used, been
+          page says the invitation can’t be used, it has expired, been used, been
           cancelled, or was made for another GitHub account: ask the owner for a new one.
         </p>
       </GuideSection>
@@ -125,7 +125,7 @@ export default function TogetherPage() {
 
       <GuideSection heading="Needs you">
         <p>
-          <strong>Needs you</strong>, the bell in the bar, opens what is waiting for a person&rsquo;s
+          <strong>Needs you</strong>, the bell in the bar, opens what is waiting for a person’s
           decision in this course; the number beside it says how many. It opens beside the
           page (pin it to keep it there), or as a page of its own from your Workspace.
           Items are grouped by chapter, each with its buttons, so most take one click:
@@ -154,7 +154,7 @@ export default function TogetherPage() {
             <Link href="/guide/sharing">Discover, sharing and adapting</Link>).
           </li>
           <li>
-            <strong>Course checks can be brought up to date</strong>: your course&rsquo;s
+            <strong>Course checks can be brought up to date</strong>: your course’s
             type has a new release; <strong>Start the update</strong> or{" "}
             <strong>Not now</strong>.
           </li>
@@ -168,7 +168,7 @@ export default function TogetherPage() {
 
       <GuideSection heading="Emails and notifications">
         <p>
-          You don&rsquo;t have to check. On your Workspace, <strong>Settings</strong>{" "}
+          You don’t have to check. On your Workspace, <strong>Settings</strong>{" "}
           chooses the <strong>Needs-you email</strong>: <strong>Weekly (Mondays)</strong>,{" "}
           <strong>Daily</strong> (only on days when something needs you) or{" "}
           <strong>Off</strong>. A <em>Please confirm</em> item can be answered from the

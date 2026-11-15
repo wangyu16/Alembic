@@ -19,13 +19,13 @@ export default function PublishPage() {
         <p>
           Your course itself stays private in your GitHub account. When you press{" "}
           <strong>Publish</strong>, Alembic copies every page marked{" "}
-          <strong>completed</strong> to the course&rsquo;s <strong>public copy</strong>,
+          <strong>completed</strong> to the course’s <strong>public copy</strong>,
           also in your GitHub account (the first Publish makes it), and updates the{" "}
           <strong>course website</strong>.
         </p>
         <p>
           Drafts are left as they were: a page published before and set back to draft
-          stays on the website as it was then; a draft never published isn&rsquo;t
+          stays on the website as it was then; a draft never published isn’t
           there. Its new edits wait until it is completed again. Files in the Private
           part of the course are never published.
         </p>
@@ -57,8 +57,8 @@ export default function PublishPage() {
       <GuideSection heading="The Publish page">
         <p>
           Open it with <strong>Publish…</strong> in the bar. At the top: a short reminder
-          of what Publish does, the course&rsquo;s licence and whether publishing lists it
-          on Discover, the website&rsquo;s address once there is one, and{" "}
+          of what Publish does, the course’s licence and whether publishing lists it
+          on Discover, the website’s address once there is one, and{" "}
           <strong>The most recent Publish</strong>. Below, the{" "}
           <strong>Publish</strong> button, a line saying what it will do (for example{" "}
           <em>Publish will put up 3 pages.</em>), and a table with one row per {UNIT}.
@@ -71,18 +71,18 @@ export default function PublishPage() {
         />
         <ul>
           <li>
-            Each row lists the {UNIT}&rsquo;s pages, a ✓ for each completed one, and
+            Each row lists the {UNIT}’s pages, a ✓ for each completed one, and
             what Publish will do with it: <em>goes up</em>, <em>on the website</em>,{" "}
             <em>draft: not on the website</em>,{" "}
             <em>draft: the website keeps the published version</em>, or{" "}
-            <em>comes off the website</em>; pages your course&rsquo;s type keeps off the
+            <em>comes off the website</em>; pages your course’s type keeps off the
             website say <em>not for the website</em>. A {UNIT} with everything already on
             the website shows one quiet line. Pages for the whole course are in the row{" "}
             <em>The course</em>.
           </li>
           <li>
             <strong>Mark chapter completed</strong> (or <strong>Mark … more
-            completed</strong>) marks that {UNIT}&rsquo;s drafts completed in one click.
+            completed</strong>) marks that {UNIT}’s drafts completed in one click.
             The owner or deputy also sees <strong>Mark all … drafts completed</strong>{" "}
             for the whole course.
           </li>
@@ -108,7 +108,7 @@ export default function PublishPage() {
             website.
           </li>
           <li>
-            Above it, <em>Website: being built…</em> changes to the website&rsquo;s
+            Above it, <em>Website: being built…</em> changes to the website’s
             address when the site has been updated.
           </li>
         </ol>
@@ -120,10 +120,10 @@ export default function PublishPage() {
 
       <GuideSection heading="Discover and the licence">
         <p>
-          The Publish page says the course&rsquo;s licence. With an open licence,
+          The Publish page says the course’s licence. With an open licence,
           publishing also lists the course on <Link href="/portal">Discover</Link>, once
           its website is built, where other teachers can find it, cite it and adapt it.
-          There is no separate step. With a licence that isn&rsquo;t open (such as{" "}
+          There is no separate step. With a licence that isn’t open (such as{" "}
           <em>All rights reserved</em>), the course stays off Discover and publishing puts
           up its website only. See{" "}
           <Link href="/guide/sharing">Discover, sharing and adapting</Link>.
@@ -132,12 +132,12 @@ export default function PublishPage() {
 
       <GuideSection heading="Keeping the website safe">
         <p>
-          Publish doesn&rsquo;t judge what you wrote; what a course should contain is up
-          to you and your course&rsquo;s type. It only keeps the website safe: pages and
+          Publish doesn’t judge what you wrote; what a course should contain is up
+          to you and your course’s type. It only keeps the website safe: pages and
           figures are cleaned of anything that could run harmful code on the web, and a
-          file the website can&rsquo;t show safely is left out. The result says which
-          files were left out. A page that couldn&rsquo;t be built is listed under the
-          website&rsquo;s address; open it to fix it, and publish again.
+          file the website can’t show safely is left out. The result says which
+          files were left out. A page that couldn’t be built is listed under the
+          website’s address; open it to fix it, and publish again.
         </p>
         <p>
           Files stay private because of where they are, never because of what they
@@ -151,13 +151,13 @@ export default function PublishPage() {
 
       <GuideSection heading="Your course website">
         <p>
-          The website lives on GitHub&rsquo;s free website service, at an address like{" "}
+          The website lives on GitHub’s free website service, at an address like{" "}
           <em>https://your-github-name.github.io/your-course-name/</em>. The exact
           address is on the Publish page. Its front page shows the course title and the
           {UNITS} in order, each with links to its published pages; slides play as a
           slideshow. With semester pages turned on (see{" "}
           <Link href="/guide/courses">Courses and chapters</Link>), your home page and
-          this term&rsquo;s pages come first.
+          this term’s pages come first.
         </p>
         <GuideShot
           src="/guide/site.webp"
@@ -169,7 +169,7 @@ export default function PublishPage() {
           <p>
             The very first time, GitHub can take a few minutes before the address works.
             If the Publish page says <em>Website: not updated</em>, it lists what went
-            wrong; if the reason isn&rsquo;t clear, <Link href="/contact">write to us</Link>.
+            wrong; if the reason isn’t clear, <Link href="/contact">write to us</Link>.
           </p>
         </GuideNote>
         <p>
@@ -183,8 +183,8 @@ export default function PublishPage() {
       <GuideSection heading="Who can publish">
         <p>
           The owner and the deputy; the very first Publish of a course is the
-          owner&rsquo;s. Co-authors can open the Publish page, see every
-          page&rsquo;s status and mark pages completed; instead of the button they see{" "}
+          owner’s. Co-authors can open the Publish page, see every
+          page’s status and mark pages completed; instead of the button they see{" "}
           <em>Only the owner or deputy publishes.</em>
         </p>
       </GuideSection>

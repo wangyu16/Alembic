@@ -42,7 +42,7 @@ export default function FastPathPage() {
           On the course overview, open <strong>Add chapters</strong>, paste the titles one
           per line, keep the box to start every document ticked, and press{" "}
           <strong>Add</strong>. The {UNITS} are added at the end, their pages as drafts,
-          and appear after a few seconds (up to a minute when the course is busy). Only the course&rsquo;s owner or deputy
+          and appear after a few seconds (up to a minute when the course is busy). Only the course’s owner or deputy
           sees this box.
         </p>
       </GuideSection>
@@ -75,7 +75,7 @@ export default function FastPathPage() {
       <GuideSection heading="5 · Mark pages completed, then Publish">
         <p>
           Press <strong>Publish…</strong> in the bar. Press <strong>Mark chapter completed</strong>{" "}
-          in each {UNIT}&rsquo;s row you want public, or{" "}
+          in each {UNIT}’s row you want public, or{" "}
           <strong>Mark all … drafts completed</strong> for the whole course. Then press{" "}
           <strong>Publish</strong> once. Pages still in draft are left out; they join a
           later Publish once they are completed.
@@ -84,7 +84,7 @@ export default function FastPathPage() {
 
       <GuideSection heading="6 · Share the website">
         <p>
-          When the Publish is done, the Publish page shows the course website&rsquo;s
+          When the Publish is done, the Publish page shows the course website’s
           address. Give it to your students. To update the website later, edit and
           press <strong>Publish</strong> again: completed pages changed since the last
           time are marked <em>goes up</em> on the Publish page.
@@ -104,7 +104,7 @@ export default function FastPathPage() {
             <Link href="/guide/together">Working together</Link>.
           </li>
           <li>
-            Chapters can&rsquo;t yet be renamed, moved or removed from the overview, so
+            Chapters can’t yet be renamed, moved or removed from the overview, so
             check your list before you paste it. The assistant can propose such a change
             for you to approve; see <Link href="/guide/assistant">The assistant and AI credit</Link>.
           </li>

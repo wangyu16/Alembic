@@ -176,7 +176,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                 {v3 === "connected" ? <p className="text-ok" role="status">GitHub is connected. Adapt the course to finish.</p> : null}
                 <p>Adapt <strong>“{toAdapt.title}”</strong>{toAdapt.ownerName ? ` by ${toAdapt.ownerName}` : ""}: its published pages become your own course (every page a draft), credited to it, under its licence{toAdapt.licence ? `, ${licenceLabelOf(toAdapt.licence)}` : ""}. Nothing changes in the original. You can later take its updates and suggest your changes back.</p>
                 <label className="flex flex-col gap-1">
-                  <span className="text-muted">Your course&apos;s title</span>
+                  <span className="text-muted">Your course’s title</span>
                   <input name="title" defaultValue={keptTitle ?? toAdapt.title} maxLength={200} className="input" />
                 </label>
                 {needsGithub ? <p className="text-muted">Your course is kept in your own GitHub account. This first connects Alembic to it (GitHub may ask you to allow it), then makes the course.</p> : null}

@@ -150,15 +150,15 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                               {r.upstream_version ? <input type="hidden" name={`u:${r.file_key}`} value={r.upstream_version} /> : null}
                               <span>{pageName(r.local_path, chapters)}</span>
                             </label>
-                            {r.is_binary ? <span className="text-xs text-muted">(a figure: see it on the original&apos;s website)</span>
+                            {r.is_binary ? <span className="text-xs text-muted">(a figure: see it on the original’s website)</span>
                               : <Link prefetch={false} className="text-xs underline" href={`${base}/sharing?diff=${encodeURIComponent(r.file_key)}#updates`}>see the difference</Link>}
                           </li>
                         ))}
                       </ul>
                     </fieldset> : null}
-                    {difference && diffKey ? <Difference d={difference} k={diffKey} chapters={chapters} addedHtml={addedHtml} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can&apos;t be read right now. Please try again in a moment.</p> : null}
+                    {difference && diffKey ? <Difference d={difference} k={diffKey} chapters={chapters} addedHtml={addedHtml} /> : diffKey && (changed.some((r) => r.file_key === diffKey) || addable.some((p) => newKey(p.upstream_path) === diffKey)) ? <p className="text-muted">The difference can’t be read right now. Please try again in a moment.</p> : null}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {takeable.length ? <SubmitButton name="take" className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original&apos;s text</SubmitButton> : null}
+                      {takeable.length ? <SubmitButton name="take" className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original’s text</SubmitButton> : null}
                       <SubmitButton name="keep" className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
                       {takeable.length ? (
                         <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
@@ -179,7 +179,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                 ))}
                 {notAddable.length ? (
                   <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-1">
-                    <p className="text-muted">Also new in the original: figures, which can&apos;t be taken here (see them on its website).</p>
+                    <p className="text-muted">Also new in the original: figures, which can’t be taken here (see them on its website).</p>
                     <ul className="space-y-0.5">
                       {notAddable.map((p) => (
                         <li key={p.upstream_path}>{pageName(p.upstream_path, chapters)}<input type="hidden" name="key" value={newKey(p.upstream_path)} /><input type="hidden" name={`u:${newKey(p.upstream_path)}`} value={p.version ?? p.blob_sha} /></li>
@@ -190,7 +190,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                 ) : null}
                 {removed.length ? (
                   <form action={decideUpdateAction.bind(null, packageId, "keep")} className="space-y-1">
-                    <p className="text-muted">No longer on the original&apos;s website (your copy keeps {removed.length === 1 ? "it" : "them"}):</p>
+                    <p className="text-muted">No longer on the original’s website (your copy keeps {removed.length === 1 ? "it" : "them"}):</p>
                     <ul className="space-y-0.5">
                       {removed.map((r) => (
                         <li key={r.file_key}>{pageName(r.local_path, chapters)}<input type="hidden" name="key" value={r.file_key} /></li>
@@ -213,7 +213,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                   <span className="text-muted"> in documents that came from the original.</span>
                 </p>
               ) : offered.length === 0 ? (
-                <p className="mt-1 text-sm text-muted">You haven&apos;t changed any published document that came from the original.</p>
+                <p className="mt-1 text-sm text-muted">You haven’t changed any published document that came from the original.</p>
               ) : (
                 <form action={sendSuggestionAction.bind(null, packageId)} className="mt-2 space-y-2 text-sm">
                   <ul className="space-y-1">
@@ -222,7 +222,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                     ))}
                   </ul>
                   <label className="block">
-                    <span className="text-muted">A note for the original&apos;s owner: what you changed and why</span>
+                    <span className="text-muted">A note for the original’s owner: what you changed and why</span>
                     <textarea name="note" rows={3} maxLength={2000} className="input mt-1 w-full" defaultValue={keptNote?.slice(0, 2000) ?? ""} />
                   </label>
                   <label className="flex items-start gap-2">
@@ -294,24 +294,24 @@ function Difference({ d, k, chapters, addedHtml }: { d: UpdateDifference; k: str
       {d.kind === "after" ? (
         <>
           <p className="text-xs uppercase tracking-wide text-muted">{pageName(d.localPath)}: {d.mine === null ? "the page as it will be added" : "what taking changes"}</p>
-          {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept, combined with the original&apos;s.</p> : null}
-          {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original&apos;s (your version stays in History).</p> : null}
+          {d.combined ? <p className="mt-1 text-xs text-muted">Your own changes to this page are kept, combined with the original’s.</p> : null}
+          {d.replaced ? <p className="mt-1 text-xs text-warn">Taking replaces your page with the original’s (your version stays in History).</p> : null}
           {d.mine === null
             ? (addedHtml ? <iframe title={pageName(d.localPath)} sandbox="" srcDoc={addedHtml} className="mt-1 h-[50vh] w-full rounded border border-edge-soft bg-canvas" data-testid="added-preview" /> : <ReadableText text={d.after} className="mt-1 max-h-[50vh]" />)
             : <CompareLines before={d.mine} after={d.after} beforeLabel="your page now" afterLabel="your page after taking" />}
         </>
       ) : d.whole ? (
         <>
-          <p className="text-xs font-medium text-warn">Your page and the original&apos;s can&apos;t be combined passage by passage: choose which page to keep.</p>
+          <p className="text-xs font-medium text-warn">Your page and the original’s can’t be combined passage by passage: choose which page to keep.</p>
           <CompareLines before={d.keepMine} after={d.takeTheirs} beforeLabel="your page" afterLabel="the original's page (yours stays in History)" />
           {/* What the options write, exactly as shown (audit round 5 B1): anything else at Take asks again. */}
           <input type="hidden" name={`h:${k}`} value={d.hash} />
           <fieldset className="mt-2 flex flex-wrap gap-x-4 text-sm">
             <legend className="sr-only">For {pageName(d.localPath)}</legend>
             <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:0`} value="ours" defaultChecked /> Keep my page</label>
-            <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:0`} value="theirs" /> Take the original&apos;s page</label>
+            <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:0`} value="theirs" /> Take the original’s page</label>
           </fieldset>
-          <p className="mt-1 text-xs text-muted">Then press “Take the original&apos;s text” below.</p>
+          <p className="mt-1 text-xs text-muted">Then press “Take the original’s text” below.</p>
         </>
       ) : (
         <>
@@ -323,15 +323,15 @@ function Difference({ d, k, chapters, addedHtml }: { d: UpdateDifference; k: str
               <legend className="px-1 text-xs uppercase tracking-wide text-muted">Passage {n + 1}</legend>
               <p className="text-xs text-muted">Yours</p>
               <ReadableText text={p.ours} className="max-h-48" />
-              <p className="mt-1 text-xs text-muted">The original&apos;s</p>
+              <p className="mt-1 text-xs text-muted">The original’s</p>
               <ReadableText text={p.theirs} className="max-h-48" />
               <div className="mt-1 flex flex-wrap gap-x-4">
                 <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:${n}`} value="ours" defaultChecked /> Keep mine</label>
-                <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:${n}`} value="theirs" /> Take the original&apos;s</label>
+                <label className="flex items-center gap-2"><input type="radio" name={`c:${k}:${n}`} value="theirs" /> Take the original’s</label>
               </div>
             </fieldset>
           ))}
-          <p className="mt-1 text-xs text-muted">Then press “Take the original&apos;s text” below.</p>
+          <p className="mt-1 text-xs text-muted">Then press “Take the original’s text” below.</p>
         </>
       )}
     </section>

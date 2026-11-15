@@ -62,14 +62,14 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const lastRun = runs?.[0] as { status: string; results: { site?: { url?: string; error?: string; superseded?: boolean } } } | undefined;
   const site = siteView(lastRun);
   const c = await courseRepo(packageId);
-  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>GitHub, where this course is kept, can&apos;t be reached right now. Please try again in a few minutes.</p></main>;
+  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>GitHub, where this course is kept, can’t be reached right now. Please try again in a few minutes.</p></main>;
   const head = await c.repo.head();
   let manifest: ReturnType<typeof WorkingManifestV3Schema.parse>;
   try {
     manifest = WorkingManifestV3Schema.parse(JSON.parse((await textAtCommit(c.repo, `${c.owner}/${c.name}`, head, "alembic.json")) ?? "null"));
   } catch (e) {
     if (githubBusy(e)) throw e; // the busy page (RC.12)
-    return <main className="mx-auto max-w-2xl p-6"><p>The course&apos;s settings file (alembic.json) can&apos;t be read, so it can&apos;t be published until it is fixed.</p></main>;
+    return <main className="mx-auto max-w-2xl p-6"><p>The course’s settings file (alembic.json) can’t be read, so it can’t be published until it is fixed.</p></main>;
   }
 
   // Every file at the head and what was published (one tree listing; RC.24).
@@ -155,7 +155,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       <p className="studio-hide text-sm"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       <h1 className="page-title mt-2">Publish</h1>
       <p className="mt-2 max-w-3xl text-sm text-muted">
-        Publish puts every page marked <strong>completed</strong> on the course&apos;s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
+        Publish puts every page marked <strong>completed</strong> on the course’s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
         A page set back to draft stays on the website as it was published until it is completed again. Instructor-only files never leave.
       </p>
       <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
@@ -165,9 +165,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       {site.kind !== "none" ? (
         <div className="mt-3 text-sm">
           Website: {site.kind === "live" ? <><a className="underline" href={site.url}>{site.url}</a>{site.note ? <> ({site.note})</> : null}
-            {site.leftOut.length ? <details className="mt-1"><summary className="cursor-pointer text-muted">{site.leftOut.length} page{site.leftOut.length === 1 ? "" : "s"} couldn&apos;t be built and {site.leftOut.length === 1 ? "is" : "are"} not on the website; open {site.leftOut.length === 1 ? "it" : "them"} to fix</summary>
+            {site.leftOut.length ? <details className="mt-1"><summary className="cursor-pointer text-muted">{site.leftOut.length} page{site.leftOut.length === 1 ? "" : "s"} couldn’t be built and {site.leftOut.length === 1 ? "is" : "are"} not on the website; open {site.leftOut.length === 1 ? "it" : "them"} to fix</summary>
               <ul className="mt-1 list-disc pl-5">{site.leftOut.map((p) => <li key={p}><Link prefetch={false} className="underline" href={docHref(packageId, p)}>{p}</Link></li>)}</ul></details> : null}
-            {site.settingsIgnored ? <p className="mt-1 text-muted">The course&apos;s own website settings (orz-site.json) couldn&apos;t be used, so the website was built with the standard settings.</p> : null}</>
+            {site.settingsIgnored ? <p className="mt-1 text-muted">The course’s own website settings (orz-site.json) couldn’t be used, so the website was built with the standard settings.</p> : null}</>
             : site.kind === "failed" ? <>not updated — {site.error}{site.problems.length ? (
               <ul className="mt-1 list-disc pl-5" data-testid="site-problems">{site.problems.map((x) => <li key={x}>{x}</li>)}</ul>
             ) : null}</>
@@ -186,7 +186,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
               <details className="mt-1">
-                <summary className="cursor-pointer">{last.outcome.leftOut.length} file{last.outcome.leftOut.length === 1 ? " was" : "s were"} left out because the website can&apos;t show {last.outcome.leftOut.length === 1 ? "it" : "them"} safely</summary>
+                <summary className="cursor-pointer">{last.outcome.leftOut.length} file{last.outcome.leftOut.length === 1 ? " was" : "s were"} left out because the website can’t show {last.outcome.leftOut.length === 1 ? "it" : "them"} safely</summary>
                 <ul className="mt-1 list-disc pl-5 text-muted">{last.outcome.leftOut.map((p) => <li key={p}>{p}</li>)}</ul>
               </details>
             ) : null}

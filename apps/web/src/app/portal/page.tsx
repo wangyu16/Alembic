@@ -53,7 +53,7 @@ export default async function PortalPage({
       return (
         <Shell query={query}>
           <p role="alert" className="text-muted">
-            That&rsquo;s a lot of searches in a short time. Please wait{" "}
+            That’s a lot of searches in a short time. Please wait{" "}
             {gate.retryAfterSeconds} seconds and try again.
           </p>
         </Shell>
@@ -81,7 +81,7 @@ export default async function PortalPage({
     return (
       <Shell query={query}>
         <p role="alert" className="text-muted">
-          Search isn&rsquo;t available right now. Please try again in a moment.
+          Search isn’t available right now. Please try again in a moment.
         </p>
       </Shell>
     );

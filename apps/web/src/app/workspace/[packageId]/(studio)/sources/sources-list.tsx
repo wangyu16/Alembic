@@ -148,7 +148,7 @@ function Flags({ packageId, item: i }: { packageId: string; item: Item }) {
             setAttest(e.target.checked);
             if (e.target.checked) save({ shared: true, ai, attest: true });
           }} className="mt-1" />
-          <span>To share it: its licence (or the publisher&apos;s permission) allows me to share it with the other authors of this course.</span>
+          <span>To share it: its licence (or the publisher’s permission) allows me to share it with the other authors of this course.</span>
         </label>
       ) : null}
       {state.error ? <span role="alert" className="basis-full text-danger">{state.error}</span> : null}

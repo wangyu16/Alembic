@@ -41,7 +41,7 @@ export default function CoursesPage() {
           </li>
           <li>
             <strong>Licence.</strong> How others may reuse your work. The choices are
-            those of your course&rsquo;s type:
+            those of your course’s type:
             <ul data-testid="licence-choices">
               {licences.map((l) => (
                 <li key={l.id}>
@@ -51,7 +51,7 @@ export default function CoursesPage() {
               ))}
             </ul>
             With an open licence, publishing lists the course on Discover. Choose with
-            care: the licence can&rsquo;t be changed from the overview. The assistant can
+            care: the licence can’t be changed from the overview. The assistant can
             propose a new one, which the owner approves in Needs you.
           </li>
           <li>
@@ -96,12 +96,12 @@ export default function CoursesPage() {
       <GuideSection heading="The documents of a chapter">
         <p>
           Which documents a {UNIT} has, what they are called and where they are kept
-          come from your course&rsquo;s <strong>type</strong>, not from Alembic. Your
-          course&rsquo;s type gives every {UNIT} these:
+          come from your course’s <strong>type</strong>, not from Alembic. Your
+          course’s type gives every {UNIT} these:
         </p>
         <UnitDocsTable />
         <p>
-          Each document starts from the type&rsquo;s own starter: a few headings or an
+          Each document starts from the type’s own starter: a few headings or an
           example to show its shape. Keep what helps; replace the rest.
         </p>
         {siteDocs.length ? (
@@ -113,7 +113,7 @@ export default function CoursesPage() {
         <GuideNote>
           <p>
             Every page you mark completed appears on your public website after the
-            next Publish. Don&rsquo;t put anything students must not see in such a
+            next Publish. Don’t put anything students must not see in such a
             page: only files in the <strong>Private</strong> part of the course stay
             private, because of where they are (see{" "}
             <Link href="/guide/publish">Publishing and your website</Link>).
@@ -166,14 +166,14 @@ export default function CoursesPage() {
         <ul>
           <li>
             <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
-            on a Mac) opens a box: type part of a page&rsquo;s or a section&rsquo;s name
+            on a Mac) opens a box: type part of a page’s or a section’s name
             and press <kbd>Enter</kbd>. With nothing typed it lists the pages you opened
             recently.
           </li>
           <li>
             <strong>Course outline</strong> (the button at the left edge) opens the list of
             every page, grouped:{" "}
-            <em>Course</em>, the {UNITS}, <em>Assets</em> (the course&rsquo;s pictures and
+            <em>Course</em>, the {UNITS}, <em>Assets</em> (the course’s pictures and
             files) and <em>Private</em>. Pin it to keep it open beside the page.
           </li>
           <li>
@@ -195,9 +195,9 @@ export default function CoursesPage() {
       <GuideSection heading="Assets: the course's pictures and files">
         <p>
           <strong>Assets</strong> in the outline lists the pictures and files the
-          course&rsquo;s pages use. Press <strong>Describe it</strong> to say what each
+          course’s pages use. Press <strong>Describe it</strong> to say what each
           shows, where it comes from, its credit and its licence (leave the licence empty
-          for the course&rsquo;s own), so it can be found by what it is about.{" "}
+          for the course’s own), so it can be found by what it is about.{" "}
           <strong>Where it is used</strong> lists its pages. A picture no page uses can be
           removed.
         </p>
@@ -212,7 +212,7 @@ export default function CoursesPage() {
           start as drafts.
         </p>
         <p>
-          Add chapters in the order you teach them: chapters can&rsquo;t yet be moved,
+          Add chapters in the order you teach them: chapters can’t yet be moved,
           renamed or removed from the overview (see{" "}
           <Link href="/guide/coming-later">Coming later</Link>). The assistant can propose
           such a change, which the owner or deputy approves in Needs you.
@@ -230,7 +230,7 @@ export default function CoursesPage() {
           </li>
           <li>
             <strong>Turn on semester pages.</strong> Adds a home page you arrange (it
-            becomes the website&rsquo;s front page, above the {UNITS}), a{" "}
+            becomes the website’s front page, above the {UNITS}), a{" "}
             <strong>This semester</strong> place for pages of the current term, and a
             private <strong>Exams</strong> folder.
           </li>
@@ -249,7 +249,7 @@ export default function CoursesPage() {
           </li>
           <li>
             <strong>New term</strong> adds the next term, optionally starting from the
-            current term&rsquo;s pages (copies arrive as drafts). <strong>Make current</strong>{" "}
+            current term’s pages (copies arrive as drafts). <strong>Make current</strong>{" "}
             switches the term the website shows, from the next Publish.
           </li>
           <li>
@@ -265,7 +265,7 @@ export default function CoursesPage() {
       <GuideSection heading="If GitHub is busy">
         <p>
           Sometimes a page says GitHub is limiting how often Alembic may read this course
-          right now, or that GitHub can&rsquo;t be reached. Nothing was changed and
+          right now, or that GitHub can’t be reached. Nothing was changed and
           nothing is lost. Wait a few minutes and try again.
         </p>
       </GuideSection>

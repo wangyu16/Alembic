@@ -80,7 +80,7 @@ export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
           <ol className="list-decimal space-y-1 pl-6">
             {parts.map((p) => <li key={p.id}><b>{p.title}</b>: {p.purpose}</li>)}
           </ol>
-          <p>Everything is written as plain-text documents that open in Alembic&apos;s editor, are kept in the teacher&apos;s own GitHub account with every version, and publish as an open course website.</p>
+          <p>Everything is written as plain-text documents that open in Alembic’s editor, are kept in the teacher’s own GitHub account with every version, and publish as an open course website.</p>
           <p>Name any topic, and a fast, low-cost AI model will make a short sample {unit} while you watch. It uses its own knowledge and Wikipedia; no textbooks or uploads.</p>
           <button type="button" className="btn btn-primary" onClick={() => setPhase("form")}>Try it</button>
         </section>

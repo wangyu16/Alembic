@@ -68,7 +68,7 @@ export function ContactForm({ page }: { page: string | null }) {
       <p className="text-xs text-muted" data-testid="contact-privacy">
         We keep your name, email, message and the page you came from, so we can reply. Only the people who run Alembic
         read them. An automated assistant reads each message first to sort it and write a one-line summary for us; it
-        doesn&apos;t reply or act on what you write. We don&apos;t keep your network address, only a scrambled code that
+        doesn’t reply or act on what you write. We don’t keep your network address, only a scrambled code that
         helps us stop floods of messages.
       </p>
 

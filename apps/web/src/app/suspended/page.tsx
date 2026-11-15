@@ -22,12 +22,12 @@ export default function SuspendedPage() {
           Your account is suspended
         </h1>
         <p className="leading-relaxed text-muted">
-          Access to Alembic has been paused for this account, so you can&rsquo;t
+          Access to Alembic has been paused for this account, so you can’t
           sign in or open your workspace right now. Your courses are kept in
           your own GitHub account, and their websites stay online.
         </p>
         <p className="leading-relaxed text-muted">
-          If you think this is a mistake or you&rsquo;d like to understand why,
+          If you think this is a mistake or you’d like to understand why,
           please write to the people who run this Alembic site. They can review
           the account and, if appropriate, restore it.
         </p>

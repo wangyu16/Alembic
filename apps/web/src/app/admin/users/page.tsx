@@ -114,7 +114,7 @@ export default async function AdminUsersPage() {
 
       {authError && (
         <p className="mt-4 rounded-lg border border-edge bg-elevated p-3 text-sm text-ink">
-          Couldn&apos;t read the account list. Ban state is unavailable, so no account is shown
+          Couldn’t read the account list. Ban state is unavailable, so no account is shown
           as suspended below — do not act on this page until it loads.
         </p>
       )}

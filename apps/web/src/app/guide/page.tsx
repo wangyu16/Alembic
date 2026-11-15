@@ -363,7 +363,7 @@ export default function GuidePage() {
         <div className="flex max-w-2xl flex-col gap-3 text-lg leading-relaxed text-muted text-pretty">
           <p>
             Alembic helps you build a {SITE} {UNIT} by {UNIT}, with the documents your
-            course&rsquo;s type gives each {UNIT}: {listText(unitDocs.map((d) => d.label.toLowerCase()))}.
+            course’s type gives each {UNIT}: {listText(unitDocs.map((d) => d.label.toLowerCase()))}.
             Your course is kept privately in your own GitHub account; your words are
             saved to it as you write, every version kept, even when you work offline.
             Co-authors write with you, and a course assistant helps when you ask. When
@@ -416,7 +416,7 @@ export default function GuidePage() {
           Try it without an account
         </Link>
         <span className="text-sm text-faint">
-          Sign in with GitHub: it&rsquo;s where your course will live.
+          Sign in with GitHub: it’s where your course will live.
         </span>
       </div>
     </main>

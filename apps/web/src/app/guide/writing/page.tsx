@@ -26,10 +26,10 @@ export default function WritingPage() {
     >
       <GuideSection heading="Opening a page">
         <p>
-          Click one of a chapter&rsquo;s documents on the overview, for example{" "}
+          Click one of a chapter’s documents on the overview, for example{" "}
           <strong>{unitDocs[0]?.label}</strong>, or find it with <strong>Go to…</strong>{" "}
           (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>). The bar at the top
-          shows where the page is in the course, then the page&rsquo;s own controls:
+          shows where the page is in the course, then the page’s own controls:
         </p>
         <ul>
           <li>
@@ -82,7 +82,7 @@ export default function WritingPage() {
         </p>
         <p>
           <strong>Document settings</strong>, the folded line at the top of the text,
-          holds the document&rsquo;s settings: its title, and for slides the theme and
+          holds the document’s settings: its title, and for slides the theme and
           shape. Open it to change the <code>title:</code> if you like; leave the other
           lines as they are. What to write below them is on{" "}
           <Link href="/guide/formats">Writing formats</Link>.
@@ -91,7 +91,7 @@ export default function WritingPage() {
 
       <GuideSection heading="Where your words are">
         <p>
-          The editor&rsquo;s bar, beside <strong>Save now</strong>, always says where your
+          The editor’s bar, beside <strong>Save now</strong>, always says where your
           latest words are:
         </p>
         <div className="overflow-x-auto">
@@ -177,7 +177,7 @@ export default function WritingPage() {
               In the <LabelList labels={sectionDocs.map((d) => d.label.toLowerCase())} />,
               each section that starts with a <code>##</code> heading counts as its own
               place: two people writing in different sections at the same time never
-              get in each other&rsquo;s way. In the other documents, the whole document
+              get in each other’s way. In the other documents, the whole document
               is one place, so agree who is writing which.
             </>
           ) : (
@@ -194,7 +194,7 @@ export default function WritingPage() {
           private page is kept in the private part too, so it is never published. A
           picture already on the web can be shown by its address:{" "}
           <code>![A short description](https://…/picture.png)</code>. Always write the
-          description; it is read aloud to students who can&rsquo;t see the picture.
+          description; it is read aloud to students who can’t see the picture.
         </p>
       </GuideSection>
 

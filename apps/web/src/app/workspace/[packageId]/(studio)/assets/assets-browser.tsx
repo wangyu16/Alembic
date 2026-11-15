@@ -148,9 +148,9 @@ function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }:
             <button type="button" onClick={close} className="rounded p-1 text-muted hover:bg-elevated hover:text-ink" title="Close (Esc)"><X aria-hidden className="size-4" /><span className="sr-only">Close</span></button>
           </div>
           {canEdit && !item.unreadable && item.alt && !form.shows ? (
-            <p className="text-sm text-muted">A page already says: &ldquo;{item.alt}&rdquo; <button type="button" className="btn btn-ghost btn-sm ml-1" onClick={() => setForm({ ...form, shows: item.alt!, title: form.title || item.alt!.slice(0, 80) })}>Use it</button></p>
+            <p className="text-sm text-muted">A page already says: “{item.alt}” <button type="button" className="btn btn-ghost btn-sm ml-1" onClick={() => setForm({ ...form, shows: item.alt!, title: form.title || item.alt!.slice(0, 80) })}>Use it</button></p>
           ) : null}
-          {item.unreadable ? <p className="notice text-sm">This asset&apos;s description file can&apos;t be read, so it is left as it is.</p> : null}
+          {item.unreadable ? <p className="notice text-sm">This asset’s description file can’t be read, so it is left as it is.</p> : null}
           {FIELDS.map((f) => (
             <label key={f.k} className="block text-sm">
               <span className="text-ink">{f.label}</span>{f.ask ? null : <span className="text-muted"> (if you like)</span>}

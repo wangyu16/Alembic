@@ -153,7 +153,7 @@ export default async function ElementPage({ params }: Params) {
         {description ? (
           <p className="text-sm leading-relaxed text-ink">{description}</p>
         ) : (
-          <p className="text-sm text-muted">Its author hasn&rsquo;t added a description yet.</p>
+          <p className="text-sm text-muted">Its author hasn’t added a description yet.</p>
         )}
         <div className="flex flex-wrap items-center gap-4 text-sm">
           <a href={`/d/${el.doc_id}`} target="_blank" rel="noreferrer" className="btn btn-primary btn-sm">
@@ -213,7 +213,7 @@ export default async function ElementPage({ params }: Params) {
             Use it in your course
           </h2>
           <p className="text-sm text-muted">
-            Add a copy to one of your courses&rsquo; Assets; it keeps its attribution and licence,
+            Add a copy to one of your courses’ Assets; it keeps its attribution and licence,
             and gets its own permalink there.
           </p>
           {!user ? (

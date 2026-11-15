@@ -27,7 +27,7 @@ export default async function ElementPage({ params }: { params: Promise<{ id: st
     return (
       <main className="mx-auto max-w-2xl px-4 py-12">
         <h1 className="page-title">No longer available</h1>
-        <p className="mt-3 text-muted">This shared element is no longer on its course&apos;s website, or its author stopped sharing it.</p>
+        <p className="mt-3 text-muted">This shared element is no longer on its course’s website, or its author stopped sharing it.</p>
       </main>
     );
   }

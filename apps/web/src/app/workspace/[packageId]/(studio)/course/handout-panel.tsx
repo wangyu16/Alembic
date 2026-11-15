@@ -158,7 +158,7 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-2" data-testid={late ? "hand-back-late-form" : "hand-back-form"}>
       <label className="flex min-w-0 flex-col gap-1 text-sm">
-        The zipped course folder <span className="text-muted">(zip the course folder itself; your sources&apos; folder beside it isn&apos;t needed; at most {maxLabel}). Nothing changes until you confirm.</span>
+        The zipped course folder <span className="text-muted">(zip the course folder itself; your sources’ folder beside it isn’t needed; at most {maxLabel}). Nothing changes until you confirm.</span>
         <input ref={input} type="file" accept=".zip,application/zip" disabled={busy} className="input w-full min-w-0 max-w-full" onChange={(e) => choose(e.target.files?.[0] ?? null)} />
       </label>
       {busy ? (
@@ -171,9 +171,9 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
           <p className="font-medium">{what ? `Bringing it back would bring: ${what}.` : "Nothing changed on the computer."}{state.late ? " Only page changes come in; the course's review history stays as it is." : ""}</p>
           <PageList list={summary.pages ?? []} />
           {summary.bothCount ? <p>{summary.bothCount === 1 ? "One page was" : `${summary.bothCount} pages were`} also changed here since you handed the course out: where the changes meet, both versions are kept and you choose.</p> : null}
-          {summary.keptParts?.length ? <p className="text-muted">Not removed (a chapter&apos;s pages go only with the chapter): {summary.keptParts.slice(0, 5).join(", ")}{summary.keptParts.length > 5 ? ", …" : ""}</p> : null}
-          {summary.settingsChanged ? <p className="text-muted">Changes to the course&apos;s settings (chapters, title) aren&apos;t brought back: make them in Alembic.</p> : null}
-          {summary.sourcesFolderIgnored ? <p className="text-muted">Your sources folder isn&apos;t brought back: sources stay as they are.</p> : null}
+          {summary.keptParts?.length ? <p className="text-muted">Not removed (a chapter’s pages go only with the chapter): {summary.keptParts.slice(0, 5).join(", ")}{summary.keptParts.length > 5 ? ", …" : ""}</p> : null}
+          {summary.settingsChanged ? <p className="text-muted">Changes to the course’s settings (chapters, title) aren’t brought back: make them in Alembic.</p> : null}
+          {summary.sourcesFolderIgnored ? <p className="text-muted">Your sources folder isn’t brought back: sources stay as they are.</p> : null}
           {summary.leftOutText?.length ? (
             <details className="text-muted"><summary className={TAP}>Left out ({summary.leftOutCount})</summary>
               <ul className="list-disc pl-5">{summary.leftOutText.map((t, k) => <li key={k} className="break-words">{t}</li>)}</ul>
@@ -297,7 +297,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
         </>
       ) : (
         <>
-          <p className="mt-1 text-sm text-muted">When you&apos;re done there, bring it back: what changed only on your computer comes in; a page changed in both places keeps both versions for you to choose.</p>
+          <p className="mt-1 text-sm text-muted">When you’re done there, bring it back: what changed only on your computer comes in; a page changed in both places keeps both versions for you to choose.</p>
           <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late={false} onDone={(n, expect) => { say(n, expect); if (expect === "in") setLocal({ out: null, since: Date.now() }); }} />
           <div className="mt-4 flex min-w-0 flex-wrap items-start gap-3 border-t border-edge-soft pt-3 text-sm">
             <button type="button" className="btn btn-ghost btn-sm" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out-again">{busy ? "Preparing the folder…" : "Download the folder again"}</button>
@@ -309,7 +309,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       {!shown && lateOk ? (
         <details className="mt-4 min-w-0 border-t border-edge-soft pt-3 text-sm">
           <summary className={`${TAP} text-muted`}>Bring in a folder you took back without the computer</summary>
-          <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course&apos;s review history stays as it is.</p>
+          <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course’s review history stays as it is.</p>
           <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late onDone={(n) => say(n, "in")} />
         </details>
       ) : null}

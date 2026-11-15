@@ -97,10 +97,10 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                 <section key={f.path} className="mt-3">
                   <h2 className="text-sm font-medium">{pageName(f.path, chapters)}</h2>
                   {plan.kind === "unchanged" ? <p className="mt-1 text-sm text-muted">The page already has this change.</p>
-                    : plan.kind === "add" ? <p className="mt-1 text-sm text-muted">This page isn&apos;t in the course now: accepting adds it as shown.</p>
+                    : plan.kind === "add" ? <p className="mt-1 text-sm text-muted">This page isn’t in the course now: accepting adds it as shown.</p>
                     : plan.kind === "clean" ? <p className="mt-1 text-sm text-muted">{changedSince ? (decides ? "You changed this page since they copied it, in other places: accepting combines both, keeping your changes." : "The owner's page has changed since they copied it, in other places: accepting combines both.") : (decides ? "Accepting changes your page as shown." : "Accepting changes the page as shown.")}</p>
                     : plan.kind === "overlap" ? <p className="mt-1 text-sm text-muted">Their changes elsewhere are combined with {decides ? "yours" : "the owner's"} either way. For the {plan.overlaps === 1 ? "passage" : `${plan.overlaps} passages`} {decides ? "you both changed" : "both changed"}, {decides ? "choose" : "the owner chooses"}:</p>
-                    : <p className="mt-1 text-sm text-muted">The version they started from can&apos;t be found, so their page can&apos;t be combined with {decides ? "yours" : "the owner's"}: it can only be taken as a whole ({decides ? "your" : "the"} version stays in History). Their page compared with {decides ? "yours" : "the page now"}:</p>}
+                    : <p className="mt-1 text-sm text-muted">The version they started from can’t be found, so their page can’t be combined with {decides ? "yours" : "the owner's"}: it can only be taken as a whole ({decides ? "your" : "the"} version stays in History). Their page compared with {decides ? "yours" : "the page now"}:</p>}
                   {after !== null ? (now === null ? <ReadableText text={after} className="mt-1 max-h-[50vh] rounded border border-edge-soft p-2" />
                     : <CompareLines before={now} after={after} beforeLabel={decides ? "your page now" : "the page now"} afterLabel={decides ? "your page after accepting" : "the page after accepting"} />) : null}
                   {plan.kind === "no-base" ? <CompareLines before={now ?? ""} after={f.text} beforeLabel={decides ? "your page" : "the page now"} afterLabel="their page" /> : null}
@@ -160,7 +160,7 @@ export default async function SuggestionsPage({ params, searchParams }: { params
       {isOwner && mutedPeople.length ? (
         <section className="mt-8 text-sm">
           <h2 className="font-medium">Muted</h2>
-          <p className="text-muted">Their suggestions are kept here but don&apos;t reach Needs you. They aren&apos;t told.</p>
+          <p className="text-muted">Their suggestions are kept here but don’t reach Needs you. They aren’t told.</p>
           <ul className="mt-2 space-y-1">
             {mutedPeople.map(([id, name]) => (
               <li key={id} className="flex items-center gap-2">{name} <form action={muteAction.bind(null, packageId, id, false)}><SubmitButton className="underline" pending="Unmuting…">Unmute</SubmitButton></form></li>

@@ -84,7 +84,7 @@ export default function FormatsPage() {
 
       <GuideSection heading="Tabs">
         <p>
-          Tabs show one panel at a time; the reader clicks a tab&rsquo;s name to switch.
+          Tabs show one panel at a time; the reader clicks a tab’s name to switch.
           The outer mark has four colons, each tab three.
         </p>
         <GuideExample>
@@ -118,7 +118,7 @@ export default function FormatsPage() {
         <p>
           A deck is one document. Each slide starts with a line{" "}
           <code>{"<!-- slide -->"}</code>; a <code>##</code> heading under it is the
-          slide&rsquo;s title.
+          slide’s title.
         </p>
         <GuideExample label="A title slide, a plain slide, a two-column slide, and speaker notes.">
           {"<!-- slide template=title -->\n# Gases\n## Pressure, volume and temperature\n\n<!-- slide -->\n## Today\n- Pressure and its units\n- Boyle's law\n\n<!-- slide 2col -->\n## Boyle's law\n<!-- @left -->\n$PV = \\text{constant}$\n<!-- @right -->\n- Halve the volume\n- Double the pressure\n<!-- @notes -->\nAsk who has used a bicycle pump."}

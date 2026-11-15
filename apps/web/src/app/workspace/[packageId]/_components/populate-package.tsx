@@ -234,7 +234,7 @@ export function PopulatePackageBanner({ packageId }: { packageId: string }) {
               Built a course package offline? Upload the{" "}
               <code className="text-xs">.zip</code> to fill this course in —
               study guides, slides, and{" "}
-              <span className="text-ink">images and all</span>. You&apos;ll see
+              <span className="text-ink">images and all</span>. You’ll see
               exactly what it adds before anything changes.
             </p>
           </div>
@@ -408,7 +408,7 @@ function ConfirmPlan({
       {warnings.length > 0 && (
         <div className="mt-3 rounded-lg border border-edge bg-elevated p-3">
           <p className="text-xs font-medium text-muted">
-            Worth knowing (this won&apos;t stop the upload):
+            Worth knowing (this won’t stop the upload):
           </p>
           <ul className="mt-1 space-y-1 text-sm text-muted">
             {warnings.map((w, i) => (
@@ -424,7 +424,7 @@ function ConfirmPlan({
         <div className="mt-3 rounded-lg border border-danger/40 bg-danger/5 p-3">
           <p className="text-sm text-ink">
             This course already has {counts.blockers} file
-            {counts.blockers === 1 ? "" : "s"} that this package doesn&apos;t
+            {counts.blockers === 1 ? "" : "s"} that this package doesn’t
             include. Uploading now would mix the two together.
           </p>
           <FileList label="Already here" paths={diff.blockers} total={counts.blockers} />

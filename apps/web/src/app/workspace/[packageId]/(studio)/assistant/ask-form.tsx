@@ -74,7 +74,7 @@ export function AskForm({ packageId, from, fromLabel, balance, compact = false }
         </p>
       ) : null}
       {pointsAtText ? (
-        <p className="text-sm text-muted" role="status">To point at a passage, select it in the page first and open the assistant again, or say which one (for example, &ldquo;the paragraph after 5.3&rdquo;).</p>
+        <p className="text-sm text-muted" role="status">To point at a passage, select it in the page first and open the assistant again, or say which one (for example, “the paragraph after 5.3”).</p>
       ) : null}
       <fieldset>
         <legend className="font-medium">How big is it?</legend>

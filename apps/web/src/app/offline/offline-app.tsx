@@ -150,7 +150,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
             {nothingHere ? (
               online
                 ? <a href="/signin" className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated" data-testid="offline-signin">Sign in</a>
-                : <p className="px-2 py-1.5 text-muted" data-testid="offline-signin">Sign in when you&apos;re back online.</p>
+                : <p className="px-2 py-1.5 text-muted" data-testid="offline-signin">Sign in when you’re back online.</p>
             ) : (
               <SignOutForm className={course ? "border-t border-edge-soft pt-1" : ""}>
                 <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" data-testid="offline-signout">Sign out</button>
@@ -204,7 +204,7 @@ function CourseList({ opened, online, drafts, signedOut, onOpen }: { opened: Ext
     return (
       <div className="mx-auto max-w-xl p-6 text-sm" data-testid="offline-home">
         <h1 className="font-serif text-2xl text-ink">{online ? "Signed out on this device" : "You're offline and signed out"}</h1>
-        <p className="mt-2 text-muted">Sign in {online ? "" : "when you're back online "}to see your courses. Changes someone made here that haven&apos;t reached their course stay on this device for them, and go when they sign in here again.</p>
+        <p className="mt-2 text-muted">Sign in {online ? "" : "when you're back online "}to see your courses. Changes someone made here that haven’t reached their course stay on this device for them, and go when they sign in here again.</p>
         {online ? <a href="/signin" className="btn btn-primary btn-sm mt-4 inline-flex">Sign in</a> : null}
       </div>
     );
@@ -212,7 +212,7 @@ function CourseList({ opened, online, drafts, signedOut, onOpen }: { opened: Ext
   return (
     <div className="mx-auto max-w-xl p-6 text-sm" data-testid="offline-home">
       <h1 className="font-serif text-2xl text-ink">{online ? "Courses kept on this device" : "You're offline"}</h1>
-      {opened.kind === "not-kept" ? <p className="mt-2 text-muted" role="status">That course isn&apos;t kept on this device, so it opens only with a connection.</p> : null}
+      {opened.kind === "not-kept" ? <p className="mt-2 text-muted" role="status">That course isn’t kept on this device, so it opens only with a connection.</p> : null}
       <p className="mt-2 text-muted" data-testid="offline-home-line">{homeLine({ online, courses: courses.length, waiting })}</p>
       {courses.length ? (
         <ul className="mt-4 flex flex-col gap-1">

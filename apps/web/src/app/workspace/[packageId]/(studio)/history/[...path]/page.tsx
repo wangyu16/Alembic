@@ -46,7 +46,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     : pending ? "Restoring… The list below updates by itself when it is done."
     : waiting.status === "done" ? (outcome === "both-changed" ? "The page changed meanwhile, so both versions are kept: the one in the page stays on top, and the other is in Needs you." : "Done: the version is back as the newest one.")
     : "That couldn't be done; nothing changed. Please try again.";
-  if (!h) return <main className="p-6">This course can&apos;t be reached right now.</main>;
+  if (!h) return <main className="p-6">This course can’t be reached right now.</main>;
   const isText = fileKind(path) === "text";
   const mayRestore = canWritePath(role as Role, path);
   const c = await courseRepo(packageId);
@@ -121,7 +121,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
           </p>
         ) : null}
       </form>
-      <p className="mt-4 text-xs text-muted">Older versions remain in the course&apos;s history on GitHub.</p>
+      <p className="mt-4 text-xs text-muted">Older versions remain in the course’s history on GitHub.</p>
     </main>
   );
 }

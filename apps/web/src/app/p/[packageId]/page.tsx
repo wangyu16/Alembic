@@ -183,7 +183,7 @@ export default async function CoursePage({
 
       <section aria-labelledby="inside" className="flex flex-col gap-3">
         <h2 id="inside" className="font-serif text-2xl text-ink">
-          What&rsquo;s inside
+          What’s inside
         </h2>
         {course.chapter_titles.length > 0 ? (
           <ol className="list-decimal space-y-1 pl-6 text-sm text-ink">
@@ -329,7 +329,7 @@ export default async function CoursePage({
             >
               Sign in
             </Link>{" "}
-            to adapt it into your own course. You&rsquo;ll come back here afterwards.
+            to adapt it into your own course. You’ll come back here afterwards.
           </p>
         ) : targets.length === 0 ? (
           <p className="text-sm text-muted">

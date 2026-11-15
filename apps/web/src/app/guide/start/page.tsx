@@ -85,7 +85,7 @@ export default function StartPage() {
             <strong>Connect GitHub</strong>. GitHub shows a page for installing the
             Alembic app: choose your own account and press <strong>Install</strong>. If
             GitHub asks which of your projects Alembic may use, choose{" "}
-            <strong>All repositories</strong> (GitHub&rsquo;s word for projects), so
+            <strong>All repositories</strong> (GitHub’s word for projects), so
             Alembic can reach each new course it makes for you. You come back to your
             Workspace, which says GitHub is connected. Type the title and chapters again
             and press <strong>Create course</strong>.
@@ -100,7 +100,7 @@ export default function StartPage() {
           follow: <strong>Pages completed</strong>, <strong>Website</strong> and{" "}
           <strong>Assistant</strong>. Below them are your {UNITS} in order, each with its
           documents: <LabelList labels={unitDocs.map((d) => d.label)} />. Which documents
-          a {UNIT} has comes from your course&rsquo;s type. Every new page is a{" "}
+          a {UNIT} has comes from your course’s type. Every new page is a{" "}
           <strong>draft</strong>, and drafts are not on your website. Click a document to
           open it.
         </p>
@@ -133,7 +133,7 @@ export default function StartPage() {
       {planningDocs.length ? (
         <GuideSection heading="5 · Sketch the plan (10 minutes)">
           <p>
-            Your course&rsquo;s type has documents that plan the others:{" "}
+            Your course’s type has documents that plan the others:{" "}
             <LabelList labels={planningDocs.map((d) => d.label)} />. Open them first.
             Each already has headings to fill in; a few lines under each is plenty for
             now. You can come back to them at any time. When you write a page later,{" "}
@@ -158,7 +158,7 @@ export default function StartPage() {
         <p>
           You never have to save by hand. Everything you type is kept on your device at
           once, and goes to the course about 30 seconds after you stop typing. The
-          editor&rsquo;s bar says where your words are: <em>Saved on this device</em>,
+          editor’s bar says where your words are: <em>Saved on this device</em>,
           then <em>Saving…</em>, then <em>Saved to the course</em>. Every version saved
           to the course is kept, so you can always go back (see{" "}
           <Link href="/guide/history">History, snapshots and restore</Link>). To save at
@@ -195,9 +195,9 @@ export default function StartPage() {
 
       <GuideSection heading="8 · Invite a co-author (optional)">
         <p>
-          As the course&rsquo;s owner, open the <strong>⋯</strong> menu and choose{" "}
+          As the course’s owner, open the <strong>⋯</strong> menu and choose{" "}
           <strong>People</strong>. Under <strong>Invite a co-author</strong>, type your
-          colleague&rsquo;s GitHub user name and press <strong>Invite as co-author</strong>.
+          colleague’s GitHub user name and press <strong>Invite as co-author</strong>.
           A link appears; copy it and send it to them. It is shown only once and works for
           14 days. See <Link href="/guide/together">Working together</Link>.
         </p>
@@ -210,14 +210,14 @@ export default function StartPage() {
           <strong>Mark completed</strong>. Or mark many at once: press{" "}
           <strong>Publish…</strong>, where a table lists every {UNIT} with its pages and
           what the next Publish will do with each, and press{" "}
-          <strong>Mark chapter completed</strong> in your {UNIT}&rsquo;s row. A page you
+          <strong>Mark chapter completed</strong> in your {UNIT}’s row. A page you
           leave as a draft stays off the website.
         </p>
         <GuideNote>
           <p>
             <strong>Before you mark a page completed:</strong> a page you started but
             never changed is published as it is, starter text and all. Fill in or remove
-            what you don&rsquo;t want students to see.
+            what you don’t want students to see.
           </p>
         </GuideNote>
       </GuideSection>
@@ -228,7 +228,7 @@ export default function StartPage() {
           <em>Publishing… this page updates by itself.</em> When it is done,{" "}
           <strong>The most recent Publish</strong> says <em>Published</em>, the time,
           and how many {UNITS} have pages on the website. Above it,{" "}
-          <em>Website: being built…</em> turns into your website&rsquo;s address after a
+          <em>Website: being built…</em> turns into your website’s address after a
           short wait.
         </p>
         <GuideShot

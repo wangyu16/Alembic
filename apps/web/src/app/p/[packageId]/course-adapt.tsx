@@ -68,7 +68,7 @@ export function CourseAdapt({
     <form onSubmit={submit} className="flex flex-col gap-3">
       {sourceChapters.length > 1 && (
         <label htmlFor={`${uid}-src`} className="flex flex-col gap-1 text-sm">
-          <span className="text-muted">From this course&rsquo;s chapter</span>
+          <span className="text-muted">From this course’s chapter</span>
           <select
             id={`${uid}-src`}
             value={sourceIndex}

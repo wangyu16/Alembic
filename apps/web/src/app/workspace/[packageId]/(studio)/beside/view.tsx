@@ -14,9 +14,9 @@ export async function BesideView({ packageId, from, show }: { packageId: string;
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: role } = user ? await supabase.rpc("course_role", { p: packageId }) : { data: null };
-  if (!role) return <p className="px-4 py-4 text-sm text-muted">This page can&apos;t be shown here.</p>;
+  if (!role) return <p className="px-4 py-4 text-sm text-muted">This page can’t be shown here.</p>;
   const c = await courseRepo(packageId);
-  if (!c) return <p className="px-4 py-4 text-sm text-muted">The course can&apos;t be reached right now.</p>;
+  if (!c) return <p className="px-4 py-4 text-sm text-muted">The course can’t be reached right now.</p>;
   const head = await freshHead(packageId, c);
   // Only a page the course type relates to this one (never any path someone puts in the address).
   const rel = relatedDocs(from, () => true).find((r) => r.path === show);

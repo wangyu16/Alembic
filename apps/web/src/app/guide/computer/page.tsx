@@ -45,7 +45,7 @@ export default function ComputerPage() {
           sources you uploaded beside it. Unzip it and work there.
         </p>
         <p>
-          While it is out, everyone in the course sees that it is on the owner&rsquo;s
+          While it is out, everyone in the course sees that it is on the owner’s
           computer, and since when. Everyone can keep editing in Alembic as usual, and you can still
           publish; only the assistant waits until the course comes back.
         </p>
@@ -55,7 +55,7 @@ export default function ComputerPage() {
         <ol>
           <li>
             Zip the course folder again (the folder itself; the sources folder beside it
-            isn&rsquo;t needed).
+            isn’t needed).
           </li>
           <li>
             On the overview, choose the zip. Nothing changes yet: Alembic first says what
@@ -70,8 +70,8 @@ export default function ComputerPage() {
         <p>
           The pages that came back appear in Needs you as{" "}
           <em>Ready for your review</em>: <strong>I checked them</strong>, or let the
-          assistant check them (paid from your credit). Changes to the course&rsquo;s
-          chapters or title made on the computer aren&rsquo;t brought back: make those in
+          assistant check them (paid from your credit). Changes to the course’s
+          chapters or title made on the computer aren’t brought back: make those in
           Alembic.
         </p>
         <GuideNote>

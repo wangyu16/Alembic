@@ -17,7 +17,7 @@ const URGENCY: Record<string, { label: string; cls: string }> = {
 export default async function AdminMessagesPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const { userId, service } = await requireAdmin();
   const view = contactView((await searchParams).view);
-  if (!service) return <main className="p-6">The service key isn&apos;t configured.</main>;
+  if (!service) return <main className="p-6">The service key isn’t configured.</main>;
   const { data, error } = await service.rpc("contact_list", { p_actor: userId, p_view: view });
   const rows = ((data ?? []) as ContactRow[]);
   const groups = groupDigest(rows);
@@ -39,7 +39,7 @@ export default async function AdminMessagesPage({ searchParams }: { searchParams
         ))}
       </nav>
 
-      {error ? <p className="rounded border p-2 text-sm" role="alert">The messages couldn&apos;t be loaded.</p> : null}
+      {error ? <p className="rounded border p-2 text-sm" role="alert">The messages couldn’t be loaded.</p> : null}
 
       {groups.length > 0 ? (
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="contact-counts">

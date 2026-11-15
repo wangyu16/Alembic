@@ -19,7 +19,7 @@ export default function DownloadPage() {
           Open the document, then the <strong>Page</strong> menu, and choose{" "}
           <strong>Download</strong>. You get one file: a document ends in <em>.md.html</em>, a slide deck in{" "}
           <em>.slides.html</em>. It holds what is in your editor at that moment, with
-          the course&rsquo;s figures inside it.
+          the course’s figures inside it.
         </p>
         <p>
           Double-click the file to open it in your web browser. It shows the finished
@@ -34,7 +34,7 @@ export default function DownloadPage() {
           </p>
         </GuideNote>
         <p>
-          Changes you make in a downloaded file stay in that file: they don&rsquo;t go
+          Changes you make in a downloaded file stay in that file: they don’t go
           back to the course by themselves. To bring a change back, copy the text into
           the document in Alembic. Sending a downloaded file back in one step is{" "}
           <Link href="/guide/coming-later">coming later</Link>.
@@ -76,7 +76,7 @@ export default function DownloadPage() {
           slideshow tab are not saved to the course: make them in the editor.
         </p>
         <p>
-          A very large deck, usually one with big pictures pasted into it, can&rsquo;t be
+          A very large deck, usually one with big pictures pasted into it, can’t be
           presented from the editor; a note says so. Use <strong>Download</strong> and
           open the file: it presents the same way.
         </p>
@@ -84,7 +84,7 @@ export default function DownloadPage() {
 
       <GuideSection heading="Print">
         <p>
-          A document made for printing (a handout or a worksheet, if your course&rsquo;s
+          A document made for printing (a handout or a worksheet, if your course’s
           type has one) has <strong>Print</strong> in its Page menu; <kbd>Ctrl</kbd>+
           <kbd>P</kbd> (<kbd>⌘</kbd>+<kbd>P</kbd>) prints it too. For any other page,
           print it from its Download file or from the course website.

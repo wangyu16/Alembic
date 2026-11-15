@@ -41,7 +41,7 @@ export default function HistoryPage() {
         />
         <p>
           <strong>← Back to the document</strong> returns to the page. Older versions than
-          those listed stay in the course&rsquo;s history in your GitHub account.
+          those listed stay in the course’s history in your GitHub account.
         </p>
       </GuideSection>
 
@@ -88,7 +88,7 @@ export default function HistoryPage() {
           <li>
             <strong>Use the other version</strong> brings the other version in only where
             the two changes met; everything else in the page stays (when the two
-            can&rsquo;t be combined, it offers the whole page instead);
+            can’t be combined, it offers the whole page instead);
           </li>
           <li>
             <strong>Keep it as it is</strong> keeps the page; the other version stays in

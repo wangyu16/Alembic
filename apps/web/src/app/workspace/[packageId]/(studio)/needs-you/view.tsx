@@ -117,7 +117,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                     : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
                     : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
                   {i.kind === "update" && i.payload?.from === "course-type"
-                    ? <p className="mt-1 text-muted">The course&apos;s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
+                    ? <p className="mt-1 text-muted">The course’s checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.</p>
                     : i.payload?.detail ? <p className="mt-1 text-muted">{itemText(computerForViewer(i.payload.detail, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).

@@ -13,7 +13,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
   const { msg: code } = await searchParams;
   const msg = code && code in ADMIN_CREDIT_MESSAGES ? ADMIN_CREDIT_MESSAGES[code as keyof typeof ADMIN_CREDIT_MESSAGES] : null;
   const { service, userId } = await requireAdmin();
-  if (!service) return <main className="p-6">The service key isn&apos;t configured.</main>;
+  if (!service) return <main className="p-6">The service key isn’t configured.</main>;
   // A code just created, shown this once (the cookie expires in two minutes).
   const fresh = code === "workshop-created" ? (await cookies()).get(NEW_WORKSHOP_COOKIE)?.value?.split("|") : undefined;
   const { data: workshops } = await service.rpc("workshop_list", { p_actor: userId });
@@ -75,7 +75,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
 
       <section>
         <h2 className="text-lg font-medium">Workshop codes (try mode)</h2>
-        <p className="mt-1 text-sm text-gray-600">People who enter a code on the try page make sample chapters paid by the code&apos;s own credit, without the per-network limit, so a whole room can try at once.</p>
+        <p className="mt-1 text-sm text-gray-600">People who enter a code on the try page make sample chapters paid by the code’s own credit, without the per-network limit, so a whole room can try at once.</p>
         {fresh?.[1] ? (
           <p className="mt-2 rounded border border-green-600 bg-green-50 p-2 text-sm" data-testid="new-workshop-code">
             Code for {fresh[0]}: <b className="font-mono text-base">{fresh[1]}</b>

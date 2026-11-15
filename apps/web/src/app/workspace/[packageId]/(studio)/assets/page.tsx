@@ -21,7 +21,7 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) redirect("/workspace");
   const idx = await assetsIndex(packageId);
-  if (!idx) return <main className="mx-auto max-w-2xl p-6"><p>This course can&apos;t be reached right now.</p></main>;
+  if (!idx) return <main className="mx-auto max-w-2xl p-6"><p>This course can’t be reached right now.</p></main>;
   const mayPrivate = can(role as Role, "edit.private");
   const secret = assetSecret();
   const urls = secret ? assetUrlMap(packageId, idx.items.map((i) => ({ path: i.path, sha: i.sha })), mayPrivate, secret) : new Map<string, string>();
@@ -50,7 +50,7 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <h1 className="page-title">Assets</h1>
-      <p className="mt-1 text-sm text-muted">The pictures and files the course&apos;s pages use. Describe each one (what it shows, its subject and topic) so it can be found by what it is about.</p>
+      <p className="mt-1 text-sm text-muted">The pictures and files the course’s pages use. Describe each one (what it shows, its subject and topic) so it can be found by what it is about.</p>
       <AssetsBrowser packageId={packageId} items={items} canEdit={can(role as Role, "edit.materials")} />
     </main>
   );

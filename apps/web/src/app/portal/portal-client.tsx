@@ -140,7 +140,7 @@ export function ReportControl({
           {REPORT_EXPLAINER}
         </p>
         <label htmlFor={`${uid}-reason`} className="text-muted">
-          What&rsquo;s the problem{title ? <> with &ldquo;{title}&rdquo;</> : null}?
+          What’s the problem{title ? <> with “{title}”</> : null}?
         </label>
         <textarea
           id={`${uid}-reason`}

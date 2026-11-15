@@ -63,7 +63,7 @@ export default function AssistantPage() {
         </div>
         <p>
           <strong>Ready-made tasks</strong>, under the form, are requests your
-          course&rsquo;s type prepares for you, each with what it usually costs: press its{" "}
+          course’s type prepares for you, each with what it usually costs: press its{" "}
           <strong>Start</strong>.
         </p>
       </GuideSection>
@@ -77,12 +77,12 @@ export default function AssistantPage() {
         </p>
         <p>
           <strong>Stop</strong> ends it: what it already saved stays, and nothing else is
-          changed. When it finishes you see <em>Finished</em> (or <em>Didn&rsquo;t
+          changed. When it finishes you see <em>Finished</em> (or <em>Didn’t
           finish</em>), the credit used, how many changes it saved, and its report. Earlier
           requests are listed under <strong>Earlier</strong>.
         </p>
         <p>
-          Its changes arrive in the open page like a co-author&rsquo;s. Each page&rsquo;s
+          Its changes arrive in the open page like a co-author’s. Each page’s
           History shows them as <em>the assistant, for</em> you, so you can compare or
           restore (see <Link href="/guide/history">History, snapshots and restore</Link>).
           A completed page it changed goes to the website only at the next Publish.
@@ -114,7 +114,7 @@ export default function AssistantPage() {
           <li>
             A file you add is yours alone until you tick{" "}
             <strong>Share with the course</strong> (after confirming its licence or the
-            publisher&rsquo;s permission allows it).
+            publisher’s permission allows it).
           </li>
           <li>
             The assistant reads a source only if you tick{" "}
@@ -130,20 +130,20 @@ export default function AssistantPage() {
         <p>
           The assistant runs on credit, and <strong>whoever asks pays</strong>, from their
           own credit. Starting a request sets aside at most the amount its size shows;
-          what it doesn&rsquo;t use comes back when it finishes. The panel always shows how
+          what it doesn’t use comes back when it finishes. The panel always shows how
           much you have.
         </p>
         <p>
           <strong>AI credit</strong>, on your Workspace, shows your balance and every
           recent use and return. Credit is given by the Alembic team (for example, for a
-          workshop or a grant); buying credit isn&rsquo;t available yet. If a size needs
+          workshop or a grant); buying credit isn’t available yet. If a size needs
           more than you have, <strong>Start</strong> waits until you choose a smaller size
           or have more credit.
         </p>
         <GuideNote>
           <p>
             What a good {UNIT} contains, and how the assistant checks it, comes from your
-            course&rsquo;s type, not from Alembic. When the type has a new release,{" "}
+            course’s type, not from Alembic. When the type has a new release,{" "}
             <em>Course checks can be brought up to date</em> appears in Needs you, with
             what the update usually costs.
           </p>
@@ -154,7 +154,7 @@ export default function AssistantPage() {
         <ul>
           <li>Only people who write in the course can ask the assistant.</li>
           <li>
-            While the course is on its owner&rsquo;s computer (see{" "}
+            While the course is on its owner’s computer (see{" "}
             <Link href="/guide/computer">Working on your computer</Link>), the assistant
             waits; nothing is started or charged.
           </li>

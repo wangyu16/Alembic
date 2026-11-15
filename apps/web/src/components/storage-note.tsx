@@ -21,7 +21,7 @@ export function StorageNote() {
   const ok = () => { try { localStorage.setItem(STORAGE_NOTE_SEEN, "1"); } catch { /* storage off */ } setDue(false); };
   return (
     <section className="notice flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between" data-testid="storage-note" aria-label="About this device">
-      <p className="text-ink">This browser keeps Alembic&apos;s storage only for now: if the device runs short of room, it may clear the courses kept here. Changes not yet in a course are sent as soon as you&apos;re online.</p>
+      <p className="text-ink">This browser keeps Alembic’s storage only for now: if the device runs short of room, it may clear the courses kept here. Changes not yet in a course are sent as soon as you’re online.</p>
       <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={ok}>OK</button>
     </section>
   );

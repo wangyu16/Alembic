@@ -43,8 +43,8 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
       <>
         Open the Publish page (<strong>Publish…</strong> in the bar). Only pages marked
         completed go up: the badge beside each page says what Publish will do with it. Mark the page completed, then
-        press Publish again. If the page couldn&rsquo;t be built, it is listed under
-        the website&rsquo;s address; open it to fix it. See{" "}
+        press Publish again. If the page couldn’t be built, it is listed under
+        the website’s address; open it to fix it. See{" "}
         <Link href="/guide/publish">Publishing and your website</Link>.
       </>
     ),
@@ -97,7 +97,7 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
       <>
         No. Alembic saves, keeps and publishes your course; it has no opinion about its
         content. What a course of its type should contain, and the checks the assistant
-        runs, come from your course&rsquo;s type. Publish only keeps the website safe (see{" "}
+        runs, come from your course’s type. Publish only keeps the website safe (see{" "}
         <Link href="/guide/publish">Publishing and your website</Link>).
       </>
     ),
@@ -115,15 +115,15 @@ export default function HelpPage() {
         <p>
           Use the <Link href="/contact">contact form</Link>. Give your name and email,
           choose what it is about (<em>Using Alembic</em>,{" "}
-          <em>Something isn&rsquo;t working</em>, <em>Workshops</em>,{" "}
+          <em>Something isn’t working</em>, <em>Workshops</em>,{" "}
           <em>Using Alembic at my institution</em> or <em>Something else</em>), write
           your message, and press <strong>Send message</strong>. You see{" "}
           <em>Thank you, your message is on its way.</em> We reply to the email address
-          you gave. You don&rsquo;t need to be signed in.
+          you gave. You don’t need to be signed in.
         </p>
         <p>
           An automated assistant reads each message first, only to sort it and summarise
-          it in one line for us; it doesn&rsquo;t reply or act on what you write. People
+          it in one line for us; it doesn’t reply or act on what you write. People
           read and answer every message.
         </p>
         <p>

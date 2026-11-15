@@ -73,7 +73,7 @@ export default function Home() {
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           Every version of your course is kept, where each piece came from is
-          recorded, and it&rsquo;s published as a website{" "}
+          recorded, and it’s published as a website{" "}
           <em className="font-serif">you own</em> —{" "}
           <span className="text-muted">with nothing technical to learn.</span>
         </p>

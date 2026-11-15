@@ -24,7 +24,7 @@ export default function SharingPage() {
         <p>
           Each course has <strong>Visit site</strong> (its website),{" "}
           <strong>Adapt</strong> and <strong>Report</strong>. Its page on Alembic lists
-          what&rsquo;s inside, <strong>How to cite</strong> it, the courses it was adapted
+          what’s inside, <strong>How to cite</strong> it, the courses it was adapted
           from or into, and the source files it was published from.
         </p>
         <p>
@@ -37,7 +37,7 @@ export default function SharingPage() {
       <GuideSection heading="Share a figure or a section">
         <p>
           On an open page, press <strong>Share…</strong> at the top. It lists the
-          page&rsquo;s figures and sections. Press <strong>Share</strong> beside one: it
+          page’s figures and sections. Press <strong>Share</strong> beside one: it
           gets a permanent address of its own that credits your course, and appears under{" "}
           <strong>Shared files</strong> on Discover. <strong>link</strong> copies the
           address; <strong>Stop</strong> stops sharing it.
@@ -55,7 +55,7 @@ export default function SharingPage() {
           cite it. With an open licence it offers{" "}
           <strong>Use this element in my course</strong>: choose your course, then the
           page, and press <strong>Add it</strong>. It is added at the end of that page,
-          with its credit; move it from there. With a licence that doesn&rsquo;t allow it,
+          with its credit; move it from there. With a licence that doesn’t allow it,
           you can still link to it.
         </p>
       </GuideSection>
@@ -63,9 +63,9 @@ export default function SharingPage() {
       <GuideSection heading="Adapt a whole course">
         <ol>
           <li>
-            On a course&rsquo;s page on Discover, press{" "}
+            On a course’s page on Discover, press{" "}
             <strong>Adapt the whole course</strong>. Or, on your Workspace, open{" "}
-            <strong>Adapt a published course</strong>, paste the course&rsquo;s website
+            <strong>Adapt a published course</strong>, paste the course’s website
             address or its Alembic link, and press <strong>Find it</strong>.
           </li>
           <li>
@@ -90,7 +90,7 @@ export default function SharingPage() {
           <li>
             <strong>Updates from the original.</strong> When the original publishes
             changes, <em>Update available</em> appears in Needs you. For each new page or
-            new text: <strong>Take the original&rsquo;s text</strong> or{" "}
+            new text: <strong>Take the original’s text</strong> or{" "}
             <strong>Keep mine</strong>; where you both changed the same passage, choose
             passage by passage, or <strong>Let the assistant combine</strong> them (paid
             from your credit). Your own version always stays in History.
@@ -98,7 +98,7 @@ export default function SharingPage() {
           <li>
             <strong>Suggest back to the original.</strong> Press{" "}
             <strong>Find what you changed</strong>, tick the pages, write a note for the
-            original&rsquo;s owner, and press <strong>Suggest back</strong>.{" "}
+            original’s owner, and press <strong>Suggest back</strong>.{" "}
             <strong>Sent to the original</strong> shows whether it is waiting, accepted or
             declined; <strong>Withdraw</strong> takes it back.
           </li>

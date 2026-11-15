@@ -23,7 +23,7 @@ export default function OfflinePage() {
         <ul>
           <li>
             <strong>Chrome or Edge:</strong> the browser asks
-            whether to install; agree. If no window opens, open the browser&rsquo;s menu
+            whether to install; agree. If no window opens, open the browser’s menu
             and choose <strong>Install Alembic</strong>.
           </li>
           <li>
@@ -32,7 +32,7 @@ export default function OfflinePage() {
             <strong>Add</strong>. Open Alembic from your Home Screen and sign in.
           </li>
           <li>
-            <strong>Mac (Safari):</strong> in Safari&rsquo;s File menu, choose{" "}
+            <strong>Mac (Safari):</strong> in Safari’s File menu, choose{" "}
             <strong>Add to Dock</strong>, then <strong>Add</strong>.
           </li>
           <li>
@@ -42,7 +42,7 @@ export default function OfflinePage() {
         </ul>
         <p>
           After a few days of use, your Workspace offers to install it once; choose{" "}
-          <strong>Not now</strong> and it won&rsquo;t ask again.
+          <strong>Not now</strong> and it won’t ask again.
         </p>
       </GuideSection>
 
@@ -56,7 +56,7 @@ export default function OfflinePage() {
         <ul>
           <li>
             <strong>Keep on this device</strong> keeps a course for good, even when you
-            haven&rsquo;t opened it lately.
+            haven’t opened it lately.
           </li>
           <li>
             <strong>Also keep instructor-only pages</strong> keeps the Private part too
@@ -101,7 +101,7 @@ export default function OfflinePage() {
       <GuideSection heading="Signing out">
         <p>
           <strong>Sign out</strong> removes the kept courses from this device. If a change
-          hasn&rsquo;t reached the course yet, Alembic first tries to send it, then asks;
+          hasn’t reached the course yet, Alembic first tries to send it, then asks;
           an unsent change stays on the device for you alone, and goes to the course the
           next time you sign in there. Signing out in one window signs you out in all of
           them.

@@ -14,7 +14,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
 /** The operator's health page (C9, monitoring-v3 §5): each signal, its value, its state, and since when it's been a problem. */
 export default async function AdminHealthPage() {
   const { service } = await requireAdmin();
-  if (!service) return <main className="p-6">The service key isn&apos;t configured.</main>;
+  if (!service) return <main className="p-6">The service key isn’t configured.</main>;
 
   const [{ data: raw, error }, { data: open }, { data: recent }] = await Promise.all([
     service.rpc("monitor_signals"),
@@ -43,7 +43,7 @@ export default async function AdminHealthPage() {
           {overall === "red" ? "Something needs attention." : overall === "amber" ? "Everything works; something is worth watching." : "Everything is fine."}
         </p>
       ) : (
-        <p className="notice notice-danger" role="status">The health numbers couldn&apos;t be read from the database.</p>
+        <p className="notice notice-danger" role="status">The health numbers couldn’t be read from the database.</p>
       )}
 
       {readings ? (
@@ -95,8 +95,8 @@ export default async function AdminHealthPage() {
       <section>
         <h2 className="font-serif text-xl text-ink">When the whole site is down</h2>
         <p className="mt-1 text-sm text-muted">
-          If the server&apos;s network fails, nothing here can send an email. An uptime checker outside the server should
-          open this address every few minutes and alert you when it doesn&apos;t answer 200: <code>/api/health</code>
+          If the server’s network fails, nothing here can send an email. An uptime checker outside the server should
+          open this address every few minutes and alert you when it doesn’t answer 200: <code>/api/health</code>
         </p>
       </section>
     </main>

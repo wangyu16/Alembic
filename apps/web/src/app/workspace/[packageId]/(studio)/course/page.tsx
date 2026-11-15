@@ -153,7 +153,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <p className="text-xs uppercase tracking-wide text-muted">Website</p>
               {siteState.kind === "live" ? <p className="mt-1 text-sm text-ink">On the web: <a className="link-action" href={siteState.url} target="_blank" rel="noreferrer">open the website</a></p>
                 : siteState.kind === "building" ? <p className="mt-1 text-sm text-ink">Being updated…</p>
-                : siteState.kind === "failed" ? <p className="mt-1 text-sm text-warn">The last update didn&apos;t finish.</p>
+                : siteState.kind === "failed" ? <p className="mt-1 text-sm text-warn">The last update didn’t finish.</p>
                 : <p className="mt-1 text-sm text-muted">Not published yet.</p>}
               {lastPublished ? <p className="mt-1 text-xs text-muted">Last published <LocalTime at={lastPublished} /></p> : null}
               <a className="btn btn-ghost btn-sm mt-2" href={`/workspace/${packageId}/publish`}>Publish…</a>
@@ -250,7 +250,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               </form>
             ) : null}
           </div>
-          <p className="mt-1 text-sm text-muted">Anything for this term only: add any page here. Only the current term&apos;s pages are on the website.</p>
+          <p className="mt-1 text-sm text-muted">Anything for this term only: add any page here. Only the current term’s pages are on the website.</p>
           <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
             {termDocs.map((d) => <a key={d} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</a>)}
             {currentTerm ? missingStarters.map((x) => (
@@ -270,7 +270,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <summary className="cursor-pointer text-muted">New term</summary>
               <form action={addTermAction.bind(null, packageId, site.current)} className="mt-2 flex flex-wrap items-center gap-2">
                 <input name="title" required maxLength={100} placeholder="Spring 2027" className="input" />
-                {currentTerm ? <label className="flex items-center gap-1"><input type="checkbox" name="copy" defaultChecked /> start from {currentTerm.title}&apos;s pages</label> : null}
+                {currentTerm ? <label className="flex items-center gap-1"><input type="checkbox" name="copy" defaultChecked /> start from {currentTerm.title}’s pages</label> : null}
                 <label className="flex items-center gap-1"><input type="checkbox" name="current" defaultChecked /> make it current</label>
                 <SubmitButton className="btn btn-ghost btn-sm" pending="Adding…">Add term</SubmitButton>
               </form>
@@ -305,7 +305,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       ) : null}
       <details className="panel p-4" data-testid="snapshots">
         <summary className="cursor-pointer font-medium">Snapshots ({snaps.length})</summary>
-        <p className="mt-2 text-sm text-muted">Name the course as it is now (for example &ldquo;Fall 2026&rdquo;), and later see what changed since.</p>
+        <p className="mt-2 text-sm text-muted">Name the course as it is now (for example “Fall 2026”), and later see what changed since.</p>
         <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex flex-wrap gap-2">
           <input name="name" required maxLength={120} placeholder="Fall 2026" className="input min-w-0 flex-1 basis-40" />
           <SubmitButton className="btn btn-ghost" pending="Saving…">Save a snapshot</SubmitButton>

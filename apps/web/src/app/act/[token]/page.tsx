@@ -23,7 +23,7 @@ export default async function OneClickPage({
 
   const shell = (body: React.ReactNode) => <main className="mx-auto max-w-xl p-6">{body}</main>;
   if (r.state === "invalid") {
-    return shell(<p>This link has expired or isn&apos;t valid. <Link href="/workspace" className="underline">Open your courses</Link> to answer there.</p>);
+    return shell(<p>This link has expired or isn’t valid. <Link href="/workspace" className="underline">Open your courses</Link> to answer there.</p>);
   }
   if (r.state === "sign-in") {
     return shell(<p><Link href={`/signin?next=${encodeURIComponent(`/act/${token}`)}`} className="underline">Sign in</Link> to answer this.</p>);
@@ -45,7 +45,7 @@ export default async function OneClickPage({
     <>
       <h1 className="text-xl font-semibold">{typeof title === "string" ? title : "Please confirm"}</h1>
       {item.chapter ? <p className="mt-1 text-sm text-muted">{item.chapter as string}</p> : null}
-      {error ? <p className="mt-3 text-red-700">That didn&apos;t work. You may not be able to decide this one; open the course to see why.</p> : null}
+      {error ? <p className="mt-3 text-red-700">That didn’t work. You may not be able to decide this one; open the course to see why.</p> : null}
       <form action={answerOneClickAction} className="mt-4 flex gap-3">
         <input type="hidden" name="token" value={token} />
         <button type="submit" className="btn btn-primary">{ACTIONS[r.claim.action]!.button}</button>

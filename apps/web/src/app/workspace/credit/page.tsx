@@ -56,7 +56,7 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
       <p className="text-sm"><Link href="/workspace">← Your courses</Link></p>
       <h1 className="page-title mt-2">AI credit</h1>
       {buy === "done" ? <p className="notice notice-ok mt-3" role="status">Thank you. Your credit appears here as soon as the payment is confirmed (usually within a minute).</p> : null}
-      {buy === "failed" ? <p className="mt-3 text-sm text-danger" role="alert">The payment page couldn&apos;t be opened. Please try again.</p> : null}
+      {buy === "failed" ? <p className="mt-3 text-sm text-danger" role="alert">The payment page couldn’t be opened. Please try again.</p> : null}
       <p className="mt-4 text-4xl font-semibold" data-testid="balance">{fmt(balance)}</p>
       <p className="text-sm text-muted">
         credits available{granted > 0 ? ` · ${fmt(granted)} given to you` : ""}{paid > 0 ? ` · ${fmt(paid)} bought` : ""}
@@ -64,7 +64,7 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
       </p>
       <p className="mt-3 max-w-prose text-sm text-muted">
         Credit pays for the course assistant. Whoever asks pays from their own credit: a request sets aside at most the
-        amount its size shows, and what it doesn&apos;t use comes back when it finishes.
+        amount its size shows, and what it doesn’t use comes back when it finishes.
       </p>
       {debt > 0 ? (
         <p className="notice notice-warn mt-3">
@@ -83,9 +83,9 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
             ))}
           </form>
         ) : (
-          <p className="mt-2 text-sm text-muted">Buying credit isn&apos;t available yet. Credit given by the Alembic team appears here.</p>
+          <p className="mt-2 text-sm text-muted">Buying credit isn’t available yet. Credit given by the Alembic team appears here.</p>
         )}
-        {canBuy ? <p className="mt-2 text-xs text-muted">Payments go through Stripe. The price is fixed when the payment page opens. Bought credit doesn&apos;t expire.</p> : null}
+        {canBuy ? <p className="mt-2 text-xs text-muted">Payments go through Stripe. The price is fixed when the payment page opens. Bought credit doesn’t expire.</p> : null}
       </section>
 
       <section className="mt-8">

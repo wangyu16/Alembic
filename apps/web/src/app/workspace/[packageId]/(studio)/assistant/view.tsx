@@ -78,7 +78,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
       <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
-      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone&apos;s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
+      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone’s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
       <RefreshWhile active={Boolean(live)} everyMs={4000} />
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
 
@@ -124,7 +124,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
           <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} balance={balance} />
         </div>
       ) : (
-        <p className="notice mt-6">Only the course&apos;s editors can ask the assistant.</p>
+        <p className="notice mt-6">Only the course’s editors can ask the assistant.</p>
       )}
 
       {jobs.filter((j) => j !== live && j !== recent).length ? (

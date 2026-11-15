@@ -20,7 +20,7 @@ async function SnapshotInner({ params }: { params: Promise<{ packageId: string; 
   const { data: snap } = await supabase.from("course_snapshots").select("name, commit_sha, created_at").eq("package_id", packageId).eq("slug", slug).maybeSingle();
   if (!snap) redirect(`/workspace/${packageId}/course`);
   const c = await courseRepo(packageId);
-  if (!c) return <main className="p-6">This course can&apos;t be reached right now.</main>;
+  if (!c) return <main className="p-6">This course can’t be reached right now.</main>;
   const head = await c.repo.head();
   let changed: Array<{ path: string; status: string }> | null = null;
   let rewritten = false;

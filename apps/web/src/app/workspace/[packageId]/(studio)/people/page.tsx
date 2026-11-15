@@ -81,7 +81,7 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
       {isOwner ? (
         <section className="mt-8">
           <h2 className="text-lg font-medium">Invite a co-author</h2>
-          <p className="mt-1 text-sm text-muted">Co-authors edit the course with you. You keep approving and publishing; while you&apos;re away, a deputy can do both until the date you choose.</p>
+          <p className="mt-1 text-sm text-muted">Co-authors edit the course with you. You keep approving and publishing; while you’re away, a deputy can do both until the date you choose.</p>
           <div className="mt-3"><InviteForm packageId={packageId} /></div>
           {open.length > 0 ? (
             <>

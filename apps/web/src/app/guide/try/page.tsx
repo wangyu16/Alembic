@@ -19,7 +19,7 @@ export default function TryGuidePage() {
       <GuideSection heading="Make a sample chapter">
         <ol>
           <li>
-            Open <Link href="/try">Try it</Link> (also on Alembic&rsquo;s front page:{" "}
+            Open <Link href="/try">Try it</Link> (also on Alembic’s front page:{" "}
             <em>Try it: make a sample chapter</em>). Read the short introduction and
             press <strong>Try it</strong>.
           </li>
@@ -54,7 +54,7 @@ export default function TryGuidePage() {
           <li>
             The sample is written by a fast, low-cost AI model from its own knowledge
             and Wikipedia; the Wikipedia articles it used are listed at the end, with
-            Wikipedia&rsquo;s own licence. It is a demonstration: no one has checked what
+            Wikipedia’s own licence. It is a demonstration: no one has checked what
             it wrote.
           </li>
           <li>

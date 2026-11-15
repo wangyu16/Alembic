@@ -23,19 +23,19 @@ export default function GithubPage() {
           <strong>See what changed</strong> and <strong>Keep it as it is</strong>.
         </p>
         <p>
-          A change Alembic can&rsquo;t accept, such as one only the owner may make, is
+          A change Alembic can’t accept, such as one only the owner may make, is
           undone, and Needs you says which pages and why. Nothing is lost: the change stays
-          in the pages&rsquo; History.
+          in the pages’ History.
         </p>
         <p>
           About every 15 minutes Alembic also looks at each course on its own, so a change
-          is caught even if GitHub&rsquo;s notice of it went astray.
+          is caught even if GitHub’s notice of it went astray.
         </p>
       </GuideSection>
 
       <GuideSection heading="When the latest versions are replaced">
         <p>
-          Some tools on GitHub can replace a course&rsquo;s latest versions with older or
+          Some tools on GitHub can replace a course’s latest versions with older or
           different ones. If that happens, Alembic first keeps the course as it was, as a
           snapshot called <em>Before changes made on GitHub</em> with the date, then puts
           the latest versions back. Needs you says so, as an urgent item; what the other
@@ -52,7 +52,7 @@ export default function GithubPage() {
       <GuideSection heading="Private files in the public copy">
         <p>
           Alembic never publishes a private file. But someone with access on GitHub could
-          put one into the course&rsquo;s public copy by hand. Alembic watches for that.
+          put one into the course’s public copy by hand. Alembic watches for that.
           If it finds private files there:
         </p>
         <ul>
@@ -62,7 +62,7 @@ export default function GithubPage() {
           </li>
           <li>
             Publish and website updates pause until they are gone, so the website
-            doesn&rsquo;t spread them further;
+            doesn’t spread them further;
           </li>
           <li>
             when they are gone, Needs you says Publish works again.
