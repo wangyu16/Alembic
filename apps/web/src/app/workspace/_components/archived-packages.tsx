@@ -1,4 +1,5 @@
 "use client";
+import { LocalDate } from "@/lib/local-time";
 
 import { useState, useTransition } from "react";
 import { restorePackageAction } from "../lifecycle-actions";
@@ -54,7 +55,7 @@ function ArchivedRow({ pkg }: { pkg: ArchivedPackage }) {
       <div>
         <div className="font-medium text-ink">{pkg.title}</div>
         <div className="text-xs text-faint">
-          archived {new Date(pkg.archivedAt).toLocaleDateString()}
+          archived <LocalDate at={pkg.archivedAt} />
         </div>
       </div>
       <div className="flex items-center gap-2">

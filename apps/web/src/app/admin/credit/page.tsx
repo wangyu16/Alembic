@@ -1,3 +1,4 @@
+import { LocalDate, LocalTime } from "@/lib/local-time";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/admin";
 import { ADMIN_CREDIT_MESSAGES, NEW_WORKSHOP_COOKIE } from "./messages";
@@ -93,7 +94,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
             const live = !w.ended_at && new Date(w.expires_at) > new Date();
             return (
               <li key={w.id} className="flex items-center justify-between gap-2 p-2">
-                <span>{w.name} · {Number(w.runs)} runs · {Number(w.remaining).toFixed(2)} credit left · {live ? `until ${new Date(w.expires_at).toLocaleDateString()}` : "ended"}</span>
+                <span>{w.name} · {Number(w.runs)} runs · {Number(w.remaining).toFixed(2)} credit left · {live ? <>until <LocalDate at={w.expires_at} /></> : "ended"}</span>
                 {live ? <form action={endWorkshopAction}><input type="hidden" name="workshop" value={w.id} /><button className="underline">End</button></form> : null}
               </li>
             );
@@ -109,7 +110,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
               <li key={g.id as string} className="flex items-center justify-between p-2">
                 <span>
                   {Number(g.amount)} credits · {g.cohort_id ? `group “${cohortName.get(g.cohort_id as string) ?? "?"}”` : "one person"}
-                  {g.expires_at ? ` · until ${new Date(g.expires_at as string).toLocaleDateString()}` : ""}
+                  {g.expires_at ? <> · until <LocalDate at={g.expires_at as string} /></> : ""}
                   {g.note ? ` · ${g.note as string}` : ""}
                 </span>
                 <form action={endGrantAction}>
@@ -124,7 +125,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
 
       <section>
         <h2 className="text-lg font-medium">Price</h2>
-        <p className="mt-1 text-sm">{price ? `$${Number(price.usd_per_credit)} per credit since ${new Date(price.valid_from as string).toLocaleDateString()}` : "No price set: buying credit is off."}</p>
+        <p className="mt-1 text-sm">{price ? <>${Number(price.usd_per_credit)} per credit since <LocalDate at={price.valid_from as string} /></> : "No price set: buying credit is off."}</p>
         <form action={setPriceAction} className="mt-2 flex gap-2 text-sm">
           <input name="usd" required type="number" min="0.0001" step="0.0001" placeholder="US$ per credit" className={input} />
           <button className={btn}>Set new price</button>
@@ -136,7 +137,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         {(problems ?? []).length === 0 ? <p className="mt-2 text-sm text-gray-600">None.</p> : (
           <ul className="mt-2 divide-y rounded border text-sm">
             {(problems ?? []).map((p) => (
-              <li key={p.event_id as string} className="p-2">{p.event_id as string} · {p.reason as string} · {new Date(p.at as string).toLocaleString()}</li>
+              <li key={p.event_id as string} className="p-2">{p.event_id as string} · {p.reason as string} · <LocalTime at={p.at as string} /></li>
             ))}
           </ul>
         )}
@@ -147,7 +148,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         {(ledgerProblems ?? []).length === 0 ? <p className="mt-2 text-sm text-gray-600">None.</p> : (
           <ul className="mt-2 divide-y rounded border text-sm">
             {(ledgerProblems ?? []).map((p) => (
-              <li key={p.key as string} className="p-2">{p.reason as string} · {new Date(p.at as string).toLocaleString()}</li>
+              <li key={p.key as string} className="p-2">{p.reason as string} · <LocalTime at={p.at as string} /></li>
             ))}
           </ul>
         )}

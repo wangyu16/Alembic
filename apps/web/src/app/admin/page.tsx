@@ -1,6 +1,12 @@
+import { LocalTime } from "@/lib/local-time";
 import Link from "next/link";
-import { summarizeUsage, type InvocationRow } from "@alembic/research-events";
+import type { InvocationRow } from "@alembic/research-events";
 import { requireAdmin } from "@/lib/admin";
+import { gatewayUsageGroups, groupsFromInvocations, summarizeUsageGroups, usageKindLabel, type UsageGroup } from "@/lib/admin-usage";
+import { directDb, v3Enabled } from "@/lib/db";
+import { listListedCourses } from "@/lib/listed-courses";
+import { createPublicClient } from "@/lib/supabase/public";
+import { formatCredits } from "@/lib/credit-summary";
 import { discoveryQueueHealth } from "@/lib/discovery-flush";
 import { Reports, type ReportItem } from "./admin-client";
 
@@ -12,6 +18,25 @@ async function count(
 ): Promise<number> {
   const { count } = await service.from(table).select("*", { count: "exact", head: true });
   return count ?? 0;
+}
+
+/**
+ * Courses listed on Discover, counted through the same public read as
+ * Discover, the feed and the sitemaps (discovery_courses under its read
+ * policy, listed-courses.ts): old listings and v3 courses alike. Counting
+ * portal_registrations missed every v3 course (they have no consent row,
+ * 0096). Falls back to that count only where the public client is missing.
+ */
+async function listedOnDiscover(
+  service: NonNullable<Awaited<ReturnType<typeof requireAdmin>>["service"]>,
+): Promise<number | string> {
+  const pub = createPublicClient();
+  if (!pub) return count(service, "portal_registrations");
+  try {
+    return (await listListedCourses(pub, { offset: 0, limit: 1 })).total;
+  } catch {
+    return "—";
+  }
 }
 
 export default async function AdminPage() {
@@ -28,9 +53,9 @@ export default async function AdminPage() {
     );
   }
 
-  const [packages, registrations, events, queue] = await Promise.all([
+  const [packages, listed, events, queue] = await Promise.all([
     count(service, "packages"),
-    count(service, "portal_registrations"),
+    listedOnDiscover(service),
     count(service, "research_events"),
     discoveryQueueHealth(service),
   ]);
@@ -61,11 +86,23 @@ export default async function AdminPage() {
     .order("created_at", { ascending: false });
   const reports = ((reportRows as ReportItem[] | null) ?? []);
 
-  // AI usage (M36): token aggregates only — never prompts/outputs.
+  // AI usage (M36): token aggregates only — never prompts/outputs. The old
+  // assistant's calls (ai_invocations) plus, where v3 is on, every call the
+  // v3 gateway forwarded (gateway_usage, the same calls the ledger charges).
   const { data: usageRows } = await service
     .from("ai_invocations")
     .select("user_id, kind, input_tokens, output_tokens");
-  const usage = summarizeUsage((usageRows as InvocationRow[] | null) ?? []);
+  const groups: UsageGroup[] = groupsFromInvocations((usageRows as InvocationRow[] | null) ?? []);
+  let v3UsageFailed = false;
+  const db = v3Enabled() ? directDb() : null;
+  if (db) {
+    try {
+      groups.push(...(await gatewayUsageGroups(db)));
+    } catch {
+      v3UsageFailed = true;
+    }
+  }
+  const usage = summarizeUsageGroups(groups);
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-6 py-12">
@@ -93,7 +130,7 @@ export default async function AdminPage() {
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
           { label: "Courses", value: packages },
-          { label: "Listed on Discover", value: registrations },
+          { label: "Listed on Discover", value: listed },
           { label: "Research events", value: events },
         ].map((s) => (
           <div key={s.label} className="panel p-4">
@@ -131,8 +168,10 @@ export default async function AdminPage() {
       <section>
         <h2 className="font-serif text-xl text-ink">AI usage</h2>
         <p className="mt-1 text-sm text-muted">
-          {usage.totalCalls.toLocaleString()} calls · {usage.totalTokens.toLocaleString()} tokens
-          ({usage.totalInputTokens.toLocaleString()} in / {usage.totalOutputTokens.toLocaleString()} out).
+          {usage.totalCalls.toLocaleString("en-US")} calls · {usage.totalTokens.toLocaleString("en-US")} tokens
+          ({usage.totalInputTokens.toLocaleString("en-US")} in / {usage.totalOutputTokens.toLocaleString("en-US")} out)
+          {usage.totalCredits > 0 ? ` · ${formatCredits(usage.totalCredits)} credits charged` : ""}.
+          {v3UsageFailed ? " The new assistant’s calls couldn’t be read just now, so they are missing from these numbers." : ""}
         </p>
         <div className="mt-2 grid gap-4 sm:grid-cols-2">
           <div>
@@ -140,7 +179,7 @@ export default async function AdminPage() {
             <ul className="mt-1 text-sm text-muted">
               {usage.byKind.slice(0, 8).map((k) => (
                 <li key={k.kind} className="flex justify-between gap-2">
-                  <span className="truncate">{k.kind}</span>
+                  <span className="truncate">{usageKindLabel(k.kind)}</span>
                   <span className="shrink-0 text-faint">{k.tokens.toLocaleString()}</span>
                 </li>
               ))}
@@ -151,8 +190,8 @@ export default async function AdminPage() {
             <div className="text-xs font-medium uppercase tracking-wide text-faint">Top participants</div>
             <ul className="mt-1 text-sm text-muted">
               {usage.byUser.slice(0, 8).map((u) => (
-                <li key={u.userId} className="flex justify-between gap-2">
-                  <span className="truncate">{handleOf.get(u.userId) || u.userId.slice(0, 8)}</span>
+                <li key={u.userId ?? "try"} className="flex justify-between gap-2">
+                  <span className="truncate">{u.userId === null ? "Try-mode visitors" : handleOf.get(u.userId) || u.userId.slice(0, 8)}</span>
                   <span className="shrink-0 text-faint">{u.tokens.toLocaleString()}</span>
                 </li>
               ))}
@@ -168,7 +207,7 @@ export default async function AdminPage() {
           <ul className="mt-2 divide-y divide-[var(--edge-soft)] text-xs text-muted">
             {(errorRows as { package_id: string | null; detail: Record<string, unknown>; occurred_at: string }[]).map((e, i) => (
               <li key={i} className="py-1.5">
-                <span className="text-faint">{new Date(e.occurred_at).toLocaleString()}</span> ·{" "}
+                <span className="text-faint"><LocalTime at={e.occurred_at} /></span> ·{" "}
                 {e.package_id ?? "—"} · {JSON.stringify(e.detail)}
               </li>
             ))}

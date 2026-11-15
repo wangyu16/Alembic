@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
+import { summarizeCredit, summaryAvailable, type CreditEntryRow } from "./credit-summary";
 
 let db: PGlite;
 const svc = <T,>(sql: string, p: unknown[] = []) => asRole(db, "service_role", () => db.query<T>(sql, p));
@@ -29,6 +30,16 @@ async function checkAll(context: string) {
     const want = Math.round((Number(r.plus) - Number(r.minus)) * 1e4) / 1e4;
     const got = Math.round(Number(r.bal) * 1e4) / 1e4;
     if (got !== want) throw new Error(`${context}: account ${r.id} balance ${got} but entries say ${want}`);
+  }
+  // The credit page's regrouping (credit-summary.ts: given, used, returned,
+  // set aside, ...) adds up to the same balance for every person's account.
+  const users = await svc<{ id: string; bal: string }>(`select id, public.ledger_balance(id) as bal from public.ledger_accounts where kind = 'user'`);
+  for (const u of users.rows) {
+    const entries = await svc<CreditEntryRow>(`select kind, amount, job_id from public.ledger_entries where account_id = $1`, [u.id]);
+    const pending = await one<{ p: string }>(`select coalesce(sum(remaining), 0) as p from public.credit_lots where account_id = $1 and expires_at <= now()`, [u.id]);
+    const page = Math.round(summaryAvailable(summarizeCredit(entries.rows, Number(pending.p))) * 1e4) / 1e4;
+    const got = Math.round(Number(u.bal) * 1e4) / 1e4;
+    if (page !== got) throw new Error(`${context}: account ${u.id} balance ${got} but the credit page says ${page}`);
   }
 }
 

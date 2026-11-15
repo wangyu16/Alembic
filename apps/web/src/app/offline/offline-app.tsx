@@ -1,4 +1,5 @@
 "use client";
+import { dateText } from "@/lib/course-time";
 /**
  * The offline page's content (Door F stage 2): the kept course's outline and pages, the same editor with the same
  * device saving (so an edit here is an ordinary change kept on this device, sent when the connection is back), and
@@ -178,7 +179,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
           ) : opened.page === null ? (
             <div className="mx-auto max-w-xl p-6 text-sm">
               <h1 className="font-serif text-2xl text-ink">{opened.course.title}</h1>
-              <p className="mt-2 text-muted">As it was when you last opened it online, on {new Date(opened.course.savedAt).toLocaleDateString([], { month: "long", day: "numeric" })}. Choose a page from the outline: you can read it, change it and preview it here. Your changes are kept on this device and go to the course when you're back online.</p>
+              <p className="mt-2 text-muted">As it was when you last opened it online, on {dateText(opened.course.savedAt)}. Choose a page from the outline: you can read it, change it and preview it here. Your changes are kept on this device and go to the course when you're back online.</p>
               {waitingWords(waitingByCourse(drafts, opened.course.userId).get(opened.course.packageId) ?? 0) ? (
                 <p className="mt-2 text-warn" data-testid="offline-course-waiting">{waitingWords(waitingByCourse(drafts, opened.course.userId).get(opened.course.packageId) ?? 0)}.</p>
               ) : null}
@@ -222,7 +223,7 @@ function CourseList({ opened, online, drafts, signedOut, onOpen }: { opened: Ext
                 <span className="min-w-0 truncate font-serif text-base text-ink">{s.title}</span>
                 <span className="shrink-0 text-xs text-muted">
                   {s.waiting ? <span className="mr-2 text-warn">{s.waiting === 1 ? "1 change waiting" : `${s.waiting} changes waiting`}</span> : null}
-                  {new Date(s.savedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
+                  {dateText(s.savedAt)}
                 </span>
               </button>
             </li>

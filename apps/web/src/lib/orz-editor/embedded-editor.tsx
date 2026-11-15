@@ -1,4 +1,5 @@
 "use client";
+import { clockText, timeText } from "@/lib/course-time";
 
 /**
  * A course document in the embedded 1.x orz editor (K4 §3 step 3, A7).
@@ -666,8 +667,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const label = statusLabel(status, (ms) => {
     const d = new Date(ms);
     const today = d.toDateString() === new Date().toDateString();
-    return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    return today ? clockText(d) : timeText(d); // the app's one date style (lib/course-time)
   });
   // Saving is quiet while all is well: a change waits a little on this device and then goes to the course, and the
   // Page menu says when. The bar speaks up only when it matters: saving now, offline (at once, not at the next try),

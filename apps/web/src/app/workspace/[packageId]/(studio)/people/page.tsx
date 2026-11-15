@@ -1,3 +1,4 @@
+import { LocalDate } from "@/lib/local-time";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -41,7 +42,7 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
                 {m.github_username ? <span className="ml-2 text-sm text-muted">@{m.github_username}</span> : null}
                 <span className="ml-2 text-sm">
                   {ROLE[m.role] ?? m.role}
-                  {deputy ? ` · deputy until ${new Date(m.deputy_until!).toLocaleDateString()}` : ""}
+                  {deputy ? <> · deputy until <LocalDate at={m.deputy_until!} /></> : ""}
                 </span>
               </span>
               {isOwner && m.role !== "owner" ? (
@@ -89,7 +90,7 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
               <ul className="mt-2 divide-y rounded border">
                 {open.map((i) => (
                   <li key={i.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3 text-sm">
-                    <span>@{i.invitee_login} · until {new Date(i.expires_at).toLocaleDateString()}</span>
+                    <span>@{i.invitee_login} · until <LocalDate at={i.expires_at} /></span>
                     <form action={revokeInvitationAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="id" value={i.id} />
