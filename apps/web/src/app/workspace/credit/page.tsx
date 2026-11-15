@@ -3,13 +3,13 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { TOPUP_AMOUNTS_CENTS } from "@/lib/stripe-topups";
 import { LocalDate, LocalTime } from "@/lib/local-time";
-import { entrySign, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
+import { creditActivity, entrySign, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
 import { buyCreditAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 const ENTRY: Record<string, string> = {
-  grant: "Credit given to you",
+  grant: "Given to you by the Alembic team",
   "top-up": "Bought",
   hold: "Set aside for a task",
   capture: "Used by a task",
@@ -24,24 +24,30 @@ const ENTRY: Record<string, string> = {
 };
 
 /** Every entry of the account, a page at a time (the API returns at most 1,000 rows per request). */
-async function allEntries(supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>, accountId: string): Promise<CreditEntryRow[]> {
-  const out: CreditEntryRow[] = [];
+type EntryRow = CreditEntryRow & { created_at: string };
+
+async function allEntries(supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>, accountId: string): Promise<EntryRow[]> {
+  const out: EntryRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("ledger_entries")
-      .select("kind, amount, job_id")
+      .select("kind, amount, job_id, created_at")
       .eq("account_id", accountId)
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
       .range(from, from + 999);
     if (error) throw new Error("credit history unavailable");
-    out.push(...((data as CreditEntryRow[] | null) ?? []));
+    out.push(...((data as EntryRow[] | null) ?? []));
     if (!data || data.length < 1000) return out;
   }
 }
 
-export default async function CreditPage({ searchParams }: { searchParams: Promise<{ buy?: string }> }) {
-  const { buy } = await searchParams;
+/** Rows of activity shown at first, and added by each "Show older". */
+const ACTIVITY_PAGE = 20;
+
+export default async function CreditPage({ searchParams }: { searchParams: Promise<{ buy?: string; show?: string }> }) {
+  const { buy, show } = await searchParams;
+  const shown = Math.min(Math.max(ACTIVITY_PAGE, Math.floor(Number(show) || 0)), 5000);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -50,15 +56,12 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
 
   const { data: account } = await supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle();
   const now = new Date();
-  const [{ data: lots }, { data: entries }, { data: price }, history] = await Promise.all([
+  const [{ data: lots }, { data: price }, history] = await Promise.all([
     account
       ? supabase.from("credit_lots").select("credit_kind, remaining, expires_at").eq("account_id", account.id).gt("remaining", 0)
       : Promise.resolve({ data: [] as Array<{ credit_kind: string; remaining: number; expires_at: string | null }> }),
-    account
-      ? supabase.from("ledger_entries").select("kind, amount, created_at").eq("account_id", account.id).order("created_at", { ascending: false }).limit(20)
-      : Promise.resolve({ data: [] as Array<{ kind: string; amount: number; created_at: string }> }),
     supabase.from("credit_prices").select("usd_per_credit").lte("valid_from", now.toISOString()).order("valid_from", { ascending: false }).limit(1).maybeSingle(),
-    account ? allEntries(supabase, account.id) : Promise.resolve([] as CreditEntryRow[]),
+    account ? allEntries(supabase, account.id) : Promise.resolve([] as EntryRow[]),
   ]);
   const live = (lots ?? []).filter((l) => !l.expires_at || new Date(l.expires_at) > now);
   const granted = live.filter((l) => l.credit_kind === "granted").reduce((n, l) => n + Number(l.remaining), 0);
@@ -68,6 +71,8 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
   // Lots past their date that the hourly sweep hasn't recorded yet: already out of the balance.
   const pendingExpiry = (lots ?? []).filter((l) => l.expires_at && new Date(l.expires_at) <= now).reduce((n, l) => n + Number(l.remaining), 0);
   const sum = summarizeCredit(history, pendingExpiry);
+  // A task's entries as one row (blind read 2): what it set aside, used and gave back.
+  const activity = creditActivity(history);
   const rows: Array<{ label: string; value: number; sign: "+" | "−" | ""; always?: boolean }> = [
     { label: "Given to you by the Alembic team", value: sum.given, sign: "+", always: true },
     { label: "Bought", value: sum.bought, sign: "+" },
@@ -138,19 +143,51 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
 
       <section className="mt-8">
         <h2 className="text-lg font-medium">Recent activity</h2>
-        {(entries ?? []).length === 0 ? (
+        {activity.length === 0 ? (
           <p className="mt-2 text-sm text-muted">Nothing yet.</p>
         ) : (
-          <ul className="mt-2 divide-y rounded border text-sm">
-            {(entries ?? []).map((e, i) => (
-              <li key={i} className="flex justify-between p-2">
-                <span>{ENTRY[e.kind] ?? e.kind}</span>
-                <span className="tabular-nums text-muted">
-                  {entrySign(e.kind) ? `${entrySign(e.kind)} ` : ""}{fmt(Number(e.amount))} · <LocalTime at={e.created_at} />
-                </span>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="mt-2 divide-y rounded border text-sm" data-testid="credit-activity">
+              {activity.slice(0, shown).map((r) =>
+                r.type === "task" ? (
+                  <li key={r.jobId} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 p-2">
+                    <span>
+                      {r.running ? "Assistant task, still running" : "Assistant task"}
+                      <span className="block text-xs text-muted">
+                        {r.setAside >= 0.005 ? <>Set aside {fmt(r.setAside)} · </> : null}used {fmt(r.used)}
+                        {r.running ? " so far" : null}
+                        {r.returned >= 0.005 ? <> · {fmt(r.returned)} returned</> : null}
+                        {r.refunded >= 0.005 ? <> · {fmt(r.refunded)} returned because it failed</> : null}
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-muted">
+                      {r.running
+                        ? <>{fmt(r.net)} set aside</>
+                        : <>{r.net >= 0.005 ? "− " : ""}{fmt(r.net)}</>}
+                      {" · "}<LocalTime at={r.startedAt} />
+                    </span>
+                  </li>
+                ) : (
+                  <li key={`${r.kind}-${r.at}-${r.amount}`} className="flex flex-wrap justify-between gap-x-4 p-2">
+                    <span>{ENTRY[r.kind] ?? r.kind}</span>
+                    <span className="tabular-nums text-muted">
+                      {entrySign(r.kind) ? `${entrySign(r.kind)} ` : ""}{fmt(r.amount)} · <LocalTime at={r.at} />
+                    </span>
+                  </li>
+                ),
+              )}
+            </ul>
+            {activity.length > shown ? (
+              <p className="mt-2 text-sm">
+                <Link className="link-action" href={`/workspace/credit?show=${shown + ACTIVITY_PAGE}`} scroll={false}>
+                  Show older ({activity.length - shown} more)
+                </Link>
+              </p>
+            ) : null}
+            <p className="mt-2 text-xs text-muted">
+              A task sets aside at most the amount its size shows when it starts; what it doesn’t use comes back when it finishes.
+            </p>
+          </>
         )}
       </section>
     </main>

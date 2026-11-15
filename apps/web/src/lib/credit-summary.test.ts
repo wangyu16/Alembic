@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entrySign, formatCredits, summarizeCredit, summaryAvailable, type CreditEntryRow } from "./credit-summary";
+import { creditActivity, entrySign, formatCredits, summarizeCredit, summaryAvailable, type CreditEntryRow } from "./credit-summary";
 
 const e = (kind: string, amount: number, job_id: string | null = null): CreditEntryRow => ({ kind, amount: String(amount), job_id });
 
@@ -60,5 +60,28 @@ describe("formatCredits and entrySign", () => {
     expect(entrySign("grant")).toBe("+");
     expect(entrySign("hold")).toBe("−");
     expect(entrySign("capture")).toBe("");
+  });
+});
+
+describe("creditActivity", () => {
+  const at = (kind: string, amount: number, job: string | null, t: string) => ({ ...e(kind, amount, job), created_at: `2026-11-10T20:${t}:00Z` });
+  it("a task's hold, captures and release are one row, newest first; given credit is listed", () => {
+    const rows = creditActivity([
+      at("grant", 1000, null, "00"),
+      at("hold", 60, "j1", "01"), at("capture", 10, "j1", "02"), at("capture", 7.73, "j1", "03"), at("release", 42.27, "j1", "04"),
+      at("hold", 45, "j2", "05"), at("capture", 1.27, "j2", "06"),
+    ]);
+    expect(rows.map((r) => r.type)).toEqual(["task", "task", "entry"]);
+    expect(rows[0]).toMatchObject({ jobId: "j2", setAside: 45, used: 1.27, returned: 0, running: true, net: 45 });
+    expect(rows[1]).toMatchObject({ jobId: "j1", setAside: 60, returned: 42.27, running: false, startedAt: "2026-11-10T20:01:00Z" });
+    expect((rows[1] as { used: number }).used).toBeCloseTo(17.73, 4);
+    expect((rows[1] as { net: number }).net).toBeCloseTo(17.73, 4);
+    expect(rows[2]).toMatchObject({ kind: "grant", amount: 1000 });
+  });
+  it("a failed task's refund and an overrun count in what it took", () => {
+    const [r] = creditActivity([
+      at("hold", 5, "j", "01"), at("capture", 4, "j", "02"), at("overrun", 1, "j", "03"), at("refund", 4, "j", "04"), at("release", 0, "j", "05"),
+    ]);
+    expect(r).toMatchObject({ type: "task", setAside: 5, used: 4, refunded: 4, running: false, net: 2 });
   });
 });

@@ -110,3 +110,65 @@ export function formatCredits(n: number): string {
   const v = Math.abs(n) < 0.005 ? 0 : n; // no "-0.00"
   return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+/** One line of the credit page's activity list: an assistant task (all its entries together), or one other entry. */
+export type CreditActivity =
+  | {
+      type: "task";
+      jobId: string;
+      /** When it started (its first entry) and its latest entry, ISO. */
+      startedAt: string;
+      lastAt: string;
+      /** Set aside when it started (holds). */
+      setAside: number;
+      /** What its calls cost (captures; an overrun is part of them). */
+      used: number;
+      /** What came back when it finished (release). */
+      returned: number;
+      /** Given back because it failed (refund). */
+      refunded: number;
+      /** No release yet: still holding what it set aside. */
+      running: boolean;
+      /** What it took from the balance in the end (or so far): set aside + overrun − returned − refunded. */
+      net: number;
+    }
+  | { type: "entry"; kind: string; amount: number; at: string };
+
+/**
+ * The activity list, newest first (blind read 2): a task's hold, captures, overrun and release read as ONE row
+ * ("Set aside 60.00 · used 17.73 · 42.27 returned"), so a return larger than the use makes sense; every other entry
+ * (given, bought, expired, …) is a row of its own. Pure.
+ */
+export function creditActivity(entries: Array<CreditEntryRow & { created_at: string }>): CreditActivity[] {
+  const tasks = new Map<string, Extract<CreditActivity, { type: "task" }> & { overrun: number }>();
+  const out: Array<CreditActivity & { sortAt: string }> = [];
+  for (const e of entries) {
+    const a = num(e.amount);
+    if (!e.job_id) {
+      out.push({ type: "entry", kind: e.kind, amount: a, at: e.created_at, sortAt: e.created_at });
+      continue;
+    }
+    let t = tasks.get(e.job_id);
+    if (!t) {
+      t = { type: "task", jobId: e.job_id, startedAt: e.created_at, lastAt: e.created_at, setAside: 0, used: 0, returned: 0, refunded: 0, running: true, net: 0, overrun: 0 };
+      tasks.set(e.job_id, t);
+    }
+    if (e.created_at < t.startedAt) t.startedAt = e.created_at;
+    if (e.created_at > t.lastAt) t.lastAt = e.created_at;
+    switch (e.kind) {
+      case "hold": t.setAside += a; break;
+      case "capture": t.used += a; break;
+      case "overrun": t.overrun += a; break;
+      case "release": t.returned += a; t.running = false; break;
+      case "refund": t.refunded += a; break;
+      default: break;
+    }
+  }
+  for (const t of tasks.values()) {
+    const { overrun, ...row } = t;
+    row.net = Math.max(0, row.setAside + overrun - row.returned - row.refunded);
+    out.push({ ...row, sortAt: row.lastAt });
+  }
+  out.sort((a, b) => b.sortAt.localeCompare(a.sortAt));
+  return out.map(({ sortAt: _s, ...r }) => r as CreditActivity);
+}
