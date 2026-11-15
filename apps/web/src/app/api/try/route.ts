@@ -75,7 +75,7 @@ export async function POST(req: Request) {
             return;
           }
           // Resting (no budget), daily caps, or the budget used up: ready-made sample instead.
-          emit({ type: "notice", message: /limit/.test(msg) ? "You've reached today's limit for sample chapters. Here is a ready-made one." : "Try mode is resting right now. Here is a ready-made sample chapter." });
+          emit({ type: "notice", message: /hourly limit/.test(msg) ? "Many people are trying this right now. Here is a ready-made sample chapter; try again in an hour." : /limit/.test(msg) ? "You've reached today's limit for sample chapters. Here is a ready-made one." : "Try mode is resting right now. Here is a ready-made sample chapter." });
           for (const p of PARTS) {
             emit({ type: "file", part: p.id, path: EXAMPLES[p.id].path, kind: p.kind, text: EXAMPLES[p.id].text });
             emit({ type: "step", part: p.id, title: p.title, purpose: p.purpose, status: "example" });

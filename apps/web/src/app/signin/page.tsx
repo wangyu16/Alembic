@@ -59,8 +59,9 @@ function SignInInner() {
         </p>
       )}
       <p className="text-sm text-faint leading-relaxed">
-        Signing in only confirms who you are. Alembic can&rsquo;t publish or
-        change anything for you until you choose to connect publishing later.
+        Signing in only confirms who you are. Alembic can keep courses in your
+        GitHub account only after you connect it, which it asks for when you
+        create or adapt your first course.
       </p>
     </main>
   );

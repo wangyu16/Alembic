@@ -34,6 +34,31 @@ function KeyIcon() {
   );
 }
 
+function HistoryIcon() {
+  return (
+    <svg viewBox="0 0 20 20" className={ico} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      <path d="M4.2 7.5A6.5 6.5 0 1 1 3.5 11" strokeLinecap="round" />
+      <path d="M2.8 4.5v3.3h3.3M10 6.5V10l2.6 1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function DropIcon() {
+  return (
+    <svg viewBox="0 0 20 20" className={ico} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      <path d="M10 2.8c3 4 4.8 6.7 4.8 9.2a4.8 4.8 0 0 1-9.6 0c0-2.5 1.8-5.2 4.8-9.2z" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function PeopleIcon() {
+  return (
+    <svg viewBox="0 0 20 20" className={ico} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      <circle cx="7.2" cy="7" r="2.6" />
+      <circle cx="13.6" cy="8" r="2.1" />
+      <path d="M2.8 16.5c.6-2.8 2.4-4.3 4.4-4.3s3.8 1.5 4.4 4.3M12.2 12.4c2.2-.4 4.2.8 4.9 3.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-10 px-6 py-16 sm:py-24">
@@ -55,9 +80,9 @@ export default function Home() {
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           You stay on the high ground —{" "}
           <em className="font-serif">structure, concepts, and pedagogy</em> —
-          while AI agents do the heavy lifting:{" "}
+          while a course assistant takes on the work you hand it:{" "}
           <span className="text-muted">
-            editing, formatting, grammar, and accessibility.
+            drafting, revising, and formatting, every change kept.
           </span>
         </p>
       </div>
@@ -76,23 +101,33 @@ export default function Home() {
             Try it: make a sample chapter
           </Link>
         ) : null}
-        <Link href="/guide" className="link text-sm">
+        <Link href="/guide" className="link inline-block py-1 text-sm">
           Read the guide
         </Link>
       </div>
 
       <p className="max-w-2xl text-sm leading-relaxed text-muted">
         <span className="font-medium text-ink">Alembic is free and open to use.</span>{" "}
-        The optional AI assistant runs on credits — covered by a sponsor or grant, or purchased —
-        so the platform stays free for everyone.
+        The optional course assistant runs on AI credit, given by the Alembic team (for example
+        through a workshop or a grant), so the platform stays free for everyone.
       </p>
 
       <dl className="grid gap-x-8 gap-y-5 border-t border-edge-soft pt-8 sm:grid-cols-3">
         {[
           {
-            term: "One source, every format",
-            def: "Write your course content once. Slides, worksheets, and handouts derive from it — and stay traceable to it.",
-            icon: <DeriveIcon />,
+            term: "Every version kept",
+            def: "Your work saves itself as you write. History shows every version, and any one comes back in a click.",
+            icon: <HistoryIcon />,
+          },
+          {
+            term: "Works offline",
+            def: "Install it as an app. Courses kept on your device open and edit without a connection, and catch up when you're back.",
+            icon: <DropIcon />,
+          },
+          {
+            term: "Write together",
+            def: "Invite co-authors, see who else is in the page, and watch their changes arrive as they save.",
+            icon: <PeopleIcon />,
           },
           {
             term: "Every STEM field",
@@ -100,8 +135,13 @@ export default function Home() {
             icon: <FlaskIcon />,
           },
           {
+            term: "Publish, share, adapt",
+            def: "One Publish makes your course website. With an open licence it's on Discover, for others to adapt and suggest changes back.",
+            icon: <DeriveIcon />,
+          },
+          {
             term: "Yours to keep",
-            def: "Published to your own GitHub, usable with or without Alembic.",
+            def: "Kept in your own GitHub account, usable with or without Alembic.",
             icon: <KeyIcon />,
           },
         ].map(({ term, def, icon }) => (
@@ -124,7 +164,7 @@ export default function Home() {
           href="https://github.com/wangyu16/Alembic"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1.5 hover:text-muted"
+          className="inline-flex items-center gap-1.5 py-1 hover:text-muted"
         >
           <svg
             viewBox="0 0 16 16"

@@ -76,11 +76,11 @@ export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
       {phase === "intro" ? (
         <section className="mt-6 space-y-3">
           <h1 className="text-3xl font-semibold">See how a course {unit} comes together</h1>
-          <p>Here an AI assistant makes a short sample {unit} for you, one document after another: the planning documents first, then the materials for students. In your own courses you write them yourself (an AI helper for real courses is coming later):</p>
+          <p>Here an AI assistant makes a short sample {unit} for you, one document after another: the planning documents first, then the materials for students. In your own courses you write them, and the course assistant helps when you ask:</p>
           <ol className="list-decimal space-y-1 pl-6">
             {parts.map((p) => <li key={p.id}><b>{p.title}</b>: {p.purpose}</li>)}
           </ol>
-          <p>Everything is written as plain-text documents that open in the orz editors, are kept in the educator&apos;s own GitHub account, and publish as an open course website.</p>
+          <p>Everything is written as plain-text documents that open in Alembic&apos;s editor, are kept in the teacher&apos;s own GitHub account with every version, and publish as an open course website.</p>
           <p>Name any topic, and a fast, low-cost AI model will make a short sample {unit} while you watch. It uses its own knowledge and Wikipedia; no textbooks or uploads.</p>
           <button type="button" className="btn btn-primary" onClick={() => setPhase("form")}>Try it</button>
         </section>
@@ -126,10 +126,10 @@ export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
         <section className="mt-8 space-y-2 rounded border p-4">
           {sources.length ? <p className="text-sm">Sources: {sources.map((s, i) => <span key={s.url}>{i ? ", " : ""}<a className="underline" href={s.url} target="_blank" rel="noreferrer">{s.title}</a></span>)} (Wikipedia, CC BY-SA 4.0).</p> : null}
           <h2 className="text-xl font-semibold">Use it for real</h2>
-          <p>In a real course you write each page with your own sources, mark it completed when it is done, and publish it as an open course website. The course is kept in your GitHub account.</p>
+          <p>In a real course you write each page, with the course assistant drafting or revising from the sources you choose when you ask; every version is kept. Mark a page completed when it is done, and publish the course as an open course website. The course is kept in your own GitHub account.</p>
           <ul className="list-disc pl-6">
             <li><Link className="underline" href="/guide/start">Quick start</Link>: your first hour, step by step. The <Link className="underline" href="/guide">full guide</Link> covers everything else.</li>
-            <li>Questions, or interested in a workshop (planned, not yet scheduled)? <Link className="underline" href="/contact?from=/try">Write to us</Link>.</li>
+            <li>Questions, or interested in a workshop? <Link className="underline" href="/contact?from=/try">Write to us</Link>.</li>
             <li><Link className="underline" href="/signin">Sign in with GitHub</Link> to make your first course.</li>
           </ul>
         </section>
