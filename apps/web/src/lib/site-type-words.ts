@@ -28,3 +28,8 @@ export function startDocumentsText(): string {
   const required = activeProfile.unitParts.filter((p) => activeProfile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase());
   return `Start every document of each ${unit} now (${list(all)}); without this, each starts with its ${list(required)}`;
 }
+
+/** The names of the documents the type keeps off the website (`website: false`): planning pages, private to the course. */
+export function offWebsiteLabels(): string[] {
+  return def().documents.filter((d) => d.website === false).map((d) => d.label);
+}

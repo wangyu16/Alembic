@@ -12,6 +12,7 @@ import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
 import { allLiveLine, chaptersOnWebsiteLine, discoverLine, siteView } from "@/lib/publish-view";
 import { courseOutline } from "@/lib/course-outline";
+import { offWebsiteLabels } from "@/lib/site-type-words";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ const FATE: Record<Fate, { label: string; tone: string }> = {
   off: { label: "draft: not on the website", tone: "" },
   "comes-off": { label: "comes off the website", tone: "badge-warn" },
   // The course type keeps this kind of page off the website (a plan: not secret, just not published).
-  kept: { label: "not for the website", tone: "" },
+  kept: { label: "planning: private, not for the website", tone: "" },
 };
 function fateOf(status: FileStatus, published: boolean, changed: boolean): Fate {
   if (status === "withdrawn") return published ? "comes-off" : "off";
@@ -104,7 +105,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const all = [...byChapter.values()].flat().concat(coursePages);
   const goingUp = all.filter((r) => r.fate === "goes-up").length;
   const comingOff = all.filter((r) => r.fate === "comes-off").length;
-  const drafts = all.filter((r) => r.status === "draft");
+  // Drafts a teacher can complete to put on the website; planning pages (kept off it by the course type) are not among them.
+  const drafts = all.filter((r) => r.status === "draft" && r.fate !== "kept");
+  const planning = offWebsiteLabels();
 
   const last = requests?.[0] as { id: string; status: string; outcome: Outcome | null; finished_at: string | null } | undefined;
   const busy = last?.status === "queued" || last?.status === "running";
@@ -116,7 +119,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const mark = (rows: Row[], status: "completed" | "draft") => setStatusAction.bind(null, packageId, rows.map((r) => r.path).join("|"), status, here);
 
   const chapterRow = (key: string, title: string, rows: Row[]) => {
-    const toComplete = rows.filter((r) => r.status === "draft");
+    const toComplete = rows.filter((r) => r.status === "draft" && r.fate !== "kept");
+    const websiteRows = rows.filter((r) => r.fate !== "kept");
     return (
       <tr key={key} className="align-top" data-testid={`chapter-${key}`}>
         <td className="py-2 pr-3 font-medium">{title}</td>
@@ -142,7 +146,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         </td>
         <td className="py-2 pl-3 text-right whitespace-nowrap">
           {toComplete.length && !saving ? (
-            <button className="btn btn-ghost btn-sm" formAction={mark(toComplete, "completed")}>{toComplete.length === rows.length ? "Mark chapter completed" : `Mark ${toComplete.length} more completed`}</button>
+            <button className="btn btn-ghost btn-sm" formAction={mark(toComplete, "completed")}>{toComplete.length === websiteRows.length ? "Mark chapter completed" : `Mark ${toComplete.length} more completed`}</button>
           ) : null}
         </td>
       </tr>
@@ -157,6 +161,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       <p className="mt-2 max-w-3xl text-sm text-muted">
         Publish puts every page marked <strong>completed</strong> on the course’s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
         A page set back to draft stays on the website as it was published until it is completed again. Instructor-only files never leave.
+        {planning.length ? <> Planning pages ({planning.join(", ")}) stay private too: they are for planning, never on the website, completed or not.</> : null}
       </p>
       <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
         Licence: <strong className="text-ink">{licenceLabelOf(manifest.license)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
@@ -206,10 +211,10 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             {goingUp || comingOff || otherChanges
               ? `Publish will put up ${goingUp} page${goingUp === 1 ? "" : "s"}${comingOff ? `, take ${comingOff} off` : ""}${otherChanges ? ` and update ${otherChanges} other file${otherChanges === 1 ? "" : "s"}` : ""}.`
               : "Everything completed is already on the website."}
-            {drafts.length ? ` ${drafts.length} page${drafts.length === 1 ? " is a draft" : "s are drafts"}.` : ""}
+            {drafts.length ? ` ${drafts.length} website page${drafts.length === 1 ? " is a draft" : "s are drafts"}.` : ""}
           </p>
           {drafts.length && !saving && lead ? (
-            <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(drafts, "completed")}>Mark all {drafts.length} drafts completed</button>
+            <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(drafts, "completed")}>Mark {drafts.length === 1 ? "1 website draft" : `${drafts.length} website drafts`} completed</button>
           ) : null}
         </div>
 
@@ -220,7 +225,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             {manifest.units.map((ch) => chapterRow(ch.slug, ch.title, byChapter.get(ch.slug) ?? []))}
           </tbody>
         </table></div>
-        <p className="mt-3 text-xs text-muted">Mark a single page draft or completed, or take it off the website, from the page itself.</p>
+        <p className="mt-3 text-xs text-muted">Mark a single page draft or completed, or take it off the website, from the page itself. Planning pages are marked there too.</p>
       </form>
     </main>
   );

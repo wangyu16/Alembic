@@ -30,7 +30,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** The quiet line for a chapter where nothing will change: its pages on the website, and those not for it. */
 export function allLiveLine(live: number, kept: number): string {
   const up = live === 0 ? "No pages for the website" : live === 1 ? "1 page on the website" : `All ${live} pages on the website`;
-  return `✓ ${up}${kept ? ` (${plural(kept, "page", "pages")} not for the website)` : ""}`;
+  return `✓ ${up}${kept ? ` (${plural(kept, "planning page", "planning pages")} kept private)` : ""}`;
 }
 
 /** "1 of 3 chapters has pages on the website". */

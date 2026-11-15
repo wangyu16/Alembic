@@ -7,8 +7,8 @@ import { clientForCourse } from "@/lib/github";
 import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
-import { unitPlaceholder } from "@/lib/site-type-words";
-import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { offWebsiteLabels, unitPlaceholder } from "@/lib/site-type-words";
+import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { CHAPTER_PARTS } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -139,15 +139,24 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       ) : null}
       {/* The course at a glance (workspace UI v3 §8): progress, the website, and whole-course work with the assistant. */}
       {(() => {
-        const all = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));
+        // Progress counts the pages meant for the website; planning pages (kept off it by the course type) on their own.
+        const pages = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));
+        const all = pages.filter((x) => isOnWebsite(x.path));
+        const plan = pages.filter((x) => !isOnWebsite(x.path));
         const done = all.filter((x) => statusOf(status, x.path) === "completed").length;
+        const planDone = plan.filter((x) => statusOf(status, x.path) === "completed").length;
         const pct = all.length ? Math.round((done / all.length) * 100) : 0;
         return (
           <section className="mt-6 grid gap-3 sm:grid-cols-3" data-testid="overview-summary">
             <div className="panel p-4">
-              <p className="text-xs uppercase tracking-wide text-muted">Pages completed</p>
+              <p className="text-xs uppercase tracking-wide text-muted">Website pages completed</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{done}<span className="text-base font-normal text-muted"> of {all.length}</span></p>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
+              {plan.length ? (
+                <p className="mt-2 text-xs text-muted" data-testid="planning-count" title={`${offWebsiteLabels().join(", ")}: for planning, never put on the website`}>
+                  Planning pages: {planDone} of {plan.length} completed. They stay private, not for the website.
+                </p>
+              ) : null}
             </div>
             <div className="panel p-4">
               <p className="text-xs uppercase tracking-wide text-muted">Website</p>
@@ -173,14 +182,15 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       <ol className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="chapters">
         {o.chapters.map((ch, k) => {
           const items = [...ch.parts, ...ch.more];
-          const pages = items.filter((x) => isPage(x.path));
+          // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
+          const pages = items.filter((x) => isPage(x.path) && isOnWebsite(x.path));
           const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
           return (
             <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
               <div className="flex items-baseline gap-2">
                 <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
                 <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
-                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} page${pages.length === 1 ? "" : "s"} completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
               </div>
               {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
               <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
@@ -191,6 +201,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                       <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
                         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
                         <span className="min-w-0 flex-1 truncate">{x.label}</span>
+                        {isPage(x.path) && !isOnWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
                         <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
                       </a>
                     </li>
