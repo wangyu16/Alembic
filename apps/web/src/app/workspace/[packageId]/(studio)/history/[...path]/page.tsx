@@ -16,10 +16,11 @@ import { RefreshWhilePending, RestoreButton } from "../restore-ui";
 
 export const dynamic = "force-dynamic";
 
-/** A document's History (history-v3 §1–§3): its last 50 versions, compare any two, restore one as the newest. */
-async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string; w?: string }> }) {
+/** A document's History (history-v3 §1–§3): every version, 50 at a time, newest first; compare any two, restore one as the newest. */
+async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string; w?: string; page?: string }> }) {
   const { packageId, path: parts } = await params;
-  const { a, b, m, met, w } = await searchParams;
+  const { a, b, m, met, w, page: pageParam } = await searchParams;
+  const page = Math.min(Math.max(1, Number.parseInt(pageParam ?? "1", 10) || 1), 200);
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   let path: string;
   try { path = normalizePath(parts.map(decodeURIComponent).join("/")); } catch { redirect(`/workspace/${packageId}/course`); }
@@ -36,7 +37,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     ? ((await directDb()?.query<{ status: string; result: { commits?: string[]; files?: Array<{ path: string; outcome: string }> } | null }>(
       `select status, result from public.write_queue where id = $1::uuid and package_id = $2 and actor_id = $3 and kind in ('restore', 'sync')`, [w, packageId, user!.id]).catch(() => null))?.rows[0] ?? null)
     : null;
-  const h = await documentHistory(packageId, path);
+  const h = await documentHistory(packageId, path, page);
   // Written, but GitHub's list of the page's versions may not show its commit for a moment yet: wait for that too.
   const madeCommit = waiting?.result?.commits?.slice(-1)[0];
   const pending = !!waiting && (["queued", "processing", "retry"].includes(waiting.status)
@@ -72,6 +73,13 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   const chapters = await chapterTitles(packageId);
   // Whose computer a hand-back's line means, so its owner reads "your computer" (final spot-check 1).
   const owners = h.entries.some((e) => /computer/i.test(e.summary)) ? await computerOwners(packageId) : [];
+  // A kept-aside note points to Needs you only while the two versions there are still waiting for a choice.
+  const { data: waitingTwo } = h.entries.some((e) => e.keptAside)
+    ? await supabase.from("needs_you").select("id").eq("package_id", packageId).eq("kind", "both-changed").in("state", ["waiting", "shown"]).eq("payload->>path", path).limit(1)
+    : { data: [] };
+  const stillWaiting = (waitingTwo ?? []).length > 0;
+  const pageHref = (n: number) => `?${n > 1 ? `page=${n}` : ""}`;
+  const first = (page - 1) * 50 + 1;
   const docHref = `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
   const who = (w: (typeof h.entries)[number]["who"]) =>
     w.kind === "member" ? w.name : w.kind === "assistant" ? `the assistant, for ${w.forName}` : w.kind === "github" ? `edited on GitHub${w.login ? ` (${w.login})` : ""}` : "Alembic";
@@ -80,7 +88,10 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     <main className="mx-auto max-w-4xl p-6">
       <p className="text-sm"><a className="underline" href={docHref}>← Back to the document</a></p>
       <h1 className="page-title mt-2">History</h1>
-      <p className="mt-1 text-sm text-muted">{unitPartForPath(path) ? pageName(path, chapters) : pageTitle(current, path)}: the last {h.entries.length === 1 ? "version" : `${h.entries.length} versions`}, newest first. Restoring brings a version back as the newest one; nothing is lost.</p>
+      <p className="mt-1 text-sm text-muted">{unitPartForPath(path) ? pageName(path, chapters) : pageTitle(current, path)}: {page > 1
+        ? `versions ${first} to ${first + h.entries.length - 1}, newest first`
+        : h.more ? `the newest ${h.entries.length} versions; older ones are on the next pages`
+        : h.entries.length === 1 ? "its only version" : `all ${h.entries.length} versions, newest first`}. Restoring brings a version back as the newest one; nothing is lost.</p>
       {said ? <p className="mt-3 notice" role="status" data-testid="history-message">{said}</p> : null}
       {pending ? <RefreshWhilePending /> : null}
       {texts ? (
@@ -96,6 +107,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
       <form className="mt-4" method="get">
         {/* The form's default button (Enter in a field) is Compare, never a Restore (audit r1). */}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
+        {page > 1 ? <input type="hidden" name="page" value={page} /> : null}
         {/* Comparing two versions is a larger-screen task; on a phone the list keeps When, Who, What and Restore. */}
         <div className="overflow-x-auto">
         <table className="w-full text-sm" data-testid="history">
@@ -106,9 +118,9 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
                 <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
-                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : yourComputer(plainSummary(e.summary, chapters), owners, user.id)}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
+                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : yourComputer(plainSummary(e.summary, chapters), owners, user.id)}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id, stillWaiting), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
-                <td className="py-2">{k > 0 && mayRestore ? <RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /> : k === 0 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
+                <td className="py-2">{(k > 0 || page > 1) && mayRestore ? <RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /> : k === 0 && page === 1 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>
             ))}
           </tbody>
@@ -121,7 +133,12 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
           </p>
         ) : null}
       </form>
-      <p className="mt-4 text-xs text-muted">Older versions remain in the course’s history on GitHub.</p>
+      {page > 1 || h.more ? (
+        <nav className="mt-4 flex gap-4 text-sm" aria-label="More versions">
+          {page > 1 ? <a className="link-action inline-block py-1" href={pageHref(page - 1)}>← Newer versions</a> : null}
+          {h.more ? <a className="link-action inline-block py-1" href={pageHref(page + 1)}>Older versions →</a> : null}
+        </nav>
+      ) : null}
     </main>
   );
 }

@@ -38,7 +38,7 @@ export async function raiseUpdateOffer(packageId: string, recorded: Harness | un
     p_package: packageId, p_kind: "update", p_origin: "platform", p_dedupe: `update:${release.version}`, p_target: UPDATE_TARGET,
     // Its own plain title (blind round 3 P4), never confused with the updates of a course adapted from another.
     p_payload: { from: "course-type", task: task.id, release: release.version, title: "Course checks can be brought up to date",
-      detail: "The course's checks and plans can be brought up to the latest release. The course text stays as it is; plans to approve come to you as questions.", size: task.size },
+      detail: "The assistant has a newer version of its course checks. Updating brings the assistant's records about this course, and its plans, to that version. Your pages' text stays as it is; a plan that needs your OK comes to you as a question.", size: task.size },
     p_supersede: false,
   });
 }

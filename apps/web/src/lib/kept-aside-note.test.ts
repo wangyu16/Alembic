@@ -11,4 +11,8 @@ describe("the kept-aside note", () => {
   it("any other change: plain words, no file name", () => {
     expect(keptAsideNote("Suggestion from Bo accepted", "u1", "u1")).toBe("This change's version of the page is kept beside this one: choose in Needs you.");
   });
+  it("once decided, says so instead of pointing at Needs you", () => {
+    expect(keptAsideNote("Suggestion from Bo accepted", "u1", "u1", false)).toBe("This change's version of the page was kept beside this one; that has since been decided.");
+    expect(keptAsideNote("Brought back from Ana's computer", "u-ana", "u-ana", false)).toBe("The version from your computer was kept beside this one; that has since been decided.");
+  });
 });

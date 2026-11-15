@@ -4,7 +4,7 @@
  * recorded making.
  */
 import { CompareIncompleteError } from "@alembic/github-bridge";
-import { historyOf, type HistoryEntry } from "@alembic/package-ops";
+import { HISTORY_DEPTH, historyOf, type HistoryEntry } from "@alembic/package-ops";
 import { directDb } from "./db";
 import { courseRepo } from "./course-v3";
 
@@ -28,15 +28,20 @@ async function memberNames(packageId: string): Promise<Map<string, string>> {
   return new Map(rows.filter((r) => r.name).map((r) => [r.id, r.name!]));
 }
 
-export interface DocHistory { entries: Array<HistoryEntry & { published: boolean }>; head: string }
+export interface DocHistory {
+  entries: Array<HistoryEntry & { published: boolean }>;
+  head: string;
+  /** There may be older versions than these: the next page lists them. */
+  more: boolean;
+}
 
 /** A document's last 50 versions: one GitHub call; published marks from the database. */
-export async function documentHistory(packageId: string, path: string): Promise<DocHistory | null> {
+export async function documentHistory(packageId: string, path: string, page = 1): Promise<DocHistory | null> {
   const c = await courseRepo(packageId);
   if (!c) return null;
   const coords = { owner: c.owner, repo: c.name };
   const [commits, ours, names, head] = await Promise.all([
-    c.client.listCommits(coords, { path, perPage: 50, sha: "main" }),
+    c.client.listCommits(coords, { path, perPage: HISTORY_DEPTH, sha: "main", page }),
     ourCommits(packageId),
     memberNames(packageId),
     c.repo.head(),
@@ -49,8 +54,10 @@ export async function documentHistory(packageId: string, path: string): Promise<
         where v.package_id = $1 and v.path = $2`, [packageId, path]);
     for (const r of rows) published.add(r.commit_sha);
   }
-  const entries = historyOf(commits, ours, (id) => names.get(id) ?? null, path).map((e) => ({ ...e, published: published.has(e.sha) }));
-  return { entries, head };
+  // A full page means there may be older versions: History offers them, page by page.
+  const more = commits.length >= HISTORY_DEPTH;
+  const entries = historyOf(commits, ours, (id) => names.get(id) ?? null, path, { complete: !more }).map((e) => ({ ...e, published: published.has(e.sha) }));
+  return { entries, head, more };
 }
 
 /**

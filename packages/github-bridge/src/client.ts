@@ -654,14 +654,16 @@ export class GitHubClient {
 
   async listCommits(
     coords: RepoCoords,
-    opts: { perPage?: number; path?: string; sha?: string } = {},
+    opts: { perPage?: number; path?: string; sha?: string; page?: number } = {},
   ): Promise<Array<{ sha: string; message: string; date: string; login: string | null }>> {
     // `path` scopes history to commits that touched one file (per-chapter
     // history): GitHub returns only commits changing that path, newest first.
     // `sha` starts the walk at a branch or commit: only commits reachable from it.
     const pathParam =
       (opts.path ? `&path=${encodeURIComponent(opts.path)}` : "") +
-      (opts.sha ? `&sha=${encodeURIComponent(opts.sha)}` : "");
+      (opts.sha ? `&sha=${encodeURIComponent(opts.sha)}` : "") +
+      // `page` (1-based) walks further back, perPage at a time.
+      (opts.page && opts.page > 1 ? `&page=${Math.floor(opts.page)}` : "");
     const data = await this.request<
       Array<{ sha: string; commit: { message: string; author: { date: string } }; author?: { login?: string } | null }>
     >(

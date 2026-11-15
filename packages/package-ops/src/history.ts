@@ -43,10 +43,24 @@ export const HISTORY_DEPTH = 50;
 
 const trailer = (message: string, key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(message)?.[1]?.trim() ?? null;
 
-export function historyOf(commits: readonly CommitInfo[], ours: ReadonlySet<string>, nameOf: (userId: string) => string | null, path?: string): HistoryEntry[] {
-  return commits.slice(0, HISTORY_DEPTH).map((c) => {
+/** Alembic's own first version of a new course ("Create course “Title”"), said plainly. */
+const CREATED = /^Create course “.*”$/;
+export const COURSE_CREATED = "The course was created";
+
+/**
+ * `complete`: the list reaches the page's first version (fewer than a full page came back), so its oldest commit is
+ * where the page began. A course made before Alembic recorded its first version as its own (blind round A M5) still
+ * has that version read as Alembic's when it is the oldest and says "Create course “…”": no later change can be
+ * older than the course's first version.
+ */
+export function historyOf(commits: readonly CommitInfo[], ours: ReadonlySet<string>, nameOf: (userId: string) => string | null, path?: string, opts: { complete?: boolean } = {}): HistoryEntry[] {
+  const list = commits.slice(0, HISTORY_DEPTH);
+  return list.map((c, k) => {
     const mine = ours.has(c.sha);
     const summary = (c.message.split("\n")[0] ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+    if (CREATED.test(summary) && (mine || (opts.complete && k === list.length - 1))) {
+      return { sha: c.sha, date: c.date, summary: COURSE_CREATED, who: { kind: "alembic" }, kept: false, ours: mine };
+    }
     // Not the commit's author login: GitHub maps it from the author email, which anyone can set (audit r1 M-2).
     if (!mine) return { sha: c.sha, date: c.date, summary, who: { kind: "github", login: null }, kept: false, ours: false };
     // Commits from before the plain summaries (2026-10-29) read "sync N file(s)".

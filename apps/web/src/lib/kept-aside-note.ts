@@ -5,8 +5,10 @@
  */
 import { computerForViewer } from "@alembic/package-ops";
 
-export function keptAsideNote(summary: string, actorId: string | undefined, viewerId: string): string {
+export function keptAsideNote(summary: string, actorId: string | undefined, viewerId: string, waiting = true): string {
+  // Once the two versions were decided in Needs you, the note says so instead of pointing at an item that is gone.
+  const then = waiting ? "is kept beside this one: choose in Needs you." : "was kept beside this one; that has since been decided.";
   const computer = /brought back from ((?:.+?[’']s|a) computer)\b/i.exec(summary)?.[1];
-  if (!computer) return "This change's version of the page is kept beside this one: choose in Needs you.";
-  return computerForViewer(`The version from ${computer} is kept beside this one: choose in Needs you.`, { computer, computerOwner: actorId }, viewerId);
+  if (!computer) return `This change's version of the page ${then}`;
+  return computerForViewer(`The version from ${computer} ${then}`, { computer, computerOwner: actorId }, viewerId);
 }

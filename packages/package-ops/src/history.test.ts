@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { historyOf } from "./history";
+import { COURSE_CREATED, historyOf } from "./history";
 
 const names = new Map([["u1", "Ana"], ["u2", "Ben"]]);
 const nameOf = (id: string) => names.get(id) ?? null;
@@ -53,3 +53,20 @@ describe("[blind round 4 T3] a version kept aside is said on its own page only",
   });
 });
 
+describe("historyOf: the course's first version", () => {
+  const created = { sha: "c0", message: "Create course “Chem 101”", date: "2026-10-01T00:00:00Z" };
+  const later = { sha: "c1", message: "Fix typo", date: "2026-10-02T00:00:00Z" };
+  it("Alembic's own first version reads plainly, by Alembic", () => {
+    const [, first] = historyOf([later, created], new Set(["c0"]), nameOf);
+    expect(first).toMatchObject({ summary: COURSE_CREATED, who: { kind: "alembic" } });
+  });
+  it("an unrecorded first version (a course made before it was recorded) reads the same, when the list reaches it", () => {
+    const [, first] = historyOf([later, created], new Set(), nameOf, undefined, { complete: true });
+    expect(first).toMatchObject({ summary: COURSE_CREATED, who: { kind: "alembic" }, ours: false });
+  });
+  it("the same words on a later GitHub push, or with the list not reaching the start, stay 'edited on GitHub'", () => {
+    const fake = { sha: "c2", message: "Create course “Chem 101”", date: "2026-10-03T00:00:00Z" };
+    expect(historyOf([fake, later, created], new Set(), nameOf, undefined, { complete: true })[0]!.who).toEqual({ kind: "github", login: null });
+    expect(historyOf([later, created], new Set(), nameOf)[1]!.who).toEqual({ kind: "github", login: null });
+  });
+});
