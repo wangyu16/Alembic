@@ -9,6 +9,7 @@ import { refreshUpstream } from "@/lib/upstream";
 import { pageName } from "@/lib/page-name";
 import { computerForViewer } from "@alembic/package-ops";
 import { itemText } from "@/lib/item-text";
+import { cardsOf } from "@/lib/needs-you-cards";
 import { computerOwners } from "@/lib/history-v3";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -89,6 +90,147 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
+  /** One item's words and buttons (the same for a card and for an earlier one inside it). */
+  const itemBody = (i: Item) => {
+    // A two-version item is named from its page and the course's chapters as they are now (blind round 4 T3:
+    // a title stored before its chapter was listed, or an older "Two changes to x.md met"); others say
+    // any file name in them as the page's name.
+    const stored = i.payload?.title;
+    const title = stored === undefined ? undefined
+      : i.kind === "both-changed" && i.payload?.path && /^Two (versions of|changes to)\b/.test(stored) ? `Two versions of “${pageName(i.payload.path, chapters)}”`
+      : itemText(computerForViewer(stored, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs);
+    const canAct = decides || !OWNER_KINDS.has(i.kind);
+    return (
+      <>
+      {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
+      {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
+        // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
+        : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
+        : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
+      {i.kind === "update" && i.payload?.from === "course-type"
+        ? <div className="mt-1 space-y-1 text-muted">
+            {/* D5 in a teacher's words (blind read 2): what improves, optional, what it costs and why, and what if ignored. */}
+            <p>The assistant has a newer version of the checks it runs on courses like this one. Updating lets it read your course again with them, so its checks and suggestions follow the newer version.</p>
+            <p><span className="text-ink">It’s optional.</span> Your pages stay exactly as they are: anything the assistant would change comes to you here as a question first.</p>
+            <p>It uses credits because the assistant does the work, reading through the course as one task. The amount by the button is set aside when it starts; what isn’t used comes back.</p>
+            <p>If you choose Not now, nothing breaks: the assistant keeps helping as it does today, only its checks may miss what the newer version would catch. The offer comes back with the next version.</p>
+          </div>
+        : i.payload?.detail ? <p className="mt-1 text-muted">{itemText(computerForViewer(i.payload.detail, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
+      {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
+        // The pages by their titles, never file paths (blind round A M3).
+        <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>
+      ) : null}
+      {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
+        <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
+      ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
+        <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
+      ) : i.kind === "review" && i.payload?.from === "handback-late" && i.payload.paths?.length ? (
+        // Pages that came back after the course was taken back (Door E): each by its title, with a link, and
+        // the assistant's check in one click, its cost shown first.
+        (() => {
+          const ps = i.payload!.paths!;
+          const size = JOB_SIZES.find((x) => x.id === (ps.length === 1 ? "small" : "chapter")) ?? JOB_SIZES[0];
+          const names = ps.map((p) => `${pageName(p, chapters)} (${p})`);
+          const task = `Check ${ps.length === 1 ? "this page, which" : "these pages, which"} came back from my computer after I took the course back, against the rest of the course: ${names.join("; ")}. Fix only clear mistakes; ask me about anything else.`;
+          return (
+            <div className="mt-2 text-sm">
+              <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                {ps.slice(0, 20).map((p) => <li key={p}><Link prefetch={false} className="link-action" href={`/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`}>{pageName(p, chapters)}</Link></li>)}
+                {ps.length > 20 ? <li className="text-muted">and {ps.length - 20} more</li> : null}
+              </ul>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <form action={startAssistantAction}>
+                  <input type="hidden" name="packageId" value={packageId} />
+                  <input type="hidden" name="task" value={task.slice(0, 3900)} />
+                  <input type="hidden" name="size" value={size.id} />
+                  <input type="hidden" name="scope" value="course" />
+                  <SubmitButton className="btn btn-primary btn-sm" pending="Starting…">{ps.length === 1 ? "Let the assistant check it" : "Let the assistant check them"}</SubmitButton>
+                </form>
+                <span className="text-xs text-muted">{size.usually}; at most {size.hold} credits</span>
+                <form action={answerItemAction}>
+                  <input type="hidden" name="packageId" value={packageId} />
+                  <input type="hidden" name="id" value={i.id} />
+                  <button className="link-action">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
+                </form>
+              </div>
+            </div>
+          );
+        })()
+      ) : !canAct ? (
+        <p className="mt-1 text-muted">Waiting for the course owner.</p>
+      ) : HERE.has(i.kind) ? (
+        <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2">
+          <input type="hidden" name="packageId" value={packageId} />
+          <input type="hidden" name="id" value={i.id} />
+          {i.kind === "question" ? (
+            <>
+              <label className="sr-only" htmlFor={`a-${i.id}`}>Your answer</label>
+              <input id={`a-${i.id}`} name="text" required className="input min-w-0 flex-1" placeholder="Your answer" />
+              <button className="btn btn-primary btn-sm">Answer</button>
+            </>
+          ) : i.kind === "to-confirm" ? (
+            <button className="btn btn-primary btn-sm">Confirm</button>
+          ) : i.kind === "both-changed" && i.payload?.action?.op === "restoreChapter" ? (
+            <>
+              {decides ? <button className="btn btn-primary btn-sm" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</button> : null}
+              <button className="link-action">Leave it removed</button>
+            </>
+          ) : i.kind === "both-changed" ? (
+            <>
+              {i.payload?.keptCommit && i.payload.path ? (
+                <>
+                  {/* Shows it is working right after the click (blind round 3 LOW). */}
+                  <SubmitButton name="use-other" className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
+                  {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
+                  <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=${wholeOf.has(i.id) ? "whole" : "1"}` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
+                </>
+              ) : null}
+              {/* Its own busy words, never the other button's (cleanup K4, as T2). */}
+              <span title="Both versions are kept."><SubmitButton name="keep" className="link-action" pending="Keeping it…">Keep it as it is</SubmitButton></span>
+            </>
+          ) : i.kind === "edited-elsewhere" ? (
+            // Changed outside Alembic (cleanup K3): decided here, in one click; the page's History shows what changed.
+            (() => {
+              const page = (typeof (i.payload as { path?: unknown } | null)?.path === "string" ? (i.payload as { path: string }).path : null) ?? i.target_path ?? null;
+              return page && page !== "alembic.json" ? (
+                <>
+                  <SubmitButton name="keep" className="btn btn-primary btn-sm" pending="Keeping it…">Keep it as it is</SubmitButton>
+                  <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${page.split("/").map(encodeURIComponent).join("/")}`}>See what changed</Link>
+                </>
+              ) : <SubmitButton name="ok" className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>;
+            })()
+          ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
+            <>
+              <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
+              <button className="link-action" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+            </>
+          ) : i.kind === "suggestion" && i.payload?.from === "adopter" ? (
+            // Suggest back (§8.6 #29): opened and decided on its own page; nothing reads it before.
+            <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/suggestions`}>Review</Link>
+          ) : i.kind === "update" && i.payload?.from === "upstream" ? (
+            // Update available (§8.6 #30): take, keep mine, or let the assistant combine (its cost shown there).
+            <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/sharing#updates`}>Review</Link>
+          ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
+            <Link className="link-action" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
+          ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
+            <>
+              {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
+              <input type="hidden" name="task" value={i.payload.task} />
+              <SubmitButton className="btn btn-primary btn-sm" pending="Starting…" formAction={startTaskAction}>Start the update</SubmitButton>
+              <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
+              <button className="link-action" title="It comes back with the next release.">Not now</button>
+            </>
+          ) : (
+            <button className="link-action" title="It won't come back unless it changes.">Dismiss</button>
+          )}
+        </form>
+      ) : (
+        <p className="mt-1"><Link className="link-action" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
+      )}
+      </>
+    );
+  };
+
   return (
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-2xl p-6"}>
       <p className="studio-hide text-sm"><Link href="/workspace">← Your courses</Link></p>
@@ -100,145 +242,20 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
         <section key={chapter} className={panel ? "mt-4 first-of-type:mt-0" : "mt-6"}>
           <h2 className="font-medium">{chapter}</h2>
           <ul className="mt-2 divide-y rounded border">
-            {list.map((i) => {
-              // A two-version item is named from its page and the course's chapters as they are now (blind round 4 T3:
-              // a title stored before its chapter was listed, or an older "Two changes to x.md met"); others say
-              // any file name in them as the page's name.
-              const stored = i.payload?.title;
-              const title = stored === undefined ? undefined
-                : i.kind === "both-changed" && i.payload?.path && /^Two (versions of|changes to)\b/.test(stored) ? `Two versions of “${pageName(i.payload.path, chapters)}”`
-                : itemText(computerForViewer(stored, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs);
-              const canAct = decides || !OWNER_KINDS.has(i.kind);
-              return (
+            {cardsOf(list).map(({ lead: i, earlier }) => (
                 <li key={i.id} id={`item-${i.id}`} className="scroll-mt-20 p-3 text-sm target:bg-elevated">
-                  {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
-                  {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
-                    // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
-                    : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
-                    : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
-                  {i.kind === "update" && i.payload?.from === "course-type"
-                    ? <div className="mt-1 space-y-1 text-muted">
-                        {/* D5 in a teacher's words (blind read 2): what improves, optional, what it costs and why, and what if ignored. */}
-                        <p>The assistant has a newer version of the checks it runs on courses like this one. Updating lets it read your course again with them, so its checks and suggestions follow the newer version.</p>
-                        <p><span className="text-ink">It’s optional.</span> Your pages stay exactly as they are: anything the assistant would change comes to you here as a question first.</p>
-                        <p>It uses credits because the assistant does the work, reading through the course as one task. The amount by the button is set aside when it starts; what isn’t used comes back.</p>
-                        <p>If you choose Not now, nothing breaks: the assistant keeps helping as it does today, only its checks may miss what the newer version would catch. The offer comes back with the next version.</p>
-                      </div>
-                    : i.payload?.detail ? <p className="mt-1 text-muted">{itemText(computerForViewer(i.payload.detail, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
-                  {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
-                    // The pages by their titles, never file paths (blind round A M3).
-                    <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>
+                  {itemBody(i)}
+                  {earlier.length ? (
+                    // The same page's earlier two-version items, folded under the newest (blind read 2: one card per page).
+                    <details className="mt-3" data-testid="earlier-items">
+                      <summary className="cursor-pointer text-xs text-muted">{earlier.length} earlier {earlier.length === 1 ? "one" : "ones"} for this page</summary>
+                      <ul className="mt-2 divide-y border-l border-edge pl-3">
+                        {earlier.map((e) => <li key={e.id} id={`item-${e.id}`} className="scroll-mt-20 py-2 target:bg-elevated">{itemBody(e)}</li>)}
+                      </ul>
+                    </details>
                   ) : null}
-                  {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
-                    <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
-                  ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
-                    <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
-                  ) : i.kind === "review" && i.payload?.from === "handback-late" && i.payload.paths?.length ? (
-                    // Pages that came back after the course was taken back (Door E): each by its title, with a link, and
-                    // the assistant's check in one click, its cost shown first.
-                    (() => {
-                      const ps = i.payload!.paths!;
-                      const size = JOB_SIZES.find((x) => x.id === (ps.length === 1 ? "small" : "chapter")) ?? JOB_SIZES[0];
-                      const names = ps.map((p) => `${pageName(p, chapters)} (${p})`);
-                      const task = `Check ${ps.length === 1 ? "this page, which" : "these pages, which"} came back from my computer after I took the course back, against the rest of the course: ${names.join("; ")}. Fix only clear mistakes; ask me about anything else.`;
-                      return (
-                        <div className="mt-2 text-sm">
-                          <ul className="flex flex-wrap gap-x-3 gap-y-1">
-                            {ps.slice(0, 20).map((p) => <li key={p}><Link prefetch={false} className="link-action" href={`/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`}>{pageName(p, chapters)}</Link></li>)}
-                            {ps.length > 20 ? <li className="text-muted">and {ps.length - 20} more</li> : null}
-                          </ul>
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <form action={startAssistantAction}>
-                              <input type="hidden" name="packageId" value={packageId} />
-                              <input type="hidden" name="task" value={task.slice(0, 3900)} />
-                              <input type="hidden" name="size" value={size.id} />
-                              <input type="hidden" name="scope" value="course" />
-                              <SubmitButton className="btn btn-primary btn-sm" pending="Starting…">{ps.length === 1 ? "Let the assistant check it" : "Let the assistant check them"}</SubmitButton>
-                            </form>
-                            <span className="text-xs text-muted">{size.usually}; at most {size.hold} credits</span>
-                            <form action={answerItemAction}>
-                              <input type="hidden" name="packageId" value={packageId} />
-                              <input type="hidden" name="id" value={i.id} />
-                              <button className="link-action">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
-                            </form>
-                          </div>
-                        </div>
-                      );
-                    })()
-                  ) : !canAct ? (
-                    <p className="mt-1 text-muted">Waiting for the course owner.</p>
-                  ) : HERE.has(i.kind) ? (
-                    <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2">
-                      <input type="hidden" name="packageId" value={packageId} />
-                      <input type="hidden" name="id" value={i.id} />
-                      {i.kind === "question" ? (
-                        <>
-                          <label className="sr-only" htmlFor={`a-${i.id}`}>Your answer</label>
-                          <input id={`a-${i.id}`} name="text" required className="input min-w-0 flex-1" placeholder="Your answer" />
-                          <button className="btn btn-primary btn-sm">Answer</button>
-                        </>
-                      ) : i.kind === "to-confirm" ? (
-                        <button className="btn btn-primary btn-sm">Confirm</button>
-                      ) : i.kind === "both-changed" && i.payload?.action?.op === "restoreChapter" ? (
-                        <>
-                          {decides ? <button className="btn btn-primary btn-sm" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</button> : null}
-                          <button className="link-action">Leave it removed</button>
-                        </>
-                      ) : i.kind === "both-changed" ? (
-                        <>
-                          {i.payload?.keptCommit && i.payload.path ? (
-                            <>
-                              {/* Shows it is working right after the click (blind round 3 LOW). */}
-                              <SubmitButton name="use-other" className="btn btn-primary btn-sm" pending="Using the other version…" formAction={restoreVersionAction.bind(null, packageId, i.payload.path, i.payload.keptCommit, i.payload.topVersion ?? null, i.id)}>{wholeOf.has(i.id) ? "Use the other version (the whole page)" : "Use the other version"}</SubmitButton>
-                              {/* Seen before chosen (audit round 3 LOW): the other version against the page now. */}
-                              <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${i.payload.path.split("/").map(encodeURIComponent).join("/")}?${topCommitOf.has(i.id) ? `a=${topCommitOf.get(i.id)}&b=${i.payload.keptCommit}&met=${wholeOf.has(i.id) ? "whole" : "1"}` : `a=${i.payload.keptCommit}&b=current`}`}>see the two versions</Link>
-                            </>
-                          ) : null}
-                          {/* Its own busy words, never the other button's (cleanup K4, as T2). */}
-                          <span title="Both versions are kept."><SubmitButton name="keep" className="link-action" pending="Keeping it…">Keep it as it is</SubmitButton></span>
-                        </>
-                      ) : i.kind === "edited-elsewhere" ? (
-                        // Changed outside Alembic (cleanup K3): decided here, in one click; the page's History shows what changed.
-                        (() => {
-                          const page = (typeof (i.payload as { path?: unknown } | null)?.path === "string" ? (i.payload as { path: string }).path : null) ?? i.target_path ?? null;
-                          return page && page !== "alembic.json" ? (
-                            <>
-                              <SubmitButton name="keep" className="btn btn-primary btn-sm" pending="Keeping it…">Keep it as it is</SubmitButton>
-                              <Link className="link-action text-sm" href={`/workspace/${packageId}/history/${page.split("/").map(encodeURIComponent).join("/")}`}>See what changed</Link>
-                            </>
-                          ) : <SubmitButton name="ok" className="btn btn-ghost btn-sm" pending="Saving…">OK</SubmitButton>;
-                        })()
-                      ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
-                        <>
-                          <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
-                          <button className="link-action" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
-                        </>
-                      ) : i.kind === "suggestion" && i.payload?.from === "adopter" ? (
-                        // Suggest back (§8.6 #29): opened and decided on its own page; nothing reads it before.
-                        <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/suggestions`}>Review</Link>
-                      ) : i.kind === "update" && i.payload?.from === "upstream" ? (
-                        // Update available (§8.6 #30): take, keep mine, or let the assistant combine (its cost shown there).
-                        <Link className="btn btn-primary btn-sm" href={`/workspace/${packageId}/sharing#updates`}>Review</Link>
-                      ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task && updateUnderWay ? (
-                        <Link className="link-action" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
-                      ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
-                        <>
-                          {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
-                          <input type="hidden" name="task" value={i.payload.task} />
-                          <SubmitButton className="btn btn-primary btn-sm" pending="Starting…" formAction={startTaskAction}>Start the update</SubmitButton>
-                          <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
-                          <button className="link-action" title="It comes back with the next release.">Not now</button>
-                        </>
-                      ) : (
-                        <button className="link-action" title="It won't come back unless it changes.">Dismiss</button>
-                      )}
-                    </form>
-                  ) : (
-                    <p className="mt-1"><Link className="link-action" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
-                  )}
                 </li>
-              );
-            })}
+            ))}
           </ul>
         </section>
       ))}
