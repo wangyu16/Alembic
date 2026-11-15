@@ -6,6 +6,9 @@ let configured = true;
 const rpc = vi.fn((_fn: string) => ({ abortSignal: (_s: AbortSignal) => answer() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => (configured ? { rpc } : null) }));
+let webDb: (() => Promise<unknown>) | null = null;
+const query = vi.fn((_text: string) => webDb!());
+vi.mock("@/lib/db", () => ({ directDb: () => (webDb ? { query } : null) }));
 const { GET } = await import("./route");
 
 async function call() {
@@ -13,13 +16,13 @@ async function call() {
   return { status: res.status, cache: res.headers.get("cache-control"), body: (await res.json()) as Record<string, unknown> };
 }
 
-beforeEach(() => { configured = true; rpc.mockClear(); });
+beforeEach(() => { configured = true; webDb = null; rpc.mockClear(); query.mockClear(); });
 
 describe("[C9.7] GET /api/health", () => {
-  it("200 when the database answers and the worker was seen recently; only three fields; never cached", async () => {
+  it("200 when the database answers and the worker was seen recently; only four fields; never cached", async () => {
     answer = async () => ({ data: 42, error: null });
     const r = await call();
-    expect(r).toEqual({ status: 200, cache: "no-store", body: { ok: true, db: true, worker_age_s: 42 } });
+    expect(r).toEqual({ status: 200, cache: "no-store", body: { ok: true, db: true, web_db: null, worker_age_s: 42 } });
     expect(rpc).toHaveBeenCalledWith("monitor_liveness");
   });
 
@@ -33,10 +36,34 @@ describe("[C9.7] GET /api/health", () => {
   it("503 when the database errors, can't be reached, or the site has no database key", async () => {
     answer = async () => ({ data: null, error: { message: "permission denied for function monitor_liveness" } });
     const e = await call();
-    expect(e).toEqual({ status: 503, cache: "no-store", body: { ok: false, db: false, worker_age_s: null } });
+    expect(e).toEqual({ status: 503, cache: "no-store", body: { ok: false, db: false, web_db: null, worker_age_s: null } });
     answer = async () => { throw new TypeError("fetch failed: getaddrinfo EAI_AGAIN"); };
     expect(await call()).toMatchObject({ status: 503, body: { ok: false, db: false } });
     configured = false;
     expect(await call()).toMatchObject({ status: 503, body: { ok: false, db: false } });
+  });
+
+  it("checks the web's own direct database connection where DATABASE_URL is set: select 1, no detail leaked", async () => {
+    answer = async () => ({ data: 42, error: null });
+    webDb = async () => [{ "?column?": 1 }];
+    expect(await call()).toEqual({ status: 200, cache: "no-store", body: { ok: true, db: true, web_db: true, worker_age_s: 42 } });
+    expect(query).toHaveBeenCalledWith("select 1");
+    webDb = async () => { throw new Error("too many authentication failures for user postgres.secretproject"); };
+    const r = await call();
+    expect(r).toEqual({ status: 503, cache: "no-store", body: { ok: false, db: true, web_db: false, worker_age_s: 42 } });
+    expect(JSON.stringify(r.body)).not.toMatch(/authentication|postgres/);
+  });
+
+  it("counts a direct connection that hangs as failed after the short timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      answer = async () => ({ data: 42, error: null });
+      webDb = () => new Promise(() => {});
+      const p = call();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await p).toMatchObject({ status: 503, body: { ok: false, db: true, web_db: false } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

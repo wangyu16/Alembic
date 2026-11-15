@@ -76,8 +76,14 @@ turn the queue red for two weeks.
   checks see its heartbeat age, but with one worker only the **outside checker on `/api/health`** (503 after 10
   minutes without a heartbeat) catches it.
 - **Whole server down** (the testing outage): nothing on the server can send. An **outside uptime checker** polls
-  `GET /api/health`: `200 {ok:true, db:true, worker_age_s}` when fine; `503` when the database doesn't answer within
-  5 s or the worker hasn't been seen for 10 min (or never). Public, no other detail, `Cache-Control: no-store`.
+  `GET /api/health`: `200 {ok:true, db:true, web_db, worker_age_s}` when fine; `503` when the database doesn't answer within
+  5 s, the web's own direct database connection fails, or the worker hasn't been seen for 10 min (or never). Public, no
+  other detail, `Cache-Control: no-store`.
+- **The web's direct database connection** (`apps/web/src/lib/db.ts`, `DATABASE_URL`, the v3 save path) is a second
+  way in, separate from the REST API that `db` checks: on testing it once failed ("too many authentication failures"
+  at the pooler) while `/api/health` stayed green. `web_db` is the result of a `select 1` on it with a 3 s timeout:
+  `true`, `false` (error or timeout: 503), or `null` where `DATABASE_URL` isn't set (not checked, no effect on `ok`).
+  The error text is never returned. Added 2026-11-15.
 
 ## 4. Claims (bound to tests)
 
@@ -89,7 +95,7 @@ turn the queue red for two weeks.
 | C9.4 | Only the service role can call the functions or read the tables; operators are `is_admin` with an address, not suspended | same |
 | C9.5 | The health schedule sends exactly one email per operator when an episode opens and one when it closes, marks them told, and retries a failed send | `apps/worker/src/monitor-job.test.ts` |
 | C9.6 | Database unreachable 3 checks running: one email, one on recovery, none before | same |
-| C9.7 | `/api/health`: 200 when the database answers and the worker is fresh; 503 when the database fails/times out or the worker is stale/never seen; `no-store`; only `{ok, db, worker_age_s}` | `apps/web/src/app/api/health/route.test.ts` |
+| C9.7 | `/api/health`: 200 when the database answers and the worker is fresh; 503 when the database fails/times out, the web's direct connection (`web_db`, where `DATABASE_URL` is set) fails/times out, or the worker is stale/never seen; `no-store`; only `{ok, db, web_db, worker_age_s}` | `apps/web/src/app/api/health/route.test.ts` |
 | C9.8 | `/admin/health` passes the admin gate before any read | `apps/web/src/app/admin/health/page.test.ts` |
 | C9.9 | `github_pushes` counts only real failures: not a push that went through in the end, nor one failing only on GitHub's side; the give-up count is Door C's | `monitoring.sql.test.ts`, `monitor-job.test.ts` |
 | C9.10 | A Publish GitHub's rate limit stopped is marked `rateLimited`, one GitHub failed on its side (5xx) `githubSide`; neither is counted | `monitoring.sql.test.ts`, `apps/worker/src/publish-loop.test.ts` |

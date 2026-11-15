@@ -96,7 +96,7 @@ export default async function AdminHealthPage() {
         <h2 className="font-serif text-xl text-ink">When the whole site is down</h2>
         <p className="mt-1 text-sm text-muted">
           If the server&apos;s network fails, nothing here can send an email. An uptime checker outside the server should
-          open <code>/api/health</code> every few minutes and alert you when it doesn&apos;t answer 200.
+          open this address every few minutes and alert you when it doesn&apos;t answer 200: <code>/api/health</code>
         </p>
       </section>
     </main>
