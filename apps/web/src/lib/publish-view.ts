@@ -24,3 +24,23 @@ export function siteView(run: { status: string; results: unknown } | undefined):
   if (run.status === "site-built" && url) return { kind: "live", url, note: typeof site["pagesNote"] === "string" ? site["pagesNote"] : null, leftOut, settingsIgnored: site["settingsIgnored"] === true };
   return { kind: "updated" };
 }
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The quiet line for a chapter where nothing will change: its pages on the website, and those not for it. */
+export function allLiveLine(live: number, kept: number): string {
+  const up = live === 0 ? "No pages for the website" : live === 1 ? "1 page on the website" : `All ${live} pages on the website`;
+  return `✓ ${up}${kept ? ` (${plural(kept, "page", "pages")} not for the website)` : ""}`;
+}
+
+/** "1 of 3 chapters has pages on the website". */
+export function chaptersOnWebsiteLine(published: number, total: number): string {
+  return `${published} of ${plural(total, "chapter", "chapters")} ${published === 1 ? "has" : "have"} pages on the website.`;
+}
+
+/** Whether Publish also lists the course on Discover: only with an open licence (discover-v3 §3; no separate step). */
+export function discoverLine(open: boolean): string {
+  return open
+    ? "Because the licence is open, publishing also lists the course on Discover, where other educators can find and adapt it."
+    : "This licence isn't open, so the course stays off Discover; publishing puts up its website only.";
+}

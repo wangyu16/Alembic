@@ -458,7 +458,7 @@ function UnitProgress({ items }: { items: OutlineItem[] }) {
   const pages = items.filter((i) => i.state !== null);
   if (!pages.length) return null;
   const done = pages.filter((i) => i.state === "completed").length;
-  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} pages completed`}>{done}/{pages.length}</span>;
+  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} page${pages.length === 1 ? "" : "s"} completed`}>{done}/{pages.length}</span>;
 }
 
 function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; hasPrivate: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {

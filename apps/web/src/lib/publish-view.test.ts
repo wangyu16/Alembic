@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { siteView } from "./publish-view";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, siteView } from "./publish-view";
 
 describe("the website line on the Publish page", () => {
   it("[RC.3] a failed website build names each problem with its file (at most 20)", () => {
@@ -13,5 +13,20 @@ describe("the website line on the Publish page", () => {
     expect(siteView({ status: "site-built", results: { site: { url: "javascript:alert(1)" } } })).toEqual({ kind: "updated" });
     expect(siteView({ status: "committed", results: {} })).toEqual({ kind: "building" });
     expect(siteView(undefined)).toEqual({ kind: "none" });
+  });
+});
+
+describe("the Publish page's counted lines", () => {
+  it("says one page and many pages in proper English", () => {
+    expect(allLiveLine(1, 0)).toBe("✓ 1 page on the website");
+    expect(allLiveLine(3, 0)).toBe("✓ All 3 pages on the website");
+    expect(allLiveLine(2, 1)).toBe("✓ All 2 pages on the website (1 page not for the website)");
+    expect(allLiveLine(0, 2)).toBe("✓ No pages for the website (2 pages not for the website)");
+    expect(chaptersOnWebsiteLine(1, 1)).toBe("1 of 1 chapter has pages on the website.");
+    expect(chaptersOnWebsiteLine(2, 5)).toBe("2 of 5 chapters have pages on the website.");
+  });
+  it("says that an open licence lists the course on Discover and a closed one keeps it off", () => {
+    expect(discoverLine(true)).toMatch(/also lists the course on Discover/);
+    expect(discoverLine(false)).toMatch(/stays off Discover/);
   });
 });

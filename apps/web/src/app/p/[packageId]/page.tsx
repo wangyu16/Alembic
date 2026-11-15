@@ -22,6 +22,7 @@ import {
   spaceLabel,
 } from "@/lib/discovery-labels";
 import { appBaseUrl } from "@/lib/app-url";
+import { LocalDate } from "@/lib/local-time";
 import { signInHref } from "@/lib/safe-next";
 import { reportOutcomeFor } from "@/lib/report-return";
 import { recordDiscoveryEvent } from "@/lib/record-discovery-event";
@@ -160,7 +161,7 @@ export default async function CoursePage({
           <span>{plural(course.chapter_count, "chapter")}</span>
           {badge && <span className={badge.className}>{badge.label}</span>}
           <span>
-            Updated <time dateTime={course.updated_at}>{updated.toISOString().slice(0, 10)}</time>
+            Updated <LocalDate at={course.updated_at} />
           </span>
         </p>
         {course.description && <ClampedDescription text={course.description} />}
@@ -252,7 +253,7 @@ export default async function CoursePage({
           {citation}
         </blockquote>
         <p className="text-sm text-muted">
-          License:{" "}
+          Licence:{" "}
           {deed ? (
             <a href={deed} target="_blank" rel="noreferrer license" className="link">
               {licenseLabelOf(course.license)}
@@ -318,7 +319,7 @@ export default async function CoursePage({
         <>
         <p className="text-sm text-muted">
           Copy the sections of one of its chapters into one of your own chapters, then make them
-          fit your students. Attribution and the license travel with them.
+          fit your students. Attribution and the licence travel with them.
         </p>
         {!user ? (
           <p className="text-sm">
@@ -378,7 +379,7 @@ function V3Adapt({ packageId, signedIn }: { packageId: string; signedIn: boolean
     <>
       <p className="text-sm text-muted">
         Make your own copy of the whole course to change for your students. It is credited to this course, and its
-        license travels with it.
+        licence travels with it.
       </p>
       <p className="text-sm">
         {signedIn ? (

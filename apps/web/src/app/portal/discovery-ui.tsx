@@ -34,7 +34,7 @@ import type { ReportCode } from "@/lib/report-return";
 const FILTER_LABELS: Record<string, string> = {
   discipline: "Subject",
   level: "Level",
-  license: "License",
+  license: "Licence",
   a11y: "Accessibility",
   kind: "File kind",
   type: "Type",
@@ -111,6 +111,8 @@ export function SearchForm({ query, facets }: { query: DiscoveryQuery; facets: F
           const values = (facets.values[f] ?? []).filter((v) => !(f === "a11y" && v.value === "unknown"));
           const selected = current[f] ?? "";
           const listed = values.some((v) => v.value.toLowerCase() === selected.toLowerCase());
+          // A filter with nothing to choose is left out, not shown as an empty menu.
+          if (!values.length && !selected) return null;
           return (
             <label key={f} className="min-w-0 max-w-full text-xs">
               <span className="sr-only">{FILTER_LABELS[f]}</span>

@@ -1,8 +1,8 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activeProfile, can, fileKind, isOnWebsite, isPage, statusOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
-import { unitOf } from "@alembic/package-ops";
+import { activeProfile, can, isOpenLicenseId, fileKind, isOnWebsite, isPage, statusOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { licenceLabelOf, unitOf } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { blobsAt, courseRepo, textAtCommit } from "@/lib/course-v3";
@@ -10,7 +10,7 @@ import { LocalTime } from "@/lib/local-time";
 import { requestPublishAction, setStatusAction } from "./actions";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
-import { siteView } from "@/lib/publish-view";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, siteView } from "@/lib/publish-view";
 import { courseOutline } from "@/lib/course-outline";
 
 export const dynamic = "force-dynamic";
@@ -124,7 +124,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           {rows.length && rows.every((r) => r.fate === "live" || r.fate === "kept") ? (
             // Nothing will change here: one quiet line; the pages are a click away.
             <details>
-              <summary className="cursor-pointer text-sm text-muted">✓ all {rows.filter((r) => r.fate === "live").length} website pages on the website</summary>
+              <summary className="cursor-pointer text-sm text-muted">{allLiveLine(rows.filter((r) => r.fate === "live").length, rows.filter((r) => r.fate === "kept").length)}</summary>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {rows.map((r) => <li key={r.path}><a href={docHref(packageId, r.path)} className="part">{r.label}</a></li>)}
               </ul>
@@ -158,6 +158,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         Publish puts every page marked <strong>completed</strong> on the course&apos;s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
         A page set back to draft stays on the website as it was published until it is completed again. Instructor-only files never leave.
       </p>
+      <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
+        Licence: <strong className="text-ink">{licenceLabelOf(manifest.license)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
+      </p>
       {message ? <p className="notice mt-3" role="status">{message}</p> : null}
       {site.kind !== "none" ? (
         <div className="mt-3 text-sm">
@@ -179,7 +182,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           <p className="mt-1 text-sm">Publishing… this page updates by itself.</p>
         ) : last.outcome?.status === "committed" ? (
           <div className="mt-1 text-sm">
-            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{last.outcome.unchanged ? " (nothing had changed)" : ""}. {last.outcome.published.length} of {manifest.units.length} chapters have pages on the website.</p>
+            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{last.outcome.unchanged ? " (nothing had changed)" : ""}. {chaptersOnWebsiteLine(last.outcome.published.length, manifest.units.length)}</p>
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
               <details className="mt-1">

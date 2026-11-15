@@ -180,7 +180,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <div className="flex items-baseline gap-2">
                 <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
                 <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
-                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} pages completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} page${pages.length === 1 ? "" : "s"} completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
               </div>
               {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
               <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">

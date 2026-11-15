@@ -173,7 +173,7 @@ export default async function ElementPage({ params }: Params) {
           {citation}
         </blockquote>
         <p className="text-sm text-muted">
-          License:{" "}
+          Licence:{" "}
           {deed ? (
             <a href={deed} target="_blank" rel="noreferrer license" className="link">
               {licenseLabelOf(el.license)}
@@ -213,7 +213,7 @@ export default async function ElementPage({ params }: Params) {
             Use it in your course
           </h2>
           <p className="text-sm text-muted">
-            Add a copy to one of your courses&rsquo; Assets; it keeps its attribution and license,
+            Add a copy to one of your courses&rsquo; Assets; it keeps its attribution and licence,
             and gets its own permalink there.
           </p>
           {!user ? (

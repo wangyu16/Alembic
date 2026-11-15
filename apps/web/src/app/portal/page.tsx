@@ -213,8 +213,8 @@ function EmptyIndex({ scope }: { scope: DiscoveryQuery["scope"] }) {
     </p>
   ) : (
     <p className="text-muted">
-      No courses have been listed yet — be the first: publish a package, then
-      choose <span className="text-ink">List publicly</span>.
+      No courses on Discover yet. A course appears here by itself once its
+      owner publishes it with an open licence and its website is built.
     </p>
   );
 }
