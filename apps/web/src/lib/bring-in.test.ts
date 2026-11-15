@@ -4,10 +4,10 @@
  * history "Brought in from <name>'s computer on <date>"; the pages the computer marked completed are only offered.
  * A course that can't be brought in lists every problem, and nothing is made.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { zipSync, type Zippable } from "fflate";
-import { createCourseRepoV3, type CourseRepoDeps, type FirstFile } from "@alembic/package-ops";
+import { createCourseRepoV3, ReleaseUnavailable, type ChainCheck, type CourseRepoDeps, type FirstFile } from "@alembic/package-ops";
 import { bringInCourse, bringInDate, bringInMessage, type BringInDeps } from "./bring-in";
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -47,6 +47,7 @@ function fakeDeps() {
     maker: vi.fn(async () => ({ ok: true as const, place: { owner: "fishdream25", templateOwner: "t", privateTemplate: "p" }, installationId: 7, authorName: "Yu Wang", deps: repo })),
     record: vi.fn(async () => true),
     suggest: vi.fn(async () => {}),
+    chainCheck: vi.fn(async (_r: ReadonlyMap<string, string>): Promise<ChainCheck> => ({ ok: true, problems: [], records: 2, head: "h2" })),
   } satisfies BringInDeps;
   return { deps, repo, committed };
 }
@@ -127,5 +128,54 @@ describe("bringInCourse (design §7.5a)", () => {
     expect(bringInMessage(null, "May 1, 2026")).toBe("Brought in from a computer on May 1, 2026");
     expect(bringInDate(new Date("2026-11-05T02:00:00Z"), "America/Chicago")).toBe("November 4, 2026");
     expect(bringInDate(new Date("2026-11-05T02:00:00Z"), "Not/AZone")).toBe("November 5, 2026");
+  });
+});
+
+describe("bringInCourse: a course's review history (FC-16 O6)", () => {
+  const LOG = "private/coursewerk/LOG.jsonl", LOG2 = "private/coursewerk/LOG.2.jsonl";
+  const withLog = async (extra: Record<string, Uint8Array> = {}) => zipFolder(await fixtureCourse(), { [LOG]: enc('{"seq":1}\n'), "private/coursewerk/dispatch/a.json": enc("{}"), ...extra });
+
+  it("a course without a decision log is brought in without a check", async () => {
+    const { deps } = fakeDeps();
+    expect((await bringInCourse({ zip: zipFolder(await fixtureCourse()) }, deps)).ok).toBe(true);
+    expect(deps.chainCheck).not.toHaveBeenCalled();
+  });
+
+  it("a course with a log is checked first, given every record, and comes in when the check passes", async () => {
+    const { deps, committed } = fakeDeps();
+    const out = await bringInCourse({ zip: await withLog() }, deps);
+    expect(out.ok).toBe(true);
+    const given = deps.chainCheck.mock.calls[0]![0];
+    expect([...given.keys()].sort()).toEqual(["private/coursewerk/LOG.jsonl", "private/coursewerk/dispatch/a.json"]);
+    expect(given.get(LOG)).toBe('{"seq":1}\n');
+    expect(committed.files.map((f) => f.path)).toContain(LOG);
+  });
+
+  it("a log the check refuses is said plainly, and nothing is made", async () => {
+    const { deps, repo } = fakeDeps();
+    deps.chainCheck.mockResolvedValueOnce({ ok: false, problems: ["record 2: hash differs from its content"], records: null, head: null });
+    const out = await bringInCourse({ zip: await withLog() }, deps);
+    expect(out).toEqual({ ok: false, message: "The course can't be brought in: its review history doesn't check out:", problems: ["The course's review history was changed on the computer, not only added to."] });
+    expect(deps.maker).not.toHaveBeenCalled();
+    expect(repo.generateFromTemplate).not.toHaveBeenCalled();
+  });
+
+  it("a check that can't run (no release, or anything else going wrong) refuses: fail closed", async () => {
+    for (const err of [new ReleaseUnavailable("no release is pinned here"), new Error("spawn failed")]) {
+      const { deps, repo } = fakeDeps();
+      deps.chainCheck.mockRejectedValueOnce(err);
+      const out = await bringInCourse({ zip: await withLog() }, deps);
+      expect(out).toMatchObject({ ok: false, message: expect.stringMatching(/review history can't be checked right now/) });
+      expect(out.ok === false && /records_check|spawn|release/.test(out.message)).toBe(false);
+      expect(repo.generateFromTemplate).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a log part that can't come with the course refuses the whole course (never a shortened history)", async () => {
+    const { deps, repo } = fakeDeps();
+    const out = await bringInCourse({ zip: await withLog({ [LOG2]: enc(randomBytes(2 * 1024 * 1024 + 1).toString("hex")) }) }, deps);
+    expect(out).toMatchObject({ ok: false, problems: [`${LOG2}: larger than 4 MB`] });
+    expect(deps.chainCheck).not.toHaveBeenCalled();
+    expect(repo.generateFromTemplate).not.toHaveBeenCalled();
   });
 });

@@ -150,10 +150,11 @@ function run(args: string[], input: string | null, timeoutMs: number, cwd: strin
 /**
  * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log>`): the returned private records
  * (`path → text`) are written into a temporary folder in Alembic's layout, the log as it was handed out into a file
- * beside it. Fails closed: a check that can't
- * run, or answers with something that isn't its JSON, is a problem, never a pass.
+ * beside it. `earlier` null: the log is checked on its own, with no `--extends` (a course brought in from a computer,
+ * FC-16 O6). Fails closed: a check that can't run, or answers with something that isn't its JSON, is a problem, never
+ * a pass.
  */
-export async function runChainCheck(releaseDir: string, returnedRecords: ReadonlyMap<string, string>, earlier: string, timeoutMs = 120_000): Promise<ChainCheck> {
+export async function runChainCheck(releaseDir: string, returnedRecords: ReadonlyMap<string, string>, earlier: string | null, timeoutMs = 120_000): Promise<ChainCheck> {
   const script = join(releaseDir, "scripts", "records_check.mjs");
   if (!existsSync(script)) throw new ReleaseUnavailable("this release has no chain check");
   const work = mkdtempSync(join(tmpdir(), `alembic-chain-${randomBytes(4).toString("hex")}-`));
@@ -168,9 +169,13 @@ export async function runChainCheck(releaseDir: string, returnedRecords: Readonl
       mkdirSync(dirname(join(root, clean)), { recursive: true });
       writeFileSync(join(root, clean), t, "utf8");
     }
-    const earlierFile = join(work, "earlier.jsonl");
-    writeFileSync(earlierFile, earlier, "utf8");
-    const r = await run([script, "--root", root, "--extends", earlierFile], null, timeoutMs, work);
+    const args = [script, "--root", root];
+    if (earlier !== null) {
+      const earlierFile = join(work, "earlier.jsonl");
+      writeFileSync(earlierFile, earlier, "utf8");
+      args.push("--extends", earlierFile);
+    }
+    const r = await run(args, null, timeoutMs, work);
     let out: { ok?: unknown; problems?: unknown; log?: { records?: unknown; head?: unknown } };
     try { out = JSON.parse(r.stdout) as typeof out; } catch { return { ok: false, problems: [`the records check didn't answer (${(r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.code}`})`], records: null, head: null }; }
     const problems = Array.isArray(out.problems) ? out.problems.map(String) : [];

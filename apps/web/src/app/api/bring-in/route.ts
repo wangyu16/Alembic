@@ -5,6 +5,8 @@ import { v3Enabled } from "@/lib/db";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
 import { bringInCourse, type BringInDeps } from "@/lib/bring-in";
 import { courseMaker, recordNewCourse } from "@/lib/course-create";
+import { coursewerkDir } from "@/lib/handout";
+import { runChainCheck } from "@alembic/package-ops/coursewerk-release";
 
 export const dynamic = "force-dynamic";
 // Making a whole course (every file sent to GitHub) can take a few minutes for a large one.
@@ -70,6 +72,9 @@ export async function POST(req: Request) {
         p_payload: { from: "bring-in", paths, title: `${paths.length} ${paths.length === 1 ? "page was" : "pages were"} marked ready on the computer`, detail: "Mark them completed?" },
       });
     },
+    // The review history checked on its own (no earlier log): Coursewerk's check from the pinned release, as a
+    // hand-back runs it (FC-16 O6).
+    chainCheck: async (records) => runChainCheck(await coursewerkDir(), records, null),
   };
 
   const enc = new TextEncoder();

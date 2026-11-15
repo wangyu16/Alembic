@@ -2,13 +2,16 @@
  * Bring in a course from my computer (design §7.5a, Door E case a): the only whole-course arrival. A zipped course
  * folder is unpacked safely (course-zip), checked as any write to a course is checked (planCourseImport: the site
  * type's places and kinds, pictures, sizes, checksums when given; Alembic's own files never taken; every page a
- * draft), then made into a new course through the workspace's one creation path, with the history "Brought in from
+ * draft; a review history only when the course type's own chain check passes, FC-16 O6), then made into a new course
+ * through the workspace's one creation path, with the history "Brought in from
  * <name>'s computer on <date>" as its first version. The pages the computer had marked completed are only offered.
  *
  * The dependencies are passed in, so the whole path runs in tests without GitHub or a database.
  */
-import { newPackageId } from "@alembic/package-contract";
-import { makeCourseRepo, planCourseImport, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan } from "@alembic/package-ops";
+import { isRecordsPath, newPackageId } from "@alembic/package-contract";
+import {
+  isLogPart, makeCourseRepo, plainChainProblems, planCourseImport, ReleaseUnavailable, type ChainCheck, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan,
+} from "@alembic/package-ops";
 import { readCourseZip } from "./course-zip";
 
 export type BringInStage = "checking" | "creating";
@@ -24,7 +27,14 @@ export interface BringInDeps {
   record(i: { packageId: string; title: string; installationId: number; manifest: ImportPlan["manifest"]; repo: { owner: string; name: string }; head: string; ownMessage: string }): Promise<boolean>;
   /** Offer the pages marked completed on the computer (a Needs-you suggestion; never applied here). */
   suggest(packageId: string, paths: string[]): Promise<void>;
+  /**
+   * The course type's own chain check of the records being brought in (Coursewerk's `records_check.mjs --root`, no
+   * `--extends`, from the pinned release; FC-16 O6). Throws `ReleaseUnavailable` when it can't be run.
+   */
+  chainCheck(records: ReadonlyMap<string, string>): Promise<ChainCheck>;
 }
+
+const HISTORY_UNCHECKED = "The course's review history can't be checked right now, so the course can't be brought in yet. Try again in a few minutes.";
 
 /** At most this many problems are listed; the rest are counted. */
 export const MAX_PROBLEMS_SHOWN = 100;
@@ -74,6 +84,23 @@ export async function bringInCourse(
   if (!planned.ok) return { ok: false, message: "The course can't be brought in:", problems: cap(planned.problems) };
   const { plan } = planned;
   if (plan.files.length <= 1) return { ok: false, message: "The course can't be brought in:", problems: ["Nothing in the zip is a file a course can hold. Zip the course folder itself (the one with the chapters' folders in it)."] };
+
+  // A course with a review history (a decision log) comes in only when the history checks out by the course type's
+  // own check (FC-16 O6). Fails closed: a part left out, a check that refuses, or one that can't run, makes nothing.
+  const logLeftOut = plan.leftOut.filter((l) => isLogPart(l.path));
+  if (logLeftOut.length) return { ok: false, message: "The course can't be brought in: part of its review history can't come with it:", problems: cap(logLeftOut.map((l) => `${l.path}: ${l.why}`)) };
+  const records = new Map<string, string>();
+  for (const f of plan.files) if (isRecordsPath(f.path) && "text" in f) records.set(f.path, f.text);
+  if ([...records.keys()].some(isLogPart)) {
+    let check: ChainCheck;
+    try {
+      check = await deps.chainCheck(records);
+    } catch (e) {
+      if (!(e instanceof ReleaseUnavailable)) console.error("bringIn chain check:", (e as Error).message);
+      return { ok: false, message: HISTORY_UNCHECKED };
+    }
+    if (!check.ok) return { ok: false, message: "The course can't be brought in: its review history doesn't check out:", problems: cap(plainChainProblems(check.problems)) };
+  }
 
   stage("creating");
   const maker = await deps.maker();

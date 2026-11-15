@@ -112,7 +112,10 @@ interface Check { id: string; run(unit: UnitFiles, ctx: CheckContext): Promise<F
 | link check (§3.9) | default | A |
 | answer-key overlap vs `private/instructor/` (any 12-word run, R27) | always | B |
 | copying vs source fingerprints (50-word quotation cap etc., R27) | always | B |
-| Coursewerk gate (findings from FC-16 state; maturity, rights) | always / default / never per finding | D |
+
+There is no Coursewerk gate at Publish: build plan D3 was dropped (owner, 2026-10-30: the person decides what is
+published; Publish runs no content gate). Nothing passes between Coursewerk and Alembic at Publish (FC-16 §6;
+SITE-TYPE-CONTRACT §7).
 
 ## 5. Claims (bound to tests)
 

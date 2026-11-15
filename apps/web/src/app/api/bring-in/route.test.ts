@@ -14,6 +14,9 @@ vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => null }));
 vi.mock("@/lib/db", () => ({ v3Enabled: () => true }));
 vi.mock("@/lib/course-create", () => ({ courseMaker: vi.fn(), recordNewCourse: vi.fn() }));
 vi.mock("@/lib/bring-in", () => ({ bringInCourse: (...a: unknown[]) => bringInCourse(...a) }));
+const runChainCheck = vi.fn();
+vi.mock("@/lib/handout", () => ({ coursewerkDir: async () => "/release" }));
+vi.mock("@alembic/package-ops/coursewerk-release", () => ({ runChainCheck: (...a: unknown[]) => runChainCheck(...a) }));
 const { POST } = await import("./route");
 
 function req(headers: Record<string, string>, body: BodyInit | null = "abc") {
@@ -62,5 +65,14 @@ describe("POST /api/bring-in", () => {
     expect(lines).toEqual([{ stage: "checking" }, { stage: "creating" }, expect.objectContaining({ done: true, ok: true, packageId: "pkg-x-abc" })]);
     expect(bringInCourse.mock.calls[0]![0]).toMatchObject({ title: "Bring-in test", timeZone: "America/Chicago" });
     expect(new TextDecoder().decode((bringInCourse.mock.calls[0]![0] as { zip: Uint8Array }).zip)).toBe("abc");
+  });
+
+  it("checks a brought-in review history with Coursewerk's check from the pinned release, on its own (no earlier log; FC-16 O6)", async () => {
+    await (await POST(req({ "sec-fetch-site": "same-origin", "content-length": "3" }))).text();
+    const deps = bringInCourse.mock.calls[0]![1] as { chainCheck(r: ReadonlyMap<string, string>): Promise<unknown> };
+    runChainCheck.mockResolvedValue({ ok: true, problems: [], records: 1, head: "h" });
+    const records = new Map([["private/coursewerk/LOG.jsonl", "{}\n"]]);
+    await deps.chainCheck(records);
+    expect(runChainCheck).toHaveBeenCalledWith("/release", records, null);
   });
 });

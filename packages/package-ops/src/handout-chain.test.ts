@@ -53,6 +53,16 @@ describe.skipIf(!here)("the chain check from Coursewerk's release (H.6)", () => 
     expect(r.problems.join(" ")).toMatch(/lost 1 record/);
   });
 
+  it("a course brought in: its log checked on its own, no earlier log (FC-16 O6)", async () => {
+    expect(await runChainCheck(dir, new Map([[P1, lines.join("")]]), null)).toMatchObject({ ok: true, records: 4 });
+    expect(await runChainCheck(dir, new Map([[P1, earlier()], [P2, lines[2]! + lines[3]!]]), null)).toMatchObject({ ok: true, records: 4 });
+    const edited = lines[0]! + lines[1]!.replace("edit 2", "edit X") + lines[2]!;
+    const r = await runChainCheck(dir, new Map([[P1, edited]]), null);
+    expect(r.ok).toBe(false);
+    expect(r.problems.length).toBeGreaterThan(0);
+    expect(await runChainCheck(dir, new Map([[P1, lines[1]! + lines[0]!]]), null)).toMatchObject({ ok: false });
+  });
+
   it("an empty log is refused", async () => {
     expect((await check({ [P1]: "" })).ok).toBe(false);
     expect((await check({})).ok).toBe(false);
