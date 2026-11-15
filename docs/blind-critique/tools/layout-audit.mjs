@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 const require = createRequire("/Users/C00278943/Documents/orz-family/orz-paged/package.json");
 const { chromium } = require("playwright-core");
-const H = "https://alembic-test.orz.how", id = "pkg-general-chemistry-tneui2rv", W = `${H}/workspace/${id}`;
+// AUDIT_BASE: another site (e.g. a local production server); AUDIT_WIDTHS: "390,768,1280" instead of the three below.
+const H = process.env.AUDIT_BASE ?? "https://alembic-test.orz.how", id = "pkg-general-chemistry-tneui2rv", W = `${H}/workspace/${id}`;
 const pages = (process.argv[2] ?? "").split(",").filter(Boolean);
 const urls = pages.length ? pages : [
   "/workspace", `${W}/course`, `${W}/publish`, `${W}/needs-you`, `${W}/people`, `${W}/assistant`,
@@ -17,7 +18,10 @@ const urls = pages.length ? pages : [
 const role = process.env.ROLE ?? "owner";
 const b = await chromium.launch({ headless: true, channel: "chrome" });
 const out = [];
-for (const [w, h, tag] of [[1440, 900, "desk"], [1024, 768, "tablet"], [390, 844, "phone"]]) {
+const sizes = process.env.AUDIT_WIDTHS
+  ? process.env.AUDIT_WIDTHS.split(",").map(Number).map((w) => [w, w < 640 ? 844 : 900, w < 640 ? "phone" : `w${w}`])
+  : [[1440, 900, "desk"], [1024, 768, "tablet"], [390, 844, "phone"]];
+for (const [w, h, tag] of sizes) {
   const ctx = await b.newContext({ storageState: `${process.env.HOME}/.alembic-testing/sessions/${role}.json`, viewport: { width: w, height: h }, ...(tag === "phone" ? { isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   for (const url of urls) {
