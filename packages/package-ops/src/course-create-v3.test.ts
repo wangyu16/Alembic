@@ -52,9 +52,22 @@ describe("createCourseRepoV3", () => {
     expect(deps.generateFromTemplate).not.toHaveBeenCalled();
     const png = new Uint8Array([1, 2, 3]);
     const out = await makeCourseRepo(place, { packageId: "pkg-x-abc123", title: "X", message: "Brought in", files: [{ path: "assets/a/fig.png", bytes: png }] }, deps);
-    expect(out).toEqual({ repo: { owner: "o", name: "r" }, head: "h", files: ["assets/a/fig.png"] });
+    expect(out).toEqual({ repo: { owner: "o", name: "r" }, head: "h", files: ["assets/a/fig.png", "README.md"] });
     expect(deps.generateFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ name: "x-abc123-private", private: true }));
-    expect(deps.commit).toHaveBeenCalledWith({ owner: "o", repo: "r" }, { expectedHead: "b", message: "Brought in", files: [{ path: "assets/a/fig.png", bytes: png }] });
+    expect(deps.commit).toHaveBeenCalledWith({ owner: "o", repo: "r" }, { expectedHead: "b", message: "Brought in", files: [{ path: "assets/a/fig.png", bytes: png }, { path: "README.md", content: expect.any(String) }] });
+  });
+  it("the private template's README never stays as the course's About page (Publish would copy it to the public copy)", async () => {
+    const commit = vi.fn(async (_c: unknown, _i: { files: FirstFile[] }) => "h");
+    const deps = { generateFromTemplate: vi.fn(async () => ({ owner: "o", repo: "r" })), waitForHead: vi.fn(async () => "b"), commit };
+    const place = { owner: "o", templateOwner: "o", privateTemplate: "t" };
+    await makeCourseRepo(place, { packageId: "pkg-x-abc123", title: "Gases", message: "Brought in", files: [{ path: "study-guide/gases.md", content: "# Gases\n" }] }, deps);
+    const readme = commit.mock.calls[0]![1].files.find((f) => f.path === "README.md") as { content: string };
+    expect(readme.content).toMatch(/^\{\{nyml\n[\s\S]*title: Gases\n[\s\S]*uid: doc-/);
+    expect(readme.content).not.toMatch(/private|never published|repository/i);
+    // A package that brings its own About page keeps it as given.
+    commit.mockClear();
+    await makeCourseRepo(place, { packageId: "pkg-x-abc123", title: "Gases", message: "Brought in", files: [{ path: "README.md", content: "# Mine\n" }] }, deps);
+    expect(commit.mock.calls[0]![1].files).toEqual([{ path: "README.md", content: "# Mine\n" }]);
   });
   it("a new course records the release of its type's tools it was made with, so no update is offered for it (D5/D6)", async () => {
     const committed: Array<{ path: string; content: string }> = [];

@@ -1,9 +1,9 @@
-# Alembic OER package (private)
+# A course's working copy (Alembic)
 
-This repository holds the **private** half of an Alembic open educational
-resource package: instructor notes, answer keys, embargoed assessments, and
-other private generated items, under `private-instructor/`.
+This private repository is a course's working copy in
+[Alembic](https://github.com/wangyu16/Alembic). The course is edited in Alembic.
+When the author publishes, the pages they have marked completed go to the
+course's public copy and website; everything under `private/` never leaves.
 
-It is the companion of a public repository (see that repo's `alembic.json`).
-Nothing here is ever published. Managed with
-[Alembic](https://github.com/wangyu16/Alembic).
+Alembic replaces this text with the course's own "About this course" page when
+the course is made.

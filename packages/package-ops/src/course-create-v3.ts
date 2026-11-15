@@ -90,11 +90,25 @@ export async function makeCourseRepo(
   deps: CourseRepoDeps,
 ): Promise<{ repo: { owner: string; name: string }; head: string; files: string[] }> {
   for (const f of first.files) assertPathAllowedInWorkingRepo(f.path);
+  const files = withOwnReadme(first.files, first.title);
   const coords = await deps.generateFromTemplate({
     templateOwner: place.templateOwner, templateRepo: place.privateTemplate, owner: place.owner,
     name: repoNameFor(first.title, first.packageId), private: true, description: `Alembic course: ${first.title}`.slice(0, 300),
   });
   const base = await deps.waitForHead(coords);
-  const head = await deps.commit(coords, { expectedHead: base, message: first.message, files: first.files });
-  return { repo: { owner: coords.owner, name: coords.repo }, head, files: first.files.map((f) => f.path) };
+  const head = await deps.commit(coords, { expectedHead: base, message: first.message, files });
+  return { repo: { owner: coords.owner, name: coords.repo }, head, files: files.map((f) => f.path) };
 }
+
+/**
+ * The private template's own README describes the template, not the course; at the repo's root it is the course's
+ * "About this course" page, which Publish copies to the public copy once it is completed. So a first version without
+ * one (a course brought in without it) gets the site type's starter instead, and the template's text never stays.
+ */
+function withOwnReadme(files: FirstFile[], title: string): FirstFile[] {
+  if (files.some((f) => f.path === README)) return files;
+  const t = siteType(DEFAULT_SITE_TYPE);
+  const readme = siteStartFiles(t.definition, t.files, { title, licence: "", authors: "", year: new Date().getFullYear(), newUid: newDocId }).get(README);
+  return readme === undefined ? files : [...files, { path: README, content: readme }];
+}
+const README = "README.md";

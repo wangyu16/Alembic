@@ -1,13 +1,14 @@
-# Alembic OER package (public)
+# A course published with Alembic
 
-This repository holds the **public** half of an Alembic open educational
-resource package: the study guide, public materials, provenance, metadata, and
-the published site source. Its companion **private** repository holds
-instructor notes, answer keys, and embargoed assessments.
+This repository is the **public copy** of a course made with
+[Alembic](https://github.com/wangyu16/Alembic): the source of the course's
+website. The course is written and edited in Alembic, and each Publish updates
+this copy with the pages the author has marked completed. Nothing private is
+ever copied here.
 
-Managed with [Alembic](https://github.com/wangyu16/Alembic), but this is a
-plain Git repository — it remains usable, buildable, and adaptable without the
-platform. The package manifest is `alembic.json`.
+Once the course's own "About this course" page is published, it replaces this
+text. The course's settings are in `alembic.json`; this is a plain Git
+repository, so it stays usable, buildable and adaptable without Alembic.
 
 ## Building the site without Alembic
 
