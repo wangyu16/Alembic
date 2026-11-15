@@ -12,9 +12,9 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     q: "Where is my course kept, and who can see it?",
     a: (
       <>
-        In your own GitHub account, privately. You see it there; your co-authors work on
-        it through Alembic. Only what you publish becomes public: the public copy and
-        the course website. See <Link href="/guide/courses">Courses and chapters</Link>.
+        In your own GitHub account, privately, with every version you saved. Your
+        co-authors work on it through Alembic. Only what you publish becomes public: the
+        public copy and the course website. See <Link href="/guide/courses">Courses and chapters</Link>.
       </>
     ),
   },
@@ -31,8 +31,8 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     q: "I closed the window before it said “Saved to the course”. Is my work lost?",
     a: (
       <>
-        No. It is kept on that computer. Open the same document again on the same
-        computer and browser, and Alembic sends it. See{" "}
+        No. It is kept on that device, and goes to the course the next time Alembic is
+        open there with a connection. See{" "}
         <Link href="/guide/writing">Writing and saving</Link>.
       </>
     ),
@@ -41,8 +41,8 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     q: "My page isn’t on the website.",
     a: (
       <>
-        Open the Publish page. Only pages marked completed go up: the badge beside
-        each page says what Publish will do with it. Mark the page completed, then
+        Open the Publish page (<strong>Publish…</strong> in the bar). Only pages marked
+        completed go up: the badge beside each page says what Publish will do with it. Mark the page completed, then
         press Publish again. If the page couldn&rsquo;t be built, it is listed under
         the website&rsquo;s address; open it to fix it. See{" "}
         <Link href="/guide/publish">Publishing and your website</Link>.
@@ -66,8 +66,39 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     q: "Can the AI write my chapters?",
     a: (
       <>
-        Not yet inside your course; that is <Link href="/guide/coming-later">coming later</Link>.{" "}
-        <Link href="/try">Try it</Link> shows how it will work on a sample chapter.
+        The course assistant drafts, revises and checks pages when you ask, paid from your
+        AI credit; every change is kept in History and nothing is published until someone
+        publishes. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
+      </>
+    ),
+  },
+  {
+    q: "I made a mistake. Can I go back?",
+    a: (
+      <>
+        Yes. Every saved version of a page is kept: open its History from the Page menu
+        and press Restore. See <Link href="/guide/history">History, snapshots and restore</Link>.
+      </>
+    ),
+  },
+  {
+    q: "Can I work without an internet connection?",
+    a: (
+      <>
+        Yes, in the courses kept on your device: read, write and preview, and your changes
+        go to the course when you are back online. See{" "}
+        <Link href="/guide/offline">Offline and the app</Link>.
+      </>
+    ),
+  },
+  {
+    q: "Does Alembic check what my course says?",
+    a: (
+      <>
+        No. Alembic saves, keeps and publishes your course; it has no opinion about its
+        content. What a course of its type should contain, and the checks the assistant
+        runs, come from your course&rsquo;s type. Publish only keeps the website safe (see{" "}
+        <Link href="/guide/publish">Publishing and your website</Link>).
       </>
     ),
   },

@@ -4,7 +4,7 @@ import { GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 export const metadata = {
   title: "Coming later — Alembic Guide",
   description:
-    "What is planned for Alembic but not available yet — the course helper that drafts chapters, bringing in your existing files, history and restore, offline use, workshops — and what to do meanwhile.",
+    "What is planned for Alembic but not available yet — changing a course's shape from the overview, converting your existing files, restoring a whole course at once, buying credit, workshops — and what to do meanwhile.",
 };
 
 export default function ComingLaterPage() {
@@ -14,78 +14,71 @@ export default function ComingLaterPage() {
       title="Coming later"
       lede="These are planned but not in Alembic yet. Nothing on this page works today; the rest of the guide describes only what does. If one of them matters to you, write to us: it helps us decide what comes first."
     >
-      <GuideSection heading="A course helper that drafts and revises chapters">
+      <GuideSection heading="Changing the shape of a course from the overview">
         <p>
-          An AI helper inside your course that drafts a chapter&rsquo;s documents from
-          your plan and sources, and revises them when you ask, with every change
-          waiting for your approval. <Link href="/guide/try">Try it</Link> shows the idea
-          on a sample chapter.
+          Renaming, moving and removing chapters, and changing the licence, with a button
+          on the overview.
         </p>
         <p>
-          <strong>Meanwhile:</strong> you write the pages yourself, or paste text you
-          already have.
-        </p>
-      </GuideSection>
-
-      <GuideSection heading="Bringing in your existing files">
-        <p>
-          Turning the slides, Word documents and PDFs you already have into pages of
-          your course.
-        </p>
-        <p>
-          <strong>Meanwhile:</strong> copy the text across by hand, then format it (see{" "}
-          <Link href="/guide/formats">Writing formats</Link>). If you have a whole course
-          to move, <Link href="/contact">write to us</Link>.
+          <strong>Meanwhile:</strong> ask the assistant (for example{" "}
+          <em>Rename chapter 3 to Gases</em>). It proposes the change in Needs you, and
+          the owner or deputy approves it (a licence change, the owner). See{" "}
+          <Link href="/guide/assistant">The assistant and AI credit</Link>.
         </p>
       </GuideSection>
 
-      <GuideSection heading="History and restore">
+      <GuideSection heading="Your own private pages">
         <p>
-          Seeing the earlier versions of a document, and bringing one back, from the
-          workspace.
+          Starting instructor-only pages of your own, anywhere in the course.
         </p>
         <p>
-          <strong>Meanwhile:</strong> every version saved to the course is kept in its
-          history in your GitHub account, including both versions when two people
-          changed the same place. If you need one back,{" "}
-          <Link href="/contact">write to us</Link>.
+          <strong>Meanwhile:</strong> with semester pages turned on, the private{" "}
+          <strong>Exams</strong> folder takes exam pages (see{" "}
+          <Link href="/guide/courses">Courses and chapters</Link>). Pages your course&rsquo;s
+          type keeps private are listed under <strong>Instructor only</strong>.
         </p>
       </GuideSection>
 
-      <GuideSection heading="Changing the shape of a course">
+      <GuideSection heading="Turning your existing files into pages">
         <p>
-          Renaming, moving and removing chapters; changing the licence; starting your
-          own private instructor documents; giving the course website a description;
-          adding documents to a chapter beyond those its course type gives it.
+          Converting the slides, Word documents and PDFs you already have into pages of
+          your course in one step.
         </p>
         <p>
-          <strong>Meanwhile:</strong> add chapters in teaching order and choose the
-          licence with care. If you need one of these now,{" "}
-          <Link href="/contact">write to us</Link>.
+          <strong>Meanwhile:</strong> add them under <strong>Sources</strong>, allow the
+          assistant to read them, and ask it to draft from them; or copy the text across
+          and format it (see <Link href="/guide/formats">Writing formats</Link>). A whole
+          course made on your computer can be brought in at once (see{" "}
+          <Link href="/guide/computer">Working on your computer</Link>).
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Restoring a whole course at once">
+        <p>Bringing the whole course back to a snapshot in one step.</p>
+        <p>
+          <strong>Meanwhile:</strong> open the snapshot to see every page changed since,
+          and restore the ones you need from their History (see{" "}
+          <Link href="/guide/history">History, snapshots and restore</Link>).
         </p>
       </GuideSection>
 
       <GuideSection heading="Sending a downloaded file back">
         <p>
-          Bringing the changes you made in a downloaded file back into the course in one
+          Bringing the changes you made in one downloaded file back into the course in one
           step.
         </p>
         <p>
-          <strong>Meanwhile:</strong> copy the changed text into the document in Alembic
-          (see <Link href="/guide/download">Download and present</Link>).
+          <strong>Meanwhile:</strong> copy the changed text into the page in Alembic. For
+          the whole course, the owner can hand it to their computer and bring it back (see{" "}
+          <Link href="/guide/computer">Working on your computer</Link>).
         </p>
       </GuideSection>
 
-      <GuideSection heading="An app you install, and working offline">
+      <GuideSection heading="Buying AI credit">
+        <p>Buying credit for the assistant yourself.</p>
         <p>
-          Alembic as an app on your computer, with your courses at hand without a
-          connection.
-        </p>
-        <p>
-          <strong>Meanwhile:</strong> the editor already keeps your typing on your
-          computer when the connection drops and sends it when you are back (see{" "}
-          <Link href="/guide/writing">Writing and saving</Link>), and a downloaded file
-          opens anywhere.
+          <strong>Meanwhile:</strong> credit is given by the Alembic team, for example
+          for a workshop or a grant. <Link href="/contact">Write to us</Link>.
         </p>
       </GuideSection>
 

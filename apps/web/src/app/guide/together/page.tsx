@@ -4,24 +4,24 @@ import { GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 export const metadata = {
   title: "Working together — Alembic Guide",
   description:
-    "Owner, deputy and co-author: what each can do. Inviting a co-author, naming a deputy, leaving a course, writing in the same document, and the Needs you page.",
+    "Owner, deputy and co-author: what each can do. Inviting a co-author, naming a deputy, leaving a course, writing in the same page, Needs you, and its emails and notifications.",
 };
 
 const ROLES: Array<{ role: string; can: string; cannot: string }> = [
   {
     role: "Owner",
-    can: "Everything: writes every page, adds chapters, marks pages completed or back to draft, takes pages off the website and brings them back, sets the course options, publishes, invites and removes people, names a deputy.",
+    can: "Everything: writes every page, adds chapters, marks pages completed or back to draft, takes pages off the website and brings them back, sets the course options, publishes (the first Publish is always the owner's), approves the assistant's course changes, invites and removes people, names a deputy, hands the course to their computer, archives it.",
     cannot: "—",
   },
   {
     role: "Deputy",
-    can: "A co-author the owner trusts with more, until a date the owner chooses (at most about six months ahead): writes, adds chapters, marks pages completed, takes pages off the website and brings them back, sets the course options, publishes.",
-    cannot: "Invite or remove people, or name a deputy.",
+    can: "A co-author the owner trusts with more, until a date the owner chooses (at most six months ahead): adds chapters, takes pages off the website and brings them back, sets the course options, publishes, approves the assistant's course changes, decides suggestions and updates from other courses.",
+    cannot: "Invite or remove people, name a deputy, change the licence, publish the very first time.",
   },
   {
     role: "Co-author",
-    can: "Writes every page of every chapter, marks pages completed or back to draft. Sees the Publish page.",
-    cannot: "Add chapters, take pages off the website, change the course options or publish.",
+    can: "Writes every page of every chapter, marks pages completed or back to draft, restores earlier versions, saves snapshots, asks the assistant (paid from their own credit). Sees the Publish page.",
+    cannot: "Add chapters, take pages off the website, change the course options, publish, or approve course changes.",
   },
 ];
 
@@ -30,7 +30,7 @@ export default function TogetherPage() {
     <GuidePageShell
       slug="together"
       title="Working together"
-      lede="A course can have several people. The owner decides who works on it; everyone writes and marks pages completed; the owner, or a deputy, publishes."
+      lede="A course can have several people. The owner decides who works on it; everyone writes and marks pages completed; the owner, or a deputy, publishes. Needs you gathers what is waiting for someone’s decision."
     >
       <GuideSection heading="Who can do what">
         <div className="overflow-x-auto">
@@ -55,12 +55,12 @@ export default function TogetherPage() {
         </div>
         <p>
           The person who creates a course is its owner. The line under the course title
-          on the course page always says which role you have there.
+          on the overview always says which role you have there.
         </p>
       </GuideSection>
 
       <GuideSection heading="Inviting a co-author">
-        <p>Only the owner invites. On the course page press <strong>People</strong>, then:</p>
+        <p>Only the owner invites. Open the <strong>⋯</strong> menu and choose <strong>People</strong> (it is also beside the course on your Workspace), then:</p>
         <ol>
           <li>
             Under <strong>Invite a co-author</strong>, type their{" "}
@@ -83,8 +83,9 @@ export default function TogetherPage() {
 
       <GuideSection heading="Accepting an invitation">
         <p>
-          Open the link. It says <em>You&rsquo;re invited to work on a course</em>. Sign
-          in with the GitHub account the invitation was made for, then press{" "}
+          Open the link (it also arrives by email when Alembic knows their address). It
+          says <em>You&rsquo;re invited to work on a course</em>. Sign in with the GitHub
+          account the invitation was made for, then press{" "}
           <strong>Join the course</strong>. The course is now in your Workspace. If the
           page says the invitation can&rsquo;t be used, it has expired, been used, been
           cancelled, or was made for another GitHub account: ask the owner for a new one.
@@ -109,10 +110,10 @@ export default function TogetherPage() {
 
       <GuideSection heading="Writing in the same document">
         <p>
-          When someone else has the same document open, a blue bar at the top says{" "}
+          When someone else has the same page open, a line at the top says{" "}
           <em>Also here:</em> with their name. Their saved changes appear in your editor
-          with a brief highlight. If you both change the same place, a yellow note says
-          both versions are kept. Details are in{" "}
+          as you work, with a brief highlight. If you both change the same place, both
+          versions are kept and you choose in Needs you. Details are in{" "}
           <Link href="/guide/writing">Writing and saving</Link>.
         </p>
         <p>
@@ -124,11 +125,61 @@ export default function TogetherPage() {
 
       <GuideSection heading="Needs you">
         <p>
-          The <strong>Needs you</strong> page lists things waiting for a person&rsquo;s
-          decision, grouped by chapter, and lets you answer or dismiss them there. Items
-          only the owner or deputy can decide show{" "}
-          <em>Waiting for the course owner.</em> to everyone else. Most of the time it
-          says <em>Nothing needs you right now.</em>
+          <strong>Needs you</strong>, the bell in the bar, opens what is waiting for a person&rsquo;s
+          decision in this course; the number beside it says how many. It opens beside the
+          page (pin it to keep it there), or as a page of its own from your Workspace.
+          Items are grouped by chapter, each with its buttons, so most take one click:
+        </p>
+        <ul>
+          <li>
+            <strong>Two versions of a page</strong> that met: choose one (see{" "}
+            <Link href="/guide/history">History, snapshots and restore</Link>).
+          </li>
+          <li>
+            <strong>Questions from the assistant</strong>, and course changes it proposes
+            (<strong>Approve</strong> or <strong>Decline</strong>); see{" "}
+            <Link href="/guide/assistant">The assistant and AI credit</Link>.
+          </li>
+          <li>
+            <strong>Changed outside Alembic</strong>: a page changed on GitHub (see{" "}
+            <Link href="/guide/github">Changes made on GitHub</Link>).
+          </li>
+          <li>
+            Pages back from your computer, ready for your review (see{" "}
+            <Link href="/guide/computer">Working on your computer</Link>).
+          </li>
+          <li>
+            <strong>Suggestion</strong> and <strong>Update available</strong>: changes
+            from courses adapted from yours, or from the course you adapted (see{" "}
+            <Link href="/guide/sharing">Discover, sharing and adapting</Link>).
+          </li>
+          <li>
+            <strong>Course checks can be brought up to date</strong>: your course&rsquo;s
+            type has a new release; <strong>Start the update</strong> or{" "}
+            <strong>Not now</strong>.
+          </li>
+        </ul>
+        <p>
+          Items only the owner or deputy can decide show{" "}
+          <em>Waiting for the course owner</em> to everyone else. Most of the time it says{" "}
+          <em>Nothing needs you right now.</em>
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Emails and notifications">
+        <p>
+          You don&rsquo;t have to check. On your Workspace, <strong>Settings</strong>{" "}
+          chooses the <strong>Needs-you email</strong>: <strong>Weekly (Mondays)</strong>,{" "}
+          <strong>Daily</strong> (only on days when something needs you) or{" "}
+          <strong>Off</strong>. A <em>Please confirm</em> item can be answered from the
+          email in one click.
+        </p>
+        <p>
+          <strong>Tell me on this device when something needs me</strong> adds a short
+          notification on that computer or phone: at most one a course each hour, none
+          between 9 pm and 7 am, and it says only which course and what kind of thing,
+          never what it says. On an iPhone or iPad, first install Alembic as an app (see{" "}
+          <Link href="/guide/offline">Offline and the app</Link>) and turn it on there.
         </p>
       </GuideSection>
     </GuidePageShell>

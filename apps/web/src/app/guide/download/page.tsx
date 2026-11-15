@@ -2,22 +2,22 @@ import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 
 export const metadata = {
-  title: "Download and present — Alembic Guide",
+  title: "Download, present and print — Alembic Guide",
   description:
-    "Download any document as one file that opens and edits itself in a web browser, and present your slides as a slideshow, with the keys that matter in class.",
+    "Download any document as one file that opens and edits itself in a web browser, present your slides as a slideshow with the keys that matter in class, and print.",
 };
 
 export default function DownloadPage() {
   return (
     <GuidePageShell
       slug="download"
-      title="Download and present"
-      lede="Any document can leave Alembic as a single file you can open, read and edit in a web browser. Slides can also be shown straight from the editor as a slideshow."
+      title="Download, present and print"
+      lede="Any document can leave Alembic as a single file you can open, read and edit in a web browser. Slides can be shown straight from the editor as a slideshow, and printable documents printed. All three are in the Page menu at the top of an open page; Download and Print work offline too."
     >
       <GuideSection heading="Download">
         <p>
-          Open the document and press <strong>Download</strong> at the top right. You
-          get one file: a document ends in <em>.md.html</em>, a slide deck in{" "}
+          Open the document, then the <strong>Page</strong> menu, and choose{" "}
+          <strong>Download</strong>. You get one file: a document ends in <em>.md.html</em>, a slide deck in{" "}
           <em>.slides.html</em>. It holds what is in your editor at that moment, with
           the course&rsquo;s figures inside it.
         </p>
@@ -43,7 +43,8 @@ export default function DownloadPage() {
 
       <GuideSection heading="Present your slides">
         <p>
-          In a slide deck, press <strong>Present</strong> at the top right. The deck
+          In a slide deck, open the <strong>Page</strong> menu and choose{" "}
+          <strong>Present</strong>. The deck
           opens in a new tab, as a slideshow, exactly as it is in your editor at that
           moment (even words not yet saved to the course).
         </p>
@@ -78,6 +79,15 @@ export default function DownloadPage() {
           A very large deck, usually one with big pictures pasted into it, can&rsquo;t be
           presented from the editor; a note says so. Use <strong>Download</strong> and
           open the file: it presents the same way.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Print">
+        <p>
+          A document made for printing (a handout or a worksheet, if your course&rsquo;s
+          type has one) has <strong>Print</strong> in its Page menu; <kbd>Ctrl</kbd>+
+          <kbd>P</kbd> (<kbd>⌘</kbd>+<kbd>P</kbd>) prints it too. For any other page,
+          print it from its Download file or from the course website.
         </p>
       </GuideSection>
 

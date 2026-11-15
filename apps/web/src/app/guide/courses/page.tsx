@@ -5,7 +5,7 @@ import { defaultLicence, FIRST_UNIT, LabelList, licences, requiredUnitDocs, site
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
   description:
-    "What a course holds, how to create one, the documents of each chapter and where their list comes from, page status, adding chapters, and everything on the course page.",
+    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding chapters, course options and semester pages.",
 };
 
 export default function CoursesPage() {
@@ -13,14 +13,14 @@ export default function CoursesPage() {
     <GuidePageShell
       slug="courses"
       title="Courses and chapters"
-      lede="A course is a title, a licence, and chapters in order. Which documents each chapter has comes from the course's type. This page covers creating a course, adding chapters, and everything you find on the course page."
+      lede="A course is a title, a licence, and chapters in order. Which documents each chapter has comes from the course's type. This page covers creating a course, finding your way around it, and adding to it."
     >
       <GuideSection heading="Where your course is kept">
         <p>
           Your course is kept in <strong>your own GitHub account</strong>, privately.
-          You will see it in your list of projects on GitHub, with a name ending in{" "}
-          <em>-private</em>. Only you can see it on GitHub; the people you invite work on
-          it through Alembic.
+          Every version saved from Alembic is kept there too, so nothing you save is ever
+          lost, and the course stays yours even without Alembic. The people you invite
+          work on it through Alembic.
         </p>
         <p>
           When you publish, Alembic makes a <strong>public copy</strong> of the pages
@@ -50,7 +50,9 @@ export default function CoursesPage() {
                 </li>
               ))}
             </ul>
-            Choose with care: the licence can&rsquo;t yet be changed from the workspace.
+            With an open licence, publishing lists the course on Discover. Choose with
+            care: the licence can&rsquo;t be changed from the overview. The assistant can
+            propose a new one, which the owner approves in Needs you.
           </li>
           <li>
             <strong>Chapters, one per line</strong> (optional). Up to 30.
@@ -65,12 +67,29 @@ export default function CoursesPage() {
         </ul>
         <p>
           Press <strong>Create course</strong>. It takes about 15 seconds; then the
-          course page opens. Your first course asks you to connect GitHub first (see
-          step 3 of the <Link href="/guide/start">Quick start</Link>).
+          course opens. Your first course asks you to connect GitHub first (see step 3 of
+          the <Link href="/guide/start">Quick start</Link>).
         </p>
         <p>
-          To come back to a course later, open your Workspace and press{" "}
-          <strong>Open course</strong> next to its title.
+          Two other ways in sit under the same box: <strong>Bring in a course from my
+          computer</strong> (see <Link href="/guide/computer">Working on your computer</Link>)
+          and <strong>Adapt a published course</strong> (see{" "}
+          <Link href="/guide/sharing">Discover, sharing and adapting</Link>).
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Your courses">
+        <p>
+          Your Workspace lists your courses, newest first. Each has{" "}
+          <strong>Open course</strong>, <strong>Needs you</strong> and{" "}
+          <strong>People</strong>. Its <strong>⋯</strong> menu has{" "}
+          <strong>Rename</strong> and <strong>Archive</strong>: an archived course is
+          hidden from your Workspace and taken off Discover, while its website stays
+          online. <strong>Archived</strong> at the bottom of the list shows them, each with{" "}
+          <strong>Restore</strong>.
+        </p>
+        <p>
+          Opening a course takes you back to where you were last time.
         </p>
       </GuideSection>
 
@@ -95,95 +114,159 @@ export default function CoursesPage() {
           <p>
             Every page you mark completed appears on your public website after the
             next Publish. Don&rsquo;t put anything students must not see in such a
-            page: only files in the private instructor folder stay private, because of
-            where they are (see <Link href="/guide/publish">Publishing and your website</Link>).
+            page: only files in the <strong>Private</strong> part of the course stay
+            private, because of where they are (see{" "}
+            <Link href="/guide/publish">Publishing and your website</Link>).
           </p>
         </GuideNote>
       </GuideSection>
 
-      <GuideSection heading="Draft and completed pages">
+      <GuideSection heading="The course overview">
         <p>
-          Every new page starts as a <strong>draft</strong>. Drafts are not published.
-          When a page is done, anyone who writes in the course presses{" "}
-          <strong>Mark completed</strong> at the top of the page, or marks many at once
-          on the Publish page; the next Publish puts it on the website.{" "}
-          <strong>Back to draft</strong> turns it back: the website then keeps the page
-          as it was last published, and new edits wait. The owner or deputy can also{" "}
-          <strong>Take off the website</strong> a published page, and{" "}
-          <strong>Bring back</strong> one taken off.
+          <strong>Course overview</strong> in the <strong>⋯</strong> menu brings you here.
+          From top to bottom:
         </p>
-        <p>
-          A course option (owner or deputy) makes any saved edit to a completed page
-          turn it back into a draft, so changes go public only after someone marks the
-          page completed again.
-        </p>
-      </GuideSection>
-
-      <GuideSection heading="The course page">
-        <p>From top to bottom:</p>
         <ul>
-          <li>
-            <strong>← Your courses</strong> goes back to your Workspace.
-          </li>
           <li>
             The course title, and one line saying what you can do in this course: as
             owner, deputy or co-author (see <Link href="/guide/together">Working together</Link>).
           </li>
           <li>
-            <strong>Needs you</strong>, <strong>People</strong> and{" "}
-            <strong>Publish</strong>: the other course pages.
+            Three cards: <strong>Pages completed</strong> (how many of all),{" "}
+            <strong>Website</strong> (its address and when it was last published) and{" "}
+            <strong>Assistant</strong> (<strong>Ask about the whole course</strong>).
           </li>
           <li>
-            The {UNITS}, numbered in order, each with how many of its pages are
-            completed. Beside each, its documents (a ✓ marks a completed page); click
-            one to open it in the editor. Documents not yet started each have a{" "}
-            <strong>Start</strong> button, and <strong>Start all</strong> when more than
-            one is missing.
+            The {UNITS}, numbered in order, each with how many of its pages are completed
+            and its documents, each marked completed or draft. A document not yet started
+            has a <strong>Start</strong> button, and <strong>Start all</strong> appears when
+            more than one is missing.
           </li>
           <li>
-            <strong>Add chapters</strong> (owner and deputy only).
+            <strong>Work on it on your computer</strong> (owner only; see{" "}
+            <Link href="/guide/computer">Working on your computer</Link>).
           </li>
           <li>
-            <strong>Course-wide files</strong>: documents that belong to the whole
-            course rather than one {UNIT}.
+            <strong>Add chapters</strong> and <strong>Course options</strong> (owner and
+            deputy only), and <strong>Snapshots</strong> (see{" "}
+            <Link href="/guide/history">History, snapshots and restore</Link>).
           </li>
           <li>
-            <strong>Instructor only</strong>: the private folder. Files there are never
-            published and never appear on the website, because of where they are.
-            Starting your own private instructor documents in the workspace is{" "}
-            <Link href="/guide/coming-later">coming later</Link>.
+            <strong>Course-wide files</strong> and <strong>Instructor only</strong>: the
+            documents for the whole course, and the private ones.
           </li>
         </ul>
         <p>
-          When you add {UNITS} or start documents, a note at the top says they appear in a
-          few seconds, and the page refreshes by itself until they do.
+          When you add {UNITS} or start documents, they appear after a few seconds, and
+          the page refreshes by itself until they do.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Finding your way: the bar, Go to and the outline">
+        <ul>
+          <li>
+            <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
+            on a Mac) opens a box: type part of a page&rsquo;s or a section&rsquo;s name
+            and press <kbd>Enter</kbd>. With nothing typed it lists the pages you opened
+            recently.
+          </li>
+          <li>
+            <strong>Course outline</strong> (the button at the left edge) opens the list of
+            every page, grouped:{" "}
+            <em>Course</em>, the {UNITS}, <em>Assets</em> (the course&rsquo;s pictures and
+            files) and <em>Private</em>. Pin it to keep it open beside the page.
+          </li>
+          <li>
+            On a page, <strong>Beside</strong> (the two-panel button) shows a related page
+            next to it, such as its plan, read-only; <strong>Open it</strong> switches to it.
+          </li>
+          <li>
+            <strong>Focus</strong> (the arrows button, or <kbd>Ctrl</kbd>+<kbd>.</kbd>,{" "}
+            <kbd>⌘</kbd>+<kbd>.</kbd>) hides everything but the page; the same keys, or <strong>Show bars</strong>,
+            bring the bars back.
+          </li>
+          <li>
+            On a phone, four tabs at the bottom take their place: <strong>Course</strong>,{" "}
+            <strong>Page</strong>, <strong>Assistant</strong> and <strong>Needs you</strong>.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="Assets: the course's pictures and files">
+        <p>
+          <strong>Assets</strong> in the outline lists the pictures and files the
+          course&rsquo;s pages use. Press <strong>Describe it</strong> to say what each
+          shows, where it comes from, its credit and its licence (leave the licence empty
+          for the course&rsquo;s own), so it can be found by what it is about.{" "}
+          <strong>Where it is used</strong> lists its pages. A picture no page uses can be
+          removed.
         </p>
       </GuideSection>
 
       <GuideSection heading="Adding chapters">
         <p>
-          Open <strong>Add chapters</strong> on the course page. Type or paste chapter
+          Open <strong>Add chapters</strong> on the overview. Type or paste chapter
           titles, one per line; a whole table of contents is fine, up to 30 at a time.
-          Keep the tick box ticked to start every document of each new {UNIT} too.
-          Press <strong>Add</strong>. The {UNITS} are added at the end of the course;
-          their pages start as drafts.
+          Keep the tick box ticked to start every document of each new {UNIT} too. Press{" "}
+          <strong>Add</strong>. The {UNITS} are added at the end of the course; their pages
+          start as drafts.
         </p>
         <p>
           Add chapters in the order you teach them: chapters can&rsquo;t yet be moved,
-          renamed or removed in the workspace (see{" "}
-          <Link href="/guide/coming-later">Coming later</Link>). If you need that now,{" "}
-          <Link href="/contact">write to us</Link>.
+          renamed or removed from the overview (see{" "}
+          <Link href="/guide/coming-later">Coming later</Link>). The assistant can propose
+          such a change, which the owner or deputy approves in Needs you.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Course options">
+        <p>The owner and deputy see <strong>Course options</strong> on the overview:</p>
+        <ul>
+          <li>
+            <strong>Make an edit return a completed page to draft.</strong> Off at
+            first: an edit to a completed page goes public at the next Publish. Turned on,
+            any saved edit makes the page a draft again, so a change goes public only after
+            someone marks it completed again.
+          </li>
+          <li>
+            <strong>Turn on semester pages.</strong> Adds a home page you arrange (it
+            becomes the website&rsquo;s front page, above the {UNITS}), a{" "}
+            <strong>This semester</strong> place for pages of the current term, and a
+            private <strong>Exams</strong> folder.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="Semester pages">
+        <p>
+          With semester pages on, the overview has a <strong>This semester</strong> panel:
+        </p>
+        <ul>
+          <li>
+            <strong>Start syllabus</strong>, <strong>Start schedule</strong>,{" "}
+            <strong>Start announcements</strong> and the like start a page for this term;{" "}
+            <strong>Add page</strong> starts one with a name of your own.
+          </li>
+          <li>
+            <strong>New term</strong> adds the next term, optionally starting from the
+            current term&rsquo;s pages (copies arrive as drafts). <strong>Make current</strong>{" "}
+            switches the term the website shows, from the next Publish.
+          </li>
+          <li>
+            <strong>Exams (instructor only, never published)</strong>: <strong>Add exam
+            page</strong> starts a private page for an exam.
+          </li>
+        </ul>
+        <p>
+          Turning semester pages off deletes nothing; those pages are simply not published.
         </p>
       </GuideSection>
 
       <GuideSection heading="If GitHub is busy">
         <p>
-          Sometimes a page says{" "}
-          <em>
-            GitHub is limiting how often Alembic may read this course right now; nothing
-            was changed.
-          </em>{" "}
-          Nothing is lost. Wait a few minutes and try again.
+          Sometimes a page says GitHub is limiting how often Alembic may read this course
+          right now, or that GitHub can&rsquo;t be reached. Nothing was changed and
+          nothing is lost. Wait a few minutes and try again.
         </p>
       </GuideSection>
     </GuidePageShell>

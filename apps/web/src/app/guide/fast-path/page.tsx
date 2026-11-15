@@ -21,8 +21,8 @@ export default function FastPathPage() {
           <strong>New course</strong> box: type the title, choose the licence, paste
           your table of contents into <strong>Chapters, one per line</strong>, tick the
           box to start every document of each {UNIT}, and press{" "}
-          <strong>Create course</strong>. About 15 seconds later the course page opens
-          with every {UNIT} and all its documents.
+          <strong>Create course</strong>. About 15 seconds later the course opens with
+          every {UNIT} and all its documents.
         </p>
         <GuideExample label="Paste one chapter title per line. No numbers needed: the course numbers them in this order.">
           {"First chapter title\nSecond chapter title\nThird chapter title"}
@@ -39,7 +39,7 @@ export default function FastPathPage() {
 
       <GuideSection heading="2 · Add chapters to a course you already have">
         <p>
-          On the course page, open <strong>Add chapters</strong>, paste the titles one
+          On the course overview, open <strong>Add chapters</strong>, paste the titles one
           per line, keep the box to start every document ticked, and press{" "}
           <strong>Add</strong>. The {UNITS} are added at the end, their pages as drafts,
           and appear after a few seconds (up to a minute when the course is busy). Only the course&rsquo;s owner or deputy
@@ -56,24 +56,25 @@ export default function FastPathPage() {
 
       <GuideSection heading="4 · Write, or paste what you have">
         <p>
-          Open each document from the course page and write, or paste text you already
-          have. Text written in Markdown keeps its formatting; see{" "}
+          Open each document from the overview, or jump to it with{" "}
+          <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>),
+          and write, or paste text you already have. Text written in Markdown keeps its formatting; see{" "}
           <Link href="/guide/formats">Writing formats</Link>. Your words are saved to
-          the course 30 seconds after you stop typing, or at once with{" "}
+          the course 30 seconds after you stop typing, every version kept, or at once with{" "}
           <kbd>Ctrl</kbd>+<kbd>S</kbd> (<kbd>⌘</kbd>+<kbd>S</kbd>).{" "}
           <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd>) switches between
           Editor, Split and Preview.
         </p>
         <p>
-          Keep the few lines between <code>{"{{nyml"}</code> and <code>{"}}"}</code>{" "}
-          at the top of each document: they are its settings. You may change its{" "}
-          <code>title:</code>.
+          Keep <strong>Document settings</strong>, the folded line at the top of each
+          document (the lines between <code>{"{{nyml"}</code> and <code>{"}}"}</code>):
+          they are its settings. You may change its <code>title:</code>.
         </p>
       </GuideSection>
 
       <GuideSection heading="5 · Mark pages completed, then Publish">
         <p>
-          Open <strong>Publish</strong>. Press <strong>Mark chapter completed</strong>{" "}
+          Press <strong>Publish…</strong> in the bar. Press <strong>Mark chapter completed</strong>{" "}
           in each {UNIT}&rsquo;s row you want public, or{" "}
           <strong>Mark all … drafts completed</strong> for the whole course. Then press{" "}
           <strong>Publish</strong> once. Pages still in draft are left out; they join a
@@ -103,9 +104,14 @@ export default function FastPathPage() {
             <Link href="/guide/together">Working together</Link>.
           </li>
           <li>
-            Chapters can&rsquo;t yet be renamed, moved or removed in the workspace, so
-            check your list before you paste it. See{" "}
-            <Link href="/guide/coming-later">Coming later</Link>.
+            Chapters can&rsquo;t yet be renamed, moved or removed from the overview, so
+            check your list before you paste it. The assistant can propose such a change
+            for you to approve; see <Link href="/guide/assistant">The assistant and AI credit</Link>.
+          </li>
+          <li>
+            The assistant can fill gaps or check a whole {UNIT} for you, paid from your
+            AI credit. Have a course on your computer already? Bring it in instead; see{" "}
+            <Link href="/guide/computer">Working on your computer</Link>.
           </li>
         </ul>
       </GuideSection>

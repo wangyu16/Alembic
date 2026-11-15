@@ -5,7 +5,7 @@ import { UNIT, UNITS } from "../_components/course-type";
 export const metadata = {
   title: "Publishing and your website — Alembic Guide",
   description:
-    "What Publish does, draft and completed pages, the Publish page, taking a page off the website, keeping the website safe, and your course website.",
+    "What Publish does, draft and completed pages, the Publish page, Discover and the licence, keeping the website safe, and your course website.",
 };
 
 export default function PublishPage() {
@@ -26,26 +26,28 @@ export default function PublishPage() {
         <p>
           Drafts are left as they were: a page published before and set back to draft
           stays on the website as it was then; a draft never published isn&rsquo;t
-          there. Its new edits wait until it is completed again. Files in the private
-          instructor folder are never published.
+          there. Its new edits wait until it is completed again. Files in the Private
+          part of the course are never published.
         </p>
       </GuideSection>
 
       <GuideSection heading="Draft and completed pages">
         <p>
-          Every page has a status. New pages start as <strong>drafts</strong>. When a
-          page is done, press <strong>Mark completed</strong> at its top;{" "}
-          <strong>Back to draft</strong> turns it back. Anyone who writes in the course
-          can do this. You may publish at any stage: a {UNIT} can go public a page at
+          Every page has a status, shown at the top of the page: <strong>Draft</strong>,{" "}
+          <strong>Completed</strong> or <strong>Off the website</strong>. New pages start
+          as drafts. When a page is done, press its status and choose{" "}
+          <strong>Mark completed</strong>; <strong>Back to draft</strong> turns it back.
+          Anyone who writes in the course can do this. You may publish at any stage: a {UNIT} can go public a page at
           a time.
         </p>
         <p>
           The owner or deputy can also take a published page off the website with{" "}
-          <strong>Take off the website</strong> at its top; it leaves at the next
-          Publish. <strong>Bring back</strong> undoes it.
+          <strong>Take off the website</strong> in the same menu; it leaves at the next
+          Publish. <strong>Bring back as completed</strong> or{" "}
+          <strong>Bring back as a draft</strong> undoes it.
         </p>
         <p>
-          A course option, under <strong>Course options</strong> on the course page
+          A course option, under <strong>Course options</strong> on the overview
           (owner or deputy), makes a saved edit to a completed page return it to draft,
           so a change goes public only after someone marks the page completed again.
           It is off unless you turn it on.
@@ -54,18 +56,18 @@ export default function PublishPage() {
 
       <GuideSection heading="The Publish page">
         <p>
-          Open it with <strong>Publish</strong> on the course page. At the top: a short
-          reminder of what Publish does, the website&rsquo;s address once there is one,
-          and <strong>The most recent Publish</strong>. Below, the{" "}
+          Open it with <strong>Publish…</strong> in the bar. At the top: a short reminder
+          of what Publish does, the course&rsquo;s licence and whether publishing lists it
+          on Discover, the website&rsquo;s address once there is one, and{" "}
+          <strong>The most recent Publish</strong>. Below, the{" "}
           <strong>Publish</strong> button, a line saying what it will do (for example{" "}
           <em>Publish will put up 3 pages.</em>), and a table with one row per {UNIT}.
         </p>
         <GuideShot
           src="/guide/publish.webp"
           width={1100}
-          height={899}
-          alt="The Publish page with the website address, the most recent Publish, the Publish button, and a table of chapters, each listing its pages with what Publish will do with each."
-          caption="This picture leaves out most rows of a longer course."
+          height={800}
+          alt="The Publish page: what Publish does, the licence and whether the course is listed on Discover, the website address, the most recent Publish, the Publish button, and a table of chapters with each page's status."
         />
         <ul>
           <li>
@@ -73,8 +75,10 @@ export default function PublishPage() {
             what Publish will do with it: <em>goes up</em>, <em>on the website</em>,{" "}
             <em>draft: not on the website</em>,{" "}
             <em>draft: the website keeps the published version</em>, or{" "}
-            <em>comes off the website</em>. A {UNIT} with everything already on the
-            website shows one quiet line.
+            <em>comes off the website</em>; pages your course&rsquo;s type keeps off the
+            website say <em>not for the website</em>. A {UNIT} with everything already on
+            the website shows one quiet line. Pages for the whole course are in the row{" "}
+            <em>The course</em>.
           </li>
           <li>
             <strong>Mark chapter completed</strong> (or <strong>Mark … more
@@ -84,7 +88,7 @@ export default function PublishPage() {
           </li>
           <li>
             To set one page back to draft, or take it off the website, open the page
-            itself.
+            itself and press its status.
           </li>
         </ul>
       </GuideSection>
@@ -114,6 +118,18 @@ export default function PublishPage() {
         </p>
       </GuideSection>
 
+      <GuideSection heading="Discover and the licence">
+        <p>
+          The Publish page says the course&rsquo;s licence. With an open licence,
+          publishing also lists the course on <Link href="/portal">Discover</Link>, once
+          its website is built, where other teachers can find it, cite it and adapt it.
+          There is no separate step. With a licence that isn&rsquo;t open (such as{" "}
+          <em>All rights reserved</em>), the course stays off Discover and publishing puts
+          up its website only. See{" "}
+          <Link href="/guide/sharing">Discover, sharing and adapting</Link>.
+        </p>
+      </GuideSection>
+
       <GuideSection heading="Keeping the website safe">
         <p>
           Publish doesn&rsquo;t judge what you wrote; what a course should contain is up
@@ -125,7 +141,11 @@ export default function PublishPage() {
         </p>
         <p>
           Files stay private because of where they are, never because of what they
-          say: everything in the private instructor folder stays private.
+          say: everything in the <strong>Private</strong> part of the course (and the
+          Exams folder, with semester pages) stays private. If private files ever turn up
+          in the public copy, for example by a change made on GitHub, Publish pauses and
+          Needs you says how to remove them; see{" "}
+          <Link href="/guide/github">Changes made on GitHub</Link>.
         </p>
       </GuideSection>
 
@@ -135,7 +155,9 @@ export default function PublishPage() {
           <em>https://your-github-name.github.io/your-course-name/</em>. The exact
           address is on the Publish page. Its front page shows the course title and the
           {UNITS} in order, each with links to its published pages; slides play as a
-          slideshow.
+          slideshow. With semester pages turned on (see{" "}
+          <Link href="/guide/courses">Courses and chapters</Link>), your home page and
+          this term&rsquo;s pages come first.
         </p>
         <GuideShot
           src="/guide/site.webp"
@@ -160,7 +182,8 @@ export default function PublishPage() {
 
       <GuideSection heading="Who can publish">
         <p>
-          The owner and the deputy. Co-authors can open the Publish page, see every
+          The owner and the deputy; the very first Publish of a course is the
+          owner&rsquo;s. Co-authors can open the Publish page, see every
           page&rsquo;s status and mark pages completed; instead of the button they see{" "}
           <em>Only the owner or deputy publishes.</em>
         </p>

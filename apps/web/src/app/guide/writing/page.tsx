@@ -5,15 +5,16 @@ import { LabelList, sectionDocs, unitDocs } from "../_components/course-type";
 export const metadata = {
   title: "Writing and saving — Alembic Guide",
   description:
-    "The document editor and its three views, the line that tells you where your words are, when they are saved to the course, and what happens offline or when two people change the same place.",
+    "The document editor and its views, the words that tell you where your text is, when it is saved to the course with every version kept, and what you see when someone else is in the same page.",
 };
 
 const STATUS: Array<{ says: string; means: string }> = [
-  { says: "Kept on this device — not in the course yet", means: "You are typing. Every change is already kept on this computer; it goes to the course shortly." },
-  { says: "Saving to the course…", means: "Your text is on its way." },
-  { says: "Saved to the course at 10:42", means: "The course has your text, as of that time. Everyone else who opens the document sees it." },
+  { says: "Saved on this device", means: "You are typing. Every change is already kept on this device; it goes to the course shortly." },
+  { says: "Saving…", means: "Your text is on its way to the course." },
+  { says: "Saved to the course", means: "The course has your text, kept as a new version. Everyone else who opens the page sees it. The Page menu says at what time." },
+  { says: "Offline: kept on this device", means: "There is no connection. Keep working; your text goes to the course when you are back online." },
   { says: "Not saved yet: kept on this device, trying again", means: "The course couldn't be reached just now. Keep working; Alembic tries again every 30 seconds." },
-  { says: "Kept on this device only — couldn't save to the course: …", means: "The course refused the change, for the reason given (for example, a file only the owner or deputy may change). Your text stays on this computer; nothing is lost." },
+  { says: "Not saved to the course", means: "The course refused the change; the Page menu gives the reason (for example, a file only the owner or deputy may change). Your text stays on this device; nothing is lost." },
 ];
 
 export default function WritingPage() {
@@ -21,21 +22,39 @@ export default function WritingPage() {
     <GuidePageShell
       slug="writing"
       title="Writing and saving"
-      lede="Every document of a chapter opens in the same editor. You type; Alembic keeps every change on your computer at once and saves it to the course shortly after. This page explains the editor, and exactly when your words reach the course."
+      lede="Every document of a chapter opens in the same editor. You type; Alembic keeps every change on your device at once and saves it to the course shortly after, keeping every version. This page explains the editor, and exactly when your words reach the course."
     >
-      <GuideSection heading="Opening a document">
+      <GuideSection heading="Opening a page">
         <p>
-          On the course page, click one of a chapter&rsquo;s documents, for example{" "}
-          <strong>{unitDocs[0]?.label}</strong>. The top bar shows <strong>← Course</strong>{" "}
-          (back to the course page) and the document&rsquo;s title. On the right are the
-          saving line and <strong>Download</strong>; slides also have{" "}
-          <strong>Present</strong>.
+          Click one of a chapter&rsquo;s documents on the overview, for example{" "}
+          <strong>{unitDocs[0]?.label}</strong>, or find it with <strong>Go to…</strong>{" "}
+          (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>). The bar at the top
+          shows where the page is in the course, then the page&rsquo;s own controls:
         </p>
+        <ul>
+          <li>
+            its status, <strong>Draft</strong> or <strong>Completed</strong> (see{" "}
+            <Link href="/guide/publish">Publishing and your website</Link>);
+          </li>
+          <li>
+            <strong>Beside</strong> (the two-panel button): a related page, such as its
+            plan, shown next to it;
+          </li>
+          <li>
+            <strong>Share…</strong>: an address for a figure or a section (see{" "}
+            <Link href="/guide/sharing">Discover, sharing and adapting</Link>);
+          </li>
+          <li>
+            the <strong>Page</strong> menu: when the page was last saved,{" "}
+            <strong>History</strong>, <strong>Present</strong> (slides),{" "}
+            <strong>Print</strong> (printable documents) and <strong>Download</strong>.
+          </li>
+        </ul>
         <GuideShot
           src="/guide/doc-study.webp"
           width={1100}
-          height={513}
-          alt="A document open in the editor, in Split view: the text on the left and the finished page on the right. Toolbar: Editor, Split, Preview, Theme, Width, a Saved dot, Sync scroll and Save. Above it: 'Saved to the course' and Download."
+          height={600}
+          alt="A page open in the editor, in Split view: the bar with the page's place in the course, its status, Beside and the Page menu; the editor's own bar with Editor, Split and Preview and the saving words; the text on the left and the finished page on the right."
         />
       </GuideSection>
 
@@ -54,24 +73,27 @@ export default function WritingPage() {
         </ul>
         <p>
           <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd> on a Mac) switches
-          between them. <strong>Theme</strong> and <strong>Width</strong> change how
-          this document looks. Slides have their own settings in the same place:{" "}
-          <strong>Theme</strong>, <strong>Ratio</strong>,{" "}
+          between them; Alembic remembers your choice. <strong>Theme</strong> and{" "}
+          <strong>Width</strong> change how this document looks. Slides have their own
+          settings in the same place: <strong>Theme</strong>, <strong>Ratio</strong>,{" "}
           <strong>Slide numbers</strong>, <strong>Progress bar</strong>,{" "}
           <strong>Section numbers</strong>, and <strong>Issues</strong>, which lists
           problems found in the deck, such as a slide with too much on it.
         </p>
         <p>
-          The few lines at the very top, from <code>{"{{nyml"}</code> to{" "}
-          <code>{"}}"}</code>, are the document&rsquo;s settings: its title, and for
-          slides the theme and shape. Change the <code>title:</code> if you like; leave
-          the other lines as they are. What to write below them is on{" "}
+          <strong>Document settings</strong>, the folded line at the top of the text,
+          holds the document&rsquo;s settings: its title, and for slides the theme and
+          shape. Open it to change the <code>title:</code> if you like; leave the other
+          lines as they are. What to write below them is on{" "}
           <Link href="/guide/formats">Writing formats</Link>.
         </p>
       </GuideSection>
 
-      <GuideSection heading="Where your words are: the saving line">
-        <p>The line at the top right always says where your latest words are.</p>
+      <GuideSection heading="Where your words are">
+        <p>
+          The editor&rsquo;s bar, beside <strong>Save now</strong>, always says where your
+          latest words are:
+        </p>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-[0.95rem]">
             <thead>
@@ -90,10 +112,6 @@ export default function WritingPage() {
             </tbody>
           </table>
         </div>
-        <p>
-          The editor&rsquo;s own bar shows a small <strong>Saved</strong> dot only once
-          the course has your text, and <strong>Unsaved changes</strong> until then.
-        </p>
       </GuideSection>
 
       <GuideSection heading="When your words are saved to the course">
@@ -103,14 +121,19 @@ export default function WritingPage() {
             At most 2 minutes after you start, if you keep typing without a pause.
           </li>
           <li>
-            At once when you press <strong>Save</strong> or <kbd>Ctrl</kbd>+
+            At once when you press <strong>Save now</strong> or <kbd>Ctrl</kbd>+
             <kbd>S</kbd> (<kbd>⌘</kbd>+<kbd>S</kbd>).
           </li>
           <li>
-            At once when you leave the document: going back to the course, switching to
-            another tab, or closing the window.
+            At once when you leave the page: opening another page, switching to another
+            tab, or closing the window; and as soon as you are back online.
           </li>
         </ul>
+        <p>
+          Each save to the course is kept as a version of the page, with your name and
+          the time, in your GitHub account. Nothing you saved is ever overwritten; see{" "}
+          <Link href="/guide/history">History, snapshots and restore</Link>.
+        </p>
         <p>
           If you try to close the tab before your words are in the course, the browser
           asks whether you really want to leave. Choose to stay, wait for{" "}
@@ -120,31 +143,33 @@ export default function WritingPage() {
 
       <GuideSection heading="Nothing you type is lost">
         <p>
-          Every change is kept on your computer the moment you make it. If the
-          connection drops, or you close the window before your words reach the course,
-          they wait on this computer. The next time you open the same document,{" "}
-          <strong>on the same computer and in the same browser</strong>, Alembic shows
-          your words and sends them to the course.
+          Every change is kept on your device the moment you make it. If the connection
+          drops, or you close the window before your words reach the course, they wait
+          on this device, and go to the course the next time Alembic is open there with
+          a connection. With courses kept on this device you can even open and edit
+          pages with no connection at all; see{" "}
+          <Link href="/guide/offline">Offline and the app</Link>.
         </p>
       </GuideSection>
 
-      <GuideSection heading="When someone else changes the document">
+      <GuideSection heading="When someone else is in the same page">
         <p>
-          If a co-author has the same document open, a blue bar says{" "}
+          When a co-author has the same page open, a line at the top says{" "}
           <em>Also here:</em> and their name. When they save, their changes appear in
-          your editor with a brief highlight; your cursor and your own unsaved typing
-          stay where they are.
+          your editor as you work, with a brief highlight; your cursor and your own
+          unsaved typing stay where they are. The same happens with a change made by the
+          assistant, or on GitHub.
         </p>
         <p>
-          If you both changed the same place, a yellow note says so:{" "}
+          If you both changed the same place, a note says so:{" "}
           <em>
-            Someone else also changed the part you are editing. When your text is saved to the course, both
-            versions are kept.
+            Someone else also changed the part you are editing. When your text is saved
+            to the course, both versions are kept.
           </em>{" "}
-          Alembic never throws either away. One version is what the document shows;
-          the other is kept in the course&rsquo;s history. Seeing and restoring earlier
-          versions from the workspace is <Link href="/guide/coming-later">coming later</Link>;
-          if you need one back now, <Link href="/contact">write to us</Link>.
+          Alembic never throws either away. One version is what the page shows; the
+          other waits in <strong>Needs you</strong> as{" "}
+          <em>Two versions of “…”</em>, where you can see the two side by side and choose{" "}
+          <strong>Use the other version</strong> or <strong>Keep it as it is</strong>.
         </p>
         <p>
           {sectionDocs.length ? (
@@ -163,13 +188,25 @@ export default function WritingPage() {
 
       <GuideSection heading="Pictures">
         <p>
-          A picture already on the web can be shown by its address:{" "}
+          Add a picture of your own from the editor (up to 4 MB; adding one needs a
+          connection). It is kept with the course and listed under{" "}
+          <strong>Assets</strong>, where you can describe it. A picture added to a
+          private page is kept in the private part too, so it is never published. A
+          picture already on the web can be shown by its address:{" "}
           <code>![A short description](https://…/picture.png)</code>. Always write the
           description; it is read aloud to students who can&rsquo;t see the picture.
-          You can also add a picture of your own from the editor (up to 4 MB): it is
-          kept with the course, and a picture added to a page in the private
-          instructor folder is kept there too, so it is never published.
         </p>
+      </GuideSection>
+
+      <GuideSection heading="Keys worth knowing">
+        <ul>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd>: Go to a page or a section.</li>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>J</kbd>: open or close the assistant.</li>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>.</kbd>: Focus, only the page.</li>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>: save now.</li>
+          <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd>: Editor, Split or Preview.</li>
+          <li><kbd>Esc</kbd>: close a menu, the outline or the side panel.</li>
+        </ul>
       </GuideSection>
     </GuidePageShell>
   );

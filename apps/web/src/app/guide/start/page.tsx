@@ -21,12 +21,13 @@ export default function StartPage() {
         <p>
           You need a <strong>GitHub</strong> account. It is free; you can make one at{" "}
           <a href="https://github.com/signup">github.com</a>. Alembic keeps your course
-          there, privately, in your own account. Only what you choose to publish
-          becomes public.
+          there, privately, in your own account, and every version you save is kept.
+          Only what you choose to publish becomes public.
         </p>
         <p>
           Already know your course and want to set it all up at once? Take the{" "}
-          <Link href="/guide/fast-path">fast path</Link> instead.
+          <Link href="/guide/fast-path">fast path</Link> instead. Have a course on your
+          computer already? See <Link href="/guide/computer">Working on your computer</Link>.
         </p>
       </GuideSection>
 
@@ -38,12 +39,6 @@ export default function StartPage() {
           in the same editor you will use for your course. Nothing is kept. More on{" "}
           <Link href="/guide/try">Try it without an account</Link>.
         </p>
-        <GuideShot
-          src="/guide/try.webp"
-          width={1100}
-          height={458}
-          alt="The Try it page: a yellow note says this is a demo and nothing is saved; below, the documents of a sample chapter are listed in order, and a Try it button."
-        />
       </GuideSection>
 
       <GuideSection heading="2 · Sign in">
@@ -51,7 +46,7 @@ export default function StartPage() {
           Press <strong>Sign in</strong> at the top right, then{" "}
           <strong>Continue with GitHub</strong>. The first time, GitHub asks whether
           Alembic may know who you are; agree. You arrive at your{" "}
-          <strong>Workspace</strong>.
+          <strong>Workspace</strong>, the list of your courses.
         </p>
       </GuideSection>
 
@@ -63,8 +58,7 @@ export default function StartPage() {
           <li>Type the course title, as your students know it.</li>
           <li>
             Choose a licence.{defaultLicence ? <> <strong>{defaultLicence.label}</strong> is chosen for you.</> : null}{" "}
-            (The choices are listed in{" "}
-            <Link href="/guide/courses">Courses and chapters</Link>.)
+            An open licence lets other teachers find your course on Discover and adapt it.
           </li>
           <li>
             Under <strong>Chapters, one per line</strong>, type one or two chapter
@@ -75,57 +69,63 @@ export default function StartPage() {
           </li>
           <li>
             Press <strong>Create course</strong>. The button says{" "}
-            <em>Creating… (about 15 seconds)</em>, then your new course page opens.
+            <em>Creating… (about 15 seconds)</em>, then your new course opens.
           </li>
         </ol>
         <GuideShot
           src="/guide/new-course.webp"
-          width={1100}
-          height={522}
-          alt="The New course box: a Course title field, a licence menu, a box for chapter titles one per line, a tick box to start every chapter's documents now, and the Create course button."
+          width={720}
+          height={518}
+          alt="The New course box: a Course title field, a licence menu, a box for chapter titles one per line, a tick box to start every document of each chapter now, and the Create course button. Below it: Bring in a course from my computer, and Adapt a published course."
         />
         <GuideNote>
           <p>
-            <strong>Your very first course only:</strong> instead of the course page you
-            see <em>Connect GitHub first, then create the course again.</em> Press{" "}
+            <strong>Your very first course only:</strong> instead of the course you see{" "}
+            <em>Connect GitHub first, then create the course again.</em> Press{" "}
             <strong>Connect GitHub</strong>. GitHub shows a page for installing the
             Alembic app: choose your own account and press <strong>Install</strong>. If
             GitHub asks which of your projects Alembic may use, choose{" "}
-            <strong>All repositories</strong>, so Alembic can reach each new course it
-            makes for you. You come back to your Workspace, which says GitHub is
-            connected. Type the title and chapters
-            again and press <strong>Create course</strong>.
+            <strong>All repositories</strong> (GitHub&rsquo;s word for projects), so
+            Alembic can reach each new course it makes for you. You come back to your
+            Workspace, which says GitHub is connected. Type the title and chapters again
+            and press <strong>Create course</strong>.
           </p>
         </GuideNote>
       </GuideSection>
 
-      <GuideSection heading="4 · Find your way around the course page">
+      <GuideSection heading="4 · Find your way around the course">
         <p>
-          The course page lists your {UNITS} in order, each with how many of its pages
-          are completed: every new page is a <strong>draft</strong>, and drafts are not
-          on your website. Beside each {UNIT} are its documents:{" "}
-          <LabelList labels={unitDocs.map((d) => d.label)} />. Which documents a {UNIT}{" "}
-          has comes from your course&rsquo;s type. Click one to open it.
-        </p>
-        <p>
-          Below the title, one line says what you can do in this course (as its owner,
-          everything). The links <strong>Needs you</strong>, <strong>People</strong>{" "}
-          and <strong>Publish</strong> lead to the other course pages.
+          The course opens on its <strong>overview</strong>. Under the title, one line
+          says what you can do in this course (as its owner, everything). Three cards
+          follow: <strong>Pages completed</strong>, <strong>Website</strong> and{" "}
+          <strong>Assistant</strong>. Below them are your {UNITS} in order, each with its
+          documents: <LabelList labels={unitDocs.map((d) => d.label)} />. Which documents
+          a {UNIT} has comes from your course&rsquo;s type. Every new page is a{" "}
+          <strong>draft</strong>, and drafts are not on your website. Click a document to
+          open it.
         </p>
         <GuideShot
           src="/guide/course.webp"
           width={1100}
-          height={1232}
-          alt="A course page: the course title, a line saying what you can do, links to the other course pages, then numbered chapters each with links to its documents, and Start buttons for documents not started yet. Below: an open Add chapters box, then Course-wide files and Instructor only."
-          caption="A course page. A chapter with documents not yet started shows a Start button for each, and “Start all”."
+          height={700}
+          alt="A course overview: the bar at the top with Go to, Needs you, Assistant and Publish; the course title and a line saying what you can do; cards for pages completed, the website and the assistant; then the chapters, each with its documents marked completed or draft."
         />
+        <p>
+          The bar at the top stays with you everywhere in the course:{" "}
+          <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
+          on a Mac) finds any page or section by name; the bell, <strong>Needs you</strong>,
+          shows what is waiting for a decision, with how many; the sparkle,{" "}
+          <strong>Assistant</strong>, asks for help; <strong>Publish…</strong> puts pages on
+          the website. The <strong>⋯</strong> menu holds the rest: the course overview,
+          People, Sources, Discover and this guide. The button at the left edge opens the{" "}
+          <strong>Course outline</strong>, the list of every page.
+        </p>
         {unstarted > 0 ? (
           <p>
             If you did not tick the box in step 3, each {UNIT} has only{" "}
             <LabelList labels={requiredUnitDocs.map((d) => d.label)} />. Press{" "}
-            <strong>Start all {unstarted}</strong> to add the others. Changes like this
-            appear after a few seconds (up to a minute when the course is busy); the page
-            refreshes by itself.
+            <strong>Start all {unstarted}</strong> to add the others. They appear after a
+            few seconds; the page refreshes by itself.
           </p>
         ) : null}
       </GuideSection>
@@ -136,31 +136,34 @@ export default function StartPage() {
             Your course&rsquo;s type has documents that plan the others:{" "}
             <LabelList labels={planningDocs.map((d) => d.label)} />. Open them first.
             Each already has headings to fill in; a few lines under each is plenty for
-            now. You can come back to them at any time.
+            now. You can come back to them at any time. When you write a page later,{" "}
+            <strong>Beside</strong> (the two-panel button at the top of the page) shows its
+            plan next to it.
           </p>
         </GuideSection>
       ) : null}
 
       <GuideSection heading={`6 · Write the ${(firstPageDoc?.label ?? "first page").toLowerCase()} (20 minutes)`}>
         <p>
-          Press <strong>← Course</strong> and open the{" "}
-          <strong>{firstPageDoc?.label ?? "first page"}</strong>. The editor shows your
-          text on the left and how students will see it on the right. Replace the
-          starter text with your own for one class session.
+          Open the <strong>{firstPageDoc?.label ?? "first page"}</strong> of your first{" "}
+          {UNIT}. The editor shows your text on the left and how students will see it on
+          the right. Replace the starter text with your own for one class session.
         </p>
         <GuideShot
           src="/guide/doc-study.webp"
           width={1100}
-          height={513}
-          alt="A document open in the editor: Editor, Split and Preview buttons, Theme and Width, a Save button, the text on the left and the finished page on the right. At the top right: 'Saved to the course' and Download."
+          height={600}
+          alt="A page open in the editor: the bar with the page's place in the course, its Draft or Completed badge, Beside and the Page menu; below, the editor's own bar with Editor, Split and Preview and the saving words; the text on the left and the finished page on the right."
         />
         <p>
-          Watch the line at the top right. While you type it says{" "}
-          <em>Kept on this device — not in the course yet</em>. About 30 seconds after
-          you stop typing it says <em>Saving to the course…</em>, then{" "}
-          <em>Saved to the course at 10:42</em> (your time). Press{" "}
-          <strong>Save</strong> (or <kbd>Ctrl</kbd>+<kbd>S</kbd>, <kbd>⌘</kbd>+
-          <kbd>S</kbd> on a Mac) to save at once.
+          You never have to save by hand. Everything you type is kept on your device at
+          once, and goes to the course about 30 seconds after you stop typing. The
+          editor&rsquo;s bar says where your words are: <em>Saved on this device</em>,
+          then <em>Saving…</em>, then <em>Saved to the course</em>. Every version saved
+          to the course is kept, so you can always go back (see{" "}
+          <Link href="/guide/history">History, snapshots and restore</Link>). To save at
+          once, press <strong>Save now</strong> or <kbd>Ctrl</kbd>+<kbd>S</kbd> (
+          <kbd>⌘</kbd>+<kbd>S</kbd>).
         </p>
         <p>
           Formulas go between dollar signs, <code>$E = mc^2$</code>, and chemistry
@@ -173,33 +176,29 @@ export default function StartPage() {
       {slidesDoc ? (
         <GuideSection heading="7 · Make a few slides and present them (10 minutes)">
           <p>
-            Go back to the course and open <strong>{slidesDoc.label}</strong>. Each slide begins
-            with a line <code>{"<!-- slide -->"}</code>. Change the title slide, then
-            add two or three slides of your own: a line <code>{"<!-- slide -->"}</code>,
-            a heading starting with <code>##</code>, and a few points starting with{" "}
+            Press <strong>Go to…</strong> and type <em>{slidesDoc.label.toLowerCase()}</em>,
+            or open <strong>{slidesDoc.label}</strong> from the overview. Each slide begins
+            with a line <code>{"<!-- slide -->"}</code>. Change the title slide, then add
+            two or three slides of your own: a line <code>{"<!-- slide -->"}</code>, a
+            heading starting with <code>##</code>, and a few points starting with{" "}
             <code>-</code>.
           </p>
-          <GuideShot
-            src="/guide/doc-slides.webp"
-            width={1100}
-            height={513}
-            alt="A slide deck open in the editor: the text with slide lines on the left, the slides on the right with a small card showing 'Slide 1 of 29, fits'. At the top right: 'Saved to the course', Present and Download."
-          />
           <p>
-            Press <strong>Present</strong> at the top right. Your slides open in a new
-            tab as a slideshow. The arrow keys move between slides, <kbd>F</kbd> fills
-            the screen, and <kbd>Esc</kbd> leaves full screen. Close the tab when you
-            are done. More in <Link href="/guide/download">Download and present</Link>.
+            Open the <strong>Page</strong> menu at the top and choose{" "}
+            <strong>Present</strong>. Your slides open in a new tab as a slideshow. The
+            arrow keys move between slides, <kbd>F</kbd> fills the screen, and{" "}
+            <kbd>Esc</kbd> leaves full screen. More in{" "}
+            <Link href="/guide/download">Download, present and print</Link>.
           </p>
         </GuideSection>
       ) : null}
 
       <GuideSection heading="8 · Invite a co-author (optional)">
         <p>
-          As the course&rsquo;s owner, on the course page press <strong>People</strong>. Under{" "}
-          <strong>Invite a co-author</strong>, type your colleague&rsquo;s GitHub user
-          name and press <strong>Invite as co-author</strong>. A link appears; press{" "}
-          <strong>Copy</strong> and send it to them. It is shown only once and works for
+          As the course&rsquo;s owner, open the <strong>⋯</strong> menu and choose{" "}
+          <strong>People</strong>. Under <strong>Invite a co-author</strong>, type your
+          colleague&rsquo;s GitHub user name and press <strong>Invite as co-author</strong>.
+          A link appears; copy it and send it to them. It is shown only once and works for
           14 days. See <Link href="/guide/together">Working together</Link>.
         </p>
       </GuideSection>
@@ -207,42 +206,47 @@ export default function StartPage() {
       <GuideSection heading="9 · Mark your pages completed">
         <p>
           A page goes on the website only once it is marked <strong>completed</strong>.
-          Open a page and press <strong>Mark completed</strong> at its top, or mark
-          many at once: on the course page press <strong>Publish</strong>, where the
-          table lists every {UNIT} with its pages and what the next Publish will do with
-          each. Press <strong>Mark chapter completed</strong> in your {UNIT}&rsquo;s
-          row. A page you leave as a draft stays off the website.
+          On an open page, press the <strong>Draft</strong> badge at the top and choose{" "}
+          <strong>Mark completed</strong>. Or mark many at once: press{" "}
+          <strong>Publish…</strong>, where a table lists every {UNIT} with its pages and
+          what the next Publish will do with each, and press{" "}
+          <strong>Mark chapter completed</strong> in your {UNIT}&rsquo;s row. A page you
+          leave as a draft stays off the website.
+        </p>
+        <GuideNote>
+          <p>
+            <strong>Before you mark a page completed:</strong> a page you started but
+            never changed is published as it is, starter text and all. Fill in or remove
+            what you don&rsquo;t want students to see.
+          </p>
+        </GuideNote>
+      </GuideSection>
+
+      <GuideSection heading="10 · Publish">
+        <p>
+          On the Publish page, press <strong>Publish</strong>. The page says{" "}
+          <em>Publishing… this page updates by itself.</em> When it is done,{" "}
+          <strong>The most recent Publish</strong> says <em>Published</em>, the time,
+          and how many {UNITS} have pages on the website. Above it,{" "}
+          <em>Website: being built…</em> turns into your website&rsquo;s address after a
+          short wait.
         </p>
         <GuideShot
           src="/guide/publish.webp"
           width={1100}
-          height={899}
-          alt="The Publish page: a short explanation of what Publish does, the course website address, the most recent Publish, and a table of chapters with their pages and what Publish will do with each, and the Publish button."
+          height={800}
+          alt="The Publish page: what Publish does, the licence and whether the course is listed on Discover, the website address, the most recent Publish, the Publish button, and a table of chapters with each page's status."
         />
-      </GuideSection>
-
-      <GuideNote>
         <p>
-          <strong>Before you mark a page completed:</strong> a page you started but
-          never changed is published as it is, starter text and all. Fill in or remove
-          what you don&rsquo;t want students to see.
-        </p>
-      </GuideNote>
-
-      <GuideSection heading="10 · Publish">
-        <p>
-          Press <strong>Publish</strong>. The page says{" "}
-          <em>Publishing… this page updates by itself.</em> When it is done you see{" "}
-          <em>Published</em>, the time, and how many {UNITS} have pages on the
-          website. Above it,{" "}
-          <em>Website: being built…</em> turns into your website&rsquo;s address after a
-          short wait.
+          With an open licence, publishing also lists your course on{" "}
+          <Link href="/portal">Discover</Link>, where other teachers can find and adapt
+          it. See <Link href="/guide/publish">Publishing and your website</Link>.
         </p>
       </GuideSection>
 
       <GuideSection heading="11 · Open your course website">
         <p>
-          Click the address. The front page shows your course title and your published
+          Click the address. The front page shows your course title and your published{" "}
           {UNITS} in order, each with links to its pages. This is the address to give
           your students.
         </p>
@@ -263,16 +267,20 @@ export default function StartPage() {
       <GuideSection heading="Where next">
         <ul>
           <li>
-            <Link href="/guide/writing">Writing and saving</Link>: exactly when your
-            words reach the course, and what happens when you are offline.
+            <Link href="/guide/assistant">The assistant and AI credit</Link>: ask for
+            help with a page, a chapter or the whole course.
+          </li>
+          <li>
+            <Link href="/guide/history">History, snapshots and restore</Link>: every
+            version you saved, and how to bring one back.
+          </li>
+          <li>
+            <Link href="/guide/offline">Offline and the app</Link>: install Alembic and
+            keep writing without a connection.
           </li>
           <li>
             <Link href="/guide/formats">Writing formats</Link>: math, chemistry, tables,
             boxes, tabs and slides, with examples.
-          </li>
-          <li>
-            <Link href="/guide/publish">Publishing and your website</Link>: what
-            Publish does, and how to update the site.
           </li>
           <li>
             Stuck? <Link href="/contact">Write to us</Link>.

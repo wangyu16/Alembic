@@ -27,7 +27,8 @@ export default function TryGuidePage() {
             Type a <strong>Topic</strong>, for example <em>Photosynthesis</em> or{" "}
             <em>Buffers in blood</em>. Add a <strong>Level</strong> if you like, such as{" "}
             <em>first-year university</em>. Leave <strong>Workshop code</strong> empty
-            unless a workshop leader gave you one.
+            unless a workshop leader gave you one: with a code, a whole room can make
+            samples at once, paid by the workshop.
           </li>
           <li>
             Press <strong>Make a sample {UNIT_WORD}</strong>. Its documents appear one
@@ -43,8 +44,8 @@ export default function TryGuidePage() {
         <GuideShot
           src="/guide/try.webp"
           width={1100}
-          height={458}
-          alt="The Try it page: a yellow note says this is a demo and nothing is saved; a short introduction lists the documents of a sample chapter in order; a Try it button."
+          height={620}
+          alt="The Try it page: a note says this is a demo and nothing is saved; a short introduction lists the documents of a sample chapter in order; a Try it button."
         />
       </GuideSection>
 
@@ -68,10 +69,9 @@ export default function TryGuidePage() {
         </ul>
         <GuideNote>
           <p>
-            In your own course today, you write the chapters yourself: the AI helper
-            that drafts and revises chapters inside a course is{" "}
-            <Link href="/guide/coming-later">coming later</Link>. Try it shows how that
-            will feel.
+            In your own course, the same kind of help is the course assistant: it works
+            on your real pages, with the sources you allow it to read, every change kept
+            in History. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
           </p>
         </GuideNote>
       </GuideSection>

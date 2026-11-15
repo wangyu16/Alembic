@@ -66,6 +66,32 @@ describe("guide", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("no Git words anywhere a teacher reads in the guide, the front page or try mode (GitHub may be named)", () => {
+    // "All repositories" is GitHub's own label on its install page, which the Quick start names so it can be found.
+    const git = /\b(?:git|repo|repos|repositor(?:y|ies)|commit\w*|branch\w*|merge[sd]?|merging|push(?:ed|es|ing)?|pull(?:ed|s|ing)?|pull requests?|fork\w*|clone\w*|rebase\w*|checkout|SHA|force-push\w*)\b/i;
+    const strip = (src: string) =>
+      readerText(src)
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/All repositories/g, "");
+    const files = [
+      ...walk(GUIDE).filter((f) => !f.includes("_components") && !f.endsWith("guide-nav.ts")),
+      join(APP, "page.tsx"),
+      ...walk(join(APP, "try")),
+    ];
+    const offenders: string[] = [];
+    for (const f of files) {
+      strip(readFileSync(f, "utf8")).split("\n").forEach((line, i) => {
+        if (git.test(line)) offenders.push(`${f.slice(APP.length + 1)}:${i + 1}: ${line.trim().slice(0, 80)}`);
+      });
+    }
+    for (const g of GUIDE_GROUPS) {
+      for (const t of [g.label, g.caption, ...g.pages.flatMap((p) => [p.title, p.blurb])]) if (git.test(t)) offenders.push(`guide-nav: ${t}`);
+    }
+    expect(files.length).toBeGreaterThan(15);
+    expect(offenders).toEqual([]);
+  });
+
   it("describes today's flow: no retired course-plan approval or chapter draft/ready mode", () => {
     const retired = /\b(?:five parts|course plans?|mark(?:ed|s)? (?:the )?(?:chapter )?ready|approv\w* (?:the|its|course) plan|Approve it as it is now|Publish anyway|answer keys?)\b/i;
     const offenders: string[] = [];

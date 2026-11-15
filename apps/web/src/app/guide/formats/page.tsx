@@ -17,8 +17,9 @@ export default function FormatsPage() {
       <GuideSection heading="The settings lines at the top">
         <p>
           Every document begins with a few lines between <code>{"{{nyml"}</code> and{" "}
-          <code>{"}}"}</code>. They hold its settings. Change the title if you like;
-          leave the rest.
+          <code>{"}}"}</code>. They hold its settings; the editor folds them into one
+          line, <strong>Document settings</strong>. Change the title if you like; leave
+          the rest.
         </p>
         <GuideExample>{"{{nyml\nkind: document\nformat: 1\ntitle: Gases\nuid: doc-…\n}}"}</GuideExample>
       </GuideSection>
