@@ -1,5 +1,6 @@
-import { GuideExample, GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
+import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 import { LabelList, sectionDocs } from "../_components/course-type";
+import { FormatExample } from "./format-example";
 
 export const metadata = {
   title: "Writing formats — Alembic Guide",
@@ -12,22 +13,19 @@ export default function FormatsPage() {
     <GuidePageShell
       slug="formats"
       title="Writing formats"
-      lede="Documents are plain text with a few marks for formatting, a kind of writing called Markdown. Type the marks on the left; the finished page appears on the right. Every example on this page can be copied as it is."
+      lede="Documents are plain text with a few marks for formatting, a kind of writing called Markdown. Each example below shows what you type and what readers see. Every example can be copied as it is."
     >
-      <GuideSection heading="The settings lines at the top">
+      <GuideSection heading="Document settings">
         <p>
-          Every document begins with a few lines between <code>{"{{nyml"}</code> and{" "}
-          <code>{"}}"}</code>. They hold its settings; the editor folds them into one
-          line, <strong>Document settings</strong>. Change the title if you like; leave
-          the rest.
+          Every document keeps a few settings, such as its title. The editor shows them
+          as one folded line at the top, <strong>Document settings</strong>: open it to
+          change the title. Alembic fills in the rest for you; leave it as it is. You
+          never type the settings yourself.
         </p>
-        <GuideExample>{"{{nyml\nkind: document\nformat: 1\ntitle: Gases\nuid: doc-…\n}}"}</GuideExample>
       </GuideSection>
 
       <GuideSection heading="Headings, emphasis and lists">
-        <GuideExample label="A line starting with # is the page title; ## starts a section, ### a smaller one.">
-          {"# Gases\n\n## Pressure\n\n### Units of pressure"}
-        </GuideExample>
+        <FormatExample id="headings" label="A line starting with # is the page title; ## starts a section, ### a smaller one." />
         {sectionDocs.length ? (
           <p>
             In the <LabelList labels={sectionDocs.map((d) => d.label.toLowerCase())} />,
@@ -35,67 +33,43 @@ export default function FormatsPage() {
             so give each topic its own <code>##</code> heading.
           </p>
         ) : null}
-        <GuideExample label="Bold, italic, highlighted, subscript and superscript.">
-          {"**bold**   *italic*   ==highlighted==   H~2~O   x^2^"}
-        </GuideExample>
-        <GuideExample label="Lists: a dash for bullets, a number and a full stop for steps. Leave an empty line before a list.">
-          {"- Boyle's law\n- Charles's law\n\n1. Write the balanced equation.\n2. Convert grams to moles."}
-        </GuideExample>
+        <FormatExample id="emphasis" label="Bold, italic, highlighted, subscript (between ~) and superscript (between ^)." />
+        <FormatExample id="lists" label="Lists: a dash for bullets, a number and a full stop for steps. Leave an empty line before a list." />
       </GuideSection>
 
       <GuideSection heading="Tables">
-        <GuideExample label="Columns are separated by |; the second line marks the header.">
-          {"| Gas | Molar mass (g/mol) |\n| --- | ---: |\n| N~2~ | 28.02 |\n| O~2~ | 32.00 |"}
-        </GuideExample>
+        <FormatExample id="table" label="Columns are separated by |. The line of dashes under the first row makes it the header row; a colon at the right end (---:) lines that column up on the right." />
       </GuideSection>
 
       <GuideSection heading="Links and pictures">
-        <GuideExample label="A link, and a picture from the web. Always describe the picture in the square brackets.">
-          {"[NIST Chemistry WebBook](https://webbook.nist.gov)\n\n![A mercury barometer](https://…/barometer.png)"}
-        </GuideExample>
+        <FormatExample id="links" label="A link, and a picture from the web. The words in square brackets are read aloud to readers who use a screen reader, and shown if the picture can’t load. =120x after the address sets the picture’s width." />
       </GuideSection>
 
       <GuideSection heading="Math">
-        <GuideExample label="Between single dollar signs inside a sentence; between double dollar signs on a line of its own.">
-          {"The ideal gas law is $PV = nRT$.\n\n$$\nK_c = \\frac{[\\mathrm{NH_3}]^2}{[\\mathrm{N_2}][\\mathrm{H_2}]^3}\n$$"}
-        </GuideExample>
+        <FormatExample id="math" label="Formulas use LaTeX, the usual way of typing math: between single dollar signs inside a sentence, between double dollar signs on lines of their own." />
       </GuideSection>
 
       <GuideSection heading="Chemistry">
-        <GuideExample label="Formulas and equations: \ce{…} inside dollar signs. Numbers become subscripts, charges go after ^, arrows are -> and <=>.">
-          {"$\\ce{2H2 + O2 -> 2H2O}$\n\n$\\ce{Fe^{2+} + 2e- -> Fe}$\n\n$\\ce{N2 + 3H2 <=> 2NH3}$"}
-        </GuideExample>
-        <GuideExample label="A structure drawn from its SMILES string (here, ethanol).">
-          {"{{smiles CCO}}"}
-        </GuideExample>
+        <FormatExample id="equations" label="Formulas and equations: write \ce{…} inside dollar signs. Numbers become subscripts, a charge goes after ^, and -> and <=> become arrows." />
+        <FormatExample id="structure" label="A structure, drawn from the molecule written as one line of text in SMILES, the notation chemists use (CCO is ethanol). The drawing appears when the page opens." />
       </GuideSection>
 
       <GuideSection heading="Boxes and coloured words">
-        <GuideExample label="A box: info, success, warning or danger. Three colons open it and three close it.">
-          {"::: info\n**Key idea:** pressure is force per unit area.\n:::\n\n::: warning\nWatch the units: use kelvin, not °C.\n:::"}
-        </GuideExample>
-        <GuideExample label="A coloured word or a small badge inside a sentence: red, yellow, green, blue, or success, info, warning, danger.">
-          {"This step is {{span[red] easy to forget}}. {{span[info] Key term}}"}
-        </GuideExample>
-        <GuideExample label="Something to click open, such as a hint.">
-          {"::: spoil Show a hint\nStart from the number of moles.\n:::"}
-        </GuideExample>
+        <FormatExample id="boxes" label="A box: info, success, warning or danger. Three colons open it and three close it." />
+        <FormatExample id="colours" label="A coloured word or a small badge inside a sentence: red, yellow, green, blue, or success, info, warning, danger." />
+        <FormatExample id="hint" label="Something to click open, such as a hint." />
       </GuideSection>
 
       <GuideSection heading="Tabs">
         <p>
           Tabs show one panel at a time; the reader clicks a tab’s name to switch.
-          The outer mark has four colons, each tab three.
+          The outer mark has four colons, each tab three. Try the tabs in the result.
         </p>
-        <GuideExample>
-          {":::: tabs\n::: tab First\nWhat the first tab shows.\n:::\n::: tab Second\nWhat the second tab shows.\n:::\n::::"}
-        </GuideExample>
+        <FormatExample id="tabs" />
       </GuideSection>
 
       <GuideSection heading="Line breaks">
-        <GuideExample label="Short lines that belong together, such as a list of options: end every line but the last with a backslash. Without it the lines run together into one.">
-          {"A. First option\\\nB. Second option\\\nC. Third option"}
-        </GuideExample>
+        <FormatExample id="line-breaks" label="Short lines that belong together, such as a list of options: end every line but the last with a backslash. Without it the lines run together into one." />
         <GuideNote>
           <p>
             Write <code>A.</code> rather than <code>(A)</code>: the letter{" "}
@@ -106,23 +80,18 @@ export default function FormatsPage() {
       </GuideSection>
 
       <GuideSection heading="Diagrams and charts">
-        <GuideExample label="A flowchart.">
-          {"{{mermaid\ngraph LR\nA[Mass] --> B[Moles] --> C[Particles]\n}}"}
-        </GuideExample>
-        <GuideExample label="A chart: bar, line, pie, doughnut, radar or polarArea.">
-          {"{{chart\ntype: line\nlabels: 0, 10, 20, 30\nseries: Volume (L) = 22.4, 23.2, 24.0, 24.8\n}}"}
-        </GuideExample>
+        <FormatExample id="flowchart" label="A flowchart, written in Mermaid, a short way of describing a diagram: graph LR draws it from left to right, and --> joins two boxes. The drawing appears when the page opens." />
+        <FormatExample id="chart" label="A chart: the type (bar, line, pie, doughnut, radar or polarArea), the labels along the bottom, then each series as its name = its values." />
       </GuideSection>
 
       <GuideSection heading="Slides">
         <p>
           A deck is one document. Each slide starts with a line{" "}
           <code>{"<!-- slide -->"}</code>; a <code>##</code> heading under it is the
-          slide’s title.
+          slide’s title. Lines between <code>{"<!--"}</code> and <code>{"-->"}</code>{" "}
+          are never shown to readers; in a deck they mark where a slide or a box begins.
         </p>
-        <GuideExample label="A title slide, a plain slide, a two-column slide, and speaker notes.">
-          {"<!-- slide template=title -->\n# Gases\n## Pressure, volume and temperature\n\n<!-- slide -->\n## Today\n- Pressure and its units\n- Boyle's law\n\n<!-- slide 2col -->\n## Boyle's law\n<!-- @left -->\n$PV = \\text{constant}$\n<!-- @right -->\n- Halve the volume\n- Double the pressure\n<!-- @notes -->\nAsk who has used a bicycle pump."}
-        </GuideExample>
+        <FormatExample id="slides" label="A title slide, a plain slide, a two-column slide, and speaker notes. The pictures show the three slides as they are presented; the notes stay off the slide." />
         <ul>
           <li>
             <code>template=</code> gives a special page: <code>title</code>,{" "}
@@ -150,20 +119,20 @@ export default function FormatsPage() {
 
       <GuideSection heading="The full reference">
         <p>
-          Alembic documents use the orz formats. Their own pages show everything they
-          can do, live:
+          The marks on this page come from orz-markdown, the free writing format that
+          Alembic documents use. Its own pages list every mark, with live examples:
         </p>
         <ul>
           <li>
-            <a href="https://markdown.orz.how/features.html">Features of orz-markdown</a>:
+            <a href="https://markdown.orz.how/features.html">Everything you can write</a>:
             math, diagrams, charts, boxes, columns and more.
           </li>
           <li>
-            <a href="https://markdown.orz.how/slides.html">orz-slides</a>: every slide
+            <a href="https://markdown.orz.how/slides.html">Slides</a>: every slide
             layout, template and theme.
           </li>
           <li>
-            <a href="https://markdown.orz.how/guide.html">The orz-markdown guide</a>.
+            <a href="https://markdown.orz.how/guide.html">A step-by-step guide to the marks</a>.
           </li>
         </ul>
       </GuideSection>
