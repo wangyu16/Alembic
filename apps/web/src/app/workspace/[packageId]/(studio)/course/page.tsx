@@ -49,7 +49,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const { data: course } = await supabase.from("packages").select("title").eq("id", packageId).maybeSingle();
   const admin = createServiceClient();
   const c = admin ? await clientForCourse(admin, packageId) : null;
-  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>This course's repository can't be reached right now.</p></main>;
+  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>GitHub, where this course is kept, can't be reached right now. Please try again in a few minutes.</p></main>;
   const coords = { owner: c.owner, repo: c.repos[0]! };
   // Changes on their way into the course (chapters being added, parts being started): the page refreshes until they land.
   // Read BEFORE the head: a change that finished in between is then already in the head (live race, foundations 1b).

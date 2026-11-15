@@ -36,7 +36,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) redirect("/workspace");
   const c = await courseRepo(packageId);
-  if (!c) return <main className="p-6">This course's repository can't be reached right now.</main>;
+  if (!c) return <main className="p-6">GitHub, where this course is kept, can't be reached right now. Please try again in a few minutes.</main>;
   // Versions recorded after this moment are caught up by the editor once it listens (audit r5 MEDIUM-2; 2 s for clock skew).
   const renderedAt = new Date(Date.now() - 2000).toISOString();
   const head = await freshHead(packageId, c);

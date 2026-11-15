@@ -122,7 +122,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           Workspace.
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed text-muted">
-          Hi {name} — your course packages live here.
+          Hi {name} — your courses live here.
         </p>
         <nav className="flex gap-4 text-sm" aria-label="Your account">
           <Link href="/workspace/credit" className="inline-block py-1 underline">AI credit</Link>
@@ -252,7 +252,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <h2 className="text-lg font-medium text-ink">{v3On ? "Your courses" : "Your packages"}</h2>
         {!packages?.length ? (
           <p className="mt-3 text-muted">
-            Nothing here yet — create your first package above.
+            {v3On
+              ? "Nothing here yet. Create your first course above, bring one in from your computer, or adapt a published one."
+              : "Nothing here yet — create your first package above."}
           </p>
         ) : (
           <ul className="panel mt-3 divide-y divide-[var(--edge-soft)]">

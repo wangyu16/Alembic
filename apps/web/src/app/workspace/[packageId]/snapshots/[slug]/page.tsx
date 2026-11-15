@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { courseRepo } from "@/lib/course-v3";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { LocalTime } from "@/lib/local-time";
+import { pageName } from "@/lib/page-name";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,7 @@ async function SnapshotInner({ params }: { params: Promise<{ packageId: string; 
     if (!(e instanceof CompareIncompleteError)) throw e;
     rewritten = e.reason === "not-ancestor";
   }
-  const word = { added: "added since", modified: "changed since", removed: "removed since" } as Record<string, string>;
+  const word = { added: "added since", modified: "changed since", removed: "removed since", renamed: "moved since", changed: "changed since" } as Record<string, string>;
   return (
     <main className="mx-auto max-w-3xl p-6">
       <p className="text-sm"><Link prefetch={false} className="underline" href={`/workspace/${packageId}/course`}>← Course</Link></p>
@@ -40,8 +41,8 @@ async function SnapshotInner({ params }: { params: Promise<{ packageId: string; 
         <ul className="mt-4 divide-y rounded border text-sm" data-testid="snapshot-changes">
           {changed.map((f) => (
             <li key={f.path} className="p-2">
-              <Link prefetch={false} className="underline" href={`/workspace/${packageId}/history/${f.path.split("/").map(encodeURIComponent).join("/")}`}>{f.path}</Link>
-              <span className="ml-2 text-muted">{word[f.status] ?? f.status}</span>
+              <Link prefetch={false} className="underline" href={`/workspace/${packageId}/history/${f.path.split("/").map(encodeURIComponent).join("/")}`} title={f.path}>{pageName(f.path)}</Link>
+              <span className="ml-2 text-muted">{word[f.status] ?? "changed since"}</span>
             </li>
           ))}
         </ul>

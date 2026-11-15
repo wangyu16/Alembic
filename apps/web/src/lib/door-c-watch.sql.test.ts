@@ -818,7 +818,7 @@ describe("gate G5 round 2: a rewrite is judged against Alembic's own line (door-
     expect(await rows(c.id, `system:undo:${f}`)).toHaveLength(1);
     const it0 = (await items(c.id))[0]!;
     expect(it0.dedupe_key).toBe(`force:${f}`);
-    expect(it0.payload.detail).toMatch(/couldn't keep it as a named copy/);
+    expect(it0.payload.detail).toMatch(/couldn't keep a named copy/);
     expect(`${it0.payload.title} ${it0.payload.detail}`).not.toMatch(GIT_WORDS);
   });
 
@@ -992,7 +992,7 @@ describe("gate G5 round 3: one recorded line (door-c-v3 §10)", () => {
     const its = await forceItems(c.id);
     expect(its).toHaveLength(1);
     expect(its[0]!.payload.title).toMatch(/couldn't put them back/);
-    expect(its[0]!.payload.detail).toMatch(/listed in History as “Before changes made on GitHub/);
+    expect(its[0]!.payload.detail).toMatch(/listed under Snapshots as “Before changes made on GitHub/);
     expect((await snapshotsOf(c.id)).map((x) => x.commit_sha)).toEqual([a1]);
     expect((await watch(c.id))!.line_head).toBe(f);
   });

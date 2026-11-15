@@ -25,7 +25,7 @@ import { StorageNote } from "@/components/storage-note";
 import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
 /** What needs a connection (offline-v3.md): each says "offline" here. */
-const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "Replace", "People"];
+const NEEDS_CONNECTION = ["Assistant", "Needs you", "Publish", "Share", "History", "Sources", "People"];
 
 type At = { c: string | null; p: string | null; warm: boolean; n?: string | null; all?: boolean };
 function readAt(): At {

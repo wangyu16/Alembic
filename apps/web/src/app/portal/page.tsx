@@ -207,9 +207,9 @@ function Shell({ query, children }: { query: DiscoveryQuery; children: React.Rea
 function EmptyIndex({ scope }: { scope: DiscoveryQuery["scope"] }) {
   return scope === "elements" ? (
     <p className="text-muted">
-      No shared files yet — in your workspace, open a course&rsquo;s Assets,
-      open a figure, plot, or explanation worth reusing, and tick{" "}
-      <span className="text-ink">Discoverable</span>.
+      No shared files yet. To share a figure or a section of your own, open its
+      page in your workspace and press{" "}
+      <span className="text-ink">Share…</span> (once the page is published).
     </p>
   ) : (
     <p className="text-muted">

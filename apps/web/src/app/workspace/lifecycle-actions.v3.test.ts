@@ -46,7 +46,7 @@ const { SupabaseSandboxStore } = await import("@/lib/sandbox-store");
 beforeEach(() => { calls.length = 0; ops.length = 0; row = { ...row!, manifest: V3, storage: "github" }; });
 
 describe("workspace card actions on a v3 course", () => {
-  it("Archive (Hide from workspace & unlist publicly) works", async () => {
+  it("Archive (hide from the workspace, take off Discover) works", async () => {
     expect(await archivePackageAction("pkg-copy-abc123")).toEqual({ ok: true });
     expect(calls).toContain("archived on");
   });

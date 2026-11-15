@@ -1,4 +1,4 @@
-import type { CourseOp } from "@alembic/package-ops";
+import { licenceLabelOf, type CourseOp } from "@alembic/package-ops";
 import { pageName } from "@/lib/page-name";
 import { answerDigestAction, decideProposalAction } from "./actions";
 
@@ -67,7 +67,7 @@ export function describeOp(op: CourseOp): string {
     case "renameChapter": return `Rename chapter “${op.slug}” to “${op.title}”`;
     case "moveChapter": return `Move chapter “${op.slug}”`;
     case "removeChapter": return `Remove chapter “${op.slug}”`;
-    case "setLicense": return `Change the licence to ${op.license}`;
+    case "setLicense": return `Change the licence to ${licenceLabelOf(op.license)}`;
     case "setCourseDetails": return "Change the course's title or details";
     case "setStatus": return `Mark ${op.paths.length} page${op.paths.length === 1 ? "" : "s"} ${op.status}`;
     default: return `Change the course (${op.op})`;
@@ -83,7 +83,7 @@ export function ProposalItem({ packageId, id, op, mayDecide }: { packageId: stri
           <button className="btn btn-primary btn-sm" formAction={decideProposalAction.bind(null, packageId, id, true)}>Approve</button>
           <button className="btn btn-ghost btn-sm" formAction={decideProposalAction.bind(null, packageId, id, false)}>Decline</button>
         </form>
-      ) : <p className="mt-1 text-muted">Waiting for the course owner.</p>}
+      ) : <p className="mt-1 text-muted">{op.op === "setLicense" ? "Waiting for the course owner." : "Waiting for the course owner or deputy."}</p>}
     </div>
   );
 }

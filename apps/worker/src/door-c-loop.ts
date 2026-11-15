@@ -359,7 +359,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
     if (key !== null) {
       await new SqlQueueStore(sql).insert({
         packageId: course.id, kind: "system", idem: undoKey(key), priority: 1, pusher: ev.pusher_login,
-        payload: { files, force: true, over: ev.after_sha!, line, summary: `Undo changes Alembic can't accept (pushed by ${who})` },
+        payload: { files, force: true, over: ev.after_sha!, line, summary: `Undo changes Alembic can't accept (made on GitHub by ${who})` },
       });
       await raiseUndone(key);
     }
@@ -371,7 +371,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
   // Files deleted on GitHub lose their status (SITE-TYPE-CONTRACT §7): a file added there later starts as a draft.
   if (dropStatus) {
     await new SqlQueueStore(sql).insert({ packageId: course.id, kind: "courseop", idem: `status:drop:${ev.after_sha}`, actorId: dropStatus.owner,
-      payload: { files: [], op: { op: "setStatus", paths: dropStatus.paths.slice(0, 1000), status: "draft", onlyIfGone: true }, summary: "Statuses of files deleted on GitHub dropped" } });
+      payload: { files: [], op: { op: "setStatus", paths: dropStatus.paths.slice(0, 1000), status: "draft", onlyIfGone: true }, summary: "Page statuses removed for pages deleted on GitHub" } });
   }
   async function raiseUndone(key: string) {
     await raise(sql, course!.id, `undo:${key}`, {
@@ -404,7 +404,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
 
   if (verdict.inform.length) {
     await raise(sql, course.id, `github-folder:${ev.after_sha}`, {
-      title: `Automation files (.github/) were changed on GitHub by ${who}; they don't run in a course repository and are never published`,
+      title: `Automation files (.github/) were changed on GitHub by ${who}; they don't run for a course and are never published`,
       pusher: who, materials: false,
     }, null);
   }
@@ -698,8 +698,8 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   };
   if (!differ || differ.length > MAX_RESTORE_FILES) {
     await report(title, `${differ ? `${differ.length} files differ` : "The course has too many files"}: too many to put back automatically. ${snap.tagged
-      ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”; restore it from History to bring it back.`
-      : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub: restore it from History soon, or ask Alembic support for help.`}`);
+      ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}” (Snapshots, on the course overview). Open it to see what changed since, and restore any page from its History.`
+      : `The course as it was is listed under Snapshots as “${snapshot}”, but Alembic couldn't keep a named copy of it on GitHub: restore the pages you need from their History soon, or ask Alembic support for help.`}`);
     return accept();
   }
   if (differ.length === 0) {
@@ -722,7 +722,7 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   });
   const kept = snap.tagged
     ? `Nothing is lost: the course as it was is kept as the snapshot “${snapshot}”, and what ${who} changed stays in History.`
-    : `The course as it was is listed in History as “${snapshot}”, but Alembic couldn't keep it as a named copy on GitHub, so its earlier versions may not stay there for good: ask Alembic support to keep them safe.`;
+    : `The course as it was is listed under Snapshots as “${snapshot}”, but Alembic couldn't keep a named copy of it on GitHub, so its earlier versions may not stay there for good: ask Alembic support to keep them safe.`;
   // The first rewrite's item already said so (L1); a rewrite of its own is said now.
   if (!prior) await report(`${title}; Alembic put them back`, `${files.length} file${files.length === 1 ? "" : "s"} restored. ${kept}`);
   await sayLater();
@@ -1245,15 +1245,15 @@ async function setAside(cfg: DoorCConfig, ev: Ev, why: string, rewrite: { lost: 
       detail: (!listed
         ? "Look at the course's History for its latest versions, or ask Alembic support for help."
         : listed.tagged
-          ? `Nothing is lost: the course as it was is kept as the snapshot “${listed.name}”; restore it from History to bring it back.`
-          : `The course as it was is listed in History as “${listed.name}”, but Alembic couldn't keep it as a named copy on GitHub: restore it from History soon, or ask Alembic support for help.`).slice(0, 900),
+          ? `Nothing is lost: the course as it was is kept as the snapshot “${listed.name}” (Snapshots, on the course overview). Open it to see what changed since, and restore any page from its History.`
+          : `The course as it was is listed under Snapshots as “${listed.name}”, but Alembic couldn't keep a named copy of it on GitHub: restore the pages you need from their History soon, or ask Alembic support for help.`).slice(0, 900),
       pusher: who, materials: false,
     }, null, true);
     return;
   }
   await raise(cfg.sql, rows[0].id, `set-aside:${ev.after_sha ?? ev.delivery_id}`, {
     title: "Changes made on GitHub couldn't be checked",
-    detail: `A push by ${ev.pusher_login ?? "someone"} couldn't be checked after several tries (${why.slice(0, 200)}). Look at the course's recent changes on GitHub, or ask for help.`,
+    detail: `Changes made on GitHub by ${ev.pusher_login ?? "someone"} couldn't be checked after several tries (${why.slice(0, 200)}). Look at the pages' History, or ask for help.`,
     pusher: ev.pusher_login ?? "someone", materials: false,
   }, null, true);
 }

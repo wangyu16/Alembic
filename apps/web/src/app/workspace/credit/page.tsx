@@ -62,6 +62,10 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
         credits available{granted > 0 ? ` · ${fmt(granted)} given to you` : ""}{paid > 0 ? ` · ${fmt(paid)} bought` : ""}
         {soonest ? ` · given credit expires from ${new Date(soonest).toLocaleDateString()}` : ""}
       </p>
+      <p className="mt-3 max-w-prose text-sm text-muted">
+        Credit pays for the course assistant. Whoever asks pays from their own credit: a request sets aside at most the
+        amount its size shows, and what it doesn&apos;t use comes back when it finishes.
+      </p>
       {debt > 0 ? (
         <p className="notice notice-warn mt-3">
           You owe {fmt(debt)} credits (a refunded payment, or a task that cost more than set aside). New AI tasks wait until it is cleared; buying credit clears it first.
@@ -81,7 +85,7 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
         ) : (
           <p className="mt-2 text-sm text-muted">Buying credit isn&apos;t available yet. Credit given by the Alembic team appears here.</p>
         )}
-        <p className="mt-2 text-xs text-muted">Payments go through Stripe. The price is fixed when the payment page opens. Bought credit doesn&apos;t expire.</p>
+        {canBuy ? <p className="mt-2 text-xs text-muted">Payments go through Stripe. The price is fixed when the payment page opens. Bought credit doesn&apos;t expire.</p> : null}
       </section>
 
       <section className="mt-8">

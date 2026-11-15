@@ -153,7 +153,7 @@ export default async function SuggestionsPage({ params, searchParams }: { params
                 </details>
                 {isOwner && !r.muted && r.author_id !== user.id ? <form action={muteAction.bind(null, packageId, r.author_id, true)}><SubmitButton className="underline text-sm" pending="Muting…">Mute {r.author}</SubmitButton></form> : null}
               </div>
-            ) : <p className="mt-3 text-sm text-muted">Waiting for the course owner.</p>}
+            ) : <p className="mt-3 text-sm text-muted">Waiting for the course owner or deputy.</p>}
           </li>
         ))}
       </ul>

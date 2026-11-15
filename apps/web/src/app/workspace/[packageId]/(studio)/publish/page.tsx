@@ -62,7 +62,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const lastRun = runs?.[0] as { status: string; results: { site?: { url?: string; error?: string; superseded?: boolean } } } | undefined;
   const site = siteView(lastRun);
   const c = await courseRepo(packageId);
-  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>This course&apos;s repository can&apos;t be reached right now.</p></main>;
+  if (!c) return <main className="mx-auto max-w-2xl p-6"><p>GitHub, where this course is kept, can&apos;t be reached right now. Please try again in a few minutes.</p></main>;
   const head = await c.repo.head();
   let manifest: ReturnType<typeof WorkingManifestV3Schema.parse>;
   try {

@@ -82,7 +82,7 @@ export function PackageActions({
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted">
           {isPublished
-            ? "Hide from workspace & unlist publicly? You can restore it."
+            ? "Hide it from your workspace and take it off Discover? You can restore it."
             : "Delete permanently? This can't be undone."}
         </span>
         <button

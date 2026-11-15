@@ -72,7 +72,7 @@ export default async function AdminPage() {
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h1 className="font-serif text-3xl tracking-tight text-ink">Admin &amp; operations</h1>
-          <p className="mt-1 text-muted">Study readiness — status, research export, reports.</p>
+          <p className="mt-1 text-muted">Health, AI credit, people, messages, the research export and reports.</p>
         </div>
 <span className="flex gap-1">
           <Link href="/admin/messages" className="btn btn-ghost btn-sm">
@@ -92,8 +92,8 @@ export default async function AdminPage() {
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
-          { label: "Packages", value: packages },
-          { label: "Listed (portal)", value: registrations },
+          { label: "Courses", value: packages },
+          { label: "Listed on Discover", value: registrations },
           { label: "Research events", value: events },
         ].map((s) => (
           <div key={s.label} className="panel p-4">
@@ -133,7 +133,6 @@ export default async function AdminPage() {
         <p className="mt-1 text-sm text-muted">
           {usage.totalCalls.toLocaleString()} calls · {usage.totalTokens.toLocaleString()} tokens
           ({usage.totalInputTokens.toLocaleString()} in / {usage.totalOutputTokens.toLocaleString()} out).
-          Per-user budgets are enforced live (M16); per-institution quotas are a follow-up.
         </p>
         <div className="mt-2 grid gap-4 sm:grid-cols-2">
           <div>
