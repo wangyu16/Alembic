@@ -124,7 +124,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <p className="max-w-2xl text-lg leading-relaxed text-muted">
           Hi {name} — your courses live here.
         </p>
-        <nav className="flex gap-4 text-sm" aria-label="Your account">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-label="Your account">
           <Link href="/workspace/credit" className="inline-block py-1 underline">AI credit</Link>
           <Link href="/workspace/settings" className="inline-block py-1 underline">Settings</Link>
           {/* Door F: the installed app (shown only where this browser can install it). */}

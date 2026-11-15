@@ -41,16 +41,17 @@ export default function FastPathPage() {
         <p>
           On the course overview, open <strong>Add chapters</strong>, paste the titles one
           per line, keep the box to start every document ticked, and press{" "}
-          <strong>Add</strong>. The {UNITS} are added at the end, their pages as drafts,
-          and appear after a few seconds (up to a minute when the course is busy). Only the course’s owner or deputy
-          sees this box.
+          <strong>Add</strong>. The new {UNITS} go at the end of the course, with their
+          pages as drafts. They appear after a few seconds (up to a minute when the course
+          is busy). Only the course’s owner or deputy sees this box.
         </p>
       </GuideSection>
 
       <GuideSection heading="3 · Start any missing documents">
         <p>
           A {UNIT} with documents not yet started shows a <strong>Start …</strong>{" "}
-          button for each. Press <strong>Start all</strong> to start them together.
+          button for each. Press <strong>Start all</strong> (it says how many) to start
+          them together.
         </p>
       </GuideSection>
 
@@ -76,9 +77,9 @@ export default function FastPathPage() {
         <p>
           Press <strong>Publish…</strong> in the bar. Press <strong>Mark chapter completed</strong>{" "}
           in each {UNIT}’s row you want public, or{" "}
-          <strong>Mark all … drafts completed</strong> for the whole course. Then press{" "}
+          <strong>Mark … website drafts completed</strong> for the whole course. Then press{" "}
           <strong>Publish</strong> once. Pages still in draft are left out; they join a
-          later Publish once they are completed.
+          later Publish once they are completed. Planning pages stay private either way.
         </p>
       </GuideSection>
 
@@ -86,8 +87,8 @@ export default function FastPathPage() {
         <p>
           When the Publish is done, the Publish page shows the course website’s
           address. Give it to your students. To update the website later, edit and
-          press <strong>Publish</strong> again: completed pages changed since the last
-          time are marked <em>goes up</em> on the Publish page.
+          press <strong>Publish</strong> again. On the Publish page, each completed page
+          you changed since the last Publish is labelled <em>goes up</em>.
         </p>
       </GuideSection>
 

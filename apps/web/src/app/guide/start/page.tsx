@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection, GuideShot } from "../_components/guide-page-shell";
-import { defaultLicence, firstPageDoc, LabelList, listText, planningDocs, requiredUnitDocs, slidesDoc, UNIT, UNITS, unitDocs } from "../_components/course-type";
+import { defaultLicence, firstPageDoc, LabelList, listText, offWebsiteDocs, planningDocs, requiredUnitDocs, slidesDoc, UNIT, UNITS, unitDocs } from "../_components/course-type";
 
 const unstarted = unitDocs.length - requiredUnitDocs.length;
 
@@ -24,6 +24,14 @@ export default function StartPage() {
           there, privately, in your own account, and every version you save is kept.
           Only what you choose to publish becomes public.
         </p>
+        {offWebsiteDocs.length ? (
+          <p>
+            Some pages of a course are for your own planning:{" "}
+            <LabelList labels={offWebsiteDocs.map((d) => d.label)} />. They stay
+            private: Publish never puts them on the website, even when you mark them
+            completed. Only you and the people you invite to the course see them.
+          </p>
+        ) : null}
         <p>
           Already know your course and want to set it all up at once? Take the{" "}
           <Link href="/guide/fast-path">fast path</Link> instead. Have a course on your
@@ -120,11 +128,22 @@ export default function StartPage() {
           People, Sources, Discover and this guide. The button at the left edge opens the{" "}
           <strong>Course outline</strong>, the list of every page.
         </p>
+        <p>
+          How the bar looks depends on the width of your screen. On a wide screen every
+          button has its name. On a narrower one (a tablet, or a small window), Go to,
+          Needs you and the Assistant show only their icons (a magnifier, a bell and a
+          sparkle); hold the pointer over one to see its name. On a phone, the bar keeps
+          only the <strong>⋯</strong> menu, which then also holds <strong>Go to…</strong>{" "}
+          and <strong>Publish…</strong>, and four tabs at the bottom of the screen take
+          you to the <strong>Course</strong>, the <strong>Page</strong>, the{" "}
+          <strong>Assistant</strong> and <strong>Needs you</strong>; the outline button
+          sits at the left of the bar.
+        </p>
         {unstarted > 0 ? (
           <p>
             If you did not tick the box in step 3, each {UNIT} has only{" "}
             <LabelList labels={requiredUnitDocs.map((d) => d.label)} />. Press{" "}
-            <strong>Start all {unstarted}</strong> to add the others. They appear after a
+            <strong>Start all</strong> (it says how many are missing) to add the others. They appear after a
             few seconds; the page refreshes by itself.
           </p>
         ) : null}
@@ -134,7 +153,8 @@ export default function StartPage() {
         <GuideSection heading="5 · Sketch the plan (10 minutes)">
           <p>
             Your course’s type has documents that plan the others:{" "}
-            <LabelList labels={planningDocs.map((d) => d.label)} />. Open them first.
+            <LabelList labels={planningDocs.map((d) => d.label)} />. They are for you and
+            stay private, never on the website. Open them first.
             Each already has headings to fill in; a few lines under each is plenty for
             now. You can come back to them at any time. When you write a page later,{" "}
             <strong>Beside</strong> (the two-panel button at the top of the page) shows its
@@ -211,7 +231,8 @@ export default function StartPage() {
           <strong>Publish…</strong>, where a table lists every {UNIT} with its pages and
           what the next Publish will do with each, and press{" "}
           <strong>Mark chapter completed</strong> in your {UNIT}’s row. A page you
-          leave as a draft stays off the website.
+          leave as a draft stays off the website, and planning pages stay off it
+          completed or not.
         </p>
         <GuideNote>
           <p>

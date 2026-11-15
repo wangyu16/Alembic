@@ -42,7 +42,9 @@ export default function WritingPage() {
           </li>
           <li>
             <strong>Share…</strong>: an address for a figure or a section (see{" "}
-            <Link href="/guide/sharing">Discover, sharing and adapting</Link>);
+            <Link href="/guide/sharing">Discover, sharing and adapting</Link>). It shows
+            only on a page that has a picture or a section heading (a line starting with{" "}
+            <code>##</code>), and not on a phone;
           </li>
           <li>
             the <strong>Page</strong> menu: when the page was last saved,{" "}

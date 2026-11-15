@@ -145,7 +145,9 @@ export default function AssistantPage() {
             What a good {UNIT} contains, and how the assistant checks it, comes from your
             course’s type, not from Alembic. When the type has a new release,{" "}
             <em>Course checks can be brought up to date</em> appears in Needs you, with
-            what the update usually costs.
+            what the update usually costs. Updating brings the assistant’s records about
+            your course, and its plans, to the new version, so its checks read the course
+            the way the new version expects; your pages’ text stays as it is.
           </p>
         </GuideNote>
       </GuideSection>

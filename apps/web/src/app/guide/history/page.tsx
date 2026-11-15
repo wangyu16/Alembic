@@ -17,15 +17,15 @@ export default function HistoryPage() {
       <GuideSection heading="Open a page's History">
         <p>
           On an open page, open the <strong>Page</strong> menu and choose{" "}
-          <strong>History</strong>. (It needs a connection.) The list shows the last
-          versions of the page, newest first:
+          <strong>History</strong>. (It needs a connection.) The list shows every version
+          of the page, newest first, 50 at a time:
         </p>
         <ul>
           <li><strong>When</strong> it was saved, in your time.</li>
           <li>
             <strong>Who</strong> saved it: a person, <em>the assistant, for</em> the
             person who asked, <em>edited on GitHub</em>, or <em>Alembic</em> itself (for
-            example, a page brought back from your computer).
+            example, when the course was created, or a page brought back from your computer).
           </li>
           <li>
             <strong>What</strong> happened: <em>Saved</em>, a restore, a suggestion
@@ -40,8 +40,9 @@ export default function HistoryPage() {
           alt="A page's History: a line saying restoring brings a version back as the newest one, then a table of versions with when, who and what, from and to choices for comparing, and a Restore button on each older version."
         />
         <p>
-          <strong>← Back to the document</strong> returns to the page. Older versions than
-          those listed stay in the course’s history in your GitHub account.
+          <strong>← Back to the document</strong> returns to the page. A page with more
+          than 50 versions has <strong>Older versions →</strong> under the list, and{" "}
+          <strong>← Newer versions</strong> to come back.
         </p>
       </GuideSection>
 

@@ -74,8 +74,11 @@ export default function Home() {
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           Every version of your course is kept, where each piece came from is
           recorded, and it’s published as a website{" "}
-          <em className="font-serif">you own</em> —{" "}
-          <span className="text-muted">with nothing technical to learn.</span>
+          <em className="font-serif">you own</em>.{" "}
+          <span className="text-muted">
+            You sign in with a free GitHub account, where your course is kept; Alembic
+            does the rest, so there is nothing technical to learn.
+          </span>
         </p>
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           You stay on the high ground —{" "}
@@ -121,7 +124,7 @@ export default function Home() {
           },
           {
             term: "Works offline",
-            def: "Install it as an app. Courses kept on your device open and edit without a connection, and catch up when you're back.",
+            def: "Install it as an app where your browser offers it. Courses kept on your device open and edit without a connection, and catch up when you're back.",
             icon: <DropIcon />,
           },
           {

@@ -24,6 +24,8 @@ export const sectionDocs = unitDocs.filter((d) => d.edits === "sections");
 /** Documents that plan others (a "plans" relation in the definition), in definition order. */
 const planning = new Set((def.relations ?? []).filter((r) => r.kind === "plans").map((r) => r.from));
 export const planningDocs = unitDocs.filter((d) => planning.has(d.id));
+/** Documents the type keeps off the website (`website: false`): the course keeps them for planning; Publish never puts them up. */
+export const offWebsiteDocs = def.documents.filter((d) => d.website === false);
 /** The first unit document in plain text that plans nothing (a reading page), and the first slide deck: for walkthroughs. */
 export const firstPageDoc = unitDocs.find((d) => d.format === "md" && !planning.has(d.id));
 export const slidesDoc = unitDocs.find((d) => d.format === "slides");
@@ -72,7 +74,7 @@ export function UnitDocsTable() {
                   <span key={d.id}>
                     {i ? ", " : ""}
                     {d.label}
-                    {d.required ? " (always started)" : ""}
+                    {d.required && d.website === false ? " (always started; private, never on the website)" : d.required ? " (always started)" : d.website === false ? " (private, never on the website)" : ""}
                   </span>
                 ))}
               </td>

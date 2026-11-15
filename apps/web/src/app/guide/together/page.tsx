@@ -154,9 +154,10 @@ export default function TogetherPage() {
             <Link href="/guide/sharing">Discover, sharing and adapting</Link>).
           </li>
           <li>
-            <strong>Course checks can be brought up to date</strong>: your course’s
-            type has a new release; <strong>Start the update</strong> or{" "}
-            <strong>Not now</strong>.
+            <strong>Course checks can be brought up to date</strong>: the assistant has a
+            newer version of its course checks; updating brings its records about the
+            course to that version and leaves your text as it is.{" "}
+            <strong>Start the update</strong> or <strong>Not now</strong>.
           </li>
         </ul>
         <p>

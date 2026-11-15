@@ -285,7 +285,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       {!shown ? (
         <>
           <p className="mt-1 text-sm text-muted">
-            Hand the course to your computer to work on it there with Coursewerk. You get one zipped folder, with the
+            Hand the course to your computer to work on it there, in your own editor or with your course type’s tools. You get one zipped folder, with the
             sources you uploaded beside it. Everyone can keep editing here; the assistant waits until the course comes back.
           </p>
           <button type="button" className="btn btn-primary btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>

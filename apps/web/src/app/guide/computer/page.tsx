@@ -12,7 +12,7 @@ export default function ComputerPage() {
     <GuidePageShell
       slug="computer"
       title="Working on your computer"
-      lede="Some work is easier on your own computer, for example with Coursewerk, your course type's own tools. A course made there can come into Alembic in one step, and a course in Alembic can go to your computer and come back."
+      lede="Some work is easier on your own computer, in your own editor or with your course type's own tools. A course made there can come into Alembic in one step, and a course in Alembic can go to your computer and come back."
     >
       <GuideSection heading="Bring in a course from my computer">
         <p>For a course you made on your computer, as one zipped folder:</p>

@@ -25,6 +25,7 @@ function useSuggesting(): boolean {
   return useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => suggesting, () => false);
 }
 const listeners = new Set<() => void>();
+const noop = () => () => {};
 const emit = () => listeners.forEach((f) => f());
 /** Ask the browser to keep Alembic's storage, once more now that it is an app; a refusal is said by the calm note. */
 export async function askToKeepStorageAsApp(): Promise<void> {
@@ -123,6 +124,16 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
   // something (hands-on re-check 2026-11-12: a click that showed nothing).
   const [steps, setSteps] = useState<InstallWay | null>(null);
   const suggestionShown = useSuggesting();
+  const mounted = useSyncExternalStore(noop, () => true, () => false);
+  // Where install would be offered but this browser has no way (and this isn't the app already): one short line says
+  // so, rather than the place being silently empty (blind read 2026-11-15).
+  if (way === "none" && !steps && look !== "primary" && mounted && !runningAsApp()) {
+    return (
+      <p className={look === "menu" ? "px-2 py-1.5 text-xs text-muted" : "py-1 text-xs text-muted"} data-testid="install-unavailable">
+        Install as an app: this browser doesn’t offer it right now (it may be installed already). Alembic works the same here.
+      </p>
+    );
+  }
   if ((way === "none" || (look === "link" && suggestionShown)) && !steps) return null;
   const click = async () => {
     if (way === "prompt") {

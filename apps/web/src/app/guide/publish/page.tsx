@@ -75,16 +75,18 @@ export default function PublishPage() {
             what Publish will do with it: <em>goes up</em>, <em>on the website</em>,{" "}
             <em>draft: not on the website</em>,{" "}
             <em>draft: the website keeps the published version</em>, or{" "}
-            <em>comes off the website</em>; pages your course’s type keeps off the
-            website say <em>not for the website</em>. A {UNIT} with everything already on
+            <em>comes off the website</em>. Planning pages, which your course’s type
+            keeps off the website, say <em>planning: private, not for the website</em>:
+            they stay private, completed or not. A {UNIT} with everything already on
             the website shows one quiet line. Pages for the whole course are in the row{" "}
             <em>The course</em>.
           </li>
           <li>
             <strong>Mark chapter completed</strong> (or <strong>Mark … more
-            completed</strong>) marks that {UNIT}’s drafts completed in one click.
-            The owner or deputy also sees <strong>Mark all … drafts completed</strong>{" "}
-            for the whole course.
+            completed</strong>) marks that {UNIT}’s website drafts completed in one
+            click. The owner or deputy also sees{" "}
+            <strong>Mark … website drafts completed</strong> for the whole course.
+            Planning pages are marked completed from the page itself.
           </li>
           <li>
             To set one page back to draft, or take it off the website, open the page

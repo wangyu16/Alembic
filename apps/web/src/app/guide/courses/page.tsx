@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
-import { defaultLicence, FIRST_UNIT, LabelList, licences, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
+import { defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
 
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
@@ -108,14 +108,24 @@ export default function CoursesPage() {
           <p>
             Documents for the whole course rather than one {UNIT}:{" "}
             <LabelList labels={siteDocs.map((d) => d.label)} />.
+            {siteDocs.some((d) => d.required) && siteDocs.some((d) => !d.required) ? (
+              <>
+                {" "}Every course starts with{" "}
+                <LabelList labels={siteDocs.filter((d) => d.required).map((d) => d.label)} />; the
+                others show under <strong>Course-wide files</strong> once the course has
+                them (for example, a course brought in from your computer).
+              </>
+            ) : null}
           </p>
         ) : null}
         <GuideNote>
           <p>
             Every page you mark completed appears on your public website after the
-            next Publish. Don’t put anything students must not see in such a
-            page: only files in the <strong>Private</strong> part of the course stay
-            private, because of where they are (see{" "}
+            next Publish, except the planning pages your course’s type keeps off it
+            {offWebsiteDocs.length ? <> (<LabelList labels={offWebsiteDocs.map((d) => d.label)} />)</> : null}.
+            Don’t put anything students must not see in a page for the website: only
+            files in the <strong>Private</strong> part of the course stay private, because
+            of where they are (see{" "}
             <Link href="/guide/publish">Publishing and your website</Link>).
           </p>
         </GuideNote>
@@ -132,15 +142,19 @@ export default function CoursesPage() {
             owner, deputy or co-author (see <Link href="/guide/together">Working together</Link>).
           </li>
           <li>
-            Three cards: <strong>Pages completed</strong> (how many of all),{" "}
-            <strong>Website</strong> (its address and when it was last published) and{" "}
+            Three cards: <strong>Website pages completed</strong> (how many of the pages
+            meant for the website are completed; planning pages are counted on their own
+            line below it),{" "}
+            <strong>Website</strong> (once published, <strong>open the website</strong> and
+            when it was last published; then <strong>Publish…</strong>) and{" "}
             <strong>Assistant</strong> (<strong>Ask about the whole course</strong>).
           </li>
           <li>
-            The {UNITS}, numbered in order, each with how many of its pages are completed
-            and its documents, each marked completed or draft. A document not yet started
-            has a <strong>Start</strong> button, and <strong>Start all</strong> appears when
-            more than one is missing.
+            The {UNITS}, numbered in order, each with how many of its website pages are
+            completed and its documents, each marked completed or draft
+            {offWebsiteDocs.length ? <>; planning pages are marked <em>private</em></> : null}.
+            A document not yet started has a <strong>Start</strong> button, and{" "}
+            <strong>Start all</strong> (with how many) appears when more than one is missing.
           </li>
           <li>
             <strong>Work on it on your computer</strong> (owner only; see{" "}
@@ -152,8 +166,9 @@ export default function CoursesPage() {
             <Link href="/guide/history">History, snapshots and restore</Link>).
           </li>
           <li>
-            <strong>Course-wide files</strong> and <strong>Instructor only</strong>: the
-            documents for the whole course, and the private ones.
+            <strong>Course-wide files</strong>: the documents for the whole course. When
+            the course has private pages (in its <em>Private</em> part), they are listed
+            under <strong>Instructor only</strong>.
           </li>
         </ul>
         <p>
@@ -186,8 +201,13 @@ export default function CoursesPage() {
             bring the bars back.
           </li>
           <li>
-            On a phone, four tabs at the bottom take their place: <strong>Course</strong>,{" "}
-            <strong>Page</strong>, <strong>Assistant</strong> and <strong>Needs you</strong>.
+            The bar changes with the width of the screen. Wide: every button has its name.
+            Narrower (a tablet, a small window): Go to, Needs you and the Assistant show
+            only their icons; hold the pointer over one for its name. On a phone the bar
+            keeps the outline button and the <strong>⋯</strong> menu, which then also
+            holds <strong>Go to…</strong> and <strong>Publish…</strong>; four tabs at the
+            bottom take you to the <strong>Course</strong>, the <strong>Page</strong>, the{" "}
+            <strong>Assistant</strong> and <strong>Needs you</strong>.
           </li>
         </ul>
       </GuideSection>

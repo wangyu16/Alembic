@@ -23,7 +23,7 @@ export default function SharingPage() {
         </p>
         <p>
           Each course has <strong>Visit site</strong> (its website),{" "}
-          <strong>Adapt</strong> and <strong>Report</strong>. Its page on Alembic lists
+          <strong>Adapt →</strong> and <strong>Report</strong>. Its page on Alembic lists
           what’s inside, <strong>How to cite</strong> it, the courses it was adapted
           from or into, and the source files it was published from.
         </p>
@@ -36,7 +36,8 @@ export default function SharingPage() {
 
       <GuideSection heading="Share a figure or a section">
         <p>
-          On an open page, press <strong>Share…</strong> at the top. It lists the
+          On an open page, press <strong>Share…</strong> at the top. (It shows only on a
+          page with a picture or a section heading, and not on a phone.) It lists the
           page’s figures and sections. Press <strong>Share</strong> beside one: it
           gets a permanent address of its own that credits your course, and appears under{" "}
           <strong>Shared files</strong> on Discover. <strong>link</strong> copies the
@@ -63,15 +64,16 @@ export default function SharingPage() {
       <GuideSection heading="Adapt a whole course">
         <ol>
           <li>
-            On a course’s page on Discover, press{" "}
+            On Discover, press <strong>Adapt →</strong> beside the course (or on its
+            page): it goes to <strong>Adapt this course</strong>, where you press{" "}
             <strong>Adapt the whole course</strong>. Or, on your Workspace, open{" "}
             <strong>Adapt a published course</strong>, paste the course’s website
             address or its Alembic link, and press <strong>Find it</strong>.
           </li>
           <li>
-            Check the title of your copy and press <strong>Adapt this course</strong>
-            (the first time, <strong>Connect GitHub and adapt</strong>). It takes up to a
-            minute.
+            Your Workspace opens with the course found. Check the title of your copy and
+            press the button <strong>Adapt this course</strong> (the first time,{" "}
+            <strong>Connect GitHub and adapt</strong>). It takes up to a minute.
           </li>
         </ol>
         <p>

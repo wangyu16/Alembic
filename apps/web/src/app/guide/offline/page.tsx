@@ -18,7 +18,10 @@ export default function OfflinePage() {
         <p>
           Installing is optional, and works in most browsers. Open the <strong>⋯</strong>{" "}
           menu in a course, or look under the title of your Workspace, and choose{" "}
-          <strong>Install as an app</strong>. Alembic shows the steps for your device:
+          <strong>Install as an app</strong>. Some browsers (Firefox on a computer, for
+          example) have no way to install a website as an app; there, the same place
+          says so instead, and Alembic works the same in the browser. Alembic shows the
+          steps for your device:
         </p>
         <ul>
           <li>
