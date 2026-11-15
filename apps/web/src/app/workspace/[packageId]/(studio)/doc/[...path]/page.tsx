@@ -43,9 +43,11 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   const text = await c.repo.readFile(head, path);
   if (text === null) redirect(`/workspace/${packageId}/course`);
   const version = await recordDocVersion(packageId, path, text, head);
-  // When this page was last saved to the course from the workspace (the newest sync of it that landed); a change made
-  // elsewhere (on GitHub) has no time here, and the Page menu then just says it is saved.
-  const savedRow = (await directDb()?.query<{ at: string }>(
+  // When this page's newest version landed in the course: the same source as History's newest row (its newest
+  // version in the course, however it came: saved here, brought back from a computer, restored, the assistant;
+  // blind read 2). If GitHub can't list it right now, the newest save from the workspace that landed.
+  const newest = await c.client.listCommits({ owner: c.owner, repo: c.name }, { path, perPage: 1, sha: head }).catch(() => null);
+  const savedRow = newest?.[0] ? { at: newest[0].date } : (await directDb()?.query<{ at: string }>(
     `select finished_at as at from public.write_queue
       where package_id = $1 and kind = 'sync' and status = 'done' and payload->'files' @> jsonb_build_array(jsonb_build_object('path', $2::text))
       order by finished_at desc limit 1`, [packageId, path]).catch(() => null))?.rows[0];
