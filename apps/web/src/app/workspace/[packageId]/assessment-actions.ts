@@ -12,18 +12,13 @@ import {
 import {
   listQuestionItems,
   listQuestionTemplates,
-  loadQuestionTemplate,
   writeThrough,
   CommitFailedError,
   CommitUnavailableError,
 } from "@alembic/package-ops";
-import { generateQuestions } from "@alembic/ai-assist";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
-import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, AIPlainError } from "@/lib/ai";
-import { recordChange } from "@/lib/changes";
 
 async function requireUser() {
   const supabase = await createSupabaseServerClient();
@@ -32,13 +27,6 @@ async function requireUser() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
   return { supabase, user };
-}
-
-function friendly(e: unknown): string {
-  if (e instanceof AIPlainError) return e.message;
-  return e instanceof Error && e.message.includes("not configured")
-    ? "AI isn't configured yet on this deployment."
-    : "The request didn't complete. Please try again.";
 }
 
 export interface AssessmentActionResult {
@@ -108,66 +96,6 @@ export async function saveTemplateAction(
       return { ok: false, error: e.message };
     }
     return { ok: false, error: "Couldn't save the template. Please try again." };
-  }
-}
-
-/**
- * Generate question ITEMS from a template with AI and route each into the
- * Tier-3 review queue (assessments are itemized review — never auto-applied).
- * The generated answer travels in the change detail; on accept (change-actions)
- * the item is written public and the answer key private.
- */
-export async function generateItemsAction(
-  packageId: string,
-  templateId: string,
-  count: number,
-): Promise<AssessmentActionResult> {
-  const { supabase, user } = await requireUser();
-  const store = new SupabaseSandboxStore(supabase);
-  const events = supabaseEventLogger(supabase);
-  try {
-    const template = await loadQuestionTemplate(store, packageId, templateId);
-    if (!template) return { ok: false, error: "That template no longer exists." };
-    const record = await store.getPackage(packageId);
-    const provider = governedProvider(supabase, {
-      userId: user.id,
-      packageId,
-      kind: "assessment-item",
-    });
-    const { items } = await generateQuestions(provider, {
-      template,
-      count: Math.min(Math.max(count, 1), 10),
-      courseTitle: record?.title,
-    });
-    for (const item of items) {
-      await recordChange(supabase, {
-        packageId,
-        userId: user.id,
-        tier: 3, // assessment-edit / answer-key — mandatory itemized review
-        kind: "assessment-edit",
-        summary: `Question (${template.difficulty}): ${item.stem.slice(0, 80)} — answer: ${item.answer.slice(0, 40)}`,
-        detail: {
-          templateId,
-          stem: item.stem,
-          choices: item.choices,
-          objectiveIds: item.objectiveIds,
-          answer: item.answer,
-          rationale: item.rationale,
-        },
-        status: "pending",
-      });
-      await events.log({
-        type: "review.queued",
-        userId: user.id,
-        packageId,
-        detail: { kind: "assessment-edit" },
-        occurredAt: new Date().toISOString(),
-      });
-    }
-    revalidatePath(`/workspace/${packageId}`);
-    return { ok: true, queued: items.length };
-  } catch (e) {
-    return { ok: false, error: friendly(e) };
   }
 }
 

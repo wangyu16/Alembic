@@ -27,10 +27,9 @@ export interface BuildResult {
 
 /**
  * Tier-B coherence-agent run (Roadmap Phase 3). The job *contract* is the
- * forward-compatible seam: today the agent runs in-process inside the web server
- * action (`runCoherenceAgentAction`), gated by the governed provider (rate limit
- * + per-user token budget). When the container worker tier matures, the SAME job
- * shape moves there — callers and the produced data (a `ProposedChangeSet` routed
+ * forward-compatible seam: the web's in-process action that ran it was removed
+ * with the other uncalled AI actions (2026-11-15, ledger-v3 §11). When the
+ * container worker tier matures, the SAME job shape moves there — callers and the produced data (a `ProposedChangeSet` routed
  * into the Tier-2 review queue) don't change. No parallel write path.
  */
 export interface AgentRunJob {

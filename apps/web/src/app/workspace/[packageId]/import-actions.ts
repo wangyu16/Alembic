@@ -8,14 +8,11 @@ import {
   parseImportedMarkdown,
   reconcileImportedBlocks,
 } from "@alembic/package-ops";
-import { restructureToBlocks } from "@alembic/ai-assist";
 import { getKind } from "@alembic/carriers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, AIPlainError } from "@/lib/ai";
-import { recordChange } from "@/lib/changes";
 import { writeChanges, writeErrorMessage } from "./write-changes";
 import { prepareStudyGuide } from "./import-prepare";
 
@@ -117,44 +114,5 @@ export async function importFileAction(
     // (and promises nothing was changed) — don't flatten it into the generic
     // "try again". Everything else keeps the original catch-all message.
     return { ok: false, error: writeErrorMessage(e) ?? "Couldn't import that file. Please try again." };
-  }
-}
-
-export interface RestructureResult {
-  ok: boolean;
-  error?: string;
-}
-
-/**
- * Lossy import (M12.3): restructure pasted/foreign text into study-guide
- * sections with AI, enqueued as a Tier-2 review (never applied directly).
- */
-export async function restructureImportAction(
-  packageId: string,
-  text: string,
-  activePath: string,
-): Promise<RestructureResult> {
-  const { supabase, user } = await requireUser();
-  if (!text.trim()) return { ok: false, error: "Paste some text to restructure." };
-  try {
-    const record = await new SupabaseSandboxStore(supabase).getPackage(packageId);
-    const provider = governedProvider(supabase, { userId: user.id, packageId, kind: "import-blocks" });
-    const { blocks } = await restructureToBlocks(provider, { text, context: record?.title });
-    if (blocks.length === 0) return { ok: false, error: "Couldn't find any sections in that text." };
-    await recordChange(supabase, {
-      packageId,
-      userId: user.id,
-      tier: 2,
-      kind: "import-blocks",
-      summary: `Import: ${blocks.length} restructured section${blocks.length === 1 ? "" : "s"}`,
-      detail: { path: activePath, blocks },
-      status: "pending",
-    });
-    await supabaseEventLogger(supabase).log({ type: "review.queued", userId: user.id, packageId, detail: { kind: "import-blocks", sections: blocks.length }, occurredAt: new Date().toISOString() });
-    revalidatePath(`/workspace/${packageId}`);
-    return { ok: true };
-  } catch (e) {
-    if (e instanceof AIPlainError) return { ok: false, error: e.message };
-    return { ok: false, error: "Couldn't restructure the text. Please try again." };
   }
 }

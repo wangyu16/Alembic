@@ -351,14 +351,18 @@ streamed through the gateway (round 1, M2).
 | Caller | Kind (routing) | Reached from |
 |---|---|---|
 | `edit/edit-actions.ts` `proposeEditAction` | `editor-ai-edit` or the op's `routingKind` | **live:** the classic editor (`/edit`, v2 courses): hosted in-file editors' AI menu, the AI popover, selection asks |
-| `ai-actions.ts` `draftSectionAction` | `draft-section` | no UI caller |
-| `integrity-actions.ts` `proofreadChapterAction` | `spelling-grammar` | no UI caller |
-| `agent-actions.ts` `runCoherenceAgentAction` | `coherence-agent` | no UI caller |
-| `a11y-actions.ts` `suggestA11yFixAction` | `a11y-fix` | no UI caller |
-| `asset-actions.ts` `suggestStructureAltTextAction` | `a11y-fix` | `ketcher-editor.tsx`, itself imported nowhere |
-| `import-actions.ts` `restructureImportAction` | `import-blocks` | no UI caller |
-| `planning-actions.ts` `outlineFromPlanAction` | `draft-section` | no UI caller |
-| `assessment-actions.ts` `generateItemsAction` | `assessment-item` | no UI caller |
+| `ai-actions.ts` `draftSectionAction` | `draft-section` | **removed 2026-11-15** (no caller) |
+| `integrity-actions.ts` `proofreadChapterAction` | `spelling-grammar` | **removed 2026-11-15** (no caller) |
+| `agent-actions.ts` `runCoherenceAgentAction` | `coherence-agent` | **removed 2026-11-15** (no caller) |
+| `a11y-actions.ts` `suggestA11yFixAction` | `a11y-fix` | **removed 2026-11-15** (no caller) |
+| `asset-actions.ts` `suggestStructureAltTextAction` | `a11y-fix` | `ketcher-editor.tsx`, itself imported nowhere; **removed 2026-11-15** with it |
+| `import-actions.ts` `restructureImportAction` | `import-blocks` | **removed 2026-11-15** (no caller) |
+| `planning-actions.ts` `outlineFromPlanAction` | `draft-section` | **removed 2026-11-15** (no caller) |
+| `assessment-actions.ts` `generateItemsAction` | `assessment-item` | **removed 2026-11-15** (no caller) |
+
+Only `proposeEditAction` remains: the eight without a caller were removed on 2026-11-15
+(their files `ai-actions.ts`, `integrity-actions.ts`, `agent-actions.ts` and
+`ketcher-editor.tsx` deleted; the others keep their non-AI actions).
 
 v3 courses have no quick asks yet (the carriers' `hooks.ai` is absent until
 C4 §7 wires it). The worker's contact triage uses `providerFromEnv`
