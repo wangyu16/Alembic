@@ -147,7 +147,9 @@ export default function AssistantPage() {
             <em>Course checks can be brought up to date</em> appears in Needs you, with
             what the update usually costs. Updating brings the assistant’s records about
             your course, and its plans, to the new version, so its checks read the course
-            the way the new version expects; your pages’ text stays as it is.
+            the way the new version expects; your pages’ text stays as it is. It’s
+            optional: it uses credits because the assistant does the work, and with{" "}
+            <strong>Not now</strong> the assistant keeps helping as it does today.
           </p>
         </GuideNote>
       </GuideSection>

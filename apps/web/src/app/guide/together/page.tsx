@@ -156,8 +156,9 @@ export default function TogetherPage() {
           <li>
             <strong>Course checks can be brought up to date</strong>: the assistant has a
             newer version of its course checks; updating brings its records about the
-            course to that version and leaves your text as it is.{" "}
-            <strong>Start the update</strong> or <strong>Not now</strong>.
+            course to that version and leaves your text as it is. Optional, and it uses
+            credits (the assistant does the work): <strong>Start the update</strong> or{" "}
+            <strong>Not now</strong>.
           </li>
         </ul>
         <p>

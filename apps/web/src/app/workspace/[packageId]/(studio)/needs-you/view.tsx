@@ -117,7 +117,13 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                     : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
                     : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
                   {i.kind === "update" && i.payload?.from === "course-type"
-                    ? <p className="mt-1 text-muted">The assistant has a newer version of its course checks. Updating brings the assistant’s records about this course, and its plans, to that version, so its checks and help read the course the way the new version expects. Your pages’ text stays as it is; a plan that needs your OK comes to you as a question. Until then the assistant keeps working, but its checks may not match the course. It runs as one assistant task, at the cost on the button.</p>
+                    ? <div className="mt-1 space-y-1 text-muted">
+                        {/* D5 in a teacher's words (blind read 2): what improves, optional, what it costs and why, and what if ignored. */}
+                        <p>The assistant has a newer version of the checks it runs on courses like this one. Updating lets it read your course again with them, so its checks and suggestions follow the newer version.</p>
+                        <p><span className="text-ink">It’s optional.</span> Your pages stay exactly as they are: anything the assistant would change comes to you here as a question first.</p>
+                        <p>It uses credits because the assistant does the work, reading through the course as one task. The amount by the button is set aside when it starts; what isn’t used comes back.</p>
+                        <p>If you choose Not now, nothing breaks: the assistant keeps helping as it does today, only its checks may miss what the newer version would catch. The offer comes back with the next version.</p>
+                      </div>
                     : i.payload?.detail ? <p className="mt-1 text-muted">{itemText(computerForViewer(i.payload.detail, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs)}{i.kind === "both-changed" && (i.payload as { at?: string }).at ? <> · <LocalTime at={(i.payload as { at: string }).at} /></> : null}</p> : null}
                   {i.kind === "suggestion" && i.payload?.from === "adopter" && i.payload.paths?.length ? (
                     // The pages by their titles, never file paths (blind round A M3).
