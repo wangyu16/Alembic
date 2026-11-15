@@ -33,7 +33,7 @@ export const NEEDS_YOU_LABEL: Record<NeedsYouKind, string> = {
   update: "Update available",
   ready: "Ready to publish",
   credit: "AI credit running low",
-  "method-version": "New method version",
+  "method-version": "Course checks can be updated",
   reconnect: "Reconnect your GitHub account",
 };
 

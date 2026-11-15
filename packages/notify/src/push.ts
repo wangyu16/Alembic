@@ -35,7 +35,7 @@ export const PUSH_KIND_WORDS: Record<NeedsYouKind, string> = {
   update: "an update available",
   ready: "ready to publish",
   credit: "AI credit running low",
-  "method-version": "a new method version",
+  "method-version": "course checks that can be updated",
   reconnect: "please reconnect your GitHub account",
 };
 

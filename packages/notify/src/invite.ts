@@ -13,10 +13,11 @@ export interface InviteInput {
 }
 
 export function buildInvitation(i: InviteInput): Email {
-  const until = i.expiresAt.toISOString().slice(0, 10);
+  const until = i.expiresAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
   const subject = `${i.inviterName} invited you to work on “${i.courseTitle}”`;
   const lines = [
     `${i.inviterName} invited you to be a co-author of “${i.courseTitle}” on Alembic.`,
+    "As a co-author you write the course's pages with them and mark pages completed; they publish the course website.",
     "",
     `Accept: ${i.acceptUrl}`,
     "",
@@ -25,6 +26,7 @@ export function buildInvitation(i: InviteInput): Email {
   ];
   const html = [
     `<p>${esc(i.inviterName)} invited you to be a co-author of “${esc(i.courseTitle)}” on Alembic.</p>`,
+    `<p>As a co-author you write the course's pages with them and mark pages completed; they publish the course website.</p>`,
     `<p><a href="${esc(i.acceptUrl)}">Accept the invitation</a></p>`,
     `<p>You sign in with your GitHub account. The invitation works until ${esc(until)}.</p>`,
     `<p style="color:#666;font-size:12px">If you weren't expecting this, you can ignore it.</p>`,

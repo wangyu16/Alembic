@@ -53,7 +53,8 @@ describe("buildInvitation", () => {
     const e = buildInvitation({ invitationId: "inv1", to: "b@example.org", inviterName: "Ada", courseTitle: "Chem <1>", role: "co-author", acceptUrl: "https://a/accept?t=x", expiresAt: new Date("2026-11-10T00:00:00Z") });
     expect(e.subject).toContain("Ada invited you");
     expect(e.html).toContain("Chem &lt;1&gt;");
-    expect(e.text).toContain("until 2026-11-10");
+    expect(e.text).toContain("until November 10, 2026");
+    expect(e.text).toContain("they publish the course website");
     expect(e.idempotencyKey).toBe("invite:inv1");
   });
 });
