@@ -9,8 +9,10 @@ import { setDocStatusAction } from "./status-actions";
  * A page's status, always in sight in the bar: the badge opens its changes (Draft or Completed; for the owner or
  * deputy, take it off the website or bring it back). Shown at once; saved in the background (no reload of the editor).
  */
-export function StatusControl({ packageId, path, status: initial, published, canEdit, lead, editReturnsToDraft = false }: {
+export function StatusControl({ packageId, path, status: initial, published, canEdit, lead, editReturnsToDraft = false, planning = false }: {
   packageId: string; path: string; status: FileStatus; published: boolean; canEdit: boolean; lead: boolean; editReturnsToDraft?: boolean;
+  /** A planning page: the course type keeps it off the website, completed or not (blind read 2: say so by its status). */
+  planning?: boolean;
 }) {
   const [status, setStatus] = useState(initial);
   const [note, setNote] = useState<string | null>(null);
@@ -36,6 +38,9 @@ export function StatusControl({ packageId, path, status: initial, published, can
       <span className={`badge hidden sm:inline-flex ${status === "completed" ? "badge-ok" : status === "withdrawn" ? "badge-warn" : ""}`}>{word}</span>
       <span aria-hidden className={`size-2.5 rounded-full sm:hidden ${status === "completed" ? "bg-ok" : status === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
       <span className="sr-only sm:hidden">{word}</span>
+      {/* In the bar's room: "private" on a tablet, the whole phrase from a laptop up; always in the menu. */}
+      {planning ? <span className="ml-1 hidden whitespace-nowrap text-xs text-muted sm:inline" title="A planning page: kept private, never on the website"><span className="lg:hidden">private</span><span className="hidden lg:inline">private: not for the website</span></span> : null}
+      {planning ? <span className="sr-only sm:hidden">, private: not for the website</span> : null}
     </>
   );
   const item = "rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated disabled:opacity-60";
@@ -55,6 +60,7 @@ export function StatusControl({ packageId, path, status: initial, published, can
           </summary>
           <div className="panel absolute right-0 z-50 mt-1 flex w-60 flex-col gap-0.5 p-1.5 text-sm shadow-lg">
             <p className="px-2 py-1 text-xs text-muted sm:hidden">This page: {word}</p>
+            {planning ? <p className="px-2 py-1 text-xs text-muted">A planning page: private, not for the website. Completed or draft, it stays off the website.</p> : null}
             {actions}
             {editReturnsToDraft && status === "completed" ? <p className="px-2 py-1 text-xs text-muted">An edit makes it a draft again (a course option).</p> : null}
           </div>

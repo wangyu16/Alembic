@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canWritePath, isPage, normalizePath, statusOf, type StatusMap } from "@alembic/package-contract";
+import { canWritePath, isOnWebsite, isPage, normalizePath, statusOf, type StatusMap } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { pendingStatus } from "@/lib/pending-status";
 import { relatedDocs } from "@/lib/related-docs";
@@ -102,7 +102,8 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
             <h1 className="sr-only">{docTitle(text) ?? path}</h1>
             {isPage(path) ? (
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
-                canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft} />
+                canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}
+                planning={!isOnWebsite(path)} />
             ) : null}
             <BesideMenu packageId={packageId} from={path} related={relatedDocs(path, (x) => tree.entries.some((e) => e.path === x))} />
             <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />

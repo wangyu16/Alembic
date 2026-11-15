@@ -185,12 +185,14 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
           const pages = items.filter((x) => isPage(x.path) && isOnWebsite(x.path));
           const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
+          // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
+          const planDrafts = items.filter((x) => isPage(x.path) && !isOnWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
           return (
             <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
               <div className="flex items-baseline gap-2">
                 <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
                 <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
-                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed`}>{done === pages.length ? "all completed" : `${done} of ${pages.length}`}</span> : null}
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length}`}</span> : null}
               </div>
               {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
               <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
