@@ -128,13 +128,18 @@ describe("fork time is linear (loop r4, HIGH-2)", () => {
     let text = `## A${formatBlockMarker("blk-aaaaaaaa1")}\n\n${ticks}\n\n${links}\n\n${dataUri}\n`;
     while (text.length < 2_000_000) text += `${"word ".repeat(200)}#blk-aaaaaaaa1 \`code\`\n`;
     const html = `<!doctype html><html><body>${dataUri}<pre>${ticks}</pre></body></html>`;
-    const t0 = performance.now();
-    const r = fork([
-      ["study-guide/ch1.md", text],
+    const files = (ch1: string): Array<[string, string]> => [
+      ["study-guide/ch1.md", ch1],
       ["study-guide/ch2.md", `## B${formatBlockMarker("blk-aaaaaaaa1")}\n`],
       ["materials/photo.jpg", photo],
       ["slides/deck.slides.html", html],
-    ]);
+    ];
+    // The first call's one-time costs (orz-markdown's parser, built on the first split since A5, and the first
+    // compilation of the scans) are not the claim: warm up once on a text of the same shape, not the same text
+    // (the section split of a text is cached, and the timed call must split its own).
+    fork(files(`${text}warm\n`));
+    const t0 = performance.now();
+    const r = fork(files(text));
     const ms = performance.now() - t0;
     expect(ms).toBeLessThan(1000);
     expect(get(r, "materials/photo.jpg")).toBe(photo);

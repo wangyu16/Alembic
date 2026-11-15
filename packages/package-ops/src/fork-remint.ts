@@ -46,8 +46,10 @@
  *     `parseStudyGuide` use; A5 audit L2): fenced and indented code blocks at
  *     any depth (lists, quotes, containers; an indented closing fence closes,
  *     a longer fence holds shorter ones, an unclosed fence runs to the end),
- *     and inline code spans, which may run over several lines of one
- *     paragraph. In the HTML outside a carrier's source, code is `<code>` /
+ *     and inline code spans, read only inside the parser's inline ranges (a
+ *     paragraph, which they may cross lines of, a heading, each table cell;
+ *     never in a math block, a `:::` line or an HTML block or comment; A5
+ *     audit round 2 L2). In the HTML outside a carrier's source, code is `<code>` /
  *     `<pre>` elements (a `<code>` MENTIONED in markdown prose is not an
  *     element). Data files (JSON, CSV, …) have no code. A line
  *     `parseStudyGuide` reads as a section heading is never code (rule 1).
@@ -184,12 +186,10 @@ function htmlCodeSpans(text: string, lower: string, from: number, to: number, ho
   return out;
 }
 
-const LIST_ITEM = /^[ \t]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
-const ATX_OR_BREAK = /^(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
-
 /**
- * Inline code spans in one paragraph [`from`, `to`): a run of N backticks up
- * to the next run of exactly N (CommonMark), across the paragraph's lines.
+ * Inline code spans in one inline range [`from`, `to`) (a paragraph, a
+ * heading, a table cell): a run of N backticks up to the next run of exactly N
+ * (CommonMark), across the range's lines.
  * Linear: per run length, a cursor into that length's runs.
  */
 function inlineCodeSpans(text: string, from: number, to: number, out: Span[]): void {
@@ -231,81 +231,72 @@ function inlineCodeSpans(text: string, from: number, to: number, out: Span[]): v
 }
 
 /**
- * The fenced and indented code blocks of a markdown text, as orz-markdown's parser reads them (the carrier kit's
- * parser, the one `splitBlocks` and so `parseStudyGuide` use; A5 audit L2): at any depth (in a list, a quote, a
- * container), an indented closing fence closes, a longer fence holds shorter ones, an unclosed fence runs to the
- * end. Offsets into `src`, each [first line start, last line end).
+ * A table row's cells [start, end) in `text` (the line [`from`, `to`)): split at every pipe not escaped by a
+ * backslash, as the parser splits them (markdown-it's `escapedSplit`); the outer pipes are not cells.
  */
-function parserCodeBlocks(src: string): Span[] {
-  // A fence needs three backticks or tildes, an indented code block four columns of indent (spaces or a tab):
-  // a text with neither has no code block, and is not parsed.
-  if (!/```|~~~| {4}|\t/.test(src)) return [];
-  // The parser reads CR LF and a lone CR as a line break (markdown-it's normalize): number lines the same way.
-  const lineStart = [0];
-  const lineEnd: number[] = [];
-  for (const m of src.matchAll(/\r\n?|\n/g)) {
-    lineEnd.push(m.index!);
-    lineStart.push(m.index! + m[0].length);
-  }
-  lineEnd.push(src.length);
-  // Block structure only (code blocks are block tokens): the parser's block pass on its normalized text, without
-  // the inline pass, whose cost on a long text is not needed here.
-  const md = kitParser();
-  const tokens: ReturnType<typeof md.parse> = [];
-  md.block.parse(src.replace(/\r\n?/g, "\n").replace(/\0/g, "\uFFFD"), md, {}, tokens);
-  const out: Span[] = [];
-  for (const t of tokens) {
-    if ((t.type === "fence" || t.type === "code_block") && t.map) {
-      const [first, next] = t.map;
-      const last = Math.min(Math.max(next - 1, first), lineEnd.length - 1);
-      out.push({ start: lineStart[first]!, end: lineEnd[last]! });
+function tableCells(text: string, from: number, to: number): Span[] {
+  const cells: Span[] = [];
+  let start = from;
+  let escaped = false;
+  for (let k = from; k < to; k++) {
+    const ch = text[k];
+    if (ch === "|" && !escaped) {
+      cells.push({ start, end: k });
+      start = k + 1;
     }
+    escaped = ch === "\\";
   }
-  return out;
+  cells.push({ start, end: to });
+  return cells;
 }
 
 /**
- * Code regions of markdown text between `from` and `to` (rule 6): the parser's code blocks, and inline code
- * spans in the paragraphs outside them.
+ * Code regions of markdown text between `from` and `to` (rule 6), from one block parse by orz-markdown's parser
+ * (the carrier kit's parser, the one `splitBlocks` and so `parseStudyGuide` use; A5 audit L2): its fenced and
+ * indented code blocks, at any depth (in a list, a quote, a container; an indented closing fence closes, a longer
+ * fence holds shorter ones, an unclosed fence runs to the end); and the inline code spans inside the lines of each
+ * of its inline ranges (a paragraph, a heading) and inside each table cell, so a backtick in a math block, a
+ * `:::` line, an HTML comment or another cell never opens a span (A5 audit round 2 L2). Offsets into `text`.
  */
 export function markdownCodeSpans(text: string, from = 0, to = text.length): Span[] {
-  const blocks = parserCodeBlocks(text.slice(from, to)).map((b) => ({ start: from + b.start, end: from + b.end }));
-  const out: Span[] = [...blocks];
-  let para: { start: number; end: number } | null = null;
-  const flushPara = () => {
-    if (para) inlineCodeSpans(text, para.start, para.end, out);
-    para = null;
-  };
-  let k = 0; // the next code block not yet passed
-  let lineStart = from;
-  while (lineStart <= to) {
-    let nl = text.indexOf("\n", lineStart);
-    if (nl === -1 || nl > to) nl = to;
-    const lineEnd = nl;
-    const next = lineEnd + 1;
-    while (k < blocks.length && blocks[k]!.end < lineStart) k++;
-    const b = blocks[k];
-    if (b && b.start <= lineStart && lineStart <= b.end) {
-      flushPara(); // a line of a code block: no inline code, and it ends a paragraph
-    } else {
-      let lead = lineStart; // the line's first character that is not a space or a tab
-      while (lead < lineEnd && (text[lead] === " " || text[lead] === "\t")) lead++;
-      // Only a line's start decides what it is (a heading, a break, a list item): read at most that much.
-      const line = text.slice(lineStart, Math.min(lineEnd, lead + 256));
-      if (lead === lineEnd || (lead === lineEnd - 1 && text[lead] === "\r")) flushPara();
-      else if (lineEnd - lead <= 256 ? ATX_OR_BREAK.test(line.trimStart()) : /^#{1,6}(?:[ \t]|$)/.test(line.trimStart())) {
-        flushPara();
-        inlineCodeSpans(text, lineStart, lineEnd, out);
-      } else {
-        if (LIST_ITEM.test(line)) flushPara(); // a new list item is a new paragraph
-        if (para) (para as { start: number; end: number }).end = lineEnd;
-        else para = { start: lineStart, end: lineEnd };
-      }
+  const src = text.slice(from, to);
+  // A fence needs three backticks or tildes, an indented code block four columns of indent (spaces or a tab), an
+  // inline span a backtick: a text with none of them has no code, and is not parsed.
+  if (!/`|~~~| {4}|\t/.test(src)) return [];
+  // Block structure only (code blocks are block tokens; inline ranges carry their lines): the parser's block pass
+  // on its normalized text (markdown-it's normalize: CR LF and a lone CR are line breaks, NUL is U+FFFD), without
+  // the inline pass, whose cost on a long text is not needed here.
+  const md = kitParser();
+  const crlf = src.includes("\r");
+  const tokens: ReturnType<typeof md.parse> = [];
+  const state = new md.block.State(crlf || src.includes("\0") ? src.replace(/\r\n?/g, "\n").replace(/\0/g, "\uFFFD") : src, md, {}, tokens);
+  md.block.tokenize(state, state.line, state.lineMax);
+  // Line offsets into `src`: the parser's own when its text has the same offsets (no CR), else numbered the same way.
+  let lineStart: readonly number[] = state.bMarks;
+  let lineEnd: readonly number[] = state.eMarks;
+  if (crlf) {
+    const starts = [0];
+    const ends: number[] = [];
+    for (const m of src.matchAll(/\r\n?|\n/g)) {
+      ends.push(m.index!);
+      starts.push(m.index! + m[0].length);
     }
-    lineStart = next;
-    if (lineEnd >= to) break;
+    ends.push(src.length);
+    lineStart = starts;
+    lineEnd = ends;
   }
-  flushPara();
+  const lastLine = Math.min(lineStart.length, lineEnd.length) - 1;
+  const at = (line: number) => from + lineStart[Math.min(line, lastLine)]!;
+  const endOf = (line: number) => from + lineEnd[Math.min(line, lastLine)]!;
+  const out: Span[] = [];
+  for (const t of tokens) {
+    if (!t.map) continue; // a table cell's inline token has none: its row is read at `tr_open`
+    const [first, next] = t.map;
+    const last = Math.max(next - 1, first);
+    if (t.type === "fence" || t.type === "code_block") out.push({ start: at(first), end: endOf(last) });
+    else if (t.type === "inline") inlineCodeSpans(text, at(first), endOf(last), out);
+    else if (t.type === "tr_open") for (const c of tableCells(text, at(first), endOf(first))) inlineCodeSpans(text, c.start, c.end, out);
+  }
   return out;
 }
 
@@ -378,14 +369,14 @@ const MARKER_RE = /\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/g;
 /** Contract block ids defined (outside code) in a file, in first-seen order. */
 export function definedBlockIds(path: string, text: string, spans = codeSpans(text, path)): string[] {
   if (!definesBlockIds(path) || !isForkText(path)) return [];
-  const out: string[] = [];
+  const out = new Set<string>(); // insertion-ordered; a Set, not an array scan: thousands of ids stay linear (A5 audit round 2 L3)
   for (const m of text.matchAll(MARKER_RE)) {
     const id = m[1]!;
-    if (!BLOCK_ID_PATTERN.test(id) || out.includes(id)) continue;
+    if (!BLOCK_ID_PATTERN.test(id) || out.has(id)) continue;
     if (inSpans(spans, m.index!, m.index! + m[0].length)) continue;
-    out.push(id);
+    out.add(id);
   }
-  return out;
+  return [...out];
 }
 
 /**

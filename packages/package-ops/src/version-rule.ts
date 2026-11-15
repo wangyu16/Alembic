@@ -114,6 +114,15 @@ function align(base: readonly string[], other: readonly string[]): { hunks: Hunk
       match.set(i, j);
       i++;
       j++;
+    } else if (i < n && j < m && lcs[i + 1]![j + 1]! === lcs[i]![j]!) {
+      // A replacement that loses no match is preferred to an insertion here and a deletion further on: with
+      // repeated blocks (blank slides, identical sections) the latter would place the change at another copy
+      // and a deletion both sides seem to make would be deduped, bringing a copy back (A5 audit round 2 M2).
+      open ??= { start: i, end: i, with: [] };
+      open.with.push(j);
+      open.end = i + 1;
+      i++;
+      j++;
     } else if (j < m && (i === n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
       open ??= { start: i, end: i, with: [] };
       open.with.push(j);
@@ -206,10 +215,17 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
   // a move that the other side did not make the same way.
   const hi = ai.hunks.filter((y) => !(hc.some((x) => same(x, y)) && movesIn(y, incoming).every(sameMove)));
   for (const a of hc) for (const b of hi) if (conflicts(a, b)) return null;
-  // The same block inserted by both sides in different ways (a different move of an edited block, or the same
-  // new block in two places) would be written twice: a conflict.
-  const insertedC = new Set(hc.flatMap((h) => keysOf(h, current)));
-  if (hi.some((y) => keysOf(y, incoming).some((k) => insertedC.has(k)))) return null;
+  // An edited block moved to two places (A5 audit M2): both sides delete or replace the same base block and
+  // insert the same new block in different places; it would be written twice, so it is a conflict. Plain
+  // insertions of the same block in different places (a blank slide, an "Answer:" stub) combine: two copies
+  // (A5 audit round 2 M1).
+  const removed = (hunks: readonly Hunk[]) => new Set(hunks.flatMap((h) => Array.from({ length: h.end - h.start }, (_, k) => h.start + k)));
+  const removedC = removed(hc);
+  const removedBoth = [...removed(ai.hunks)].some((p) => removedC.has(p));
+  if (removedBoth) {
+    const insertedC = new Set(hc.flatMap((h) => keysOf(h, current)));
+    if (hi.some((y) => keysOf(y, incoming).some((k) => insertedC.has(k)))) return null;
+  }
   const all = [...hc.map((h) => ({ ...h, side: "current" as const })), ...hi.map((h) => ({ ...h, side: "incoming" as const }))].sort(
     (x, y) => x.start - y.start || x.end - y.end || (x.side === y.side ? 0 : x.side === "current" ? -1 : 1),
   );

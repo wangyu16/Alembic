@@ -118,9 +118,17 @@ working-repo writes are ordinary queue rows (`queue-and-jobs-v3.md` §5).
    - reorders count as changes to every moved block: a block one side
      deletes and re-inserts elsewhere is moved by it, and any change of it
      by the other side (an identical deletion, a different move) is a
-     conflict; only the same move on both sides is the same change. A block
-     both sides insert in different ways (the same new block in two places,
-     an edited block moved to two places) is a conflict too (A5 audit M1/M2);
+     conflict; only the same move on both sides is the same change. An
+     edited block moved to two places (both sides delete or replace the same
+     base block and both insert the same new block, in different places) is a
+     conflict too (A5 audit M1/M2); a plain insertion of the same block by
+     both sides in different places (a blank slide, an "Answer:" stub) is
+     not, and gives two copies (A5 audit round 2 M1);
+   - among repeated blocks (blank slides, identical sections) a change is
+     placed at the copy it replaces: a one-for-one replacement that keeps
+     every unchanged block in place is preferred to an insertion here and a
+     deletion of another copy further on, so each side filling a different
+     blank keeps the rest (A5 audit round 2 M2);
    - the FC-18 header is one block; the preamble before the first block is
      one block (W-8).
    Disjoint → combined text (each side's own bytes, §4.1), re-split check,
@@ -184,7 +192,8 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   the id of every line it reads as a section heading (`fork-remint.ts` rule
   1), and what is code to it is the parser's too (rule 6: fenced and
   indented code blocks from the same orz-markdown parse, at any depth, and
-  inline code spans; A5 audit L2).
+  inline code spans inside that parse's inline ranges and table cells only;
+  A5 audit L2, round 2 L2).
 - **Unclosed constructs.** An unclosed `:::`, `<!--` or `$$` (like an
   unclosed fence) folds every later section into the open one until it is
   closed: no text is lost (it is that section's body), but id-keyed features
@@ -220,7 +229,7 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 | A5.2 a type that chooses `blocks`: slides combine slide by slide (same slide on both sides → both kept), README and paged by section, non-Markdown text one block; `whole` keeps its meaning (slides and Markdown included: both kept); plan files never combine; the bundled course type is unchanged | `version-rule.a5.test.ts` [A5.2]; `version-rule.test.ts` |
 | A5.3 whitespace-only differences (trailing spaces, blank-line runs, CR LF) never conflict with a real edit of the same block; whitespace-only edits of different blocks are both written | `version-rule.a5.test.ts` [A5.3] |
 | A5.4 a change of block boundaries is a conflict: an unclosed fence or a broken heading against an edit of a swallowed or joined block → both kept; an id that would be carried twice → both kept; a non-final block always ends with a blank line before the other side's block | `version-rule.a5.test.ts` [A5.4] |
-| A5.5 never lose text (property, 300 random concurrent edit pairs: edits, deletions, insertions, moves, duplicates, whitespace, broken headings, unclosed fences): a combined result holds every change either side still has and every base section neither deleted, and per block key has exactly current + incoming − base copies (none resurrected or duplicated; or the count both sides agree on); a move never undoes the other side's deletion, two different moves never write a block twice; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5] |
+| A5.5 never lose text (property, 600 random concurrent edit pairs: edits, deletions, insertions, moves, duplicates, whitespace, broken headings, unclosed fences; every other pair over repeated blocks, empty `## Notes` or "Answer:" sections, filled, copied, deleted, moved): a combined result holds every change either side still has and every base section neither deleted, and per block key has current + incoming − base copies, or deduped identical changes (the same deletion or insertion of a repeated block on both sides counts once): then between that and each side's own count, never more than the most nor fewer than the least; edits only on both sides give as many blocks as the base (no copy comes back); one plain insertion on each side at different places always combines; a move never undoes the other side's deletion, two different moves never write a block twice; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5], [A5.5][R2-M1], [A5.5][R2-M2] |
 | A5.6 study-guide sections are the parser's (`##` in a container/list/quote/fence is not one; indented closing fences close; CR LF headings; `{{attrs[id="…"]}}`); titles as before; a heading with two well-formed markers keeps both ids; parsing costs one orz-markdown split (no more than twice its time); a fork re-mints ids on those headings, and its code is the parser's (links after an indented closer are rewritten, markers in a longer fence are not) | `block-source.test.ts`, `block-source.r5.test.ts`, `fork.r5.test.ts`, `fork.r4.test.ts` [A5.6] |
 
 ## 5. Both changed
@@ -337,3 +346,18 @@ Note: `fork.r4.test.ts` [P5.B.1.ab] (2 MB fork under 1 s) runs at about
 0.9–1.0 s since A5 (the orz-markdown section split of the 2 MB text is most
 of it); L2's parse is skipped for a text with no possible code block, and
 adds no measurable time there.
+
+## 12. A5 audit round 2 (2026-11-15)
+
+Audit of round 1 (`47d8985`); probes in `/tmp/a5-audit2/` (`abs`, `cmp`,
+`text`, `slides`, `blank`, `fork`, `perf*`). Each finding is a repo test
+bound to a claim, failing before the fix.
+
+| Finding | Resolution | Test |
+|---|---|---|
+| M1 the round-1 "inserted by both" rule made plain insertions of the same block in different places conflict (7.8% of disjoint edits in duplicate-heavy documents: two people each adding a blank slide or an "Answer:" stub) | `mergeKeys`: a block both sides insert in different places is a conflict only when both sides also delete or replace a base block (the edited-block-moved-to-two-places shape of round-1 M2); otherwise both copies are written. §4 rule 5 reworded | `version-rule.a5.test.ts` [A5.5][R2-M1] ×2; property [A5.5] (one plain insertion per side at different places → combined) |
+| M2 a repeated block came back: a deck with three blank slides, each side fills a different one → 5 slides. The LCS alignment placed one side's fill as an insertion before one blank and a deletion of a later blank; both sides then "deleted" the same last blank, deduped as the same change | `align` prefers a one-for-one replacement where it loses no match (`lcs[i+1][j+1] === lcs[i][j]`), so a fill replaces the blank it fills; the result is 4 slides (Yours, Mine, blank). The alternative (refusing to dedup a pure deletion beside an identical base block) was not needed: with the alignment fix, the auditor's 60 000-case duplicate-heavy oracle and text fuzz find no duplicate | `version-rule.a5.test.ts` [A5.5][R2-M2]; property [A5.5] (edits only → as many blocks as the base) |
+| L1 the A5.5 oracle (result = current + incoming − base, "or the count both sides agree on") did not state deduped identical changes, and the generator had no repeated blocks | oracle restated in A5.5 (deduped identical changes: a count between the sum and each side's own); every other round of the property is over repeated blocks (empty `## Notes`, "Answer:" stubs: filled, copied, deleted, moved), with the two checks above that fail on M1 and M2 before the fix | `version-rule.a5.test.ts` [A5.5] |
+| L2 `fork-remint` read inline code spans over blank-line paragraphs of its own: a backtick in a `$$` math block, on a `:::` line, in an HTML comment or in another table cell opened a span, and a link after it was left pointing at the source's id | inline code spans are read only inside the inline ranges (paragraphs, headings) of the orz-markdown block parse that already finds code blocks, and per table cell (cells split as the parser splits them); the line-class regexes are gone. The parse now runs for any text with a backtick, reusing the parser's own line offsets | `fork.r5.test.ts` [A5.6][R2-L2] ×2 |
+| L3 `definedBlockIds` deduped ids with `out.includes` (quadratic: 10 000 ids took about 9 s) | a Set | `fork.r5.test.ts` [A5.6][R2-L3] |
+| `fork.r4.test.ts` [P5.B.1.ab] ran at 0.9–1.1 s against its 1 s bound: the first fork pays orz-markdown's parser set-up and the first compilation of the scans | the test forks once on a text of the same shape (not the same text: a text's section split is cached) before the timed call; the 1 s bound holds for the timed call (about 0.5–0.8 s) | `fork.r4.test.ts` [P5.B.1.ab] |

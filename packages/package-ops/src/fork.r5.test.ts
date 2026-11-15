@@ -17,7 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { formatBlockMarker } from "@alembic/package-contract";
 import { forkPackage } from "./adaptation";
-import { codeSpans, markdownCodeSpans, openTags } from "./fork-remint";
+import { codeSpans, definedBlockIds, markdownCodeSpans, openTags } from "./fork-remint";
 import type { PackageFile } from "./store";
 
 const M = formatBlockMarker;
@@ -145,5 +145,46 @@ describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
       expect(out.split("\n")[0], c.name).not.toBe(`## Intro${M(I)}`);
       for (const k of c.kept) expect(out.split("\n"), c.name).toContain(k);
     }
+  });
+});
+
+describe("A5 audit round 2: inline code is read where the parser reads inline text", () => {
+  const A = "blk-aaaaaaaa1";
+  /** The copy's text after the heading line, and the id the heading was re-minted to. */
+  const forked = (body: string) => {
+    const out = fork([["study-guide/ch1.md", `## A${M(A)}\n\n${body}\n`]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    const fresh = /^## A\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/.exec(out)![1]!;
+    return { rest: out.slice(out.indexOf("\n")), fresh };
+  };
+
+  it("[A5.6][R2-L2] a backtick in a math block, a `:::` line, an HTML comment or another table cell opens no code span: the link after it is rewritten", () => {
+    for (const [name, body] of [
+      ["math block with a backtick", `$$\nx\`\n$$\nSee [A](#${A}) and \`y\`.`],
+      ["container line with a backtick", `::: info\nnote \`x\n:::\nSee [A](#${A}) y\`.`],
+      ["HTML comment with a backtick", `<!-- a\`b -->\nSee [A](#${A}) \`c\`.`],
+      ["table cells", `| a | b | c |\n|---|---|---|\n| \`x | [A](#${A}) | y\` |`],
+    ] as const) {
+      const { rest, fresh } = forked(body);
+      expect(fresh, name).not.toBe(A);
+      expect(rest, name).toContain(`[A](#${fresh})`);
+      expect(rest, name).not.toContain(A);
+    }
+  });
+
+  it("[A5.6][R2-L2] inline code inside a paragraph, a heading, a list item, a quote and one table cell is still code", () => {
+    const md = ["para `p`", "", "### H `h`", "", "- item `l`", "", "> quote `q`", "", "| a | `c` |", "|---|---|", "| `d` | e |", ""].join("\n");
+    const spans = markdownCodeSpans(md).map((s) => md.slice(s.start, s.end)).sort();
+    expect(spans).toEqual(["`p`", "`h`", "`l`", "`q`", "`c`", "`d`"].sort());
+    const { rest } = forked(`| \`#${A}\` | x |\n|---|---|\n| y | z |`);
+    expect(rest).toContain(`\`#${A}\``);
+  });
+
+  it("[A5.6][R2-L3] a file defining ten thousand ids is read in linear time", () => {
+    const ids = Array.from({ length: 10_000 }, (_, k) => `blk-${k.toString(36).padStart(9, "0")}`);
+    const text = ids.map((id) => `## S${M(id)}\n`).join("");
+    const t0 = performance.now();
+    const got = definedBlockIds("study-guide/big.md", text, []);
+    expect(performance.now() - t0).toBeLessThan(100); // an array scan per id: about 10 s
+    expect(got).toEqual(ids);
   });
 });

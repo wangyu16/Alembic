@@ -253,23 +253,35 @@ describe("A5.5 never lose text (property)", () => {
     const rand = rng(20261114);
     let combined = 0;
     let conflicts = 0;
-    for (let round = 0; round < 300; round++) {
-      const n = 3 + Math.floor(rand() * 4);
-      // Every other section carries no id (a move of an id-less block is what audit M2 found written twice).
-      const sections = Array.from({ length: n }, (_, k) => ({ head: k % 2 ? `## T${k}` : `## T${k}{{attrs[#blk-sect${String(k).padStart(4, "0")}]}}`, body: `Body ${k} text.` }));
+    for (let round = 0; round < 600; round++) {
+      const repeated = round % 2 === 1;
+      const n = (repeated ? 4 : 3) + Math.floor(rand() * 4);
+      // Every other section carries no id (a move of an id-less block is what audit M2 found written twice). In
+      // every other round some sections are repeated blocks, the same text more than once (an empty `## Notes`,
+      // an "Answer:" stub: audit round 2 M1, M2), and an insertion may add another copy.
+      const stubOfRound = rand() < 0.5 ? { head: "## Notes", body: "" } : { head: "## Answer", body: "Answer:" };
+      const stub = () => ({ ...stubOfRound });
+      const sections = Array.from({ length: n }, (_, k) =>
+        repeated && rand() < 0.85 ? stub() : { head: k % 2 ? `## T${k}` : `## T${k}{{attrs[#blk-sect${String(k).padStart(4, "0")}]}}`, body: `Body ${k} text.` },
+      );
+      const isStub = (x: { head: string; body: string } | undefined) => x !== undefined && x.head === stubOfRound.head && x.body === stubOfRound.body;
       const render = (ss: Array<{ head: string; body: string }>) => "# Title\n\nIntro.\n\n" + ss.map((s) => `${s.head}\n\n${s.body}\n\n`).join("");
       const base = render(sections);
       const side = (tag: string) => {
         const ss = sections.map((s) => ({ ...s }));
         const ops: Op[] = [];
-        const count = 1 + Math.floor(rand() * 2);
+        const count = repeated && rand() < 0.85 ? 1 : 1 + Math.floor(rand() * 2);
         for (let k = 0; k < count && ss.length > 1; k++) {
-          const r = rand();
+          // Rounds with repeated blocks mostly fill them (an edit), insert copies, delete or move them.
+          const r = repeated ? [0.1, 0.2, 0.3, 0.33, 0.42, 0.55, 0.6, 0.88][Math.floor(rand() * 8)]! : rand();
           const at = Math.floor(rand() * ss.length);
           const token = `${tag}${round}x${k}`;
           if (r < 0.35) { ss[at]!.body += ` ${token}`; ops.push({ kind: "edit", at, token }); }
           else if (r < 0.5) { ops.push({ kind: "delete", at, token: ss[at]!.body }); ss.splice(at, 1); }
-          else if (r < 0.65) { ss.splice(at + 1, 0, { head: `## ${token}`, body: `New ${token}.` }); ops.push({ kind: "insert", at, token }); }
+          else if (r < 0.65) {
+            if (repeated && rand() < 0.7) { ss.splice(at + 1, 0, stub()); ops.push({ kind: "insert", at, token: "stub" }); }
+            else { ss.splice(at + 1, 0, { head: `## ${token}`, body: `New ${token}.` }); ops.push({ kind: "insert", at, token }); }
+          }
           else if (r < 0.72) { ss[at]!.body += "   "; ops.push({ kind: "space", at, token: "" }); }
           else if (r < 0.78) { ss[at]!.head = ss[at]!.head.replace(/^## /, ""); ops.push({ kind: "break", at, token: ss[at]!.head }); }
           else if (r < 0.83) { ss[at]!.body += `\n\n\`\`\`\n${token}`; ops.push({ kind: "fence", at, token }); }
@@ -282,6 +294,23 @@ describe("A5.5 never lose text (property)", () => {
       const i = side("inc");
       if (c.text === base || i.text === base || c.text === i.text) continue;
       const d = await decide("study-guide/p.md", "sections", base, c.text, i.text);
+      // One plain insertion on each side, at different places: disjoint, so combined, the same block inserted by
+      // both included (audit round 2 M1). A copy of a repeated block inserted among copies of it may be read at
+      // any place in that run: places are different only outside each other's run.
+      const [oc, oi] = [c.ops, i.ops];
+      if (oc.length === 1 && oi.length === 1 && oc[0]!.kind === "insert" && oi[0]!.kind === "insert") {
+        const places = (o: Op) => {
+          let lo = o.at + 1;
+          let hi = o.at + 1;
+          if (o.token === "stub") {
+            while (lo > 0 && isStub(sections[lo - 1])) lo--;
+            while (hi < sections.length && isStub(sections[hi])) hi++;
+          }
+          return [lo, hi] as const;
+        };
+        const [pc, pi] = [places(oc[0]!), places(oi[0]!)];
+        if (pc[1] < pi[0] || pi[1] < pc[0]) expect(d.outcome, `${base}\n---\n${c.text}\n---\n${i.text}`).toBe("combined");
+      }
       if (d.outcome === "both-changed") {
         conflicts++;
         expect(new Set([d.top, d.kept])).toEqual(new Set([c.text, i.text]));
@@ -296,16 +325,26 @@ describe("A5.5 never lose text (property)", () => {
           if ((op.kind === "edit" || op.kind === "insert" || op.kind === "fence" || op.kind === "break") && s.text.includes(op.token)) expect(d.write, `${op.kind} ${op.token}`).toContain(op.token);
         }
       }
+      // Edits only on both sides (each fills or changes a block in place): as many blocks as the base, so no copy
+      // of a repeated block comes back (audit round 2 M2: each side fills a different blank, one came back).
+      if ([...c.ops, ...i.ops].every((o) => o.kind === "edit" || o.kind === "space")) {
+        expect(textParts(d.write, "md").length, `${base}\n---\n${c.text}\n---\n${i.text}\n---\n${d.write}`).toBe(textParts(base, "md").length);
+      }
       // A base section neither side deleted is still there, by its id.
       const deleted = [...c.ops, ...i.ops].filter((o) => o.kind === "delete").map((o) => o.token);
       for (const s of sections) if (!deleted.some((t) => t.startsWith(s.body))) expect(d.write).toContain(s.body);
-      // No block resurrected or duplicated, none lost: per key, result = current + incoming − base (or the
-      // count both sides agree on).
+      // No block resurrected or duplicated, none lost: per key, result = current + incoming − base, or deduped
+      // identical changes (the same deletion or insertion of a repeated block on both sides counts once; with
+      // identical blocks it cannot be told apart from two): then a count between that and each side's own, never
+      // more than the most of them nor fewer than the least (audit round 2 L1).
       const [B, C, I, R] = [base, c.text, i.text, d.write].map(counts) as [Map<string, number>, Map<string, number>, Map<string, number>, Map<string, number>];
       for (const k of new Set([...B.keys(), ...C.keys(), ...I.keys(), ...R.keys()])) {
         const [b, cc, ii, rr] = [B, C, I, R].map((m) => m.get(k) ?? 0) as [number, number, number, number];
-        if (cc === ii && rr === cc) continue;
-        expect(rr, `block ${k}: base ${b}, current ${cc}, incoming ${ii}\n${base}\n---\n${c.text}\n---\n${i.text}`).toBe(Math.max(cc + ii - b, 0));
+        const sum = Math.max(cc + ii - b, 0);
+        if (rr === sum) continue;
+        const msg = `block ${k}: base ${b}, current ${cc}, incoming ${ii}, result ${rr}\n${base}\n---\n${c.text}\n---\n${i.text}\n---\n${d.write}`;
+        expect(rr, msg).toBeGreaterThanOrEqual(Math.min(cc, ii, sum));
+        expect(rr, msg).toBeLessThanOrEqual(Math.max(cc, ii, sum));
       }
     }
     expect(combined).toBeGreaterThan(50);
@@ -346,5 +385,88 @@ describe("A5 audit round 1: moves (§4 rule 5, reorders count as changes to ever
   it("[A5.5] the same move made on both sides (a resent move) still lands as one block; a move beside an unrelated edit combines", async () => {
     expect(mergeBlocks(["A", "B", "C"], ["B", "A", "C"], ["B", "A", "C"])).toEqual(["B", "A", "C"]);
     expect(mergeBlocks(["A", "B", "C", "D"], ["B", "A", "C", "D"], ["A", "B", "C", "D'"])).toEqual(["B", "A", "C", "D'"]);
+  });
+});
+
+describe("A5 audit round 2: repeated blocks (blank slides, identical sections, \"Answer:\" stubs)", () => {
+  const H = "{{nyml\nkind: document\nformat: 1\ncarrier: slides\ntitle: G\nuid: doc-abcdefghijkl\n}}\n\n";
+  const blank = "<!-- slide -->\n\n";
+  const sl = (t: string) => `<!-- slide -->\n\n## ${t}\n\ntext\n\n`;
+  const slides = (t: string) => textParts(t, "slides").length - 1; // the header is a block
+  const sec = (t: string, body = "") => `## ${t}\n\n${body}`;
+
+  it("[A5.5][R2-M1] the same new block inserted by both sides in different places (a blank slide, an \"Answer:\" stub) combines: two copies", async () => {
+    expect(mergeBlocks(["A", "B", "C"], ["A", "S", "B", "C"], ["A", "B", "C", "S"])).toEqual(["A", "S", "B", "C", "S"]);
+    const b = H + sl("1") + sl("2") + sl("3") + sl("4");
+    const d = await decide("slides/u1.slides.md", "blocks", b, H + sl("1") + blank + sl("2") + sl("3") + sl("4"), H + sl("1") + sl("2") + sl("3") + blank + sl("4"));
+    expect(d.outcome).toBe("combined");
+    if (d.outcome === "combined") expect(d.write).toBe(H + sl("1") + blank + sl("2") + sl("3") + blank + sl("4"));
+    const q = (n: string) => sec(`Q${n}`, `What is ${n}?\n\n`);
+    const ans = sec("Answer", "Answer:\n\n");
+    const m = await decide("study-guide/u1.md", "sections", "# T\n\n" + q("A") + q("B") + q("C"), "# T\n\n" + q("A") + ans + q("B") + q("C"), "# T\n\n" + q("A") + q("B") + q("C") + ans);
+    expect(m.outcome).toBe("combined");
+    if (m.outcome === "combined") expect(m.write).toBe("# T\n\n" + q("A") + ans + q("B") + q("C") + ans);
+    // The M2 shape still conflicts: an edited block moved to two places (both delete it, both insert the edit).
+    expect(mergeBlocks(["A", "B", "C"], ["C'", "A", "B"], ["A", "C'", "B"])).toBeNull();
+  });
+
+  it("[A5.5][R2-M2] each side fills a different one of several identical blocks: both fills, no copy comes back", async () => {
+    const s = (x: string) => x.split(",");
+    for (const [b, c, i, want] of [
+      ["A,E,E,E,E", "A,E,E,c,E", "A,i,E,E,E", "A,i,E,c,E"],
+      ["A,E,E,E", "A,E,c,E", "A,i,E,E", "A,i,c,E"],
+      ["E,E,E", "E,c,E", "i,E,E", "i,c,E"],
+      ["E,E", "E,c", "i,E", "i,c"],
+      ["E,E", "c,E", "E,i", "c,i"],
+    ] as const) {
+      expect(mergeBlocks(s(b), s(c), s(i)), `${b} | ${c} | ${i}`).toEqual(s(want));
+    }
+    // A deck with three blank slides; each side fills a different one: four slides, not five.
+    const base = H + sl("Intro") + blank + blank + blank;
+    const d = await decide("slides/u2.slides.md", "blocks", base, H + sl("Intro") + blank + sl("Mine") + blank, H + sl("Intro") + sl("Yours") + blank + blank);
+    expect(d.outcome).toBe("combined");
+    if (d.outcome === "combined") {
+      expect(slides(d.write)).toBe(4);
+      expect(d.write).toBe(H + sl("Intro") + sl("Yours") + sl("Mine") + blank);
+    }
+    // Repeated empty `## Notes` sections, the same.
+    const mb = "# T\n\n" + sec("Q1") + sec("Notes") + sec("Notes") + sec("Notes");
+    const m = await decide("study-guide/u2.md", "sections", mb, "# T\n\n" + sec("Q1") + sec("Notes") + sec("Notes", "mine\n\n") + sec("Notes"), "# T\n\n" + sec("Q1") + sec("Notes", "yours\n\n") + sec("Notes") + sec("Notes"));
+    expect(m.outcome).toBe("combined");
+    if (m.outcome === "combined") expect(m.write).toBe("# T\n\n" + sec("Q1") + sec("Notes", "yours\n\n") + sec("Notes", "mine\n\n") + sec("Notes"));
+  });
+
+  it("[A5.5][R2-M1] property: plain insertions of repeated blocks by both sides at different places always combine, every copy kept", () => {
+    let s = 20261115 >>> 0;
+    const rand = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    const pick = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)]!;
+    const STUBS = ["S", "Ans"] as const;
+    for (let round = 0; round < 500; round++) {
+      const base: string[] = Array.from({ length: 3 + Math.floor(rand() * 8) }, () => pick(["S", "Ans", "A", "B", "C"] as const));
+      // Insert a stub only where neither neighbour is that stub (else its place among identical blocks is
+      // ambiguous and an identical insertion there is the same change); each side at its own places.
+      const used = new Set<number>();
+      const side = () => {
+        const ins: Array<{ at: number; key: string }> = [];
+        for (let k = 0, n = 1 + Math.floor(rand() * 2); k < n; k++) {
+          const at = Math.floor(rand() * (base.length + 1));
+          const key = pick(STUBS);
+          if (used.has(at) || base[at - 1] === key || base[at] === key) continue;
+          used.add(at);
+          ins.push({ at, key });
+        }
+        const out = [...base];
+        for (const x of [...ins].sort((p, q) => q.at - p.at)) out.splice(x.at, 0, x.key);
+        return { out, ins };
+      };
+      const c = side();
+      const i = side();
+      if (!c.ins.length || !i.ins.length) continue;
+      const r = mergeBlocks(base, c.out, i.out);
+      const want = [...base];
+      for (const x of [...c.ins, ...i.ins].sort((p, q) => q.at - p.at)) want.splice(x.at, 0, x.key);
+      expect(r, `B=${base} C=${c.out} I=${i.out}`).not.toBeNull();
+      for (const k of STUBS) expect(r!.filter((x) => x === k).length, `${k}: B=${base} C=${c.out} I=${i.out} R=${r}`).toBe(want.filter((x) => x === k).length);
+    }
   });
 });
