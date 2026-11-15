@@ -1,6 +1,6 @@
 /** Installing Alembic as an app (Door F, offline-v3.md "The installed app", claims I1–I3). */
 import { describe, expect, it } from "vitest";
-import { NEW_SUGGEST, SUGGEST_AFTER_DAYS, answered, dayOf, installSteps, installWay, isIos, noteVisit, readSuggest, shouldSuggest } from "./install";
+import { NEW_SUGGEST, SUGGEST_AFTER_DAYS, answered, dayOf, installSteps, installWay, isIos, noteVisit, readSuggest, shouldSuggest, whyNoInstall } from "./install";
 
 const UA = {
   chromeMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -105,5 +105,16 @@ describe("[hands-on re-check 2026-11-12] every click shows something", () => {
   });
   it("a prompt that couldn't open falls back to the browser's own menu, in plain words", () => {
     expect(installSteps("menu-steps").join(" ")).toMatch(/didn't open its install window[^]*Install Alembic/);
+  });
+});
+
+describe("[blind read 2] why nothing is offered", () => {
+  it("Firefox or old Safari on a computer can't install apps; a Chromium browser may have it installed already", () => {
+    expect(whyNoInstall({ userAgent: UA.firefoxMac, standalone: false })).toBe("cannot");
+    expect(whyNoInstall({ userAgent: UA.safariMac16, standalone: false })).toBe("cannot");
+    expect(whyNoInstall({ userAgent: UA.chromeMac, standalone: false })).toBe("maybe-installed");
+    expect(whyNoInstall({ userAgent: UA.edgeWin, standalone: false })).toBe("maybe-installed");
+    expect(whyNoInstall({ userAgent: "Mozilla/5.0 (Android 14; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0", standalone: false })).toBe("maybe-installed");
+    expect(whyNoInstall({ userAgent: UA.chromeMac, standalone: true })).toBe("app");
   });
 });

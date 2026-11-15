@@ -65,6 +65,21 @@ export function installWay(f: BrowserFacts): InstallWay {
   return "none";
 }
 
+/**
+ * Where nothing can be offered ("none"), why (blind read 2): "cannot" when this browser can't install web apps at all
+ * (Firefox or another non-Chromium browser on a computer, Safari before 17 on a Mac), "maybe-installed" where it can but
+ * has no prompt right now (a Chromium browser: usually Alembic is installed already, or was just declined); "app" when
+ * this is the installed app.
+ */
+export function whyNoInstall(f: Pick<BrowserFacts, "userAgent" | "standalone">): "app" | "cannot" | "maybe-installed" {
+  if (f.standalone) return "app";
+  const ua = f.userAgent;
+  // Chromium browsers (Chrome, Edge, Opera, Brave, Samsung Internet) and Firefox on Android can install.
+  if (/Chrome\/|Chromium\/|Edg\/|OPR\/|SamsungBrowser\//.test(ua) && !/Firefox\//.test(ua)) return "maybe-installed";
+  if (/Android/.test(ua)) return "maybe-installed";
+  return "cannot";
+}
+
 /** The steps where the browser has no prompt: short, plain, in order. */
 export function installSteps(way: InstallWay, ipad = false): string[] {
   if (way === "ios-steps") {

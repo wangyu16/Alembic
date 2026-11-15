@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { answered, dayOf, installSteps, installWay, isIos, noteVisit, readSuggest, shouldSuggest, SUGGEST_KEY, type InstallWay } from "@/lib/app-install/install";
+import { answered, dayOf, installSteps, installWay, isIos, noteVisit, readSuggest, shouldSuggest, SUGGEST_KEY, whyNoInstall, type InstallWay } from "@/lib/app-install/install";
 import { ensurePersistentStorage } from "@/lib/persist-storage";
 
 interface InstallPromptEvent extends Event {
@@ -130,7 +130,10 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
   if (way === "none" && !steps && look !== "primary" && mounted && !runningAsApp()) {
     return (
       <p className={look === "menu" ? "px-2 py-1.5 text-xs text-muted" : "py-1 text-xs text-muted"} data-testid="install-unavailable">
-        Install as an app: this browser doesn’t offer it right now (it may be installed already). Alembic works the same here.
+        {/* Said plainly when this browser can't install apps at all, with what to do (blind read 2). */}
+        {whyNoInstall({ userAgent: navigator.userAgent, standalone: false }) === "cannot"
+          ? "Install as an app: this browser can’t install apps. To install Alembic, open it in Chrome or Edge, or in Safari on an iPhone, iPad or Mac. Alembic works the same here."
+          : "Install as an app: this browser doesn’t offer it right now (it may be installed already). Alembic works the same here."}
       </p>
     );
   }
