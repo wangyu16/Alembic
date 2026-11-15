@@ -28,7 +28,11 @@ const client = (s: Sql): SqlClient => ({ query: async <T,>(text: string, params?
 async function makeUser(tag: string): Promise<string> {
   const id = randomUUID();
   const gh = String(9_000_000_000 + Math.floor(Math.random() * 1e9));
-  await main.unsafe(`insert into auth.users (id, aud, role, email, raw_user_meta_data, instance_id) values ($1, 'authenticated', 'authenticated', $2, $3, '00000000-0000-0000-0000-000000000000')`,
+  // The token columns and created_at as the sign-in service writes them: a NULL there makes
+  // auth.admin.listUsers fail for EVERY account (Admin → Users empty; migration 0097).
+  await main.unsafe(`insert into auth.users (id, aud, role, email, raw_user_meta_data, instance_id, created_at, updated_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change, phone_change, phone_change_token, email_change_token_current, reauthentication_token)
+    values ($1, 'authenticated', 'authenticated', $2, $3, '00000000-0000-0000-0000-000000000000', now(), now(), '', '', '', '', '', '', '', '')`,
     [id, `realpg-${run}-${tag}@test.invalid`, JSON.stringify({ user_name: `realpg-${run}-${tag}` })]);
   await main.unsafe(`insert into auth.identities (user_id, provider, provider_id, identity_data) values ($1, 'github', $2, $3)`,
     [id, gh, JSON.stringify({ sub: gh, user_name: `realpg-${run}-${tag}` })]);
