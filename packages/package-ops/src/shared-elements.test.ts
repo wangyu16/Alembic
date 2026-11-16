@@ -12,9 +12,18 @@ const page = [
 describe("shared elements (element-sharing-v3)", () => {
   it("[K1.28] a page's shareables are its course figures and its sections that have a block id (never one inside code)", () => {
     expect(shareablesOf("study-guide/buffers.md", page)).toEqual([
-      { kind: "figure", path: "assets/buffers/curve.svg", title: "curve.svg" },
+      { kind: "figure", path: "assets/buffers/curve.svg", title: "curve.svg", caption: "pH curve" },
       { kind: "section", path: "study-guide/buffers.md", anchor: "blk-ch16sec01", title: "16.1 Buffer Solutions" },
       { kind: "section", path: "study-guide/buffers.md", anchor: "blk-ch16sec02", title: "16.2 Titrations" },
+    ]);
+  });
+  it("[blind read 2] a figure is named by its alt text or title; the file name stays its title", () => {
+    const t = '![](a/plain.png)\n![Gas laws](../assets/x%20y.svg =500x "The three gas laws")\n<img src="../assets/t.png" alt="A table">\n![](../assets/t2.png "Only a title")';
+    expect(shareablesOf("study-guide/g.md", t).map((x) => [x.path, x.title, x.caption])).toEqual([
+      ["study-guide/a/plain.png", "plain.png", undefined],
+      ["assets/x y.svg", "x y.svg", "Gas laws"],
+      ["assets/t.png", "t.png", "A table"],
+      ["assets/t2.png", "t2.png", "Only a title"],
     ]);
   });
   it("[K1.28] a section runs from its heading to the next heading of the same level, sub-headings included", () => {

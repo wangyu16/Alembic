@@ -14,6 +14,28 @@ export interface Shareable {
   /** A section's block id. */
   anchor?: string;
   title: string;
+  /** A figure's own words as the page gives them (its alt text, or its title), to name it by; the file name is `title`. */
+  caption?: string;
+}
+
+/** Images written as ![alt](address "title") or <img … alt="…">: address → the words the page gives it. */
+const IMAGE = /!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+=\d*x\d*)?(?:\s+"([^"]*)")?\s*\)/g;
+const IMG_TAG = /<img\b[^>]*>/gi;
+function figureWords(pagePath: string, text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const put = (addr: string, words: string) => {
+    const w = words.replace(/\s+/g, " ").trim();
+    if (!w) return;
+    const target = relativeLinks(pagePath, `](${addr.includes(" ") ? `<${addr}>` : addr})`)[0];
+    if (target && !out.has(target)) out.set(target, w.slice(0, 200));
+  };
+  for (const m of text.matchAll(IMAGE)) put(m[2] ?? m[3] ?? "", m[1] || m[4] || "");
+  for (const m of text.matchAll(IMG_TAG)) {
+    const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(m[0])?.[1];
+    const alt = /\balt\s*=\s*["']([^"']*)["']/i.exec(m[0])?.[1] ?? /\btitle\s*=\s*["']([^"']*)["']/i.exec(m[0])?.[1];
+    if (src && alt) put(src, alt);
+  }
+  return out;
 }
 
 const HEADING = /^(#{2,3})\s+(.*?)\s*\{\{attrs\[#(blk-[a-z0-9-]{1,60})\]\}\}\s*$/;
@@ -22,11 +44,13 @@ const HEADING = /^(#{2,3})\s+(.*?)\s*\{\{attrs\[#(blk-[a-z0-9-]{1,60})\]\}\}\s*$
 export function shareablesOf(pagePath: string, text: string): Shareable[] {
   const out: Shareable[] = [];
   const seen = new Set<string>();
+  const words = figureWords(pagePath, text);
   for (const target of relativeLinks(pagePath, text)) {
     const kind = fileKind(target);
     if (!kind || kind === "text" || seen.has(target)) continue;
     seen.add(target);
-    out.push({ kind: "figure", path: target, title: target.split("/").pop()! });
+    const caption = words.get(target);
+    out.push({ kind: "figure", path: target, title: target.split("/").pop()!, ...(caption ? { caption } : {}) });
   }
   let fence: string | null = null;
   for (const line of text.split("\n")) {

@@ -9,6 +9,8 @@ export interface ShareRow {
   path: string;
   anchor: string | null;
   title: string;
+  /** A figure's alt text or title from the page: it names the figure, with the file name secondary (blind read 2). */
+  caption?: string;
   /** On the course website now (only that can be shared). */
   published: boolean;
   /** The active share, if any. */
@@ -35,7 +37,7 @@ export function SharePanel({ packageId, page, rows: initial, canEdit, unnamed = 
   const set = (r: ShareRow, id: string | null) => setRows((all) => all.map((x) => (key(x) === key(r) ? { ...x, id } : x)));
   const share = (r: ShareRow) => start(async () => {
     setNote(null);
-    const out = await shareElementAction(packageId, page, r.kind, r.path, r.anchor, r.title);
+    const out = await shareElementAction(packageId, page, r.kind, r.path, r.anchor, r.caption ?? r.title);
     if (out.ok && out.id) set(r, out.id); else setNote(out.message ?? "Not shared.");
   });
   const stop = (r: ShareRow) => start(async () => {
@@ -52,7 +54,12 @@ export function SharePanel({ packageId, page, rows: initial, canEdit, unnamed = 
           {rows.map((r) => (
             <li key={key(r)} className="flex items-center gap-2">
               <span className="badge">{r.kind === "figure" ? "Figure" : "Section"}</span>
-              <span className="min-w-0 flex-1 truncate" title={plainMath(r.title)}>{plainMath(r.title)}</span>
+              {r.caption ? (
+                <span className="min-w-0 flex-1" title={`${plainMath(r.caption)} (${r.title})`}>
+                  <span className="block truncate">{plainMath(r.caption)}</span>
+                  <span className="block truncate text-xs text-muted">{r.title}</span>
+                </span>
+              ) : <span className="min-w-0 flex-1 truncate" title={plainMath(r.title)}>{plainMath(r.title)}</span>}
               {r.id ? (
                 <>
                   <a className="underline" href={`/e/${r.id}`} target="_blank" rel="noreferrer">link</a>

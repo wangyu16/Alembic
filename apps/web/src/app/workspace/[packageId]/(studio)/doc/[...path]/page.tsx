@@ -82,7 +82,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     const onSite = new Set(((pubFigures ?? []) as Array<{ path: string }>).map((r) => r.path));
     const active = new Map(((shared ?? []) as Array<{ id: string; path: string; anchor: string | null }>).map((r) => [`${r.path}#${r.anchor ?? ""}`, r.id]));
     shareRows = shareables.map((x) => ({
-      kind: x.kind, path: x.path, anchor: x.anchor ?? null, title: x.title,
+      kind: x.kind, path: x.path, anchor: x.anchor ?? null, title: x.title, ...(x.caption ? { caption: x.caption } : {}),
       published: x.kind === "figure" ? onSite.has(x.path) : !!pubRow,
       id: active.get(`${x.path}#${x.anchor ?? ""}`) ?? null,
     }));
