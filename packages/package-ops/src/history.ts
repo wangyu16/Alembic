@@ -41,6 +41,9 @@ const OLD_KEPT_NOTE = /\s*\(([^()]*) kept as the other version\)\s*$/;
 
 export const HISTORY_DEPTH = 50;
 
+/** An accepted suggestion's note as stored before 2026-11-15: cut at exactly 100 characters, with no ellipsis. */
+const OLD_CUT_NOTE = /^Suggestion from .{1,80} accepted: (?=.{100}$)\S.*[^\s.!?…)"”]$/;
+
 const trailer = (message: string, key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(message)?.[1]?.trim() ?? null;
 
 /** Alembic's own first version of a new course ("Create course “Title”"), said plainly. */
@@ -57,7 +60,9 @@ export function historyOf(commits: readonly CommitInfo[], ours: ReadonlySet<stri
   const list = commits.slice(0, HISTORY_DEPTH);
   return list.map((c, k) => {
     const mine = ours.has(c.sha);
-    const summary = (c.message.split("\n")[0] ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+    const line = (c.message.split("\n")[0] ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ");
+    // A cut line ends in an ellipsis (blind read 2), as does an accepted suggestion's note stored cut at 100 before.
+    const summary = line.length > 200 ? `${line.slice(0, 199)}…` : OLD_CUT_NOTE.test(line) ? `${line}…` : line;
     if (CREATED.test(summary) && (mine || (opts.complete && k === list.length - 1))) {
       return { sha: c.sha, date: c.date, summary: COURSE_CREATED, who: { kind: "alembic" }, kept: false, ours: mine };
     }

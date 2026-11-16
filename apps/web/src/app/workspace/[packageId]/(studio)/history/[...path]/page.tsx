@@ -11,6 +11,7 @@ import { courseRepo, textVersion } from "@/lib/course-v3";
 import { computerOwners, documentHistory } from "@/lib/history-v3";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { LocalTime } from "@/lib/local-time";
+import { readRestored } from "@/lib/restored-line";
 import { restoreVersionAction } from "../actions";
 import { RefreshWhilePending, RestoreButton } from "../restore-ui";
 
@@ -113,12 +114,26 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
         <table className="w-full text-sm" data-testid="history">
           <thead><tr className="text-left"><th className="py-1">When</th><th>Who</th><th>What</th>{isText ? <th className="hidden sm:table-cell">Compare</th> : null}<th /></tr></thead>
           <tbody className="divide-y">
+            {/* The current text as a "to" of its own, in the Compare column with the others (blind read 2: it sat alone below). */}
+            {isText && page === 1 ? (
+              <tr className="hidden align-middle sm:table-row">
+                <td className="py-2 pr-2 text-muted">Now</td>
+                <td className="py-2 pr-2" />
+                <td className="py-2 pr-2 text-muted">The current text</td>
+                <td className="py-2 pr-2 whitespace-nowrap"><span className="invisible mr-2 inline-flex items-center gap-1" aria-hidden><input type="radio" disabled tabIndex={-1} /> from</span><label className="inline-flex items-center gap-1"><input type="radio" name="b" value="current" defaultChecked={cb === "current"} /> to</label></td>
+                <td />
+              </tr>
+            ) : null}
             {h.entries.map((e, k) => (
               <tr key={e.sha} className="align-middle">
                 <td className="py-2 pr-2"><LocalTime at={e.date} /></td>
                 <td className="py-2 pr-2">{who(e.who)}</td>
                 <td className="py-2 pr-2">{/* A kept version reads as one plain phrase, never "Kept version (both changed) kept version" (blind round 3 P5). */}
-                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : yourComputer(plainSummary(e.summary, chapters), owners, user.id)}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id, stillWaiting), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
+                  {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : (() => {
+                    // A restore says which version came back, by its date in the reader's time (blind read 2).
+                    const r = readRestored(e.summary);
+                    return r === "undated" ? "Restored an earlier version" : r ? <>Restored the version of <LocalTime at={r.at} /></> : yourComputer(plainSummary(e.summary, chapters), owners, user.id);
+                  })()}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id, stillWaiting), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
                 <td className="py-2">{(k > 0 || page > 1) && mayRestore ? <RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /> : k === 0 && page === 1 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
               </tr>
@@ -127,8 +142,8 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
         </table>
         </div>
         {isText ? (
-          <p className="mt-3 hidden text-sm sm:block">
-            <label className="mr-3"><input type="radio" name="b" value="current" defaultChecked={cb === "current"} /> compare with the current text</label>
+          <p className="mt-3 hidden items-center justify-end gap-3 text-sm text-muted sm:flex">
+            Choose a “from” and a “to”, then
             <button className="btn btn-ghost btn-sm">Compare</button>
           </p>
         ) : null}

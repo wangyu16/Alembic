@@ -87,6 +87,10 @@ describe("adapting (§2)", () => {
     expect(adaptMessage("A\nB", "X\u0000Y")).toBe("Adapted from “A B” by X Y");
     expect(acceptSummary("Bo\nBo", "fix\r\nthe units")).toBe("Suggestion from Bo Bo accepted: fix the units");
     expect(acceptSummary("", "")).toBe("Suggestion from an adopter accepted");
+    // [blind read 2] a long note is cut with an ellipsis
+    const long = acceptSummary("Ann", "word ".repeat(60));
+    expect(long.endsWith("…")).toBe(true);
+    expect(long.length).toBeLessThanOrEqual("Suggestion from Ann accepted: ".length + 150);
   });
 
   it("never copies Alembic's own files, records or private files", () => {

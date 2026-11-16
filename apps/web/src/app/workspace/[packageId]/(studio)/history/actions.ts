@@ -9,6 +9,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { chapterTitles } from "@/lib/chapter-titles";
+import { restoredLine } from "@/lib/restored-line";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -107,7 +108,9 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
       summary: `Used the other version of ${pageName(path, chapters)} where the two changes met (other changes kept)` } });
     back(to, "Using the other version where the two changes met; every other change stays. It shows here in a few seconds.", id);
   }
-  const id = await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path, chapters)} (the whole page)` : `Restored the version of ${pageName(path, chapters)}` } });
+  // Which version came back, by its date (blind read 2); History shows it in the reader's own time.
+  const versionDate = itemId ? null : (await c!.client.listCommits(coords, { sha, perPage: 1 }).catch(() => null))?.[0]?.date ?? null;
+  const id = await queue({ packageId, kind: "restore", idem: randomUUID(), actorId: user.id, payload: { files: [file!], summary: itemId ? `Used the other version of ${pageName(path, chapters)} (the whole page)` : restoredLine(pageName(path, chapters), versionDate) } });
   back(to, itemId ? "The other version replaces the whole page; the version it replaces stays in History. It shows here in a few seconds." : "Restoring that version; it shows here in a few seconds.", id);
 }
 

@@ -291,9 +291,10 @@ export function buildSuggestion(chosen: ReadonlyArray<{ link: LineageEntry; text
 
 /** History's line for an accepted suggestion (credited to its author). */
 export function acceptSummary(authorName: string, note: string): string {
-  const clean = (s: string, n: number) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+  // Cut with an ellipsis, never mid-word silently (blind read 2: "Please accept (test cour").
+  const clean = (s: string, n: number) => { const t = s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
   const who = clean(authorName, 80) || "an adopter";
-  const why = clean(note, 100);
+  const why = clean(note, 150);
   return `Suggestion from ${who} accepted${why ? `: ${why}` : ""}`;
 }
 

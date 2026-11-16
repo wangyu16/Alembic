@@ -70,3 +70,19 @@ describe("historyOf: the course's first version", () => {
     expect(historyOf([later, created], new Set(), nameOf)[1]!.who).toEqual({ kind: "github", login: null });
   });
 });
+
+describe("[blind read 2] cut lines end in an ellipsis", () => {
+  it("a line over 200 characters, and an accepted suggestion's note stored cut at 100", () => {
+    const note = "Blind A suggestion 3: added a closing line to the Introduction study guide. Please accept (test cour";
+    expect(note.length).toBe(100);
+    const out = historyOf([
+      { sha: "a", message: `${"x".repeat(250)}\n\nAlembic-Actor: u1`, date: "2026-11-01T00:00:00Z" },
+      { sha: "b", message: `Suggestion from Ana accepted: ${note}\n\nAlembic-Actor: u1`, date: "2026-10-31T00:00:00Z" },
+      { sha: "c", message: "Suggestion from Ana accepted: short and done.\n\nAlembic-Actor: u1", date: "2026-10-30T00:00:00Z" },
+    ], new Set(["a", "b", "c"]), nameOf);
+    expect(out[0]!.summary).toHaveLength(200);
+    expect(out[0]!.summary.endsWith("…")).toBe(true);
+    expect(out[1]!.summary).toBe(`Suggestion from Ana accepted: ${note}…`);
+    expect(out[2]!.summary).toBe("Suggestion from Ana accepted: short and done.");
+  });
+});
