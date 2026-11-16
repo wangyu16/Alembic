@@ -157,6 +157,9 @@ describe("entry points that make the server fetch (security loop r1, M5)", () =>
       "app/api/preview/route.ts",
       "app/api/try/route.ts",
       "app/workspace/[packageId]/collection-actions.ts",
+      // The editor's AI suggestion (quick asks on the ledger, 2026-11-13): signed-in only; lib/ai.ts calls the operator's
+      // own gateway (TRY_GATEWAY_URL from the settings, never from the request) with a per-call key.
+      "app/workspace/[packageId]/edit/edit-actions.ts",
       "app/workspace/[packageId]/export/lms/route.ts",
       "app/workspace/[packageId]/export/study-guide/route.ts",
       "app/workspace/[packageId]/github-actions.ts",
