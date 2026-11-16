@@ -50,7 +50,7 @@ export default function FastPathPage() {
       <GuideSection heading="3 · Start any missing documents">
         <p>
           A {UNIT} with documents not yet started shows a <strong>Start …</strong>{" "}
-          button for each. Press <strong>Start all</strong> (it says how many) to start
+          button for each. Press <strong>Start every document</strong> (it says how many are missing) to start
           them together.
         </p>
       </GuideSection>

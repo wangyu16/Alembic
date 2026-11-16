@@ -7,7 +7,7 @@ import { clientForCourse } from "@/lib/github";
 import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
-import { offWebsiteLabels, unitPlaceholder } from "@/lib/site-type-words";
+import { offWebsiteLabels, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
 import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { CHAPTER_PARTS } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
@@ -220,7 +220,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                   ))}
                   {ch.missing.length > 1 ? (
                     <form action={startPartsAction.bind(null, packageId, ch.slug, "all")}>
-                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">Start all {ch.missing.length}</SubmitButton>
+                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">{`Start every document (${ch.missing.length} missing)`}</SubmitButton>
                     </form>
                   ) : null}
                 </div>
@@ -245,7 +245,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder()} />
             </label>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="start" defaultChecked /> Start all {CHAPTER_PARTS.length} parts of each chapter ({CHAPTER_PARTS.map((x) => x.label.toLowerCase()).join(", ")}); without this, each starts with {activeProfile.unitParts.filter((p) => activeProfile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase()).join(", ")}
+              <input type="checkbox" name="start" defaultChecked /> {startDocumentsText()}
             </label>
             <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
           </form>

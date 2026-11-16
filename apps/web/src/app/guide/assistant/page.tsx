@@ -99,8 +99,8 @@ export default function AssistantPage() {
         <p>
           It never changes the shape of the course by itself. Adding, renaming, moving or
           removing {UNITS}, changing the licence, or marking pages completed come as
-          proposals in Needs you, which the owner or deputy <strong>Approve</strong>s or{" "}
-          <strong>Decline</strong>s (a licence change only the owner).
+          proposals in Needs you, which the owner or deputy answers with{" "}
+          <strong>Approve</strong> or <strong>Decline</strong> (a licence change only the owner).
         </p>
       </GuideSection>
 

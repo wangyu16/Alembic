@@ -154,7 +154,7 @@ export default function CoursesPage() {
             completed and its documents, each marked completed or draft
             {offWebsiteDocs.length ? <>; planning pages are marked <em>private</em></> : null}.
             A document not yet started has a <strong>Start</strong> button, and{" "}
-            <strong>Start all</strong> (with how many) appears when more than one is missing.
+            <strong>Start every document</strong> (with how many are missing) appears when more than one is missing.
           </li>
           <li>
             <strong>Work on it on your computer</strong> (owner only; see{" "}
