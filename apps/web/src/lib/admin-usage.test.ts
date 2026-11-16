@@ -22,8 +22,8 @@ describe("admin AI usage", () => {
     const v3 = groupsFromGatewayRows([{ user_id: "u1", kind: "request", calls: 1, input_tokens: 100, output_tokens: 0, credits: 0.1 }]);
     const t = summarizeUsageGroups([...old, ...v3]);
     expect(t).toMatchObject({ totalCalls: 3, totalInputTokens: 110, totalOutputTokens: 12, totalTokens: 122 });
-    expect(t.byKind).toEqual([{ kind: "request", calls: 1, tokens: 100 }, { kind: "rewrite", calls: 2, tokens: 22 }]);
-    expect(t.byUser[0]).toEqual({ userId: "u1", calls: 2, tokens: 115 });
+    expect(t.byKind).toEqual([{ kind: "request", calls: 1, tokens: 100, credits: 0.1 }, { kind: "rewrite", calls: 2, tokens: 22, credits: 0 }]);
+    expect(t.byUser[0]).toEqual({ userId: "u1", calls: 2, tokens: 115, credits: 0.1 });
   });
 
   it("is all zero with no rows", () => {

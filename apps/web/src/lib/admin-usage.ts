@@ -28,8 +28,8 @@ export interface UsageTotals {
   totalOutputTokens: number;
   totalTokens: number;
   totalCredits: number;
-  byKind: { kind: string; calls: number; tokens: number }[];
-  byUser: { userId: string | null; calls: number; tokens: number }[];
+  byKind: { kind: string; calls: number; tokens: number; credits: number }[];
+  byUser: { userId: string | null; calls: number; tokens: number; credits: number }[];
 }
 
 /** The old assistant's rows, one call each. */
@@ -81,21 +81,23 @@ export async function gatewayUsageGroups(db: SqlClient): Promise<UsageGroup[]> {
 /** Totals plus per-kind and per-person lists, each by tokens, most first. */
 export function summarizeUsageGroups(groups: UsageGroup[]): UsageTotals {
   const t: UsageTotals = { totalCalls: 0, totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0, totalCredits: 0, byKind: [], byUser: [] };
-  const kind = new Map<string, { calls: number; tokens: number }>();
-  const user = new Map<string | null, { calls: number; tokens: number }>();
+  const kind = new Map<string, { calls: number; tokens: number; credits: number }>();
+  const user = new Map<string | null, { calls: number; tokens: number; credits: number }>();
   for (const g of groups) {
     const tokens = g.inputTokens + g.outputTokens;
     t.totalCalls += g.calls;
     t.totalInputTokens += g.inputTokens;
     t.totalOutputTokens += g.outputTokens;
     t.totalCredits += g.credits;
-    const k = kind.get(g.kind) ?? { calls: 0, tokens: 0 };
+    const k = kind.get(g.kind) ?? { calls: 0, tokens: 0, credits: 0 };
     k.calls += g.calls;
     k.tokens += tokens;
+    k.credits += g.credits;
     kind.set(g.kind, k);
-    const u = user.get(g.userId) ?? { calls: 0, tokens: 0 };
+    const u = user.get(g.userId) ?? { calls: 0, tokens: 0, credits: 0 };
     u.calls += g.calls;
     u.tokens += tokens;
+    u.credits += g.credits;
     user.set(g.userId, u);
   }
   t.totalTokens = t.totalInputTokens + t.totalOutputTokens;

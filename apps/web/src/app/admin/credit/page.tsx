@@ -21,12 +21,22 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
   const [{ data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
     service.from("credit_prices").select("usd_per_credit, valid_from").order("valid_from", { ascending: false }).limit(1).maybeSingle(),
     service.from("cohorts").select("id, name, created_at").order("created_at", { ascending: false }),
-    service.from("credit_grants").select("id, user_id, cohort_id, amount, expires_at, ended_at, note, created_at").is("ended_at", null).order("created_at", { ascending: false }).limit(50),
+    service.from("credit_grants").select("id, user_id, cohort_id, amount, expires_at, ended_at, note, created_at").order("created_at", { ascending: false }).limit(100),
     service.from("stripe_problems").select("event_id, reason, at").order("at", { ascending: false }).limit(20),
     // Month-end returns the ledger couldn't finish (e.g. a course without an owner); a row goes away once it is done.
     service.from("ledger_problems").select("key, reason, at").order("at", { ascending: false }).limit(20),
   ]);
   const cohortName = new Map((cohorts ?? []).map((c) => [c.id as string, c.name as string]));
+  // Running: not ended and not past its date. Past its date or ended: listed apart, with no End (blind read 2).
+  type Grant = { id: string; user_id: string | null; cohort_id: string | null; amount: number; expires_at: string | null; ended_at: string | null; note: string | null };
+  const now = new Date();
+  const allGrants = (grants ?? []) as Grant[];
+  const running = allGrants.filter((g) => !g.ended_at && (!g.expires_at || new Date(g.expires_at) > now));
+  const over = allGrants.filter((g) => !running.includes(g));
+  const ids = [...new Set(allGrants.map((g) => g.user_id).filter((x): x is string => !!x))];
+  const { data: people } = ids.length ? await service.from("profiles").select("id, github_username").in("id", ids) : { data: [] };
+  const login = new Map(((people ?? []) as Array<{ id: string; github_username: string | null }>).map((p) => [p.id, p.github_username]));
+  const who = (g: Grant) => (g.cohort_id ? `group “${cohortName.get(g.cohort_id) ?? "?"}”` : g.user_id && login.get(g.user_id) ? login.get(g.user_id)! : "one person");
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 p-6">
@@ -94,7 +104,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
             const live = !w.ended_at && new Date(w.expires_at) > new Date();
             return (
               <li key={w.id} className="flex items-center justify-between gap-2 p-2">
-                <span>{w.name} · {Number(w.runs)} runs · {Number(w.remaining).toFixed(2)} credit left · {live ? <>until <LocalDate at={w.expires_at} /></> : "ended"}</span>
+                <span>{w.name} · {Number(w.runs)} {Number(w.runs) === 1 ? "run" : "runs"} · {Number(w.remaining).toFixed(2)} credit left · {live ? <>until <LocalDate at={w.expires_at} /></> : "ended"}</span>
                 {live ? <form action={endWorkshopAction}><input type="hidden" name="workshop" value={w.id} /><button className="underline">End</button></form> : null}
               </li>
             );
@@ -104,23 +114,37 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
 
       <section>
         <h2 className="text-lg font-medium">Running grants</h2>
-        {(grants ?? []).length === 0 ? <p className="mt-2 text-sm text-gray-600">None.</p> : (
+        {running.length === 0 ? <p className="mt-2 text-sm text-gray-600">None.</p> : (
           <ul className="mt-2 divide-y rounded border text-sm">
-            {(grants ?? []).map((g) => (
-              <li key={g.id as string} className="flex items-center justify-between p-2">
+            {running.map((g) => (
+              <li key={g.id} className="flex items-center justify-between gap-2 p-2">
                 <span>
-                  {Number(g.amount)} credits · {g.cohort_id ? `group “${cohortName.get(g.cohort_id as string) ?? "?"}”` : "one person"}
-                  {g.expires_at ? <> · until <LocalDate at={g.expires_at as string} /></> : ""}
-                  {g.note ? ` · ${g.note as string}` : ""}
+                  {Number(g.amount)} credits · {who(g)}
+                  {g.expires_at ? <> · until <LocalDate at={g.expires_at} /></> : ""}
+                  {g.note ? ` · ${g.note}` : ""}
                 </span>
                 <form action={endGrantAction}>
-                  <input type="hidden" name="grant" value={g.id as string} />
+                  <input type="hidden" name="grant" value={g.id} />
                   <button className="text-red-700 underline">End</button>
                 </form>
               </li>
             ))}
           </ul>
         )}
+        {over.length ? (
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer text-muted">Ended or expired grants ({over.length})</summary>
+            <ul className="mt-2 divide-y rounded border">
+              {over.map((g) => (
+                <li key={g.id} className="p-2 text-muted">
+                  {Number(g.amount)} credits · {who(g)}
+                  {g.ended_at ? <> · ended <LocalDate at={g.ended_at} /></> : g.expires_at ? <> · expired <LocalDate at={g.expires_at} /></> : ""}
+                  {g.note ? ` · ${g.note}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </section>
 
       <section>

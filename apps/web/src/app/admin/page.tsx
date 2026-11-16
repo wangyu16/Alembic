@@ -170,9 +170,16 @@ export default async function AdminPage() {
         <p className="mt-1 text-sm text-muted">
           {usage.totalCalls.toLocaleString("en-US")} calls · {usage.totalTokens.toLocaleString("en-US")} tokens
           ({usage.totalInputTokens.toLocaleString("en-US")} in / {usage.totalOutputTokens.toLocaleString("en-US")} out)
-          {usage.totalCredits > 0 ? ` · ${formatCredits(usage.totalCredits)} credits charged` : ""}.
+          {usage.totalCredits > 0 ? ` · ${formatCredits(usage.totalCredits)} credits used` : ""}.
           {v3UsageFailed ? " The new assistant’s calls couldn’t be read just now, so they are missing from these numbers." : ""}
         </p>
+        {usage.totalCredits > 0 ? (
+          <p className="mt-1 text-xs text-faint">
+            Credits used: what the assistant’s calls cost, as counted when each call was made. People’s AI credit pages
+            show the same calls as “used” (the totals can differ by a little rounding). What a task sets aside when it
+            starts and gets back at the end isn’t counted here.
+          </p>
+        ) : null}
         <div className="mt-2 grid gap-4 sm:grid-cols-2">
           <div>
             <div className="text-xs font-medium uppercase tracking-wide text-faint">By task</div>
@@ -180,7 +187,7 @@ export default async function AdminPage() {
               {usage.byKind.slice(0, 8).map((k) => (
                 <li key={k.kind} className="flex justify-between gap-2">
                   <span className="truncate">{usageKindLabel(k.kind)}</span>
-                  <span className="shrink-0 text-faint">{k.tokens.toLocaleString()}</span>
+                  <span className="shrink-0 text-faint">{k.tokens.toLocaleString()} tokens{k.credits > 0 ? ` · ${formatCredits(k.credits)} credits` : ""}</span>
                 </li>
               ))}
               {usage.byKind.length === 0 && <li className="text-faint">No AI usage yet.</li>}
@@ -192,7 +199,7 @@ export default async function AdminPage() {
               {usage.byUser.slice(0, 8).map((u) => (
                 <li key={u.userId ?? "try"} className="flex justify-between gap-2">
                   <span className="truncate">{u.userId === null ? "Try-mode visitors" : handleOf.get(u.userId) || u.userId.slice(0, 8)}</span>
-                  <span className="shrink-0 text-faint">{u.tokens.toLocaleString()}</span>
+                  <span className="shrink-0 text-faint">{u.tokens.toLocaleString()} tokens{u.credits > 0 ? ` · ${formatCredits(u.credits)} credits` : ""}</span>
                 </li>
               ))}
               {usage.byUser.length === 0 && <li className="text-faint">—</li>}
