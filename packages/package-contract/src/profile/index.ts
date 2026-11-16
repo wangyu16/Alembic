@@ -1,18 +1,36 @@
 /**
- * The composition root for content profiles (FD-10): the one place that
- * chooses the active profile. Core code imports `activeProfile` from here,
- * never a profile directly, so a sibling platform swaps one line.
+ * The composition root for content profiles (FD-10). A course's profile is its own type's (`profileFor(manifest)`,
+ * extension-seams-v3 §6): code that has a course in hand asks for that one. `activeProfile` is the default type's, for
+ * the places that have no course (path rules of the contract, a page that describes the default type); the list of
+ * such places is pinned (`course-type-scan.test.ts`), so a new use needs a reason.
  */
-import { DEFAULT_SITE_TYPE, profileFromDefinition, siteType } from "../site-type";
+import { DEFAULT_SITE_TYPE, profileFromDefinition, siteType, siteTypeOf } from "../site-type";
+import type { ContentProfile } from "./types";
 
 export type { ContentProfile, MediaKind, PathClass, UnitPart } from "./types";
 
-/** Built from the vendored site type definition (family docs/SITE-TYPE-CONTRACT.md), through the bridge. */
-export const activeProfile = (() => { const t = siteType(DEFAULT_SITE_TYPE); return profileFromDefinition(t.definition, t.files); })();
+const profiles = new Map<string, ContentProfile>();
+function profileOfKey(key: string, t = siteType(key)): ContentProfile {
+  let p = profiles.get(key);
+  if (!p) { p = profileFromDefinition(t.definition, t.files); profiles.set(key, p); }
+  return p;
+}
+
+/**
+ * The course's profile: its own type's (`type` in alembic.json; none: the default), with the add-ons' places. A type
+ * Alembic doesn't carry throws `UnknownCourseType` (never the default's profile in its place).
+ */
+export function profileFor(m: { type?: unknown } | null | undefined): ContentProfile {
+  const t = siteTypeOf(m);
+  return profileOfKey(t.key, t);
+}
+
+/** The default type's profile: only for places with no course (see the module note). */
+export const activeProfile: ContentProfile = profileOfKey(DEFAULT_SITE_TYPE);
 
 /** The part of a unit a path is, if any (exact inverse of `part.path`). */
-export function unitPartForPath(path: string): { part: string; slug: string } | null {
-  for (const p of activeProfile.unitParts) {
+export function unitPartForPath(path: string, profile: ContentProfile = activeProfile): { part: string; slug: string } | null {
+  for (const p of profile.unitParts) {
     const probe = p.path("\u0000");
     const [pre, post] = probe.split("\u0000") as [string, string];
     if (path.startsWith(pre) && path.endsWith(post)) {

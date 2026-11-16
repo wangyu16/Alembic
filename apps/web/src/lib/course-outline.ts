@@ -4,13 +4,23 @@
  * instructor-only files. Pure: from the manifest's chapters and the paths of
  * the documents in the working tree.
  */
-import { activeProfile, DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
-// The chapter's parts are the content profile's (FD-10).
-const PARTS: ReadonlyArray<{ label: string; path: (slug: string) => string }> = activeProfile.unitParts.map((p) => ({ label: p.label, path: p.path }));
-// Course-wide documents go by the site type's own labels (a course map, an about page), never names Alembic knows.
-// A unit's own folders (the site type's `unitFolders`, the part before `{unit}`): their files are the unit's.
-const UNIT_FOLDERS = (siteType(DEFAULT_SITE_TYPE).definition.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!);
-const SITE_LABELS = new Map(siteType(DEFAULT_SITE_TYPE).definition.documents.filter((d) => d.scope === "site").map((d) => [d.path, d.label]));
+import { profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf } from "@alembic/package-contract";
+
+/**
+ * The course's own type's layout (extension-seams-v3 §6): its parts (the content profile's, FD-10), its unit folders
+ * (`unitFolders`, the part before `{unit}`: their files are the unit's), and its course-wide documents' labels (a
+ * course map, an about page: never names Alembic knows). A type this Alembic doesn't carry: none of them (its files are
+ * listed by name), never the default type's.
+ */
+function layoutOf(course: { type?: unknown } | null | undefined) {
+  if (!SITE_TYPES.has(siteTypeKeyOf(course))) return { parts: [], unitFolders: [], siteLabels: new Map<string, string>() };
+  const def = siteTypeOf(course).definition;
+  return {
+    parts: profileFor(course).unitParts.map((p) => ({ label: p.label, path: p.path })),
+    unitFolders: (def.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!),
+    siteLabels: new Map(def.documents.filter((d) => d.scope === "site").map((d) => [d.path, d.label])),
+  };
+}
 
 export interface OutlineLink { label: string; path: string }
 export interface Outline {
@@ -27,7 +37,9 @@ const nice = (path: string) => {
   return calm.replace(/^\w/, (c) => c.toUpperCase());
 };
 
-export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: string }>, docs: readonly string[]): Outline {
+/** `course`: the course's settings (its `type`; none recorded: the default type). */
+export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: string }>, docs: readonly string[], course: { type?: unknown } | null): Outline {
+  const { parts: PARTS, unitFolders: UNIT_FOLDERS, siteLabels: SITE_LABELS } = layoutOf(course);
   const left = new Set(docs);
   const out: Outline = { chapters: [], course: [], instructor: [] };
   for (const ch of chapters) {

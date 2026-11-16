@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { can, tasksFor, taskRequest, taskSize, typeTaskIdentity, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
+import { courseDefinition } from "@/lib/course-type";
 import { MAX_TASK } from "./sizes";
 import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
@@ -62,7 +63,9 @@ export async function startTaskAction(formData: FormData): Promise<void> {
   const from = String(formData.get("from") ?? "") || null;
   const { user, role, ok } = await editor(packageId);
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
-  const task = tasksFor(role).find((t) => t.id === formData.get("task"));
+  // The course's own type's tasks (a type this Alembic doesn't carry has none here).
+  const def = await courseDefinition(packageId);
+  const task = def ? tasksFor(role, def).find((t) => t.id === formData.get("task")) : undefined;
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
   const size = taskSize(task.size);
   if (!size) return back(packageId, "That task's size isn't one Alembic knows, so it wasn't started.", from);

@@ -2,34 +2,44 @@
  * Workspace wording taken from the course's site type definition (family SITE-TYPE-CONTRACT §5), so Alembic names
  * no course document, licence or example unit itself (FD-10). Pure.
  */
-import { activeProfile, DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
+import { profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf } from "@alembic/package-contract";
 
-const def = () => siteType(DEFAULT_SITE_TYPE).definition;
+/**
+ * `course`: the course's settings (its `type`). Without a course (the new-course form) or a course that records no
+ * type: the default type, the one a new course gets. A type this Alembic doesn't carry: the wording stays empty.
+ */
+type Course = { type?: unknown } | null | undefined;
+const known = (course: Course) => SITE_TYPES.has(siteTypeKeyOf(course));
+const def = (course?: Course) => siteTypeOf(course).definition;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** The licences a new course may take, with their labels, and the type's default. */
-export function courseLicences(): { choices: Array<{ id: string; label: string }>; default: string } {
-  const l = def().licences;
+export function courseLicences(course?: Course): { choices: Array<{ id: string; label: string }>; default: string } {
+  if (!known(course)) return { choices: [], default: "" };
+  const l = def(course).licences;
   const choices = (l?.choices ?? []).map((c) => ({ id: c.id, label: c.label }));
   return { choices, default: l?.default ?? choices[0]?.id ?? "" };
 }
 
 /** A neutral placeholder for "units, one per line": the type's first unit, then numbered ones. */
-export function unitPlaceholder(): string {
-  const unit = cap(def().names.unit ?? "unit");
-  return [def().units?.first ?? `${unit} 1`, `${unit} 2`, `${unit} 3`].join("\n");
+export function unitPlaceholder(course?: Course): string {
+  const unit = cap((known(course) ? def(course).names.unit : undefined) ?? "unit");
+  return [(known(course) ? def(course).units?.first : undefined) ?? `${unit} 1`, `${unit} 2`, `${unit} 3`].join("\n");
 }
 
 /** The "start every document" tick box, from the type's unit documents and its required ones. */
-export function startDocumentsText(): string {
-  const unit = def().names.unit ?? "unit";
-  const all = activeProfile.unitParts.map((p) => p.label.toLowerCase());
-  const required = activeProfile.unitParts.filter((p) => activeProfile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase());
+export function startDocumentsText(course?: Course): string {
+  if (!known(course)) return "Start every document of each unit now";
+  const unit = def(course).names.unit ?? "unit";
+  const profile = profileFor(course);
+  const all = profile.unitParts.map((p) => p.label.toLowerCase());
+  const required = profile.unitParts.filter((p) => profile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase());
   return `Start every document of each ${unit} now (${list(all)}); without this, each starts with its ${list(required)}`;
 }
 
 /** The names of the documents the type keeps off the website (`website: false`): planning pages, private to the course. */
-export function offWebsiteLabels(): string[] {
-  return def().documents.filter((d) => d.website === false).map((d) => d.label);
+export function offWebsiteLabels(course?: Course): string[] {
+  if (!known(course)) return [];
+  return def(course).documents.filter((d) => d.website === false).map((d) => d.label);
 }

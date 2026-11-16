@@ -74,7 +74,7 @@ export async function POST(req: Request) {
     },
     // The review history checked on its own (no earlier log): Coursewerk's check from the pinned release, as a
     // hand-back runs it (FC-16 O6).
-    chainCheck: async (records) => runChainCheck(await coursewerkDir(), records, null),
+    chainCheck: async (records, typeKey) => runChainCheck(await coursewerkDir(typeKey), records, null),
   };
 
   const enc = new TextEncoder();

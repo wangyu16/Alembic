@@ -164,7 +164,7 @@ export function StudioShell(p: {
     // A pinned "beside" opens the same relation for this page (its plan, its pair), when it has one.
     const want = tab.startsWith("beside:") ? tab.slice(7) : null;
     const known = new Set(p.outline ? [...p.outline.course, ...p.outline.units.flatMap((u) => u.items), ...p.outline.private].map((i) => i.path) : []);
-    const rel = want ? relatedDocs(docPath, (x) => known.has(x)).find((r) => r.relation === want) : null;
+    const rel = want ? relatedDocs(docPath, (x) => known.has(x), p.outline?.typeKey).find((r) => r.relation === want) : null;
     if (rel) router.push(besideHref(rel.path));
   }, [docPath]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page's name as shown here, for the assistant's scope ("The Periodic Table · Slides").
@@ -188,7 +188,7 @@ export function StudioShell(p: {
   const knownPaths = useMemo(() => new Set(p.outline ? [...p.outline.course, ...p.outline.units.flatMap((u) => u.items), ...p.outline.private].map((i) => i.path) : []), [p.outline]);
   const phoneExtras = docPath && !inHistory ? (
     <>
-      {relatedDocs(docPath, (x) => knownPaths.has(x)).map((r) => (
+      {relatedDocs(docPath, (x) => knownPaths.has(x), p.outline?.typeKey).map((r) => (
         <Link key={r.path} prefetch={false} href={`${base}/beside?from=${encodeURIComponent(docPath)}&show=${encodeURIComponent(r.path)}`} className="rounded-md px-2 py-1.5 text-ink hover:bg-elevated">
           {r.label} beside
         </Link>

@@ -8,7 +8,7 @@ import "server-only";
  * adapted course's), never the original owner's (audit r1 M3): public files are readable by any installation.
  */
 import { randomUUID } from "node:crypto";
-import { can, LicenseSchema, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { can, LicenseSchema, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import {
   acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
   relicenceCheck, sha256Text, takeSummary, updateKey, NO_BASE, resolvePassages, pageName, addChapters, chapterPartText, headerUid, SqlQueueStore, type Passage, classifyNewPages, combineThreeWay, lineageKey, ownSiteFile, type NewPageRow, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
@@ -506,20 +506,24 @@ export async function newPages(packageId: string, c?: NonNullable<Awaited<Return
   const at = head ?? (await course.repo.head());
   const tree = await course.client.listTreeEntries({ owner: course.owner, repo: course.name }, at);
   let units: Array<{ slug: string; title: string }> = [];
-  try { const m = JSON.parse((await course.repo.readFile(at, "alembic.json")) ?? "{}") as { units?: typeof units; chapters?: typeof units }; units = m.units ?? m.chapters ?? []; } catch { units = []; }
+  let settings: { type?: unknown } | null = null;
+  try { const m = JSON.parse((await course.repo.readFile(at, "alembic.json")) ?? "{}") as { units?: typeof units; chapters?: typeof units; type?: unknown }; units = m.units ?? m.chapters ?? []; settings = m; } catch { units = []; }
+  // This course's own type's parts (one this Alembic doesn't carry: nothing can be taken in).
+  if (!SITE_TYPES.has(siteTypeKeyOf(settings))) return null;
+  const profile = profileFor(settings);
   const paths = new Set(tree.entries.filter((e) => e.type === "blob").map((e) => e.path));
-  const r = classifyNewPages(rows, { units: new Set(units.map((u) => u.slug)), paths });
+  const r = classifyNewPages(rows, { units: new Set(units.map((u) => u.slug)), paths, profile });
   // A page that is still exactly the empty page started for its chapter counts as not there.
   // Each page this course has at that place carries its version, posted with Take so only that page is replaced (audit 6 A).
   const addable = await Promise.all(r.addable.map(async (p) => {
     if (!p.exists) return p;
-    const part = unitPartForPath(p.upstream_path);
+    const part = unitPartForPath(p.upstream_path, profile);
     const title = part ? units.find((u) => u.slug === part.slug)?.title : undefined;
     const text = await course.repo.readFile(at, p.upstream_path);
     if (text === null) return { ...p, exists: false };
     const uid = headerUid(text);
     let starter = false;
-    try { starter = !!(uid && part && title && chapterPartText(part.part, title, uid) === text); } catch { starter = false; }
+    try { starter = !!(uid && part && title && chapterPartText(part.part, title, uid, profile) === text); } catch { starter = false; }
     return { ...p, mineVersion: textVersion(text), ...(starter ? { starter: true } : {}) };
   }));
   // Missing chapters, by the original's own titles (its published settings).
@@ -531,7 +535,7 @@ export async function newPages(packageId: string, c?: NonNullable<Awaited<Return
     let originalUnits: Array<{ slug: string; title: string }> = [];
     try { const m = side && sha ? JSON.parse((await side.client.getFileAtRef(side.coords, "alembic.json", sha)) ?? "{}") as { units?: typeof originalUnits; chapters?: typeof originalUnits } : {}; originalUnits = m.units ?? m.chapters ?? []; } catch { originalUnits = []; }
     const bySlug = new Map<string, NewPageRow[]>();
-    for (const p of r.otherUnits) { const slug = unitPartForPath(p.upstream_path)?.slug; if (slug) bySlug.set(slug, [...(bySlug.get(slug) ?? []), p]); }
+    for (const p of r.otherUnits) { const slug = unitPartForPath(p.upstream_path, profile)?.slug; if (slug) bySlug.set(slug, [...(bySlug.get(slug) ?? []), p]); }
     missing = [...bySlug].map(([slug, pages]) => ({ slug, title: originalUnits.find((u) => u.slug === slug)?.title ?? slug, pages }));
   }
   return { addable, otherUnits: r.otherUnits, missing };

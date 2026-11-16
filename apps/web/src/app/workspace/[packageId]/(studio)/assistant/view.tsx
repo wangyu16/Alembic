@@ -1,7 +1,7 @@
 import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { assistantReleaseFor, can, DEFAULT_SITE_TYPE, jobTaskTitle, tasksFor, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, can, jobTaskTitle, siteTypeKeyOf, SITE_TYPES, tasksFor, type Role, type SiteType } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -32,7 +32,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   if (!role) redirect("/workspace");
   const mayAsk = can(role as Role, "agent.talk");
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
-    supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
+    supabase.from("packages").select("title, type:manifest->>type").eq("id", packageId).maybeSingle(),
     supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
@@ -60,12 +60,16 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   // The offered task (the update) only while the course isn't up to date with the pinned release (round U, 3).
   // The studio raises the offer (or marks it obsolete) from the course's own settings each time the course opens: an
   // offer for the pinned release that isn't obsolete (waiting, or answered with Not now) means the course isn't current.
-  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  // The course's own type (its projected settings; none recorded: the default type): its tasks and its release. A type
+  // this Alembic doesn't carry offers none (extension-seams-v3 §6).
+  const typeKey = siteTypeKeyOf(course as { type?: unknown } | null);
+  const def = SITE_TYPES.get(typeKey)?.definition ?? null;
+  const release = def ? assistantReleaseFor(typeKey, process.env["ALEMBIC_ASSISTANT_PINS"]) : null;
   const { data: offerRows } = release
     ? await supabase.from("needs_you").select("state").eq("package_id", packageId).eq("kind", "update").eq("dedupe_key", `update:${release.version}`).neq("state", "obsolete").limit(1)
     : { data: [] as Array<{ state: string }> };
   const stale = (offerRows ?? []).length > 0;
-  const shortcuts = tasksFor(role as Role).filter((t) => !t.offer || stale);
+  const shortcuts = def ? tasksFor(role as Role, def).filter((t) => !t.offer || stale) : [];
   // A job waits its turn when the assistant is busy with another course's work (round U, 5).
   // Waiting = the assistant is busy with another course's job right now (one runs at a time).
   let waiting = false;
@@ -88,7 +92,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
             <h2 className={`font-medium ${recent.status === "done" ? "text-ok" : "text-muted"}`}>{STATUS[recent.status] ?? recent.status}</h2>
             <span className="text-xs text-muted"><LocalTime at={recent.ended_at!} />{recent.settled_at ? ` · ${Number(recent.spent_credits).toFixed(1)} credits` : " · credit being settled"}{landed(recent.id) ? ` · ${landed(recent.id)} change${landed(recent.id) === 1 ? "" : "s"} saved` : ""}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent)}</p>
+          <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent, def)}</p>
           {recent.summary ? <ReportText className="mt-2 text-sm" text={recent.summary} /> : null}
         </section>
       ) : null}
@@ -98,7 +102,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
             <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}</h2>
             <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
           </div>
-          <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live)}</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live, def)}</p>
           {waiting ? <p className="mt-1 text-sm text-muted">The assistant is finishing other work first; this starts as soon as it is free. Nothing is spent while it waits.</p> : null}
           {(events ?? []).length ? (
             <ol className="mt-3 space-y-1 text-sm text-muted" data-testid="assistant-progress">
@@ -137,7 +141,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
                   <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
                   <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {j.settled_at ? `${Number(j.spent_credits).toFixed(1)} credits` : "credit being settled (a few minutes)"}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
                 </div>
-                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j)}</p>
+                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j, def)}</p>
                 {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
               </li>
             ))}
@@ -152,4 +156,4 @@ export async function AssistantView({ packageId, message, panel = false, from = 
 /** A request as the person wrote it, with its scope line in words (the page's file stays for the assistant only). */
 // A ready-made task shows its title (its instruction is the course type's, not the person's words: round U, 1).
 /** A ready-made task by its recorded identity (extension-seams-v3 §2; older jobs by their request), else the request. */
-const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">) => { const title = jobTaskTitle(j); return title ? `${title} (a ready-made task)` : j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };
+const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">, def: SiteType | null) => { const title = def ? jobTaskTitle(j, def) : jobTaskTitle({ task: j.task }); return title ? `${title} (a ready-made task)` : j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };

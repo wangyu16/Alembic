@@ -9,6 +9,7 @@ import { parseSiteType, type SiteType } from "./schema";
 export { ALEMBIC_PATHS, parseSiteType, SITE_TYPE_SCHEMA, SiteTypeSchema, siteTypeProblems, type DocumentDefinition, type SiteType, type TaskDefinition } from "./schema";
 export { docKey, fillStarter, profileFromDefinition } from "./profile-bridge";
 export * from "./addon-course-website";
+export * from "./addons";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
 export * from "./assistant-releases";
 import { editsFor } from "./edits";
@@ -47,6 +48,42 @@ export function siteType(key: string): LoadedSiteType {
   const t = SITE_TYPES.get(key);
   if (!t) throw new Error(`Alembic doesn't carry site type ${key}`);
   return t;
+}
+
+/**
+ * A course names a course type Alembic doesn't carry (extension-seams-v3 §6). Refused with a plain sentence; never read
+ * as the default type, whose places and rules would be the wrong ones for that course.
+ */
+export class UnknownCourseType extends Error {
+  readonly plain: string;
+  constructor(readonly key: string) {
+    super(`Alembic doesn't carry site type ${key}`);
+    this.plain = `This course follows the course type “${key}”, which this Alembic doesn't have yet. Nothing was changed.`;
+  }
+}
+
+/**
+ * The course type key a course follows (its alembic.json `type`); a course that names none follows the default type,
+ * as every course made before types were recorded does. Any other value is returned as it is (and refused by
+ * `siteTypeOf` when Alembic doesn't carry it).
+ */
+export function siteTypeKeyOf(m: { type?: unknown } | null | undefined): string {
+  const t = m?.type;
+  if (t === undefined || t === null) return DEFAULT_SITE_TYPE;
+  return typeof t === "string" ? t : String(t);
+}
+
+/** The course's own type, loaded: from its `type` (none: the default). An unknown type throws `UnknownCourseType`. */
+export function siteTypeOf(m: { type?: unknown } | null | undefined): LoadedSiteType {
+  const key = siteTypeKeyOf(m);
+  const t = SITE_TYPES.get(key);
+  if (!t) throw new UnknownCourseType(key);
+  return t;
+}
+
+/** The course's own type definition (see `siteTypeOf`). */
+export function definitionOf(m: { type?: unknown } | null | undefined): SiteType {
+  return siteTypeOf(m).definition;
 }
 
 /**

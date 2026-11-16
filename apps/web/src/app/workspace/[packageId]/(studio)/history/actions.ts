@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, canWritePath, fileKind, MAX_UPLOAD_BYTES, normalizePath, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { can, canWritePath, fileKind, MAX_UPLOAD_BYTES, normalizePath, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { combineThreeWay, pageName, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
@@ -119,11 +119,11 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
  * restoreChapter's). Whether it is public is decided by its place, never by its text (owner ruling 2026-10-30).
  */
 async function mayRestoreRemoved(c: NonNullable<Awaited<ReturnType<typeof courseRepo>>>, head: string, path: string, to: string): Promise<void> {
-  const part = unitPartForPath(path);
-  if (part) {
-    const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
-    if (!m.success || !m.data.units.some((ch) => ch.slug === part.slug)) back(to, "This part belongs to a removed chapter: ask the owner or deputy to restore the chapter.");
-  }
+  const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
+  // The course's own type's parts (settings that name no type, or can't be read: the default type's, as before).
+  if (m.success && !SITE_TYPES.has(siteTypeKeyOf(m.data))) back(to, "This course's type isn't one this Alembic has, so nothing can be restored here.");
+  const part = unitPartForPath(path, profileFor(m.success ? m.data : null));
+  if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This part belongs to a removed chapter: ask the owner or deputy to restore the chapter.");
 }
 
 /** Name the course as it is now (history-v3 §5): a tag on the working repo plus a row. */

@@ -3,8 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, EXAMS_FOLDER, newDocId, TERM_STARTERS, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { CHAPTER_PARTS, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
+import { addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
@@ -65,10 +65,13 @@ export async function startPartsAction(packageId: string, slug: string, which: C
     if (!ch) back(packageId, "That chapter isn't in the course.");
     const { paths } = await c!.client.listTree({ owner: c!.owner, repo: c!.name }, head);
     const have = new Set(paths);
-    const files = CHAPTER_PARTS.filter(({ part }) => which === "all" || part === which)
-      .map(({ part }) => ({ path: chapterPartPath(part, slug), part }))
+    // The course's own type's parts (one this Alembic doesn't carry: nothing can be started).
+    let profile: ContentProfile;
+    try { profile = profileFor(m); } catch { back(packageId, "This course's type isn't one this Alembic has, so its parts can't be started here."); }
+    const files = chapterParts(profile!).filter(({ part }) => which === "all" || part === which)
+      .map(({ part }) => ({ path: chapterPartPath(part, slug, profile!), part }))
       .filter((x) => !have.has(x.path))
-      .map((x) => ({ path: x.path, baseVersion: null, text: chapterPartText(x.part, ch!.title, newDocId()) }));
+      .map((x) => ({ path: x.path, baseVersion: null, text: chapterPartText(x.part, ch!.title, newDocId(), profile!) }));
     if (!files.length) back(packageId, "That's already started.");
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files, fromOpenEditor: false });
@@ -129,7 +132,8 @@ export async function startTermPageAction(packageId: string, where: "term" | "ex
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
     const term = m.terms?.find((t) => t.slug === m.currentTerm);
     if (where === "term" && !term) back(packageId, "Add a term first.");
-    const rec = starter ? TERM_STARTERS.find((s) => s.id === starter) : undefined;
+    // The course website add-on's starters (its row in the add-on registry).
+    const rec = starter ? addonDef(COURSE_WEBSITE)?.starters.find((s) => s.id === starter) : undefined;
     const name = rec ? rec.file : `${termSlug(String(form?.get("name") ?? "")) || "page"}.md`;
     const label = rec ? rec.label : String(form?.get("name") ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || "Page";
     const folder = where === "term" ? termFolder(term!.slug) : `${EXAMS_FOLDER}/`;

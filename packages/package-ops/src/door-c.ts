@@ -5,7 +5,7 @@
  * the payload's own file lists are never trusted).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { REGULAR_FILE_MODES, activeProfile, fileKind, licenceFileNames, isRecordsPath, isPage, isSvgPath, isTextBytes, mediaProblems, normalizePath, spaceForPathV3, svgProblems, takesStatus, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { REGULAR_FILE_MODES, profileFor, siteTypeKeyOf, SITE_TYPES, fileKind, licenceFileNames, isRecordsPath, isPage, isSvgPath, isTextBytes, mediaProblems, normalizePath, spaceForPathV3, svgProblems, takesStatus, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
 
 /** `X-Hub-Signature-256: sha256=<hex>` over the raw body. */
 export function verifyGithubWebhook(rawBody: string, header: string | null, secret: string): boolean {
@@ -146,6 +146,15 @@ export function classifyPushedContent(i: {
   const parse = (t: string | null) => { try { return WorkingManifestV3Schema.parse(JSON.parse(t ?? "null")); } catch { return null; } };
   const before = parse(i.manifestBefore);
   const touched = new Set(i.files.map((f) => f.path));
+  // The course's own type (`type` is Alembic's: a push never changes it). One this Alembic doesn't carry: nothing a
+  // push changes can be checked, so all of it is undone (extension-seams-v3 §6: never the default type's rules).
+  const course = before ?? parse(i.manifestAfter);
+  const typeKey = siteTypeKeyOf(course);
+  if (!SITE_TYPES.has(typeKey)) {
+    for (const f of i.files) undo(f.path, `this course's type (${typeKey}) isn't one this Alembic has`);
+    return v;
+  }
+  const profile = profileFor(course);
   // The manifest: valid under the profile, Alembic's fields unchanged, the licence only by the owner.
   if (touched.has("alembic.json")) {
     const after = parse(i.manifestAfter);
@@ -153,7 +162,7 @@ export function classifyPushedContent(i: {
     const rb = raw(i.manifestBefore) ?? {};
     const ra = raw(i.manifestAfter) ?? {};
     if (!after) undo("alembic.json", "the course settings aren't valid");
-    else if (!activeProfile.licences.allowed.includes(after.license)) undo("alembic.json", "that licence isn't allowed");
+    else if (!profile.licences.allowed.includes(after.license)) undo("alembic.json", "that licence isn't allowed");
     else if (MECHANICS_FIELDS.some((k) => JSON.stringify(rb[k]) !== JSON.stringify(ra[k]))) undo("alembic.json", "Alembic's own settings can only change in Alembic");
     // Only the statuses this push changed are checked (round 1 audit M2): an older entry naming a gone file never
     // undoes an owner's later settings push (it is dropped quietly instead).
@@ -161,8 +170,8 @@ export function classifyPushedContent(i: {
     else {
       // Compared under the new titles (a renamed chapter that already lacked a part isn't a new problem).
       const hadSlug = new Set(before ? before.units.map((c) => c.slug) : []);
-      const problemsBefore = new Set(before ? activeProfile.unitProblems(after.units.filter((c) => hadSlug.has(c.slug)), i.pathsAfter) : []);
-      const introduced = activeProfile.unitProblems(after.units, i.pathsAfter).filter((p) => !problemsBefore.has(p));
+      const problemsBefore = new Set(before ? profile.unitProblems(after.units.filter((c) => hadSlug.has(c.slug)), i.pathsAfter) : []);
+      const introduced = profile.unitProblems(after.units, i.pathsAfter).filter((p) => !problemsBefore.has(p));
       if (introduced.length) undo("alembic.json", introduced[0]!);
       else if (before && after.license !== before.license) {
         if (i.pusherIsOwner) v.regenerateLicense = after.license;
@@ -177,10 +186,10 @@ export function classifyPushedContent(i: {
   const statusNow = (parse(i.manifestAfter) ?? before)?.status ?? {};
   for (const p of Object.keys(statusNow)) if (!i.pathsAfter.has(p) && !i.files.some((f) => f.path === p)) (v.dropStatus ??= []).push(p);
   for (const f of i.files) {
-    if (licenceFileNames().has(f.path)) { undo(f.path, "the licence files are written by Alembic"); continue; }
-    if (activeProfile.serverOnlyFiles.includes(f.path)) { undo(f.path, "Alembic's own note"); continue; }
+    if (licenceFileNames(typeKey).has(f.path)) { undo(f.path, "the licence files are written by Alembic"); continue; }
+    if (profile.serverOnlyFiles.includes(f.path)) { undo(f.path, "Alembic's own note"); continue; }
     if (f.status === "removed") {
-      const part = unitPartForPath(f.path);
+      const part = unitPartForPath(f.path, profile);
       if (part && listed.has(part.slug)) undo(f.path, "a chapter's parts are removed with the chapter");
       else if ((parse(i.manifestAfter) ?? before)?.status?.[f.path] !== undefined) (v.dropStatus ??= []).push(f.path);
       continue;

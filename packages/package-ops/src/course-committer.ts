@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { activeProfile, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -218,12 +218,26 @@ export const MAX_REDECIDE = 5;
 /** One page of the branch's history (GitHub lists at most 100 commits per call): deep enough for a whole batch. */
 export const TRAILER_SCAN = 100;
 
-/** How a file combines: from the site type definition (`edits`), never from the core's own idea of folders (FD-10). */
-export function kindForPath(path: string): FileKind {
+/**
+ * How a file combines: from the course's own site type definition (`edits`), never from the core's own idea of
+ * folders (FD-10). No definition given: the default type's (callers with no course).
+ */
+export function kindForPath(path: string, def?: SiteType): FileKind {
   const k = fileKind(path);
   if (k !== null && k !== "text" && !/\.svg$/i.test(path)) return "binary";
   if (/\.(pdf|zip|mp4|mp3|woff2?)$/i.test(path)) return "binary";
-  return editsForPath(path);
+  return def ? editsFor(def, path) : editsForPath(path);
+}
+
+/** The course's settings at a version, read once per decision: its own type key and (when valid) the parsed manifest. */
+function settingsReader(repo: WorkingRepo, head: string): () => Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> {
+  let p: Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> | null = null;
+  return () => (p ??= (async () => {
+    let raw: unknown = null;
+    try { raw = JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null"); } catch { raw = null; }
+    const parsed = WorkingManifestV3Schema.safeParse(raw);
+    return { typeKey: siteTypeKeyOf(raw as { type?: unknown } | null), manifest: parsed.success ? parsed.data : null };
+  })());
 }
 
 function trailers(row: QueueRow, extra: Record<string, string> = {}): string {
@@ -499,6 +513,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       const line = await checkLine(row, store, repo, head, opts);
       if (line && "wait" in line) return line.wait;
       const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
+      // The course's own type decides how its text files combine (read once, only when a text file is decided).
+      const settings = settingsReader(repo, head);
       // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
       const special = await decideFilesOnTree(row, store, repo, head);
       if ("refused" in special) return { status: "refused", reason: special.refused };
@@ -540,9 +556,12 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           return { status: "refused", reason: `${file.path}: a log only grows; add lines at its end (an earlier line was changed or removed)` };
         }
         const baseText = file.baseVersion === null ? null : await store.baseText(row.packageId, file.path, file.baseVersion);
+        const typeKey = (await settings()).typeKey;
+        const def = SITE_TYPES.get(typeKey)?.definition;
+        if (!def) return { status: "refused", reason: new UnknownCourseType(typeKey).plain };
         const d = await decideFile({
           path: file.path,
-          kind: kindForPath(file.path),
+          kind: kindForPath(file.path, def),
           baseVersion: file.baseVersion,
           baseText,
           currentText,
@@ -702,19 +721,16 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   if (!touchesTree) return out;
   if (!repo.treeAt) return { refused: "this repository can't list its files" };
   const tree = await repo.treeAt(head);
+  // The course's own type (extension-seams-v3 §6): its parts and licence files; one this Alembic lacks is refused.
+  const settings = await settingsReader(repo, head)();
+  if (!SITE_TYPES.has(settings.typeKey)) return { refused: new UnknownCourseType(settings.typeKey).plain };
+  const profile = profileFor({ type: settings.typeKey });
+  const licenceFiles = licenceFileNames(settings.typeKey);
   // A listed chapter's parts are removed only with the chapter (§11.6).
-  let listed: Set<string> | null = null;
+  const listed = new Set(settings.manifest?.units.map((c) => c.slug) ?? []);
   const isListedPart = async (path: string) => {
-    const part = unitPartForPath(path);
-    if (!part) return false;
-    if (!listed) {
-      try {
-        listed = new Set(WorkingManifestV3Schema.parse(JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null")).units.map((c) => c.slug));
-      } catch {
-        listed = new Set();
-      }
-    }
-    return listed.has(part.slug);
+    const part = unitPartForPath(path, profile);
+    return !!part && listed.has(part.slug);
   };
   const role = row.actorId ? await store.roleOf(row.packageId, row.actorId) : null;
   // An agent changeset has no actor: its rights are the agent's, capped by the invoker's (G7 r3 H1).
@@ -723,7 +739,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   const mayDelete = async (path: string): Promise<string | null> => {
     // Never through file entries, whoever asks (G7 r3 H1): the settings, the licence files, server-only and
     // harness files have their own ways (course operations, setLicense, the server, the harness).
-    if (path === "alembic.json" || licenceFileNames().has(path) || isServerOnlyPath(path) || isRecordsPath(path)) return `${path}: this file can't be deleted or moved`;
+    if (path === "alembic.json" || licenceFiles.has(path) || isServerOnlyPath(path) || isRecordsPath(path)) return `${path}: this file can't be deleted or moved`;
     if (await isListedPart(path)) return `${path}: a chapter's parts are removed with the chapter`;
     if (path.startsWith("private/") && !(role && can(role, "delete.private"))) return `${path}: only the owner or deputy deletes private files`;
     return null;
@@ -836,14 +852,17 @@ async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promi
     throw e;
   }
   let chapter: ChapterSnapshot["chapter"] | undefined;
+  let profile: ContentProfile;
   try {
-    chapter = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).units.find((c) => c.slug === slug);
+    const m = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null"));
+    chapter = m.units.find((c) => c.slug === slug);
+    profile = profileFor(m); // the course's own type's parts (an unknown type: nothing to restore)
   } catch {
     return undefined;
   }
   if (!chapter) return undefined;
   const files: ChapterSnapshot["files"] = [];
-  for (const p of activeProfile.unitParts) {
+  for (const p of profile.unitParts) {
     const content = await repo.readFile(commit, p.path(slug));
     if (content !== null) files.push({ path: p.path(slug), content });
   }
@@ -897,7 +916,13 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         if (repo.isAncestor && !(await repo.isAncestor(op.fromCommit, head))) return { status: "refused", reason: "that version isn't in this course's history" };
         ctx.snapshot = await chapterAt(repo, op.fromCommit, op.slug);
       }
-      if (op.op === "setLicense") { const cff = citationFileName(); ctx.citation = cff ? await repo.readFile(head, cff) : null; }
+      if (op.op === "setLicense") {
+        let typeKey: string;
+        try { typeKey = siteTypeKeyOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null); } catch { typeKey = ""; }
+        // The course's own type's citation file (an unknown type: applyCourseOp refuses the operation).
+        const cff = SITE_TYPES.has(typeKey) ? citationFileName(typeKey) : null;
+        ctx.citation = cff ? await repo.readFile(head, cff) : null;
+      }
       // A new term from the last term's pages: their text files (figures stay where they are, still linked).
       if (op.op === "addTerm" && op.copyFrom) {
         const from = `current/${op.copyFrom}/`;

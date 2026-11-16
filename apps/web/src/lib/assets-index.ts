@@ -4,11 +4,12 @@ import "server-only";
  * serves under the course type's asset places, with its description (`.about.json`) and the pages that use it
  * (worked out from the pages' links, never stored). Files are read once per version (blob id), at most 8 at a time.
  */
-import { DEFAULT_SITE_TYPE, isAboutPath, readAbout, siteType, type About } from "@alembic/package-contract";
+import { isAboutPath, readAbout, SITE_TYPES, siteTypeKeyOf, type About, type SiteType } from "@alembic/package-contract";
 import { relativeLinks } from "@alembic/package-ops";
 import { courseRepo, freshHead, textVersion } from "./course-v3";
 import { assetContentType } from "./course-assets";
 import { kindOfPath } from "./orz-editor/kit";
+import { courseDefinition } from "./course-type";
 
 export interface AssetItem {
   path: string; sha: string; private: boolean;
@@ -40,10 +41,16 @@ function altsOf(pagePath: string, text: string): Array<[string, string]> {
 }
 const remember = <T,>(m: Map<string, T>, k: string, v: T) => { if (m.size >= 20_000) m.delete(m.keys().next().value!); m.set(k, v); };
 
-/** Where assets live, from the course type: the folders before `{doc}`. */
-export function assetRoots(): string[] {
-  const a = (siteType(DEFAULT_SITE_TYPE).definition as { assets?: { public: string; private: string } }).assets;
+/** Where assets live, from the course's own type (`def`): the folders before `{doc}`. */
+export function assetRoots(def: SiteType): string[] {
+  const a = def.assets;
   return a ? [a.public, a.private].map((p) => p.split("{doc}")[0]!).filter(Boolean) : [];
+}
+
+/** A course's asset places, from its projected settings' type (none recorded: the default type; unknown: none). */
+export async function courseAssetRoots(packageId: string): Promise<string[]> {
+  const def = await courseDefinition(packageId);
+  return def ? assetRoots(def) : [];
 }
 
 export async function assetsIndex(packageId: string): Promise<{ head: string; items: AssetItem[] } | null> {
@@ -53,7 +60,11 @@ export async function assetsIndex(packageId: string): Promise<{ head: string; it
   const head = await freshHead(packageId, c);
   const tree = await c.client.listTreeEntries(coords, head);
   const blobs = tree.entries.filter((e) => e.type === "blob");
-  const roots = assetRoots();
+  // The course's own type's asset places (one this Alembic doesn't carry: none).
+  let settings: unknown = null;
+  try { settings = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"); } catch { settings = null; }
+  const def = SITE_TYPES.get(siteTypeKeyOf(settings as { type?: unknown } | null))?.definition;
+  const roots = def ? assetRoots(def) : [];
   const under = (p: string) => roots.find((r) => p.startsWith(r)) ?? null;
   const shaOf = new Map(blobs.map((e) => [e.path, e.sha]));
   const read = async (sha: string) => {

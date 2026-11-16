@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
-import { activeProfile, fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders } from "@alembic/package-contract";
+import { fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders, profileFor, siteTypeKeyOf, SITE_TYPES } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
@@ -239,6 +239,20 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
  * Is the line `line` a commit of a row Alembic finished after (or with) the one that wrote `sha`? Then the committer
  * moved the line past `sha` and an own push's late webhook needs nothing (no GitHub call).
  */
+/**
+ * The course's own type's Alembic-written files (its licence files and server-only notes), from its projected settings
+ * (none recorded: the default type). A type this Alembic doesn't carry: null (every changed file is looked at, and
+ * the content check undoes them: extension-seams-v3 §6).
+ */
+async function ownFilesOf(sql: SqlClient, packageId: string): Promise<{ has(path: string): boolean } | null> {
+  const { rows } = await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [packageId]);
+  const key = siteTypeKeyOf(rows[0]);
+  if (!SITE_TYPES.has(key)) return null;
+  const licence = licenceFileNames(key);
+  const serverOnly = profileFor({ type: key }).serverOnlyFiles;
+  return { has: (p) => licence.has(p) || serverOnly.includes(p) };
+}
+
 async function ownNewer(sql: SqlClient, packageId: string, line: string, sha: string): Promise<boolean> {
   const { rows } = await sql.query<{ n: number }>(
     `with l as (select seq from public.write_queue where package_id = $1 and status = 'done' and jsonb_typeof(result->'commits') = 'array' and result->'commits' ? $2),
@@ -294,8 +308,9 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
   // Second stage, by content (contract v3 §13.6): fetch only what the rules look at.
   const shaOf = new Map(entries.map((e) => [e.path, e.sha]));
   const sizeOf = new Map(entries.map((e) => [e.path, (e as { size?: number }).size ?? 0]));
+  const own = await ownFilesOf(sql, packageId);
   const relevant = changed.filter((c) => verdict.edits.includes(c.path) && (
-    c.path === "alembic.json" || licenceFileNames().has(c.path) || activeProfile.serverOnlyFiles.includes(c.path) ||
+    !own || c.path === "alembic.json" || own.has(c.path) ||
     c.status === "removed" || // any deleted file: a chapter part is restored, a status is dropped (round 1 audit M1)
     isSvgPath(c.path) || fileKind(c.path) !== "text"));
   if (relevant.length) {
@@ -671,7 +686,7 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const mine = entries(mineT), theirs = entries(theirsT);
   // What the later push changed after the rewrite's head: its ordinary page edits are kept (nothing of the line is lost:
   // the snapshot holds it); anything else it changed is put back with the rest (its versions stay in History).
-  const later = prior ? await keptAfter(client, coords, prior.over, after, theirsT) : { kept: [] as string[], statusOf: new Map<string, string>() };
+  const later = prior ? await keptAfter(client, coords, prior.over, after, theirsT, await ownFilesOf(cfg.sql, packageId)) : { kept: [] as string[], statusOf: new Map<string, string>() };
   // A later page is kept only when the rewrite left it as it was at the line (G5 r5 L-D); otherwise the rewrite changed
   // it too, so it is put back and listed in the later item (the later version stays in History). One call, only here.
   if (prior && later.kept.length) {
@@ -807,13 +822,13 @@ async function pendingRestoreUnder(sql: SqlClient, client: DoorCClient, coords: 
  * rewrite is put back: ordinary page text added or changed (never Alembic's files, the course settings, licence or
  * server files, figures, deletions: these are put back with the rest, their versions stay in History).
  */
-async function keptAfter(client: DoorCClient, coords: RepoCoords, over: string, after: string, tree: { entries: Array<{ path: string; mode: string; type: string }> }): Promise<{ kept: string[]; statusOf: Map<string, string> }> {
+async function keptAfter(client: DoorCClient, coords: RepoCoords, over: string, after: string, tree: { entries: Array<{ path: string; mode: string; type: string }> }, own: { has(path: string): boolean } | null): Promise<{ kept: string[]; statusOf: Map<string, string> }> {
   const changed = await changedBetween(client, coords, over, after);
   const modeOf = new Map(tree.entries.map((e) => [e.path, e.type === "commit" ? "160000" : e.mode]));
   const verdict = classifyOutside(changed.map((c) => ({ path: c.path, mode: c.status === "removed" ? null : (modeOf.get(c.path) ?? "100644") })));
   const statusOf = new Map(changed.map((c) => [c.path, c.status]));
   const kept = verdict.edits.filter((p) => statusOf.get(p) !== "removed" && TEXT.test(p) && fileKind(p) === "text" && !isSvgPath(p) &&
-    p !== "alembic.json" && !licenceFileNames().has(p) && !activeProfile.serverOnlyFiles.includes(p));
+    p !== "alembic.json" && !!own && !own.has(p)); // a course of a type this Alembic lacks keeps nothing
   return { kept, statusOf };
 }
 

@@ -9,7 +9,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitBlobSha } from "@alembic/github-bridge";
-import { assistantReleaseFor, DEFAULT_SITE_TYPE, fileKind, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { assistantReleaseFor, fileKind, siteTypeKeyOf, WorkingManifestV3Schema } from "@alembic/package-contract";
 import { buildLogLines, bucketRelease, ensureRelease, runChainCheck } from "@alembic/package-ops/coursewerk-release";
 import {
   appendQueuedSql, previewHandBack, ReleaseUnavailable, runHandBack, type HandBackPreview, SqlQueueStore, type HandBackDeps, type HandBackOutcome, type HandBackStage, type HandoutRow, type SqlClient,
@@ -22,9 +22,9 @@ import { pageName } from "@/lib/page-name";
 export type Refusal = { ok: false; status: number; message: string };
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
-/** Coursewerk's pinned job release, unpacked once on this server (hand-out-v3 §9). */
-export async function coursewerkDir(): Promise<string> {
-  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
+/** The course type's pinned job release (Coursewerk's for its type), unpacked once on this server (hand-out-v3 §9). */
+export async function coursewerkDir(typeKey: string): Promise<string> {
+  const release = assistantReleaseFor(typeKey, process.env["ALEMBIC_ASSISTANT_PINS"]);
   const url = process.env["SUPABASE_URL"] ?? process.env["NEXT_PUBLIC_SUPABASE_URL"], key = process.env["SUPABASE_SECRET_KEY"];
   if (!release || !url || !key) throw new ReleaseUnavailable("no release is pinned here");
   return ensureRelease(release, bucketRelease(url, key, release.sha256));
@@ -62,7 +62,9 @@ export async function appendNow(packageId: string, handoutId: string): Promise<v
   if (!sql || !c) return;
   const { rows } = await sql.query<{ n: number }>(`select count(*)::int as n from public.queued_log_entries where handout_id = $1::uuid and appended_at is null`, [handoutId]);
   if (!rows[0]?.n) return;
-  const dir = await coursewerkDir();
+  // The course's own type (its projected settings; none recorded: the default type).
+  const { rows: t } = await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [packageId]);
+  const dir = await coursewerkDir(siteTypeKeyOf(t[0]));
   await appendQueuedSql(sql, handoutId, packageId, c.repo, (log, entries) => buildLogLines(dir, log, entries));
 }
 
@@ -88,6 +90,13 @@ export async function takeBack(packageId: string, userId: string): Promise<{ ok:
 /** The return's dependencies over the database, the course's repository and Coursewerk's release. */
 export function handBackDeps(sql: SqlClient, packageId: string, userId: string, c: NonNullable<Awaited<ReturnType<typeof courseRepo>>>): HandBackDeps {
   const coords = { owner: c.owner, repo: c.name };
+  // The course's settings now (its chapters and title, and its type, whose release does the type's own check).
+  const course = async () => {
+    const head = await freshHead(packageId, c);
+    const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
+    if (!m.success) throw new Error("the course's settings can't be read");
+    return { units: m.data.units.map((u) => ({ slug: u.slug, title: u.title })), title: m.data.title, type: m.data.type };
+  };
   return {
     async handouts() {
       const { rows } = await sql.query<{ id: string; state: HandoutRow["state"]; head_sha: string; at: string; files: unknown; log_parts: unknown }>(
@@ -95,12 +104,7 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
       const j = <T,>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as T) : (v as T));
       return rows.map((r) => ({ id: r.id, packageId, state: r.state, head: r.head_sha, at: r.at, tags: j<Record<string, string>>(r.files), logParts: j<Array<{ path: string; blob: string }>>(r.log_parts) }));
     },
-    async course() {
-      const head = await freshHead(packageId, c);
-      const m = WorkingManifestV3Schema.safeParse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
-      if (!m.success) throw new Error("the course's settings can't be read");
-      return { units: m.data.units.map((u) => ({ slug: u.slug, title: u.title })), title: m.data.title };
-    },
+    course,
     async begin(handoutId, bundleSha) {
       const { rows } = await sql.query<{ r: { id: string; status: string; late: boolean; repeat: boolean; result?: unknown; at?: string } }>(
         `select public.handback_begin($1::uuid, $2::uuid, $3) as r`, [handoutId, userId, bundleSha]);
@@ -113,7 +117,7 @@ export function handBackDeps(sql: SqlClient, packageId: string, userId: string, 
       return parts.join("");
     },
     async chainCheck(returned, earlier) {
-      return runChainCheck(await coursewerkDir(), returned, earlier);
+      return runChainCheck(await coursewerkDir(siteTypeKeyOf(await course())), returned, earlier);
     },
     async storeFigure(path, bytes) {
       // The upload path's ledger (the committer takes a blob only from it); the bytes were checked as an upload is.

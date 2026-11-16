@@ -7,7 +7,8 @@
  * against the working-repo rule before it is written.
  */
 import {
-  activeProfile,
+  profileFor,
+  siteTypeOf,
   DEFAULT_SITE_TYPE,
   siteStartFiles,
   siteType,
@@ -17,7 +18,7 @@ import {
   WorkingManifestV3Schema,
   type WorkingManifestV3,
 } from "@alembic/package-contract";
-import { addChapters, CHAPTER_PARTS, chapterPartPath, chapterPartText } from "./chapter-parts";
+import { addChapters, chapterPartPath, chapterPartText, chapterParts } from "./chapter-parts";
 
 export { chapterSlug } from "./chapter-parts";
 
@@ -60,18 +61,20 @@ export async function createCourseRepoV3(n: NewCourse, deps: CourseRepoDeps): Pr
   packageId: string; manifest: WorkingManifestV3; repo: { owner: string; name: string }; head: string; files: string[];
 }> {
   const packageId = newPackageId(n.title);
+  // A new course gets the default type (the one place a course's type is chosen); everything after reads it from the course.
   const empty = WorkingManifestV3Schema.parse({ schemaVersion: 3, packageId, title: n.title, license: n.license, createdAt: new Date().toISOString(), chapters: [], type: DEFAULT_SITE_TYPE, ...(n.harness ? { harness: n.harness } : {}) });
-  const titles = (n.chapters ?? []).filter((t) => t.trim());
-  const { manifest, added } = addChapters(empty, titles.length ? titles : [siteType(DEFAULT_SITE_TYPE).definition.units?.first ?? "1"]);
+  const t = siteTypeOf(empty);
+  const profile = profileFor(empty);
+  const titles = (n.chapters ?? []).filter((x) => x.trim());
+  const { manifest, added } = addChapters(empty, titles.length ? titles : [t.definition.units?.first ?? "1"]);
   const files = [{ path: "alembic.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];
   for (const ch of added) {
-    for (const { part } of CHAPTER_PARTS) {
-      if (n.startParts || activeProfile.requiredParts.includes(part)) files.push({ path: chapterPartPath(part, ch.slug), content: chapterPartText(part, ch.title, newDocId()) });
+    for (const { part } of chapterParts(profile)) {
+      if (n.startParts || profile.requiredParts.includes(part)) files.push({ path: chapterPartPath(part, ch.slug, profile), content: chapterPartText(part, ch.title, newDocId(), profile) });
     }
   }
   // The site type's own starting files (family SITE-TYPE-CONTRACT §5): template files, required site documents,
   // the licence's files and the citation.
-  const t = siteType(DEFAULT_SITE_TYPE);
   const start = siteStartFiles(t.definition, t.files, { title: n.title, licence: n.license, authors: n.authorName?.trim() || n.owner, year: new Date().getFullYear(), newUid: newDocId });
   for (const [path, content] of start) if (!files.some((f) => f.path === path)) files.push({ path, content });
 
@@ -107,7 +110,10 @@ export async function makeCourseRepo(
  */
 function withOwnReadme(files: FirstFile[], title: string): FirstFile[] {
   if (files.some((f) => f.path === README)) return files;
-  const t = siteType(DEFAULT_SITE_TYPE);
+  // The course's own type, from the first version's settings (an unknown type was refused before the repo was made).
+  let settings: unknown = null;
+  try { const a = files.find((f) => f.path === "alembic.json"); settings = a && "content" in a && typeof a.content === "string" ? JSON.parse(a.content) : null; } catch { settings = null; }
+  const t = siteTypeOf(settings as { type?: unknown } | null);
   const readme = siteStartFiles(t.definition, t.files, { title, licence: "", authors: "", year: new Date().getFullYear(), newUid: newDocId }).get(README);
   return readme === undefined ? files : [...files, { path: README, content: readme }];
 }

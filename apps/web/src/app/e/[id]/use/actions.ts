@@ -1,12 +1,12 @@
 "use server";
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
-import { activeProfile, canWritePath, isPage, normalizePath, type Role } from "@alembic/package-contract";
+import { canWritePath, isPage, normalizePath, profileFor, SITE_TYPES, siteTypeKeyOf, type Role } from "@alembic/package-contract";
 import { enqueueSync, sectionText, SqlQueueStore, SyncRefused, usedElementText } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, recordDocVersion } from "@/lib/course-v3";
-import { elementBytes, loadElement } from "@/lib/shared-element";
+import { elementBytes, elementLicenceOpen, loadElement } from "@/lib/shared-element";
 import { storeFigure } from "@/lib/store-figure";
 
 const back = (id: string, m: string, course?: string) => redirect(`/e/${id}/use?${course ? `course=${encodeURIComponent(course)}&` : ""}m=${encodeURIComponent(m)}`);
@@ -26,7 +26,7 @@ export async function useElementAction(formData: FormData): Promise<void> {
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/e/${id}/use`)}`);
   const e = await loadElement(id);
   if (!e) return back(id, "This element is no longer available.");
-  if (!activeProfile.licences.open.includes(e.course.licence)) return back(id, "This element's licence doesn't allow using it in another course.");
+  if (!elementLicenceOpen(e)) return back(id, "This element's licence doesn't allow using it in another course.");
   const { data: roleData } = await supabase.rpc("course_role", { p: packageId });
   const role = (roleData ?? "none") as Role;
   if (!isPage(page) || !canWritePath(role, page)) return back(id, "You can't change that page.", packageId);
@@ -39,7 +39,11 @@ export async function useElementAction(formData: FormData): Promise<void> {
   if (e.kind === "figure") {
     const bytes = await elementBytes(e);
     if (!bytes) return back(id, "The figure couldn't be fetched from its course website. Try again in a few minutes.", packageId);
-    const folder = activeProfile.figureFolder(page);
+    // The figure folder of the page in this course, by this course's own type.
+    let settings: { type?: unknown } | null = null;
+    try { settings = JSON.parse((await course.repo.readFile(await course.repo.head(), "alembic.json")) ?? "null") as { type?: unknown } | null; } catch { settings = null; }
+    if (!SITE_TYPES.has(siteTypeKeyOf(settings))) return back(id, "This course's type isn't one this Alembic has, so the figure can't be placed.", packageId);
+    const folder = profileFor(settings).figureFolder(page);
     const name = e.path.split("/").pop()!;
     const dot = name.lastIndexOf(".");
     let stored: Awaited<ReturnType<typeof storeFigure>> | null = null;

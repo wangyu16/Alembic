@@ -132,7 +132,8 @@ describe("the course-website add-on (course-website-addon)", () => {
   const uid = () => "doc-x";
   it("[K1.31] switching it on starts a home page (a draft) and a first term; nothing is overwritten", () => {
     const r = applyCourseOp(m, new Set(["alembic.json"]), { op: "setAddon", addon: "course-website", on: true }, uid);
-    expect(r.ok && r.manifest.addons).toEqual(["course-website"]);
+    // Written in the contract's shape by an add-on change (extension-seams-v3 §7, ES-13c).
+    expect(r.ok && r.manifest.addons).toEqual([{ id: "course-website", major: 1 }]);
     expect(r.ok && r.manifest.terms?.length).toBe(1);
     expect(r.ok && r.manifest.currentTerm).toBe(r.ok ? r.manifest.terms![0]!.slug : "");
     expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "home.md"]);

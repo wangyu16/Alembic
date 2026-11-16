@@ -13,7 +13,8 @@
 import { z } from "zod";
 import { RepoRefSchema } from "./manifest";
 import { isReservedChapterSlug } from "./contract-v3";
-import { DEFAULT_SITE_TYPE, SITE_TYPES } from "./site-type";
+import { SITE_TYPES, siteTypeKeyOf } from "./site-type";
+import { profileFor } from "./profile";
 
 export const MANIFEST_SCHEMA_VERSION_V3 = 3;
 
@@ -62,8 +63,8 @@ function renameLegacy(raw: unknown): unknown {
 function liftDetails(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const m = { ...(raw as Record<string, unknown>) };
-  const key = typeof m.type === "string" && SITE_TYPES.has(m.type) ? m.type : DEFAULT_SITE_TYPE;
-  const ids = (SITE_TYPES.get(key)?.definition.details ?? []).map((d) => d.id);
+  // The course's own type's detail ids; a type Alembic doesn't carry lifts nothing (never the default type's ids).
+  const ids = (SITE_TYPES.get(siteTypeKeyOf(m))?.definition.details ?? []).map((d) => d.id);
   const details = m.details && typeof m.details === "object" && !Array.isArray(m.details) ? { ...(m.details as Record<string, unknown>) } : {};
   for (const id of ids) {
     if (typeof m[id] === "string") {
@@ -75,11 +76,23 @@ function liftDetails(raw: unknown): unknown {
   return m;
 }
 
+/** An add-on's id (SITE-TYPE-CONTRACT §10). */
+const AddonIdSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);
+/** The most one add-on may keep in `addonData` (its JSON text). */
+export const MAX_ADDON_DATA_BYTES = 16_384;
+function fitsAddonData(v: unknown): boolean {
+  if (v === undefined) return false;
+  try {
+    const text = JSON.stringify(v);
+    return typeof text === "string" && new TextEncoder().encode(text).length <= MAX_ADDON_DATA_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 const ChapterRefV3Schema = z.object({
-  slug: z
-    .string()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    .refine((s) => !isReservedChapterSlug(s), { message: "This chapter slug is reserved" }),
+  // Reserved slugs are the course's own type's: checked on the whole manifest (`unitSlugs`).
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   title: z.string().min(1),
   /** Retired (2026-10-30: page status replaced chapter modes); still read so older manifests parse, never written. */
   mode: ChapterModeSchema.optional(),
@@ -96,8 +109,16 @@ const v3Fields = {
   harness: z.object({ name: z.string().regex(/^[a-z0-9-]{1,40}$/), version: z.string().min(1).max(80) }).strict().optional(),
   /** Each file's status (family SITE-TYPE-CONTRACT §7): path → completed | withdrawn; a page not listed is a draft. Never public. */
   status: z.record(z.string().min(1).max(300), z.enum(["completed", "withdrawn"])).optional(),
-  /** Add-ons switched on (course-website-addon), by id. */
-  addons: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(10).optional(),
+  /**
+   * Add-ons switched on (SITE-TYPE-CONTRACT §10): `{ id, major }`; older courses list ids only (read as they are,
+   * rewritten in the new shape only by an add-on change). An id Alembic doesn't carry is kept.
+   */
+  addons: z.array(z.union([AddonIdSchema, z.object({ id: AddonIdSchema, major: z.number().int().min(1).max(999) }).strict()])).max(10).optional(),
+  /**
+   * Each add-on's own data (extension-seams-v3 §8), by add-on id: kept exactly as it is on every write, for add-ons
+   * Alembic doesn't carry too. At most 16 KB per add-on. Never public.
+   */
+  addonData: z.record(AddonIdSchema, z.unknown().refine(fitsAddonData, { message: "an add-on's data is JSON of at most 16 KB" })).refine((r) => Object.keys(r).length <= 10, { message: "at most 10 add-ons' data" }).optional(),
   /** The course's terms, and the current one (course-website-addon §2). */
   terms: z.array(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), title: z.string().min(1).max(100) }).strict()).max(60).optional(),
   currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
@@ -105,16 +126,20 @@ const v3Fields = {
   options: z.object({ editReturnsToDraft: z.boolean().optional() }).strict().optional(),
 };
 
-function uniqueSlugs(m: { units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
+function unitSlugs(m: { type?: string | undefined; units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
   const seen = new Set<string>();
-  for (const c of m.units) {
+  // The course's own type's reserved slugs (a type Alembic doesn't carry has none here; it is refused where it's used).
+  const key = siteTypeKeyOf(m);
+  const reserved = SITE_TYPES.has(key) ? profileFor(m).reservedUnitSlugs : [];
+  for (const [i, c] of m.units.entries()) {
+    if (isReservedChapterSlug(c.slug, reserved)) ctx.addIssue({ code: "custom", path: ["units", i, "slug"], message: "This chapter slug is reserved" });
     if (seen.has(c.slug)) ctx.addIssue({ code: "custom", message: `Duplicate chapter slug "${c.slug}"` });
     seen.add(c.slug);
   }
 }
 
 /** The working-repo manifest. */
-export const WorkingManifestV3Schema = z.preprocess((raw) => liftDetails(renameLegacy(raw)), base.extend(v3Fields).superRefine(uniqueSlugs));
+export const WorkingManifestV3Schema = z.preprocess((raw) => liftDetails(renameLegacy(raw)), base.extend(v3Fields).superRefine(unitSlugs));
 export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 
 /**
@@ -125,9 +150,9 @@ export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 export const PublicManifestV3Schema = base
   .omit({ privateRepo: true, publicRepo: true })
   .extend(v3Fields)
-  .omit({ status: true, options: true, addons: true })
+  .omit({ status: true, options: true, addons: true, addonData: true })
   .strict()
-  .superRefine(uniqueSlugs);
+  .superRefine(unitSlugs);
 
 /** One of the course's details (the definition's detail id), or undefined. */
 export function courseDetail(m: { details?: Record<string, string> | undefined }, id: string): string | undefined {
@@ -143,7 +168,7 @@ export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
  */
 export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>): PublicManifestV3 {
   // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
-  // (repositories, statuses, options, add-ons).
+  // (repositories, statuses, options, add-ons and their data).
   const w = working;
   return PublicManifestV3Schema.parse({
     schemaVersion: w.schemaVersion, packageId: w.packageId, title: w.title, license: w.license, createdAt: w.createdAt,

@@ -12,13 +12,11 @@
 
 import type { ContentProfile, MediaKind, PathClass, UnitPart } from "../profile/types";
 import { type SiteType } from "./schema";
-import { EXAMS_FOLDER, HOME_PAGE, TERM_ROOT } from "./addon-course-website";
+import { addonPathClass, ADDONS } from "./addons";
 
 /** The figure kinds Alembic accepts (contract §8: Alembic's list, not the type package's). */
 const MEDIA: Readonly<Record<string, MediaKind>> = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
 
-/** The course-website add-on's own folder (its term pages: course-website-addon §1), placed in every course. */
-const ADDON_FOLDERS: Readonly<Record<string, string>> = { [TERM_ROOT]: TERM_ROOT };
 
 /** One line, safe inside a document header and a heading (as the hand-written profile did). */
 const oneLine = (t: string, fallback: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || fallback;
@@ -76,7 +74,8 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   if (def.assets) addFolder(topDir(def.assets.public));
   if (def.records) addFolder(topDir(def.records.public));
   addFolder("private");
-  for (const [dir, space] of Object.entries(ADDON_FOLDERS)) folders[dir] = space;
+  // The carried add-ons' folders (the course website's term pages: course-website-addon §1), placed in every course.
+  for (const a of ADDONS) for (const [dir, space] of Object.entries(a.folders)) folders[dir] = space;
 
   const licenceFiles = new Set<string>();
   for (const c of def.licences?.choices ?? []) for (const n of Object.keys(c.files)) licenceFiles.add(n);
@@ -86,7 +85,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
     ...siteDocs.filter((d) => !d.path.includes("/")).map((d) => d.path),
     ...licenceFiles,
     ...(def.rootFiles ?? []).map((r) => r.name),
-    HOME_PAGE, // the course-website add-on's home page (course-website-addon §5: accepted in every course, interim)
+    ...ADDONS.flatMap((a) => a.rootFiles), // the add-ons' root files, e.g. the home page (course-website-addon §5: accepted in every course, interim)
   ];
 
   const fixedPrivateFiles = (def.private ?? []).filter((p) => p.who === "fixed" && /\.[a-z0-9]+$/i.test(p.path)).map((p) => p.path);
@@ -94,7 +93,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   for (const p of def.private ?? []) if (!fixedPrivateFiles.includes(p.path)) privateSubfolders.add(p.path.split("/")[1]!);
   if (def.records) privateSubfolders.add(def.records.private.split("/")[1]!);
   if (def.assets) privateSubfolders.add(def.assets.private.split("/")[1]!);
-  privateSubfolders.add(EXAMS_FOLDER.split("/")[1]!); // the add-on's private Exams folder
+  for (const a of ADDONS) for (const f of a.privateSubfolders) privateSubfolders.add(f); // e.g. the course website's private Exams folder
 
   // Reserved slugs: a slug equal to the unit part of a site document's path that matches a unit pattern.
   const reserved = new Set<string>();
@@ -138,9 +137,9 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
     },
     pathClass(path: string, space: string): PathClass {
       if (path === "alembic.json") return "settings";
-      // The course-website add-on's places: editors write them (course-website-addon §1).
-      if (path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`)) return "material";
-      if (path.startsWith(`${EXAMS_FOLDER}/`)) return "private-editable";
+      // The add-ons' places (the course website's: editors write them, course-website-addon §1).
+      const addon = addonPathClass(path);
+      if (addon) return addon;
       // Both records folders: only the type package's tools write them, through the hand-in (agent-runtime §15).
       if (def.records && (under(path, def.records.private) || under(path, def.records.public))) return "records";
       const doc = docClass(path);

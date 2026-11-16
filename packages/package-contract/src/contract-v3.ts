@@ -272,6 +272,6 @@ export function sourcePointerPath(id: string): string {
 /** Reserved unit slugs: the active content profile's (FD-10). */
 export const RESERVED_CHAPTER_SLUGS: readonly string[] = activeProfile.reservedUnitSlugs;
 
-export function isReservedChapterSlug(slug: string): boolean {
-  return (RESERVED_CHAPTER_SLUGS as readonly string[]).includes(slug);
+export function isReservedChapterSlug(slug: string, reserved: readonly string[] = RESERVED_CHAPTER_SLUGS): boolean {
+  return reserved.includes(slug);
 }

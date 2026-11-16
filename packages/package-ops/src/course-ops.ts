@@ -8,8 +8,8 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { activeProfile, COURSE_WEBSITE, DEFAULT_SITE_TYPE, SITE_TYPES, HOME_PAGE, homePageStarter, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
-import { addChapters, chapterPartPath, chapterPartText, CHAPTER_PARTS } from "./chapter-parts";
+import { addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { addChapters, chapterPartPath, chapterPartText, chapterParts } from "./chapter-parts";
 
 export type CourseOp =
   /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
@@ -26,7 +26,7 @@ export type CourseOp =
   /** A course option (owner/deputy): `editReturnsToDraft` — a saved edit to a completed page makes it a draft again. */
   | { op: "setOption"; option: "editReturnsToDraft"; value: boolean }
   /** The course-website add-on (course-website-addon): on/off, terms, the current term. */
-  | { op: "setAddon"; addon: "course-website"; on: boolean }
+  | { op: "setAddon"; addon: string; on: boolean }
   | { op: "addTerm"; title: string; copyFrom?: string; makeCurrent?: boolean }
   | { op: "setCurrentTerm"; slug: string };
 
@@ -39,11 +39,12 @@ export interface ChapterSnapshot {
   files: Array<{ path: string; content: string }>;
 }
 
-/** The course's site type (its `type`, else the default one), loaded with its files. */
-function loadedType(m: { type?: string }) {
-  return SITE_TYPES.get(m.type ?? DEFAULT_SITE_TYPE) ?? SITE_TYPES.get(DEFAULT_SITE_TYPE)!;
-}
-const siteDefinition = () => SITE_TYPES.get(DEFAULT_SITE_TYPE)!.definition;
+/**
+ * The definitions an operation's shape is checked against before the course is read (`parseCourseOp`): the course's
+ * own when given, else every carried type's (any of them may be the course's). `applyCourseOp` then checks the
+ * operation against the course's own type.
+ */
+const carriedDefinitions = () => [...SITE_TYPES.values()].map((t) => t.definition);
 
 export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "removeChapter", "setCourseDetails", "setLicense", "restoreChapter"] as const;
 
@@ -56,8 +57,13 @@ export type CourseOpResult =
 
 const oneLine = (t: unknown, max: number) => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
-/** Check an operation's shape (it arrives as JSON from a client). */
-export function parseCourseOp(raw: unknown): CourseOp | null {
+/**
+ * Check an operation's shape (it arrives as JSON from a client). `def`: the course's own type definition, when the
+ * caller has the course; without it, details and licences any carried type declares pass here and the course's own
+ * type decides in `applyCourseOp`.
+ */
+export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
+  const defs = def ? [def] : carriedDefinitions();
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const slugOk = (s: unknown): s is string => typeof s === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length <= 60;
@@ -80,11 +86,11 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
         out.title = oneLine(r.title, 200);
       }
       if (r.details !== undefined && (!r.details || typeof r.details !== "object" || Array.isArray(r.details))) return null;
-      const defs = siteDefinition().details ?? [];
+      const details = defs.flatMap((x) => x.details ?? []);
       // In `details`, or (as older proposals sent them) at the top level under a detail id.
-      const given: Record<string, unknown> = { ...Object.fromEntries(defs.filter((d) => r[d.id] !== undefined).map((d) => [d.id, r[d.id]])), ...((r.details ?? {}) as Record<string, unknown>) };
+      const given: Record<string, unknown> = { ...Object.fromEntries(details.filter((d) => r[d.id] !== undefined).map((d) => [d.id, r[d.id]])), ...((r.details ?? {}) as Record<string, unknown>) };
       for (const [id, v] of Object.entries(given as Record<string, unknown>)) {
-        const d = defs.find((x) => x.id === id);
+        const d = details.find((x) => x.id === id);
         if (!d || typeof v !== "string") return null;
         const text = d.type === "text" ? v.trim().slice(0, d.max) : oneLine(v, d.max);
         if (d.type === "url" && text && !/^https:\/\/[^\s]+$/.test(text)) return null;
@@ -93,7 +99,7 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
       return out.title !== undefined || out.details ? out : null;
     }
     case "setLicense":
-      return typeof r.license === "string" && activeProfile.licences.allowed.includes(r.license) ? { op: "setLicense", license: r.license } : null;
+      return typeof r.license === "string" && defs.some((x) => (x.licences?.choices ?? []).some((c) => c.id === r.license)) ? { op: "setLicense", license: r.license } : null;
     case "setStatus": {
       if (!Array.isArray(r.paths) || r.paths.length === 0 || r.paths.length > MAX_STATUS_PATHS) return null;
       if (r.status !== "draft" && r.status !== "completed" && r.status !== "withdrawn" && r.status !== "public") return null;
@@ -105,7 +111,8 @@ export function parseCourseOp(raw: unknown): CourseOp | null {
       return { op: "setStatus", paths: [...new Set(paths)], status: r.status, ...(r.onlyIfGone === true ? { onlyIfGone: true } : {}) };
     }
     case "setAddon":
-      return r.addon === COURSE_WEBSITE && typeof r.on === "boolean" ? { op: "setAddon", addon: COURSE_WEBSITE, on: r.on } : null;
+      // Any add-on Alembic carries (the registry, extension-seams-v3 §7).
+      return typeof r.addon === "string" && addonDef(r.addon) && typeof r.on === "boolean" ? { op: "setAddon", addon: r.addon, on: r.on } : null;
     case "addTerm": {
       const title = oneLine(r.title, 100);
       if (!title) return null;
@@ -134,7 +141,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "setCourseDetails": return "Changed the course details";
     case "setLicense": return `Changed the licence to ${op.license}`;
     case "restoreChapter": return `Restored chapter “${op.slug}”`;
-    case "setAddon": return op.on ? "Turned on the course website (home page, this semester, exams)" : "Turned off the course website";
+    case "setAddon": return addonDef(op.addon)?.summary(op.on) ?? (op.on ? `Turned on ${op.addon}` : `Turned off ${op.addon}`);
     case "addTerm": return `Added the term “${op.title}”${op.copyFrom ? " from the last term's pages" : ""}`;
     case "setCurrentTerm": return `Made “${m.terms?.find((t) => t.slug === op.slug)?.title ?? op.slug}” the current term`;
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
@@ -157,6 +164,21 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
   } catch {
     return { ok: false, reason: "the course settings can't be read" };
   }
+  // The course's own type (never the default's in its place: an unknown type is refused, extension-seams-v3 §6).
+  let profile: ReturnType<typeof profileFor>;
+  let type: ReturnType<typeof siteTypeOf>;
+  try {
+    type = siteTypeOf(m);
+    profile = profileFor(m);
+  } catch (e) {
+    if (e instanceof UnknownCourseType) return { ok: false, reason: e.plain };
+    throw e;
+  }
+  // The operation against the course's own type (its details and licences), as it came from a client.
+  if ((op.op === "setCourseDetails" || op.op === "setLicense") && !parseCourseOp(op, type.definition)) {
+    return { ok: false, reason: op.op === "setLicense" ? "this course type doesn't offer that licence" : "this course type doesn't have that detail" };
+  }
+  const parts = chapterParts(profile);
   const summary = describe(op, m);
   const has = (slug: string) => m.units.some((c) => c.slug === slug);
   const writes: CourseOpWrite[] = [];
@@ -172,10 +194,10 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       if (!r.added.length) return { ok: false, reason: op.slugs ? "that chapter is already in the course" : "no chapter title given" };
       next = r.manifest;
       for (const ch of r.added) {
-        for (const { part } of CHAPTER_PARTS) {
-          const path = chapterPartPath(part, ch.slug);
+        for (const { part } of parts) {
+          const path = chapterPartPath(part, ch.slug, profile);
           // Without startParts each chapter starts with the parts the profile requires (its study guide).
-          if ((op.startParts || activeProfile.requiredParts.includes(part)) && !paths.has(path)) writes.push({ path, content: chapterPartText(part, ch.title, newUid()) });
+          if ((op.startParts || profile.requiredParts.includes(part)) && !paths.has(path)) writes.push({ path, content: chapterPartText(part, ch.title, newUid(), profile) });
         }
       }
       break;
@@ -196,8 +218,8 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
       next = { ...m, units: m.units.filter((c) => c.slug !== op.slug) };
       // Its parts go with it, at their current versions (§13.4); history keeps them for restoreChapter.
-      for (const { part } of CHAPTER_PARTS) {
-        const path = chapterPartPath(part, op.slug);
+      for (const { part } of parts) {
+        const path = chapterPartPath(part, op.slug, profile);
         if (paths.has(path)) writes.push({ path, content: null });
       }
       break;
@@ -213,7 +235,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       // (`licences.choices[].files`); the old licence's files the new one doesn't have go. An existing citation file
       // (`licences.citation.file`, Citation File Format) keeps everything but its `license:` line (it holds author
       // data this module doesn't have); the line is there only for an open licence.
-      const t = loadedType(m);
+      const t = type;
       const choices = t.definition.licences?.choices ?? [];
       const to = choices.find((c) => c.id === op.license);
       if (!to) return { ok: false, reason: "this course type doesn't offer that licence" };
@@ -230,17 +252,15 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       break;
     }
     case "setAddon": {
-      const addons = (m.addons ?? []).filter((a) => a !== op.addon);
-      next = { ...m, addons: op.on ? [...addons, op.addon] : addons };
+      // The registry's row (extension-seams-v3 §7); `addons` is written in the contract's shape ({ id, major }) only here.
+      const addon = addonDef(op.addon);
+      if (!addon) return { ok: false, reason: "Alembic doesn't have that add-on" };
+      next = { ...m, addons: addonsAfter(m, addon.id, op.on) };
       if (!next.addons!.length) delete (next as { addons?: unknown }).addons;
       if (op.on) {
-        // A home page (a draft) and a first term, if the course has none yet.
-        if (!paths.has(HOME_PAGE)) writes.push({ path: HOME_PAGE, content: homePageStarter(m.title, newUid()) });
-        if (!m.terms?.length) {
-          const now = new Date();
-          const title = `${now.getMonth() < 5 ? "Spring" : now.getMonth() < 7 ? "Summer" : "Fall"} ${now.getFullYear()}`;
-          next = { ...next, terms: [{ slug: termSlug(title), title }], currentTerm: termSlug(title) };
-        }
+        const on = addon.switchOn(m, paths, newUid);
+        next = { ...next, ...on.manifest };
+        writes.push(...on.writes);
       }
       break;
     }
@@ -301,15 +321,15 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       }
       next = { ...m, units: [...m.units, { slug, title }] };
       for (const f of snap.files) {
-        const hit = activeProfile.unitParts.find((p) => p.path(op.slug) === f.path);
+        const hit = profile.unitParts.find((p) => p.path(op.slug) === f.path);
         if (!hit) continue;
         const path = hit.path(slug);
         if (!paths.has(path)) writes.push({ path, content: f.content });
       }
       // A part it never had but the profile now requires is started, as for a new chapter.
-      for (const p of activeProfile.unitParts) {
+      for (const p of profile.unitParts) {
         const path = p.path(slug);
-        if (activeProfile.requiredParts.includes(p.id) && !paths.has(path) && !writes.some((w) => w.path === path)) writes.push({ path, content: p.starter(title, newUid()) });
+        if (profile.requiredParts.includes(p.id) && !paths.has(path) && !writes.some((w) => w.path === path)) writes.push({ path, content: p.starter(title, newUid()) });
       }
       break;
     }
@@ -317,14 +337,14 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
   // Validity (the profile's): the schema, the licence list, and every listed chapter has its required parts.
   const parsed = WorkingManifestV3Schema.safeParse(next);
   if (!parsed.success) return { ok: false, reason: "the result isn't a valid course" };
-  if (!activeProfile.licences.allowed.includes(parsed.data.license)) return { ok: false, reason: "the course's licence isn't allowed" };
+  if (!profile.licences.allowed.includes(parsed.data.license)) return { ok: false, reason: "the course's licence isn't allowed" };
   const after = new Set(paths);
   for (const w of writes) (("content" in w && w.content === null) ? after.delete(w.path) : after.add(w.path));
   // Only problems this operation would introduce: a course that already breaks a rule can still be changed (and mended).
   // Problems are compared under the new titles, so renaming a chapter that already lacks a part isn't a new problem.
   const hadSlug = new Set(m.units.map((c) => c.slug));
-  const before = new Set(activeProfile.unitProblems(parsed.data.units.filter((c) => hadSlug.has(c.slug)), paths));
-  const introduced = activeProfile.unitProblems(parsed.data.units, after).filter((p) => !before.has(p));
+  const before = new Set(profile.unitProblems(parsed.data.units.filter((c) => hadSlug.has(c.slug)), paths));
+  const introduced = profile.unitProblems(parsed.data.units, after).filter((p) => !before.has(p));
   if (introduced.length) return { ok: false, reason: introduced[0]! };
   writes.unshift({ path: "alembic.json", content: `${JSON.stringify(parsed.data, null, 2)}\n` });
   return { ok: true, manifest: parsed.data, writes, summary };

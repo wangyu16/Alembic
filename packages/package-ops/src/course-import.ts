@@ -11,10 +11,12 @@
  */
 import { createHash } from "node:crypto";
 import {
-  activeProfile,
   assertPathAllowedInWorkingRepo,
-  DEFAULT_SITE_TYPE,
-  siteType,
+  profileFor,
+  siteTypeOf,
+  UnknownCourseType,
+  type ContentProfile,
+  type SiteType,
   fileKind,
   isPage,
   isRecordsPath,
@@ -67,10 +69,10 @@ const HIDDEN = (p: string) => p.split("/").some((seg) => seg.startsWith(".")) &&
 export type ImportResult = { ok: true; plan: ImportPlan } | { ok: false; problems: string[] };
 
 /** The details a package's alembic.json gives (in `details`, or at the top level as older ones did), for the site type's detail ids. */
-function detailsFrom(given: Record<string, unknown>): { details?: Record<string, string> } {
+function detailsFrom(given: Record<string, unknown>, def: SiteType): { details?: Record<string, string> } {
   const out: Record<string, string> = {};
   const nested = given.details && typeof given.details === "object" ? (given.details as Record<string, unknown>) : {};
-  for (const d of siteType(DEFAULT_SITE_TYPE).definition.details ?? []) {
+  for (const d of def.details ?? []) {
     const v = typeof nested[d.id] === "string" ? nested[d.id] : given[d.id];
     if (typeof v === "string" && v.trim()) out[d.id] = v.slice(0, d.max);
   }
@@ -101,20 +103,31 @@ export function planCourseImport(i: ImportInput): ImportResult {
   if (raw) {
     try { given = JSON.parse(new TextDecoder().decode(raw)) as Partial<WorkingManifestV3>; } catch { return { ok: false, problems: ["alembic.json isn't valid JSON"] }; }
   }
+  // The package's course type (its alembic.json `type`; none: the default type). One this Alembic doesn't carry is
+  // refused, never imported as the default type (extension-seams-v3 §6).
+  let type: ReturnType<typeof siteTypeOf>;
+  let profile: ContentProfile;
+  try {
+    type = siteTypeOf(given);
+    profile = profileFor(given);
+  } catch (e) {
+    if (e instanceof UnknownCourseType) return { ok: false, problems: [e.plain] };
+    throw e;
+  }
   // No chapter list: the chapters are the units that have their required documents (each study guide), titled and
   // ordered by the documents' own headers ("Chapter 6: Thermochemistry" → 6), so a package needn't carry a list.
   // A package's alembic.json may name them `units` or (older) `chapters`.
   const givenUnits = ((given as { units?: unknown }).units ?? (given as { chapters?: unknown }).chapters ?? []) as Array<{ slug: string; title: string }>;
   let chapters = givenUnits.map((c) => ({ slug: c.slug, title: c.title }));
   if (!chapters.length) {
-    const reserved = new Set(activeProfile.reservedUnitSlugs);
+    const reserved = new Set(profile.reservedUnitSlugs);
     // The document that names a unit: the first required one in the site type's website order.
-    const def = siteType(DEFAULT_SITE_TYPE).definition;
-    const naming = (def.website?.unitLinks ?? []).find((id) => activeProfile.requiredParts.includes(id)) ?? activeProfile.requiredParts[0];
+    const def = type.definition;
+    const naming = (def.website?.unitLinks ?? []).find((id) => profile.requiredParts.includes(id)) ?? profile.requiredParts[0];
     const unitWord = (def.names.unit ?? "unit").replace(/[^A-Za-z ]/g, "");
     const found = new Map<string, { title: string; n: number }>();
     for (const [p, b] of i.files) {
-      const u = unitPartForPath(p);
+      const u = unitPartForPath(p, profile);
       if (!u || reserved.has(u.slug) || u.part !== naming) continue;
       const header = /^\{\{nyml[\s\S]*?\ntitle:[ \t]*([^\n]+)/.exec(new TextDecoder().decode(b.subarray(0, 2000)))?.[1]?.trim();
       const num = new RegExp(`^(?:${unitWord}|unit)\\s+(\\d+)`, "i").exec(header ?? "")?.[1];
@@ -124,11 +137,11 @@ export function planCourseImport(i: ImportInput): ImportResult {
     chapters = [...found].sort(([a, x], [b, y]) => x.n - y.n || a.localeCompare(b)).map(([slug, v]) => ({ slug, title: v.title }));
   }
   const parsed = WorkingManifestV3Schema.safeParse({
-    schemaVersion: 3, packageId: i.packageId, createdAt: new Date().toISOString(), type: DEFAULT_SITE_TYPE,
-    title: i.title ?? given.title ?? "Imported course", license: i.license ?? given.license ?? siteType(DEFAULT_SITE_TYPE).definition.licences?.default ?? activeProfile.licences.allowed[0],
+    schemaVersion: 3, packageId: i.packageId, createdAt: new Date().toISOString(), type: type.key,
+    title: i.title ?? given.title ?? "Imported course", license: i.license ?? given.license ?? type.definition.licences?.default ?? profile.licences.allowed[0],
     units: chapters,
     // The course's details as the package gives them, only those the site type declares.
-    ...detailsFrom(given as Record<string, unknown>),
+    ...detailsFrom(given as Record<string, unknown>, type.definition),
   });
   if (!parsed.success) return { ok: false, problems: [`the course settings can't be used: ${parsed.error.issues[0]?.message ?? "invalid"}`] };
   const manifest = parsed.data;
@@ -143,8 +156,8 @@ export function planCourseImport(i: ImportInput): ImportResult {
     try { path = normalizePath(rawPath); } catch { leftOut.push({ path: rawPath, why: "a name Alembic can't accept" }); continue; }
     if (HIDDEN(path) || ALEMBIC_OWN(path)) { leftOut.push({ path, why: "Alembic's own files are never taken from a package" }); continue; }
     try { spaceForPathV3(path); assertPathAllowedInWorkingRepo(path); } catch { leftOut.push({ path, why: "not in any of this course's folders, so it has no place in the course" }); continue; }
-    const part = unitPartForPath(path);
-    if (part && !slugs.has(part.slug) && !activeProfile.reservedUnitSlugs.includes(part.slug)) { leftOut.push({ path, why: `belongs to a chapter "${part.slug}" the course doesn't list` }); continue; }
+    const part = unitPartForPath(path, profile);
+    if (part && !slugs.has(part.slug) && !profile.reservedUnitSlugs.includes(part.slug)) { leftOut.push({ path, why: `belongs to a chapter "${part.slug}" the course doesn't list` }); continue; }
     const limit = i.largeRecords && isRecordsPath(path) ? LARGE_RECORD_BYTES : MAX_UPLOAD_BYTES;
     if (bytes.length > limit) { leftOut.push({ path, why: limit === MAX_UPLOAD_BYTES ? "larger than 4 MB" : "larger than 16 MB" }); continue; }
     const kind = fileKind(path);

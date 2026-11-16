@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activeProfile, canWritePath, isPage, type Role } from "@alembic/package-contract";
+import { canWritePath, isPage, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { courseRepo } from "@/lib/course-v3";
-import { loadElement } from "@/lib/shared-element";
+import { elementLicenceOpen, loadElement } from "@/lib/shared-element";
 import { SubmitButton } from "@/app/workspace/submit-button";
 import { useElementAction } from "./actions";
 
@@ -17,7 +17,7 @@ export default async function UseElementPage({ params, searchParams }: { params:
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/e/${id}/use`)}`);
   const e = await loadElement(id);
-  const open = e ? activeProfile.licences.open.includes(e.course.licence) : false;
+  const open = e ? elementLicenceOpen(e) : false;
   const { data: mine } = await supabase.from("course_members").select("package_id").eq("user_id", user.id);
   const ids = (mine ?? []).map((r) => r.package_id as string);
   const { data: courses } = ids.length ? await supabase.from("packages").select("id, title").in("id", ids).is("archived_at", null) : { data: [] as Array<{ id: string; title: string }> };

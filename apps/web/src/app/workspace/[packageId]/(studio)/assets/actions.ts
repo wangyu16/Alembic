@@ -6,7 +6,7 @@ import { enqueueSync, syncQueueKey, SyncRefused } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, freshHead, textVersion } from "@/lib/course-v3";
-import { assetRoots, assetsIndex } from "@/lib/assets-index";
+import { assetsIndex, courseAssetRoots } from "@/lib/assets-index";
 import { assetContentType } from "@/lib/course-assets";
 
 /**
@@ -19,7 +19,7 @@ export async function saveAboutAction(packageId: string, assetPath: string, fiel
   if (!user) return { ok: false, message: "Please sign in again." };
   let path: string;
   try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That asset can't be found." }; }
-  if (!assetRoots().some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
+  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
   const sql = directDb();
   const c = await courseRepo(packageId);
   if (!sql || !c) return { ok: false, message: "Saving isn't available right now." };
@@ -58,7 +58,7 @@ export async function removeAssetAction(packageId: string, assetPath: string): P
   if (!user) return { ok: false, message: "Please sign in again." };
   let path: string;
   try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That asset can't be found." }; }
-  if (!assetRoots().some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
+  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
   const sql = directDb();
   if (!sql) return { ok: false, message: "Removing isn't available right now." };
   const idx = await assetsIndex(packageId);

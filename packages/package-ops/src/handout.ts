@@ -14,7 +14,7 @@
  * Coursewerk's (its own check, run from its pinned release).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { canWritePath, fileKind, isRecordsPath, isServerOnlyPath, licenceFileNames, unitPartForPath } from "@alembic/package-contract";
+import { canWritePath, fileKind, isRecordsPath, isServerOnlyPath, licenceFileNames, profileFor, siteTypeKeyOf, unitPartForPath } from "@alembic/package-contract";
 import { planCourseImport } from "./course-import";
 import { pageName } from "./page-name";
 import type { RowFile } from "./course-committer";
@@ -194,6 +194,8 @@ export function planHandBack(i: {
   /** The course's own chapters and title now (a folder's are never taken). */
   units: ReadonlyArray<{ slug: string; title: string }>;
   title: string;
+  /** The course's own type (its settings' `type`; none: the default type). */
+  type?: string | undefined;
   /** Each file's version at the hand-out. */
   tags: Readonly<Record<string, string>>;
   late: boolean;
@@ -213,10 +215,13 @@ export function planHandBack(i: {
   // Every file checked as a write, with the course's own chapters (bring-in's checks; records up to 16 MB).
   const files = new Map<string, Uint8Array>();
   for (const [p, b] of given) if (p !== "alembic.json" && p !== "SHA256SUMS") files.set(p, b);
-  files.set("alembic.json", enc.encode(JSON.stringify({ title: i.title, units: i.units })));
+  files.set("alembic.json", enc.encode(JSON.stringify({ title: i.title, units: i.units, ...(i.type ? { type: i.type } : {}) })));
   const planned = planCourseImport({ files, sums: null, packageId: i.packageId, title: i.title, ready: [], largeRecords: true });
   if (!planned.ok) return { ok: false, message: "The folder can't be brought back:", problems: planned.problems };
   const { plan } = planned;
+  // The course's own type (planCourseImport refused one this Alembic doesn't carry).
+  const profile = profileFor(plan.manifest);
+  const licenceFiles = licenceFileNames(siteTypeKeyOf(plan.manifest));
 
   const changes: HandBackChange[] = [];
   const leftOut = plan.leftOut.filter((x) => !hidden(x.path) && !(alembicOwn(x.path) && i.tags[x.path] === (given.get(x.path) ? versionTag(x.path, given.get(x.path)!) : undefined)));
@@ -234,7 +239,7 @@ export function planHandBack(i: {
     if (was === now) { unchanged++; continue; }
     // Only what the owner could change in Alembic (records are Coursewerk's, checked by its own check).
     if (alembicOwn(f.path) || (!records && !ownerMay(f.path))) {
-      leftOut.push({ path: f.path, why: licenceFileNames().has(f.path) ? "follows the course's licence setting (change the licence in Alembic)" : "only Alembic changes this file" });
+      leftOut.push({ path: f.path, why: licenceFiles.has(f.path) ? "follows the course's licence setting (change the licence in Alembic)" : "only Alembic changes this file" });
       continue;
     }
     const kind = was ? "change" : "add";
@@ -261,7 +266,7 @@ export function planHandBack(i: {
       continue;
     }
     if (!was.startsWith("t:")) { keptPictures.push(path); continue; }
-    const part = unitPartForPath(path);
+    const part = unitPartForPath(path, profile);
     if (part && listed.has(part.slug)) { keptParts.push(path); continue; }
     if (!ownerMay(path)) continue;
     removed++;
@@ -350,7 +355,7 @@ export interface HandBackDeps {
   /** The course's hand-outs, newest first. */
   handouts(): Promise<HandoutRow[]>;
   /** The course's chapters and title now. */
-  course(): Promise<{ units: Array<{ slug: string; title: string }>; title: string }>;
+  course(): Promise<{ units: Array<{ slug: string; title: string }>; title: string; type?: string | undefined }>;
   /** Claim the bundle (handback_begin): a repeat answers with the first one's row; `attempt` numbers each check. */
   begin(handoutId: string, bundleSha: string): Promise<{ id: string; status: string; late: boolean; repeat: boolean; result?: unknown; at?: string; attempt?: number }>;
   /** The decision log as it was handed out (its parts joined, read by blob id). */
@@ -410,7 +415,7 @@ type Checked = { ok: true; plan: HandBackPlan; units: ReadonlyArray<{ slug: stri
 /** The folder checked as a return of `h` (every file; the records with Coursewerk's check on a normal return). */
 async function checkBundle(input: { packageId: string; files: ReadonlyMap<string, Uint8Array> }, h: HandoutRow, late: boolean, deps: HandBackDeps, stage: (s: HandBackStage) => void): Promise<Checked> {
   const course = await deps.course();
-  const planned = planHandBack({ files: input.files, packageId: input.packageId, units: course.units, title: course.title, tags: h.tags, late });
+  const planned = planHandBack({ files: input.files, packageId: input.packageId, units: course.units, title: course.title, type: course.type, tags: h.tags, late });
   if (!planned.ok) return { ok: false, status: "refused", message: planned.message, problems: planned.problems };
   const { plan } = planned;
   const units = course.units;

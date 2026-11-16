@@ -1,7 +1,7 @@
 /**
  * The course-website add-on (Alembic docs/specs/v3/course-website-addon.md): a home page, a per-term "This semester"
  * folder for any files (recommended pages offered as starters), and a private Exams folder. A small side package
- * within Alembic (owner, 2026-10-30), kept as data. Pure.
+ * within Alembic (owner, 2026-10-30), kept as data: its row in the add-on registry is `addons.ts`. Pure.
  */
 export const COURSE_WEBSITE = "course-website";
 
@@ -40,20 +40,4 @@ export const termFolder = (slug: string) => `${TERM_ROOT}/${slug}/`;
 export function termOfPath(path: string): string | null {
   const m = /^current\/([a-z0-9]+(?:-[a-z0-9]+)*)\//.exec(path);
   return m ? m[1]! : null;
-}
-
-/**
- * Does the add-on let this file go to the website (K1.30)? Files outside the add-on's places: yes (decided by status
- * as usual). The home page: only with the add-on on. Term files: only with it on and only in the current term.
- */
-export function addonAllowsPublish(path: string, m: { addons?: readonly string[]; terms?: ReadonlyArray<{ slug: string }> | undefined; currentTerm?: string | undefined }): boolean {
-  const on = m.addons?.includes(COURSE_WEBSITE) === true;
-  if (path === HOME_PAGE) return on;
-  // Every term-shaped folder (current/<slug>/) is the add-on's, declared or not yet (round 2 M-A: next term prepared
-  // early stays hidden); only loose files directly under current/ (a course's older files) are ordinary (L3).
-  const term = termOfPath(path);
-  if (!term) return true;
-  // A course that never used the add-on (no terms) keeps its own current/ subfolders as ordinary files (round 3 M).
-  if (!on && !(m.terms ?? []).length) return true;
-  return on && term === m.currentTerm;
 }

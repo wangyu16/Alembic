@@ -12,7 +12,7 @@ import {
   type PullFile,
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { activeProfile, assistantReleaseFor, canWritePath, DEFAULT_SITE_TYPE, fileKind, harnessFor, isRecordsPath, siteType, taskRequest, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, canWritePath, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
 import { treeReader, TreeTooManyFilesError } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
@@ -263,13 +263,23 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
   return { status: 202, body: { changesetId: h.changesetId, status: "queued" } };
 }
 
+/** The course's own type key, from its projected settings (none recorded: the default type). */
+async function courseTypeKey(sql: SqlClient, packageId: string): Promise<string> {
+  const { rows } = await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [packageId]);
+  return siteTypeKeyOf(rows[0]);
+}
+
 /** The release to record when this job is the course type's offered task (the update), else null. */
 async function upgradeHarness(sql: SqlClient, jobId: string): Promise<Harness | null> {
-  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
-  const offer = siteType(DEFAULT_SITE_TYPE).definition.tasks?.find((t) => t.offer);
-  if (!release || !offer) return null;
-  const { rows } = await sql.query<{ task: string }>(`select task from public.agent_jobs where id = $1`, [jobId]);
-  return rows[0]?.task === taskRequest(offer) ? harnessFor(release) : null;
+  const { rows } = await sql.query<{ task: string; package_id: string }>(`select task, package_id from public.agent_jobs where id = $1`, [jobId]);
+  if (!rows[0]) return null;
+  // The course's own type's release and offered task (a type this Alembic doesn't carry has neither).
+  const key = await courseTypeKey(sql, rows[0].package_id);
+  const def = SITE_TYPES.get(key)?.definition;
+  const release = def ? assistantReleaseFor(key, process.env["ALEMBIC_ASSISTANT_PINS"]) : null;
+  const offer = def?.tasks?.find((t) => t.offer);
+  if (!def || !release || !offer) return null;
+  return rows[0].task === taskRequest(offer) ? harnessFor(release, def) : null;
 }
 
 /** `GET /api/agent/changesets/:id`: only this job's (R-9); the queue's outcome is copied into the registry. */
@@ -364,7 +374,10 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
     if (!bytes) continue;
     files.push(fileKind(e.path) === "text" ? { path: e.path, kind: "text", text: new TextDecoder().decode(bytes) } : { path: e.path, kind: "blob", bytes, blob: e.sha });
   }
-  const a = pullArchive(head, files, { records: activeProfile.recordsFolders, media: Object.keys(activeProfile.media) });
+  // The course's own type's records folders (a type this Alembic doesn't carry: none) and Alembic's figure kinds.
+  const key = await courseTypeKey(ctx.sql, ctx.claims.package_id);
+  const profile = SITE_TYPES.has(key) ? profileFor({ type: key }) : null;
+  const a = pullArchive(head, files, { records: profile?.recordsFolders ?? [], media: Object.keys((profile ?? profileFor(null)).media) });
   if (a.versions.length) {
     await ctx.sql.query(
       `insert into public.doc_versions (package_id, path, version, commit_sha) select $1, p, v, $4 from unnest($2::text[], $3::text[]) as t(p, v) on conflict do nothing`,

@@ -19,6 +19,9 @@ import {
   newDocId,
   siteStartFiles,
   siteType,
+  siteTypeOf,
+  type ContentProfile,
+  type SiteType,
   isProjectable,
   isRecordsPath,
   isServerOnlyPath,
@@ -92,8 +95,7 @@ export function relicenceCheck(from: string, to: string): { ok: true } | { ok: f
  * course writes its own (a copy credits its original there), so they never travel between an original and a copy:
  * not copied, not offered as new pages or updates, not suggested back.
  */
-export function ownSiteFile(path: string): boolean {
-  const def = siteType(DEFAULT_SITE_TYPE).definition;
+export function ownSiteFile(path: string, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): boolean {
   if (def.documents.some((d) => d.scope === "site" && d.id === "readme" && d.path === path)) return true;
   if (def.licences?.citation?.file === path) return true;
   return (def.licences?.choices ?? []).some((c) => Object.keys(c.files).includes(path));
@@ -152,7 +154,8 @@ export function planAdaptation(i: {
   const files = new Map<string, Uint8Array>();
   for (const [p, b] of i.upstream.files) if (!notCopied(p)) files.set(p, b);
   const m = i.upstream.publicManifest;
-  files.set("alembic.json", new TextEncoder().encode(JSON.stringify({ title: m.title, units: m.units ?? m.chapters ?? [], details: m.details })));
+  // The copy follows the original's course type (none recorded: the default type; one this Alembic lacks: refused).
+  files.set("alembic.json", new TextEncoder().encode(JSON.stringify({ title: m.title, units: m.units ?? m.chapters ?? [], details: m.details, ...(m.type ? { type: m.type } : {}) })));
   const planned = planCourseImport({ files, sums: null, packageId: i.packageId, title: i.title?.trim() || i.upstream.title, license: i.upstream.licence, ready: [] });
   if (!planned.ok) return planned;
   const plan = planned.plan;
@@ -167,7 +170,7 @@ export function planAdaptation(i: {
   }
   // The course's own site files (blind round A M1): its licence's files, its citation (this course, by the person
   // adapting it), and "About this course" saying in plain words where it comes from and under which licence.
-  const t = siteType(DEFAULT_SITE_TYPE);
+  const t = siteTypeOf(plan.manifest);
   const newUid = i.newUid ?? newDocId;
   const own = siteStartFiles(t.definition, t.files, { title: plan.manifest.title, licence: i.upstream.licence, authors: i.adopterName?.trim() || "The authors", year: new Date(i.adaptedAt).getFullYear(), newUid });
   const about = t.definition.documents.find((d) => d.id === "readme" && d.scope === "site")?.path;
@@ -179,7 +182,7 @@ export function planAdaptation(i: {
     else plan.files.push({ path, text: content });
   }
   if (about) {
-    const text = aboutText({ title: plan.manifest.title, uid: newUid(), original: i.upstream, licenceLabel: licenceLabelOf(i.upstream.licence) });
+    const text = aboutText({ title: plan.manifest.title, uid: newUid(), original: i.upstream, licenceLabel: licenceLabelOf(i.upstream.licence, t.definition) });
     const at = plan.files.findIndex((f) => f.path === about);
     if (at >= 0) plan.files[at] = { path: about, text };
     else plan.files.push({ path: about, text });
@@ -211,8 +214,8 @@ export function planAdaptation(i: {
 }
 
 /** A licence's label, as the site type names it (e.g. "CC BY 4.0"). */
-export function licenceLabelOf(id: string): string {
-  return siteType(DEFAULT_SITE_TYPE).definition.licences?.choices.find((c) => c.id === id)?.label ?? id;
+export function licenceLabelOf(id: string, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): string {
+  return def.licences?.choices.find((c) => c.id === id)?.label ?? id;
 }
 
 /** The adapted course's "About this course": plain words, crediting the original, its licence, and a link. */
@@ -346,14 +349,15 @@ export interface NewPageRow { upstream_path: string; blob_sha: string; version: 
  * course-wide pages) can be added; a page whose place the course already uses on its own is offered as a change to
  * that page (`exists`), never as a second page; pages of units the course doesn't have are only counted.
  */
-export function classifyNewPages(rows: readonly NewPageRow[], course: { units: ReadonlySet<string>; paths: ReadonlySet<string> }):
+export function classifyNewPages(rows: readonly NewPageRow[], course: { units: ReadonlySet<string>; paths: ReadonlySet<string>; profile?: ContentProfile }):
   { addable: Array<NewPageRow & { exists: boolean }>; otherUnits: NewPageRow[] } {
   const addable: Array<NewPageRow & { exists: boolean }> = [];
   const otherUnits: NewPageRow[] = [];
   for (const r of rows) {
     if (notCopied(r.upstream_path)) continue;
-    const part = unitPartForPath(r.upstream_path);
-    if (part && !course.units.has(part.slug) && !activeProfile.reservedUnitSlugs.includes(part.slug)) { otherUnits.push(r); continue; }
+    const profile = course.profile ?? activeProfile;
+    const part = unitPartForPath(r.upstream_path, profile);
+    if (part && !course.units.has(part.slug) && !profile.reservedUnitSlugs.includes(part.slug)) { otherUnits.push(r); continue; }
     addable.push({ ...r, exists: course.paths.has(r.upstream_path) });
   }
   return { addable, otherUnits };

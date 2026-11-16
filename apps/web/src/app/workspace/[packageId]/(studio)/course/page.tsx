@@ -8,8 +8,8 @@ import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { activeProfile, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, isServerOnlyPath, statusOf, TERM_STARTERS, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
-import { CHAPTER_PARTS } from "@alembic/package-ops";
+import { addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
@@ -63,14 +63,15 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   let status: StatusMap | undefined;
   let editReturnsToDraft = false;
   let site: { on: boolean; terms: Array<{ slug: string; title: string }>; current: string | null } = { on: false, terms: [], current: null };
+  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string } = {};
   try {
     const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { units?: typeof chapters; chapters?: typeof chapters; status?: StatusMap };
     chapters = m.units ?? m.chapters ?? []; // `chapters` in settings written before 2026-11-02
     // Status changes still on their way in show as they will be (a click on Mark them completed shows at once).
     status = await withWaitingStatus(packageId, m.status);
     editReturnsToDraft = (m as { options?: { editReturnsToDraft?: boolean } }).options?.editReturnsToDraft === true;
-    const mm = m as { addons?: string[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string };
-    site = { on: mm.addons?.includes(COURSE_WEBSITE) === true, terms: mm.terms ?? [], current: mm.currentTerm ?? null };
+    settings = m as typeof settings;
+    site = { on: addonOn(settings, COURSE_WEBSITE), terms: settings.terms ?? [], current: settings.currentTerm ?? null };
   } catch (e) {
     if (githubBusy(e)) throw e; // the busy page, not a course with no chapters (RC.12)
     /* an unreadable manifest: everything shows under course files */
@@ -92,15 +93,21 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // Hand to my computer and back (design §7.5 b): the owner's only.
   const handout = role === "owner" ? await openHandout(packageId).catch(() => null) : null;
   const lastOut = role === "owner" && !handout ? await lastHandout(packageId).catch(() => null) : null;
-  const partOf = new Map(CHAPTER_PARTS.map((x) => [x.label, x.part]));
+  // The course's own type (none recorded: the default type; one this Alembic lacks: no parts or labels of another type).
+  const known = SITE_TYPES.has(siteTypeKeyOf(settings));
+  const def = known ? siteTypeOf(settings).definition : undefined;
+  const partOf = new Map(known ? chapterParts(profileFor(settings)).map((x) => [x.label, x.part]) : []);
+  const onWebsite = (p: string) => (def ? isOnWebsite(p, def) : true);
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
   // The course-website add-on's pages are shown in their own panel, not among the course-wide files.
   const termDocs = site.current ? docs.filter((d) => d.startsWith(termFolder(site.current!))).sort() : [];
   const examDocs = docs.filter((d) => d.startsWith(`${EXAMS_FOLDER}/`)).sort();
-  const o = courseOutline(Array.isArray(chapters) ? chapters : [], site.on ? docs.filter((d) => d !== HOME_PAGE && !d.startsWith("current/") && !d.startsWith(`${EXAMS_FOLDER}/`)) : docs);
+  // The add-ons the course has on (the registry) show their files in their own panels, not among the course-wide files.
+  const on = addonsOn(settings);
+  const o = courseOutline(Array.isArray(chapters) ? chapters : [], docs.filter((d) => !on.some((a) => a.owns(d))), settings);
   const currentTerm = site.terms.find((t) => t.slug === site.current) ?? null;
-  const missingStarters = TERM_STARTERS.filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
+  const missingStarters = (addonDef(COURSE_WEBSITE)?.starters ?? []).filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
   const href = (p: string) => `/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`;
@@ -141,8 +148,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       {(() => {
         // Progress counts the pages meant for the website; planning pages (kept off it by the course type) on their own.
         const pages = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));
-        const all = pages.filter((x) => isOnWebsite(x.path));
-        const plan = pages.filter((x) => !isOnWebsite(x.path));
+        const all = pages.filter((x) => onWebsite(x.path));
+        const plan = pages.filter((x) => !onWebsite(x.path));
         const done = all.filter((x) => statusOf(status, x.path) === "completed").length;
         const planDone = plan.filter((x) => statusOf(status, x.path) === "completed").length;
         const pct = all.length ? Math.round((done / all.length) * 100) : 0;
@@ -153,7 +160,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{done}<span className="text-base font-normal text-muted"> of {all.length}</span></p>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
               {plan.length ? (
-                <p className="mt-2 text-xs text-muted" data-testid="planning-count" title={`${offWebsiteLabels().join(", ")}: for planning, never put on the website`}>
+                <p className="mt-2 text-xs text-muted" data-testid="planning-count" title={`${offWebsiteLabels(settings).join(", ")}: for planning, never put on the website`}>
                   Planning pages: {planDone} of {plan.length} completed. They stay private, not for the website.
                 </p>
               ) : null}
@@ -183,10 +190,10 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         {o.chapters.map((ch, k) => {
           const items = [...ch.parts, ...ch.more];
           // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
-          const pages = items.filter((x) => isPage(x.path) && isOnWebsite(x.path));
+          const pages = items.filter((x) => isPage(x.path) && onWebsite(x.path));
           const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
           // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
-          const planDrafts = items.filter((x) => isPage(x.path) && !isOnWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
+          const planDrafts = items.filter((x) => isPage(x.path) && !onWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
           return (
             <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
               <div className="flex items-baseline gap-2">
@@ -203,7 +210,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                       <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
                         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
                         <span className="min-w-0 flex-1 truncate">{x.label}</span>
-                        {isPage(x.path) && !isOnWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
+                        {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
                         <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
                       </a>
                     </li>
@@ -242,10 +249,10 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <form action={addChaptersAction.bind(null, packageId)} className="mt-3 space-y-3">
             <label className="block text-sm text-muted">
               Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
-              <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder()} />
+              <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder(settings)} />
             </label>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="start" defaultChecked /> {startDocumentsText()}
+              <input type="checkbox" name="start" defaultChecked /> {startDocumentsText(settings)}
             </label>
             <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
           </form>

@@ -6,7 +6,7 @@
  *
  * The dependencies are passed in, so the whole path runs in tests without GitHub or a database.
  */
-import { newPackageId } from "@alembic/package-contract";
+import { newPackageId, siteTypeKeyOf } from "@alembic/package-contract";
 import type { PublicReader } from "./upstream";
 import { makeCourseRepo, planAdaptation, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan, type LineageEntry, type UpstreamSnapshot } from "@alembic/package-ops";
 
@@ -34,7 +34,8 @@ const NOT_READY: Record<"unconfigured" | "connect" | "failed", string> = {
   failed: "GitHub couldn't be reached to make the course. Please try again.",
 };
 
-export async function adaptCourse(i: { upstreamId: string; title?: string | null; now?: Date; harness?: { name: string; version: string } }, deps: AdaptDeps): Promise<AdaptResult> {
+/** `harness`: the pinned release a copy of a course of this type starts up to date with (by the original's type), if any. */
+export async function adaptCourse(i: { upstreamId: string; title?: string | null; now?: Date; harness?: (typeKey: string) => { name: string; version: string } | undefined }, deps: AdaptDeps): Promise<AdaptResult> {
   // Whether the person can make a course at all comes first: nothing of the original is read otherwise (audit r1 M2).
   const maker = await deps.maker();
   if (!maker.ok) return { ok: false, message: NOT_READY[maker.reason] };
@@ -42,7 +43,9 @@ export async function adaptCourse(i: { upstreamId: string; title?: string | null
   if (!read.ok) return { ok: false, message: read.message };
   const title = i.title?.replace(/\s+/g, " ").trim().slice(0, 200) || read.snapshot.title;
   const packageId = newPackageId(title);
-  const planned = planAdaptation({ upstream: read.snapshot, packageId, title, adaptedAt: (i.now ?? new Date()).toISOString(), adopterName: maker.authorName ?? maker.place.owner, ...(i.harness ? { harness: i.harness } : {}) });
+  // The copy follows the original's course type (its published settings; none recorded: the default type).
+  const harness = i.harness?.(siteTypeKeyOf(read.snapshot.publicManifest));
+  const planned = planAdaptation({ upstream: read.snapshot, packageId, title, adaptedAt: (i.now ?? new Date()).toISOString(), adopterName: maker.authorName ?? maker.place.owner, ...(harness ? { harness } : {}) });
   if (!planned.ok) return { ok: false, message: "This course can't be adapted:", problems: planned.problems.slice(0, 20) };
   const first: FirstFile[] = planned.plan.files.map((f) => ("text" in f ? { path: f.path, content: f.text } : { path: f.path, bytes: f.bytes }));
   let made: Awaited<ReturnType<typeof makeCourseRepo>>;

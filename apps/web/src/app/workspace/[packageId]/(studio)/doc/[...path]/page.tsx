@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canWritePath, isOnWebsite, isPage, normalizePath, statusOf, type StatusMap } from "@alembic/package-contract";
+import { canWritePath, isOnWebsite, isPage, normalizePath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { pendingStatus } from "@/lib/pending-status";
 import { relatedDocs } from "@/lib/related-docs";
@@ -60,9 +60,11 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   // The page's status (family SITE-TYPE-CONTRACT §7) and whether it is on the website.
   let statusMap: StatusMap | undefined;
   let editReturnsToDraft = false;
+  let typeKey: string | undefined;
   try {
-    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean } };
+    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean }; type?: unknown };
     statusMap = m.status;
+    typeKey = siteTypeKeyOf(m); // the course's own type, for its related pages
     editReturnsToDraft = m.options?.editReturnsToDraft === true;
   } catch { statusMap = undefined; }
   // A status change the worker has not applied yet is what the page shows (a reload never seems to undo it).
@@ -103,9 +105,9 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
             {isPage(path) ? (
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}
-                planning={!isOnWebsite(path)} />
+                planning={(() => { const d = typeKey ? SITE_TYPES.get(typeKey)?.definition : undefined; return d ? !isOnWebsite(path, d) : false; })()} />
             ) : null}
-            <BesideMenu packageId={packageId} from={path} related={relatedDocs(path, (x) => tree.entries.some((e) => e.path === x))} />
+            <BesideMenu packageId={packageId} from={path} related={relatedDocs(path, (x) => tree.entries.some((e) => e.path === x), typeKey)} />
             <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />
           </>} />
       </div>

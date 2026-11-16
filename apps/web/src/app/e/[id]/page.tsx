@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { activeProfile, LICENSE_URLS, licenseLabel, type License } from "@alembic/package-contract";
+import { LICENSE_URLS, licenseLabel, type License } from "@alembic/package-contract";
 import { renderMarkdown } from "@alembic/renderer";
 import { sectionText } from "@alembic/package-ops";
-import { loadElement } from "@/lib/shared-element";
+import { elementLicenceOpen, loadElement } from "@/lib/shared-element";
 
 export const revalidate = 240; // a stopped or withdrawn element stops showing within about five minutes (TAKEDOWN_BOUND_SECONDS)
 
@@ -55,7 +55,7 @@ export default async function ElementPage({ params }: { params: Promise<{ id: st
         <p className="mt-1"><strong>Licence:</strong> {LICENSE_URLS[lic] ? <a className="underline" href={LICENSE_URLS[lic]}>{licLabel}</a> : licLabel}</p>
         <p className="mt-1"><strong>Cite:</strong> <span className="select-all">{citation}</span></p>
       </section>
-      {activeProfile.licences.open.includes(e.course.licence) ? (
+      {elementLicenceOpen(e) ? (
         <p className="mt-4 flex flex-wrap gap-2">
           <Link prefetch={false} className="btn btn-primary btn-sm" href={`/e/${e.id}/use`} data-testid="use-this">Use this element in my course</Link>
           {/* The whole course, as a course of one's own (adapt-suggest-update-v3 §2). */}

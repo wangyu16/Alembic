@@ -9,7 +9,7 @@ describe("the course page as a course", () => {
       "study-guide/introduction.md", "concepts/introduction.md", "study-guide/chapters/gases/extra-reading.md",
       "README.md", "metadata/ATTRIBUTION.md", "concepts/course.md", "private/instructor/answer-key.md",
     ];
-    const o = courseOutline(chapters, docs);
+    const o = courseOutline(chapters, docs, null);
     expect(o.chapters.map((c) => c.title)).toEqual(["Introduction to Chemistry", "Gases"]);
     expect(o.chapters[1]!.parts.map((p) => p.label)).toEqual(["Concept map", "Study guide", "Slides", "Assessment guide", "Practice questions"]);
     expect(o.chapters[0]!.missing).toEqual(["Slides", "Assessment guide", "Practice questions"]);

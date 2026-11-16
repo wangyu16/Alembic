@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
 import { cleanRawHtml, type MdToken } from "@alembic/package-ops";
-import { DEFAULT_SITE_TYPE, siteType, type SiteType } from "@alembic/package-contract";
+import { ADDONS, definitionOf, type AddonManifest, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -82,7 +82,7 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
  * `unitLinks` names (only those published), with the definition's labels and names. The course-website add-on's home
  * page and this term's pages come before the units. Alembic names no document itself (FD-10).
  */
-export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = siteType(DEFAULT_SITE_TYPE).definition): string {
+export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown; type?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = definitionOf(m)): string {
   const has = new Set(paths);
   // Every value written into the generated page is text, never markup (round 1 audit H1: the page is made after
   // Publish's raw-HTML cleaning, so titles and file names must be escaped here).
@@ -106,23 +106,8 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       const v = d && typeof d === "object" && typeof (d as Record<string, unknown>)[e.id] === "string" ? (d as Record<string, unknown>)[e.id] : (m as Record<string, unknown>)[e.id];
       if (typeof v === "string" && v.trim()) lines.push(clean(v), "");
     } else if (e.show === "units") {
-      // The course-website add-on (course-website-addon §3): the home page's own content first, then this term's pages.
-      if (home) {
-        const body = home.replace(/^\{\{nyml[\s\S]*?\n\}\}\n?/, "").replace(/^(?:[ \t]*\n)*#[ \t]+[^\n]*\n/, "").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
-        if (body) lines.push(body, "");
-      }
-      const term = typeof m.currentTerm === "string" ? m.currentTerm : null;
-      const termPages = term ? paths.filter((p) => p.startsWith(`current/${term}/`) && /\.md$/i.test(p)).sort() : [];
-      if (termPages.length) {
-        const terms = Array.isArray(m.terms) ? (m.terms as Array<{ slug?: unknown; title?: unknown }>) : [];
-        const title = terms.find((t) => t.slug === term)?.title;
-        lines.push(`## This semester${typeof title === "string" ? `: ${clean(title)}` : ""}`, "");
-        for (const p of termPages) {
-          const name = (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-          lines.push(`- [${clean(name)}](${target(p)})`);
-        }
-        lines.push("");
-      }
+      // The add-ons' lines (the registry: the course website's home page content, then this term's pages).
+      for (const a of ADDONS) lines.push(...a.front({ m: m as AddonManifest, paths, home, clean, target }));
       // The site's units (`chapters` in settings written before 2026-11-02, SITE-TYPE-CONTRACT §14).
       const list = Array.isArray(m.units) ? m.units : m.chapters;
       const chapters = Array.isArray(list) ? (list as Array<{ slug?: unknown; title?: unknown }>) : [];

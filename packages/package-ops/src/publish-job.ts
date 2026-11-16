@@ -19,7 +19,10 @@ import {
   type WorkingManifestV3,
   checkSvg,
   fileKind,
-  addonAllowsPublish,
+  addonsAllowPublish,
+  definitionOf,
+  UnknownCourseType,
+  type SiteType,
   isPage,
   isSvgPath,
   statusOf,
@@ -247,6 +250,14 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   } catch {
     return { status: "stopped", reason: "The course manifest can't be read at this version" };
   }
+  // The course's own type (extension-seams-v3 §6): a type this Alembic doesn't carry stops Publish, never the default's rules.
+  let def: SiteType;
+  try {
+    def = definitionOf(manifest);
+  } catch (e) {
+    if (e instanceof UnknownCourseType) return { status: "stopped", reason: e.plain };
+    throw e;
+  }
   const chapters = new Set(manifest.units.map((c) => c.slug));
   const previously = await store.publishedFiles(i.packageId);
   const everPublished = new Set(previously.filter((f) => f.unit.startsWith("chapter:")).map((f) => f.unit.slice(8)));
@@ -291,12 +302,12 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
         // Bring in every changed projectable unit file, new ones included (G3 M3).
         const bringable = changed.filter((p) => {
           if (generatedOrSecret(p) || !isProjectable(p)) return false;
-          const u = unitOf(p, chapters, everPublished);
+          const u = unitOf(p, chapters, everPublished, def);
           return u.kind !== "none" && u.kind !== "orphan";
         });
         // Files added on GitHub under a chapter the course doesn't have are brought in too: they are unplaced
         // (kept in the course, not published) rather than a reason to stop (SITE-TYPE-CONTRACT §5, §8).
-        const unplaced = changed.filter((p) => !generatedOrSecret(p) && isProjectable(p) && unitOf(p, chapters, everPublished).kind === "orphan");
+        const unplaced = changed.filter((p) => !generatedOrSecret(p) && isProjectable(p) && unitOf(p, chapters, everPublished, def).kind === "orphan");
         const toBring = [...bringable, ...unplaced];
         const landed = toBring.length ? await store.bringInDrift(i.packageId, P, toBring) : "done";
         if (landed !== "done") return { status: "stopped", reason: "The public copy was changed on GitHub and those changes couldn't be brought in yet; try again in a moment", drift: toBring };
@@ -315,11 +326,11 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   const htmlAsText: string[] = [];
   // Placed files only: a chapter file whose chapter isn't listed is unplaced (kept in the course, not published).
   const placed = (u: Unit) => u.kind !== "none" && u.kind !== "orphan" && !(u.kind === "chapter" && !chapters.has(u.slug));
-  // The course-website add-on: its home page and term files go out only while it is on, term files only for the
-  // current term (course-website-addon §2, K1.30).
+  // The add-ons' rules (the registry): the course website's home page and term files go out only while it is on, term
+  // files only for the current term (course-website-addon §2, K1.30).
   const toRead = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000" && fileKind(e.path) !== null)
-    .map((e) => ({ e, u: unitOf(e.path, chapters, everPublished) }))
-    .filter(({ e, u }) => placed(u) && addonAllowsPublish(e.path, manifest));
+    .map((e) => ({ e, u: unitOf(e.path, chapters, everPublished, def) }))
+    .filter(({ e, u }) => placed(u) && addonsAllowPublish(e.path, manifest));
   // Only what goes out as it is now is read and checked: completed pages and other public files. A draft or
   // withdrawn file's current text never reaches the website (its last published version, or nothing, does).
   const goesOut = (path: string) => { const st = statusOf(manifest.status, path); return isPage(path) ? st === "completed" : st !== "withdrawn"; };

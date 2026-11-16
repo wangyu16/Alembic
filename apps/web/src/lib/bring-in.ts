@@ -8,7 +8,7 @@
  *
  * The dependencies are passed in, so the whole path runs in tests without GitHub or a database.
  */
-import { isRecordsPath, newPackageId } from "@alembic/package-contract";
+import { isRecordsPath, newPackageId, siteTypeKeyOf } from "@alembic/package-contract";
 import {
   isLogPart, makeCourseRepo, plainChainProblems, planCourseImport, ReleaseUnavailable, type ChainCheck, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan,
 } from "@alembic/package-ops";
@@ -31,7 +31,8 @@ export interface BringInDeps {
    * The course type's own chain check of the records being brought in (Coursewerk's `records_check.mjs --root`, no
    * `--extends`, from the pinned release; FC-16 O6). Throws `ReleaseUnavailable` when it can't be run.
    */
-  chainCheck(records: ReadonlyMap<string, string>): Promise<ChainCheck>;
+  /** `typeKey`: the course's own type (its release does the check). */
+  chainCheck(records: ReadonlyMap<string, string>, typeKey: string): Promise<ChainCheck>;
 }
 
 const HISTORY_UNCHECKED = "The course's review history can't be checked right now, so the course can't be brought in yet. Try again in a few minutes.";
@@ -94,7 +95,7 @@ export async function bringInCourse(
   if ([...records.keys()].some(isLogPart)) {
     let check: ChainCheck;
     try {
-      check = await deps.chainCheck(records);
+      check = await deps.chainCheck(records, siteTypeKeyOf(plan.manifest));
     } catch (e) {
       if (!(e instanceof ReleaseUnavailable)) console.error("bringIn chain check:", (e as Error).message);
       return { ok: false, message: HISTORY_UNCHECKED };

@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { activeProfile, can, isOpenLicenseId, fileKind, isOnWebsite, isPage, statusOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { can, isOpenLicenseId, fileKind, isOnWebsite, isPage, profileFor, statusOf, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
 import { licenceLabelOf, unitOf } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
@@ -72,6 +72,14 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
     if (githubBusy(e)) throw e; // the busy page (RC.12)
     return <main className="mx-auto max-w-2xl p-6"><p>The course’s settings file (alembic.json) can’t be read, so it can’t be published until it is fixed.</p></main>;
   }
+  // The course's own type (extension-seams-v3 §6): one this Alembic doesn't carry can't be published here.
+  let type: ReturnType<typeof siteTypeOf>;
+  try { type = siteTypeOf(manifest); } catch (e) {
+    if (e instanceof UnknownCourseType) return <main className="mx-auto max-w-2xl p-6"><p>{e.plain}</p></main>;
+    throw e;
+  }
+  const def = type.definition;
+  const profile = profileFor(manifest);
 
   // Every file at the head and what was published (one tree listing; RC.24).
   const blobs = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
@@ -79,20 +87,20 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const everPublished = new Set([...published.values()].filter((r) => r.unit.startsWith("chapter:")).map((r) => r.unit.slice(8)));
   const slugs = new Set(manifest.units.map((ch) => ch.slug));
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
-  const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()]).course.map((x) => [x.path, x.label]));
-  const partLabel = (path: string) => courseNames.get(path) ?? activeProfile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
+  const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
+  const partLabel = (path: string) => courseNames.get(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
   type Row = { path: string; label: string; status: FileStatus; fate: Fate };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
   let otherChanges = 0;
   for (const [path, sha] of blobs) {
-    const u = unitOf(path, slugs, everPublished);
+    const u = unitOf(path, slugs, everPublished, def);
     if (u.kind === "none" || u.kind === "orphan" || (u.kind === "chapter" && !slugs.has(u.slug))) continue;
     if (fileKind(path) === null) continue; // a kind the website can't serve safely never goes out (it is listed as left out)
     const status = statusOf(manifest.status, path);
     const pub = published.get(path);
     // Compared with the source it was published from (the public copy of an SVG or a cleaned page differs from it).
-    const fate: Fate = !isOnWebsite(path) ? (pub !== undefined ? "comes-off" : "kept") : fateOf(status, pub !== undefined, pub !== undefined && (pub.source_blob ?? pub.blob_sha) !== sha);
+    const fate: Fate = !isOnWebsite(path, def) ? (pub !== undefined ? "comes-off" : "kept") : fateOf(status, pub !== undefined, pub !== undefined && (pub.source_blob ?? pub.blob_sha) !== sha);
     if (!isPage(path)) { if (fate === "goes-up" || fate === "comes-off") otherChanges++; continue; }
     const row = { path, label: partLabel(path), status, fate };
     if (u.kind === "chapter") byChapter.set(u.slug, [...(byChapter.get(u.slug) ?? []), row]);
@@ -100,14 +108,14 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   }
   // Published files deleted since come off too.
   for (const [p, r] of published) if (!blobs.has(p) && p !== "alembic.json" && !p.startsWith(".") && (r.unit.startsWith("chapter:") || r.unit === "course" || r.unit.startsWith("asset:"))) otherChanges++;
-  const order = new Map(activeProfile.unitParts.map((p, i) => [p.label, i]));
+  const order = new Map(profile.unitParts.map((p, i) => [p.label, i]));
   for (const rows of byChapter.values()) rows.sort((a, b) => (order.get(a.label) ?? 99) - (order.get(b.label) ?? 99) || a.path.localeCompare(b.path));
   const all = [...byChapter.values()].flat().concat(coursePages);
   const goingUp = all.filter((r) => r.fate === "goes-up").length;
   const comingOff = all.filter((r) => r.fate === "comes-off").length;
   // Drafts a teacher can complete to put on the website; planning pages (kept off it by the course type) are not among them.
   const drafts = all.filter((r) => r.status === "draft" && r.fate !== "kept");
-  const planning = offWebsiteLabels();
+  const planning = offWebsiteLabels(manifest);
 
   const last = requests?.[0] as { id: string; status: string; outcome: Outcome | null; finished_at: string | null } | undefined;
   const busy = last?.status === "queued" || last?.status === "running";
@@ -164,7 +172,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         {planning.length ? <> Planning pages ({planning.join(", ")}) stay private too: they are for planning, never on the website, completed or not.</> : null}
       </p>
       <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
-        Licence: <strong className="text-ink">{licenceLabelOf(manifest.license)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
+        Licence: <strong className="text-ink">{licenceLabelOf(manifest.license, def)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
       </p>
       {message ? <p className="notice mt-3" role="status">{message}</p> : null}
       {site.kind !== "none" ? (

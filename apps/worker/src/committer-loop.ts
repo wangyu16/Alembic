@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { GitHubClient, installationTokenSource, workingRepo } from "@alembic/github-bridge";
 import { drainCourse, itemsForLandedChange, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
-import { fileKind, unitPartForPath, WorkingManifestV3Schema } from "@alembic/package-contract";
+import { fileKind, profileFor, siteTypeKeyOf, SITE_TYPES, unitPartForPath, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
 import { adaptiveReads } from "./adaptive-reads";
 
 export interface CommitterConfig {
@@ -172,19 +172,25 @@ async function raiseBothChanged(cfg: CommitterConfig, packageId: string, row: Qu
   const both = (res.files ?? []).filter((f) => f.outcome === "both-changed");
   if (!both.length || !res.head) return;
   const removed = new Map<string, RemovedChapter>();
-  const deletes = both.filter((f) => f.reason === "edit-vs-delete" && unitPartForPath(f.path));
-  if (deletes.length) {
-    const slugs = (text: string | null) => { try { return WorkingManifestV3Schema.parse(JSON.parse(text ?? "null")).units; } catch { return []; } };
-    const listed = new Set(slugs(await repo.readFile(res.head, "alembic.json")).map((c) => c.slug));
+  const edVsDel = both.filter((f) => f.reason === "edit-vs-delete");
+  if (edVsDel.length) {
+    // The course's own type's parts (its settings at the landed version; an unknown type: no chapter is restorable).
+    let m: WorkingManifestV3 | null = null;
+    try { m = WorkingManifestV3Schema.parse(JSON.parse((await repo.readFile(res.head, "alembic.json")) ?? "null")); } catch { m = null; }
+    const profile = m && SITE_TYPES.has(siteTypeKeyOf(m)) ? profileFor(m) : null;
+    const deletes = profile ? edVsDel.filter((f) => unitPartForPath(f.path, profile)) : [];
+    const listed = new Set((m?.units ?? []).map((c) => c.slug));
     for (const f of deletes) {
-      const slug = unitPartForPath(f.path)!.slug;
+      const slug = unitPartForPath(f.path, profile!)!.slug;
       if (listed.has(slug)) continue;
       const { rows } = await cfg.sql.query<{ base: string | null }>(
         `select result->>'base' as base from public.write_queue where package_id = $1 and kind = 'courseop' and status = 'done'
            and payload->'op'->>'op' = 'removeChapter' and payload->'op'->>'slug' = $2 order by finished_at desc nulls last limit 1`, [packageId, slug]);
       const base = rows[0]?.base;
       if (!base) continue;
-      const title = slugs(await repo.readFile(base, "alembic.json")).find((c) => c.slug === slug)?.title ?? slug;
+      let was: Array<{ slug: string; title: string }> = [];
+      try { was = WorkingManifestV3Schema.parse(JSON.parse((await repo.readFile(base, "alembic.json")) ?? "null")).units; } catch { was = []; }
+      const title = was.find((c) => c.slug === slug)?.title ?? slug;
       removed.set(f.path, { slug, title, fromCommit: base });
     }
   }

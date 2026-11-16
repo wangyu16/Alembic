@@ -9,7 +9,7 @@
  * stopped. The harness is a type package's command (§16); the first one is Claude Code headless.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { assistantReleaseFor, DEFAULT_SITE_TYPE, type FetchLimits } from "@alembic/package-contract";
+import { assistantReleaseFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, type FetchLimits } from "@alembic/package-contract";
 import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
 import { SYNC_SCRIPT } from "./agent-sync";
@@ -320,6 +320,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     if (j.payer !== "invoker") throw Object.assign(new Error("automatic jobs paid by the course come later"), { plain: PLAIN.start });
     const role = (await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [j.package_id, j.invoker_id])).rows[0]?.r;
     if (role !== "owner" && role !== "deputy" && role !== "co-author") throw Object.assign(new Error("the asker is no longer an editor"), { plain: PLAIN.removed });
+    // The course's own type (its recorded settings; none: the default type): its release and fetch rules. A type this
+    // Alembic doesn't carry stops the job before anything is held (extension-seams-v3 §6).
+    const typeKey = siteTypeKeyOf((await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [j.package_id])).rows[0]);
+    if (!SITE_TYPES.has(typeKey)) { const u = new UnknownCourseType(typeKey); throw Object.assign(new Error(u.message), { plain: u.plain }); }
     // The sandbox first (its course user and rules; idempotent): a resting sandbox is found before any credit is held.
     const user0 = courseUser(j.package_id);
     const prep = await sandbox.exec({ cmd: prepareScript(user0, c.host), timeoutSeconds: 300 });
@@ -338,12 +342,12 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
       [j.id, sealForJob(gw, j.id, key), key.kid, createHash("sha256").update(secret).digest("hex")]);
     // The job's fetch key (C6): its policy assembled from data now, sealed for the server like the gateway key.
-    const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: DEFAULT_SITE_TYPE, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
+    const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: typeKey, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
     const fk = await mintFetchKey(sql, j.id, policy, (c.maxMinutes ?? 30) + 10);
     await sql.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, [j.id, sealForJob(fk, fetchSealId(j.id), key)]);
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
     // The course type's own release, if it has one (agent-runtime §20).
-    const release = assistantReleaseFor(DEFAULT_SITE_TYPE, c.assistantPins);
+    const release = assistantReleaseFor(typeKey, c.assistantPins);
     const script = launchScript(user, j.id, c.maxMinutes ?? 30, release);
     const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);

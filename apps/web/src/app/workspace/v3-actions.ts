@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { assistantReleaseFor, DEFAULT_SITE_TYPE, harnessFor, siteType } from "@alembic/package-contract";
+import { assistantReleaseFor, DEFAULT_SITE_TYPE, definitionOf, harnessFor } from "@alembic/package-contract";
 import { courseLicences } from "@/lib/site-type-words";
 import { createCourseRepoV3 } from "@alembic/package-ops";
 import { clientForInstallation, githubConfig } from "@/lib/github";
@@ -60,7 +60,7 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   const recorded = await recordNewCourse({ userId: user.id, installationId: maker.installationId, packageId: created.packageId, title, manifest: created.manifest, repo: created.repo, head: created.head, ownMessage: `Created “${title}”` });
   if (!recorded) redirect("/workspace?v3=failed");
   // The first unit document the site type lists (its website order), as made for the new course.
-  const def = siteType(DEFAULT_SITE_TYPE).definition;
+  const def = definitionOf(created.manifest);
   const first = def.documents.find((d) => d.scope === "unit" && d.id === def.website?.unitLinks?.[0]) ?? def.documents.find((d) => d.scope === "unit");
   const [pre, post] = first ? first.path.split("{unit}") : ["", ""];
   const guide = first ? created.files.find((f) => f.startsWith(pre!) && f.endsWith(post!)) : undefined;

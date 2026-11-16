@@ -2,7 +2,7 @@
  * The pages related to a page by its course type (workspace UI v3 §7, "Open its plan beside"): the type's
  * `relations` ("plans", "pairs") between its documents, read from the definition, never hard-coded. Pure.
  */
-import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
+import { DEFAULT_SITE_TYPE, SITE_TYPES } from "@alembic/package-contract";
 
 export type Relation = "plan" | "planned" | "pair";
 export interface Related { path: string; relation: Relation; label: string }
@@ -22,8 +22,14 @@ function typeOf(docs: readonly Doc[], path: string): { doc: Doc; unit: string | 
   return null;
 }
 
+/**
+ * `key`: the course's own type (`type@major`); the default type only where no course is in hand (the panel's remembered
+ * relation). A type this Alembic doesn't carry relates nothing.
+ */
 export function relatedDocs(path: string, exists: (p: string) => boolean, key: string = DEFAULT_SITE_TYPE): Related[] {
-  const def = siteType(key).definition as unknown as { documents: Doc[]; relations?: Array<{ from: string; to: string; kind: "plans" | "pairs" }> };
+  const t = SITE_TYPES.get(key);
+  if (!t) return [];
+  const def = t.definition as unknown as { documents: Doc[]; relations?: Array<{ from: string; to: string; kind: "plans" | "pairs" }> };
   const here = typeOf(def.documents, path);
   if (!here) return [];
   const out: Related[] = [];

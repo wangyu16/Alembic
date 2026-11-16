@@ -12,6 +12,8 @@ import {
   assertPublishWritable,
   DEFAULT_SITE_TYPE,
   siteType,
+  definitionOf,
+  type SiteType,
   isPage,
   isProjectable,
   statusOf,
@@ -34,18 +36,33 @@ export type Unit =
 export const unitKey = (u: Unit): string =>
   u.kind === "chapter" ? `chapter:${u.slug}` : u.kind === "asset" ? `asset:${u.path}` : u.kind === "orphan" ? `orphan:${u.slug}` : u.kind;
 
-// The site type's unit folders (each unit document's folder, as `path` up to `{unit}`) and its site documents.
-const DEF = siteType(DEFAULT_SITE_TYPE).definition;
-const UNIT_FOLDERS = new Set(DEF.documents.filter((d) => d.scope === "unit").map((d) => d.path.split("{unit}")[0]!).filter((f) => /^[^/]+\/$/.test(f)));
-// The site type's unit folders (`unitFolders`, e.g. a part's per-unit folder), as the part before `{unit}`.
-const UNIT_FOLDER_PREFIXES = (DEF.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!).filter((p) => p.endsWith("/"));
-const SITE_DOCS = new Set(DEF.documents.filter((d) => d.scope === "site").map((d) => d.path));
+// A type's unit folders (each unit document's folder, as `path` up to `{unit}`), its `unitFolders` (a part's per-unit
+// folder, as the part before `{unit}`), its site documents, and its public figures folder (`assets.public` up to
+// `{doc}`: figures are their own unit). Per definition: a course's own type decides (extension-seams-v3 §6).
+interface UnitLayout { unitFolders: ReadonlySet<string>; prefixes: readonly string[]; siteDocs: ReadonlySet<string>; figures: string | null }
+const layouts = new WeakMap<SiteType, UnitLayout>();
+function layoutOf(def: SiteType): UnitLayout {
+  let l = layouts.get(def);
+  if (!l) {
+    l = {
+      unitFolders: new Set(def.documents.filter((d) => d.scope === "unit").map((d) => d.path.split("{unit}")[0]!).filter((f) => /^[^/]+\/$/.test(f))),
+      prefixes: (def.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!).filter((p) => p.endsWith("/")),
+      siteDocs: new Set(def.documents.filter((d) => d.scope === "site").map((d) => d.path)),
+      figures: (def.assets?.public ?? "").split("{doc}")[0] || null,
+    };
+    layouts.set(def, l);
+  }
+  return l;
+}
+/** The default type's definition: only for callers with no course in hand (a course passes its own, `definitionOf`). */
+const defaultDefinition = () => siteType(DEFAULT_SITE_TYPE).definition;
 
-/** The chapter slug a path belongs to, if it is a slot file or chapter-scoped. */
-export function chapterSlugOf(path: string): string | null {
+/** The chapter slug a path belongs to, if it is a slot file or chapter-scoped (under `def`, the course's type). */
+export function chapterSlugOf(path: string, def: SiteType = defaultDefinition()): string | null {
+  const l = layoutOf(def);
   // Anything in one of the site type's unit folders is unit-scoped, valid slug or not
   // (an invalid name can never match a chapter, so it becomes an orphan) (G3 M1).
-  for (const prefix of UNIT_FOLDER_PREFIXES) {
+  for (const prefix of l.prefixes) {
     if (path.startsWith(prefix)) {
       const slug = path.slice(prefix.length).split("/")[0]!;
       if (slug && path.length > prefix.length + slug.length) return slug;
@@ -54,20 +71,18 @@ export function chapterSlugOf(path: string): string | null {
   // Any file directly in a slot folder is a chapter file, named by its stem —
   // whatever its case or extension (G3 r2 M4). A site document there (a course map) belongs to the course.
   const direct = /^([^/]+\/)([^/]+)$/.exec(path);
-  if (direct && UNIT_FOLDERS.has(direct[1]!)) {
-    if (SITE_DOCS.has(path)) return null;
+  if (direct && l.unitFolders.has(direct[1]!)) {
+    if (l.siteDocs.has(path)) return null;
     return direct[2]!.replace(/\.[^.]*$/, "").replace(/\.slides$/i, "");
   }
   return null;
 }
 
-/** The site type's public figures folder (`figures.public` up to `{doc}`): figures are their own unit. */
-const FIGURES_FOLDER = (DEF.assets?.public ?? "").split("{doc}")[0] || null;
-
 /** Assign a working-repo path to its unit (publisher §2). */
-export function unitOf(path: string, chapters: ReadonlySet<string>, everPublishedChapters: ReadonlySet<string>): Unit {
+export function unitOf(path: string, chapters: ReadonlySet<string>, everPublishedChapters: ReadonlySet<string>, def: SiteType = defaultDefinition()): Unit {
   if (!isProjectable(path)) return { kind: "none" };
-  const slug = chapterSlugOf(path);
+  const slug = chapterSlugOf(path, def);
+  const FIGURES_FOLDER = layoutOf(def).figures;
   if (slug !== null) {
     if (chapters.has(slug)) return { kind: "chapter", slug };
     return everPublishedChapters.has(slug) ? { kind: "chapter", slug } : { kind: "orphan", slug };
@@ -135,13 +150,15 @@ export interface FileAssembly {
  */
 export function assembleByFile(i: FileAssembleInput): FileAssembly {
   const files: FileAssembly["files"] = new Map();
+  // The course's own type decides what stays off the website (an unknown type throws: Publish stops before this).
+  const def = definitionOf(i.manifest);
   const kept: string[] = [];
   for (const [path, f] of i.working) {
     const s = statusOf(i.status, path);
     if (s === "withdrawn") continue;
     // A document the course type keeps off the website (contract draft 13): never published; a copy published
     // before leaves with this Publish.
-    if (!isOnWebsite(path)) continue;
+    if (!isOnWebsite(path, def)) continue;
     if (s === "completed" || s === "public") { files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit }); continue; }
     // A draft page: its last published version stays, if it has one.
     const before = i.published.get(path);
@@ -154,7 +171,7 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
     if (text) for (const target of relativeLinks(path, text)) keptLinks.add(target);
   }
   for (const [path, f] of i.published) {
-    if (files.has(path) || i.working.has(path) || isPage(path) || !isOnWebsite(path)) continue;
+    if (files.has(path) || i.working.has(path) || isPage(path) || !isOnWebsite(path, def)) continue;
     if (statusOf(i.status, path) === "withdrawn" || !keptLinks.has(path)) continue;
     files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit });
   }

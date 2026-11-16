@@ -5,7 +5,7 @@
  */
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { assistantReleaseFor, DEFAULT_SITE_TYPE, harnessFor } from "@alembic/package-contract";
+import { assistantReleaseFor, harnessFor, SITE_TYPES } from "@alembic/package-contract";
 import { connectGithub, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
@@ -43,8 +43,12 @@ async function runAdapt(userId: string, upstreamId: string, title: string): Prom
   const gate = await checkUserRateLimit("adapt", userId);
   if (!gate.ok) back(upstreamId, title, `You've adapted several courses just now. Please try again in ${Math.ceil(gate.retryAfterSeconds / 60)} minutes.`);
   // A copy starts up to date with the pinned release of its type's tools, as a new course does (blind round A M2).
-  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
-  const r = await adaptCourse({ upstreamId, title, ...(release ? { harness: harnessFor(release) } : {}) }, {
+  const harness = (typeKey: string) => {
+    const release = assistantReleaseFor(typeKey, process.env["ALEMBIC_ASSISTANT_PINS"]);
+    const t = SITE_TYPES.get(typeKey);
+    return release && t ? harnessFor(release, t.definition) : undefined;
+  };
+  const r = await adaptCourse({ upstreamId, title, harness }, {
     upstream: (id, reader) => readUpstream(id, reader),
     maker: () => courseMaker(userId),
     record: (i) => recordNewCourse({ userId, ...i }),

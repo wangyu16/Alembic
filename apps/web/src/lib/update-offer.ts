@@ -5,7 +5,7 @@ import "server-only";
  * one "update" item for the owner and deputy. Keyed by the release: answered (started or dismissed) it never comes back
  * until the next release; once the course records the release, a live one goes away.
  */
-import { assistantReleaseFor, DEFAULT_SITE_TYPE, siteType, updateOffer, type Harness } from "@alembic/package-contract";
+import { assistantReleaseFor, SITE_TYPES, siteTypeKeyOf, updateOffer, type Harness } from "@alembic/package-contract";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const UPDATE_TARGET = "alembic.json";
@@ -20,13 +20,16 @@ export async function retireOldOffers(packageId: string): Promise<void> {
   await admin.rpc("update_offers_retire", { p_package: packageId }).then(() => {}, () => {});
 }
 
-export async function raiseUpdateOffer(packageId: string, recorded: Harness | undefined): Promise<void> {
-  // A course type that offers nothing costs nothing here.
-  if (!siteType(DEFAULT_SITE_TYPE).definition.tasks?.some((t) => t.offer)) return;
+/** `typeKey`: the course's own type (`type@major`; a course that records none follows the default type). */
+export async function raiseUpdateOffer(packageId: string, recorded: Harness | undefined, type: string | undefined): Promise<void> {
+  const typeKey = siteTypeKeyOf({ type });
+  // A course type that offers nothing (or one this Alembic doesn't carry) costs nothing here.
+  const def = SITE_TYPES.get(typeKey)?.definition;
+  if (!def?.tasks?.some((t) => t.offer)) return;
   const admin = createServiceClient();
   if (!admin) return;
-  const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
-  const task = updateOffer(recorded, release);
+  const release = assistantReleaseFor(typeKey, process.env["ALEMBIC_ASSISTANT_PINS"]);
+  const task = updateOffer(recorded, release, def);
   if (!task || !release) {
     await admin.rpc("needs_you_obsolete", { p_package: packageId, p_target: UPDATE_TARGET, p_kinds: ["update"] });
     return;
