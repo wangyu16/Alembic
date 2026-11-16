@@ -53,14 +53,18 @@ export interface ProxyDeps {
 }
 
 /**
- * Memory (C6 audit round 1): every read reserves its worst case, `READ_MEMORY_FACTOR` × its byte limit (the pieces
- * read, their joined copy, the decoded text at two bytes a character, the readable text, the cut copy), from one
+ * Memory (C6 audit rounds 1 and 2): every read reserves its worst case, `READ_MEMORY_FACTOR` × its byte limit, from one
  * budget for the whole proxy, and at most `maxConcurrent` reads run at once. A job's byte limit is lowered to what one
- * read may hold (budget ÷ factor). The container has 256 MB (deploy-testing.sh): a budget of 120 MB leaves the rest to
- * Node itself. With the default 5 MB limit: 40 MB a read, at most 3 at once; at the 20 MB ceiling: 15 MB, one.
+ * read may hold (budget ÷ factor). What a read holds: the pieces read and their joined copy (2×), the decoded text (1×,
+ * 2× when one character needs two bytes), and the readable text, written into one buffer that stops at the text limit
+ * (512 KB by default, a few MB at most with its copies), never a copy of the page. Measured (round 2, 5 MB pages of
+ * `&amp; `, words, tags, lone "<", CJK and a two-byte page, plain and gzipped, through the proxy with the page's own
+ * server in the same process): 15–34 MB at the peak for one read, under 70 MB for four at once; the text step alone
+ * under 10 MB in a 160 MB heap. Hence 6. The container has 256 MB (deploy-testing.sh): a budget of 120 MB leaves the
+ * rest to Node itself. With the default 5 MB limit: 30 MB a read, four at once (the cap); at the 20 MB ceiling: one.
  */
 export interface ProxyMemory { budgetBytes: number; maxConcurrent: number }
-export const READ_MEMORY_FACTOR = 8;
+export const READ_MEMORY_FACTOR = 6;
 export const PROXY_MEMORY: ProxyMemory = { budgetBytes: 120 * 1024 * 1024, maxConcurrent: 4 };
 
 /** The memory settings from the environment (`FETCH_PROXY_MEMORY_MB`, `FETCH_PROXY_MAX_READS`); defaults otherwise. */
@@ -204,7 +208,7 @@ async function fetchFollowing(target: string, p: JobFetchPolicy, raw: boolean, d
     // Linear in the page, and the page is bounded (C6 audit round 1); no timer fires while it runs, so it stops itself
     // at the deadline and the text so far comes back, marked cut.
     const html = !raw && (type === "text/html" || type === "application/xhtml+xml")
-      ? readHtml(decoded, performance.now() + Math.max(0, L.timeoutMs - (Date.now() - started)))
+      ? readHtml(decoded, performance.now() + Math.max(0, L.timeoutMs - (Date.now() - started)), L.maxTextBytes)
       : { text: decoded, cut: false };
     const cut = cutText(html.text, L.maxTextBytes);
     return { url: target, status: res.status, bytes: wire, body: { ...meta, text: cut.text, truncated: cut.truncated || html.cut } };

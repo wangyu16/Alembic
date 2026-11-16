@@ -639,9 +639,9 @@ the key, so the proxy needs nothing else:
 job's per-minute and per-job counts under a lock on the key row, refused attempts included); the stored policy read
 back strictly (malformed → refused); at most two reads of a job at once, and for the whole proxy one memory budget
 (`FETCH_PROXY_MEMORY_MB`, 120 MB of its 256 MB container) and a cap on reads at once (`FETCH_PROXY_MAX_READS`, 4): a
-read reserves 8 × its byte limit (pieces, their joined copy, the decoded text, the readable text, the cut copy), a
-job's byte limit is lowered to budget ÷ 8, and a read that doesn't fit is refused for now (503). With the defaults: 40
-MB a read, three at once. Then every hop: the address against the
+read reserves 6 × its byte limit (pieces, their joined copy, the decoded text; the readable text is bounded by the
+text limit, not the page: audit round 2), a job's byte limit is lowered to budget ÷ 6, and a read that doesn't fit is
+refused for now (503). With the defaults: 30 MB a read, four at once. Then every hop: the address against the
 policy (§2's rules: http(s) on ports 80 and 443 only, no credentials, no IP literal in any notation, Alembic's hosts, the allowlist, query
 ≤ 512 bytes, no token-shaped strings), DNS once, **every** resolved address against the forbidden ranges, parsed to
 bytes and judged by range, anything unparsable refused (IPv4: this network, private, CGNAT, loopback, link-local and
@@ -653,8 +653,10 @@ answer can never be used. Redirects are followed by hand, each a new hop. Limits
 longest silence, bytes on the wire and after decompression, declared length, media type (another type of a successful
 answer is refused; an error page comes back empty). The answer: `{url, finalUrl, status, contentType, text,
 truncated}`; a web page as readable text (scripts and styles dropped), or its HTML with `raw`. The text is made in
-one linear pass (`readHtml`: no regular expression that can backtrack over the page; at most 16 M characters), and
-it stops at the fetch's deadline with the text so far, marked truncated, since no timer fires while it runs.
+one linear pass (`readHtml`: no regular expression that can backtrack over the page; at most 32 M characters),
+written as it is read into one buffer that stops at the text limit (entities decoded and spaces collapsed on the way;
+the answer is then marked truncated), and it stops at the fetch's deadline with the text so far, marked truncated,
+since no timer fires while it runs.
 
 **The proxy's database role.** `alembic_fetch_proxy` (0098), not the service role: it may call `fetch_begin` and
 `fetch_end` and nothing more than the public may (no table, no membership), a few connections, 5 s per statement.
@@ -691,8 +693,10 @@ its own fixed Wikipedia fetch.
 Audit round 1 (2026-11-16; probes in the audit's `e2e.ts`, `redos.ts`), each with a test that failed before its fix:
 - MEDIUM, quadratic text: the regular expressions that turned HTML into text took quadratic time on unclosed tags
   (80 KB of `<` held the event loop 35 s; the deadline could never fire). Now one linear pass with a hard input cap
-  and the deadline checked inside it; 5 MB of `<`, `<p`, `<!--`, `<script`, `<title>` and the like each take well
-  under a second, and a fetch of 5 MB of `<` answers within its deadline (C6.5).
+  and the deadline checked inside it, and a fetch of 5 MB of `<` answers within its deadline (C6.5). (Corrected in
+  round 2, which found the deadline not checked in every pass. Measured after round 2, on the owner's laptop under
+  load: 5 MB of `<`, `<p`, `<!--`, `<script`, `<title>` and the like 0.1–0.5 s each with no text limit, under 0.1 s
+  with the 512 KB limit; 16 M characters of any input come back cut within 15 ms of a 100 ms deadline.)
 - MEDIUM, a link source opened its whole host: with any path and query, a shared host's link (a Google Form) let a
   job send data with a GET (`formResponse?entry…=`). Now a link source is its page (the rule above); the operator's
   `fetch_hosts` and a job's hosts stay host suffixes, the operator's choice (C6.4).
@@ -707,3 +711,34 @@ Audit round 1 (2026-11-16; probes in the audit's `e2e.ts`, `redos.ts`), each wit
 - LOW-5: the web.env line gets a newline first when the file's last line has none (C6.8).
 - LOW-6: the proxy's memory had no global bound; now the budget and cap above, tied to the 256 MB container and a
   160 MB Node heap (C6.8).
+
+Audit round 2 (2026-11-16; probes in the audit's `oom.ts`, `mem.ts`, `stage.ts`, `dl.ts`, `pol.ts`):
+- MEDIUM-1, memory of the text step: the page's text was built whole (an array of pieces, joined, entities replaced
+  over all of it, then an array entry per word to collapse spaces): several copies of the page and millions of small
+  strings, so one 5 MB page of `&amp; ` (gzipped) ran a 160 MB heap out of memory. Now `readHtml` writes into one
+  buffer as it reads, decoding entities and collapsing spaces on the way, and stops at the text limit (512 KB; the
+  answer is marked truncated); the title has its own 2 KB buffer; `cutText` encodes no more than its limit's worth.
+  No whole-page replace, join or split remains. Measured: the text step of a 5 MB page (`&amp; `, `&amp;`, words,
+  tags, CJK, lone `<`, a two-byte page, emoji entities) peaks under 10 MB (heap and buffers) in a 160 MB heap (the
+  test's bound: 20 MB); through the proxy one read peaks at 15–34 MB (the page's test server in the same process
+  included), four at once under 70 MB. `READ_MEMORY_FACTOR` re-derived from these: 6 (was 8), so 30 MB a read and
+  four at once by default (C6.8).
+- LOW-1, the deadline in every pass: entity decoding and space collapsing ran after the tag pass without looking at
+  the time, and a single search (a comment's end, a closing tag, a tag's end) could run over the whole page. Now they
+  are the same pass, every search runs over windows of 256 K characters and looks at the time between them, and every
+  loop (the text written, the title, a tag's name and attributes) looks at it too: 16 M characters of entities,
+  words, entities in tags, lone `<`, spaces, an unclosed title, comment, doctype, closing tag or tag, or quoted
+  attributes come back within 15 ms of a 100 ms deadline, cut where unfinished (the test's bound: 150 ms) (C6.5). Round 1's "well under a second" is replaced by measured numbers above.
+- LOW-2, recorded: `carriesCredential` (the route's refusal of an address carrying the sandbox key or the job
+  secret) is best effort. It finds either as given, through up to five rounds of percent-decoding, in any case, and
+  any 12-character stretch of either; it does not find one split by other characters, base64- or hex-encoded,
+  reversed or otherwise transformed, and no check can in general (an address can carry any function of a string).
+  Acceptable: the sandbox key is caught verbatim, and the job secret is useless without it, ends with its job, and an
+  address carrying it can only reach a page the job's policy already allows.
+- Minor, quoted attributes: a `>` inside a quoted attribute value ended the tag, so the rest of the attribute leaked
+  into the text (`<a title=">x">`). Now a quote right after `=` is read to its closing quote, as a browser reads it
+  (an unclosed one takes the rest of the page, also as a browser does) (C6.5).
+- Also found: a named entity that is a property of every object (`&constructor;`) became a function's source text;
+  names are now looked up in a table without a prototype, so it stays as written. An entity split by a tag
+  (`&amp<b>;`) is no longer joined across the tag (a browser doesn't either). Otherwise the text is the same as round
+  1's (200 000 random pages compared).

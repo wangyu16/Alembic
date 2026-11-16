@@ -3,6 +3,8 @@
  * addresses, and the connection to such an address goes (through the real pinned transport) to a local server, so
  * every check the proxy makes on addresses runs as in production.
  */
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
@@ -297,9 +299,10 @@ describe("C6 audit round 1", () => {
     // A job allowed 5 MB on a proxy whose budget holds 1 KB a read gets 1 KB.
     routes.set("/two-kb", (_q, s) => s.writeHead(200, { "content-type": "text/plain" }).end("x".repeat(2048)));
     expect((await get("http://en.wikipedia.org/two-kb", deps({ memory: { budgetBytes: 1024 * READ_MEMORY_FACTOR, maxConcurrent: 4 } }))).status).toBe(413);
-    // The defaults: 120 MB for reads (a 256 MB container), the default 5 MB limit → 40 MB a read → three at once.
+    // The defaults: 120 MB for reads (a 256 MB container), the default 5 MB limit → 30 MB a read (audit round 2's
+    // factor of 6) → four at once, the cap.
     expect(PROXY_MEMORY).toEqual({ budgetBytes: 120 * 1024 * 1024, maxConcurrent: 4 });
-    expect(Math.floor(PROXY_MEMORY.budgetBytes / (5 * 1024 * 1024 * READ_MEMORY_FACTOR))).toBe(3);
+    expect(Math.floor(PROXY_MEMORY.budgetBytes / (5 * 1024 * 1024 * READ_MEMORY_FACTOR))).toBe(4);
     expect(proxyMemoryFromEnv({ FETCH_PROXY_MEMORY_MB: "64", FETCH_PROXY_MAX_READS: "2" })).toEqual({ budgetBytes: 64 * 1024 * 1024, maxConcurrent: 2 });
     expect(proxyMemoryFromEnv({ FETCH_PROXY_MEMORY_MB: "x" })).toEqual(PROXY_MEMORY);
   });
@@ -314,3 +317,108 @@ describe("C6 audit round 1", () => {
   });
 });
 
+describe("C6 audit round 2", () => {
+  const FIVE_MB = 5 * 1024 * 1024;
+  const TEXT_MAX = 512 * 1024;
+  const utf8 = (s: string) => new TextEncoder().encode(s).length;
+
+  it("[C6.8] MEDIUM-1: 5 MB adversarial pages become text in a 160 MB heap, each read's peak (heap and buffers) under 20 MB, the text at its limit", () => {
+    // In its own Node, with the proxy container's heap: bytes → decoded → text → cut, as the proxy does them.
+    const script = `
+      const { readHtml, decodeBody, cutText } = await import(process.argv[1]);
+      const N = ${FIVE_MB}, CAP = ${TEXT_MAX}, enc = new TextEncoder(), res = {};
+      for (const unit of JSON.parse(process.argv[2])) {
+        const u = enc.encode(unit.replace(/^WIDE/, "")), bytes = new Uint8Array(N);
+        for (let i = 0; i < N; i += u.length) bytes.set(u.subarray(0, Math.min(u.length, N - i)), i);
+        if (unit.startsWith("WIDE")) bytes.set(enc.encode("中"), 0); // the whole page a two-byte string
+        globalThis.gc(); globalThis.gc();
+        const m0 = process.memoryUsage(), base = m0.heapUsed + m0.external;
+        let peak = 0;
+        const iv = setInterval(() => { const m = process.memoryUsage(); peak = Math.max(peak, m.heapUsed + m.external); }, 1);
+        await new Promise((r) => setTimeout(r, 5));
+        const h = readHtml(decodeBody(bytes, "text/html"), performance.now() + 60000, CAP);
+        const c = cutText(h.text, CAP);
+        const m = process.memoryUsage(); peak = Math.max(peak, m.heapUsed + m.external); clearInterval(iv);
+        res[unit] = { mb: (peak - base) / 1048576, bytes: enc.encode(c.text).length, cut: h.cut || c.truncated };
+      }
+      console.log(JSON.stringify(res));`;
+    const units = ["&amp; ", "&amp;", "ab ", "ab<b>", "中文 ", "<", "a", "WIDEa", "&#x1F600;", "&nbsp;x"];
+    const out = execFileSync(process.execPath, ["--max-old-space-size=160", "--expose-gc", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script,
+      fileURLToPath(new URL("./text.ts", import.meta.url)), JSON.stringify(units)], { encoding: "utf8", timeout: 60000 });
+    const res = JSON.parse(out) as Record<string, { mb: number; bytes: number; cut: boolean }>;
+    for (const u of units) {
+      expect(res[u]!.mb, u).toBeLessThan(20);
+      expect(res[u]!.bytes, u).toBeLessThanOrEqual(TEXT_MAX);
+      expect(res[u]!.bytes, u).toBeGreaterThan(TEXT_MAX - 8);
+      expect(res[u]!.cut, u).toBe(true);
+    }
+  }, 60000);
+
+  it("[C6.8] MEDIUM-1: through the proxy, 5 MB of '&amp; ' gzipped comes back as 512 KB of text, marked truncated", async () => {
+    const page = "&amp; ".repeat(Math.floor((FIVE_MB - 1) / 6));
+    routes.set("/amp-gz", (_q, s) => s.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" }).end(gzipSync(page)));
+    const r = await get("http://en.wikipedia.org/amp-gz", deps());
+    expect(r.status).toBe(200);
+    const text = String(r.body["text"]);
+    expect(r.body["truncated"]).toBe(true);
+    expect(text.startsWith("& & & ")).toBe(true);
+    expect(utf8(text)).toBeLessThanOrEqual(TEXT_MAX);
+    expect(utf8(text)).toBeGreaterThan(TEXT_MAX - 4);
+  });
+
+  it("[C6.8] MEDIUM-1: the text stops at its limit as it is written: the same text as without a limit, cut there, and never more", () => {
+    const html = "<title>T</title>" + "<p>a &amp; b &#x1F600; 中</p>".repeat(1000);
+    const whole = readHtml(html);
+    expect(whole.cut).toBe(false);
+    for (const max of [1, 2, 7, 100, 1001, 4096]) {
+      const r = readHtml(html, Infinity, max);
+      expect(r.cut, String(max)).toBe(true);
+      const body = r.text.startsWith("T\n\n") ? r.text.slice(3) : r.text;
+      expect(utf8(body), String(max)).toBeLessThanOrEqual(max);
+      expect(whole.text.slice(3).startsWith(body), String(max)).toBe(true);
+    }
+    expect(readHtml("<p>abc</p>  <p></p>", Infinity, 3)).toEqual({ text: "abc", cut: false });
+    // cutText encodes no more than its limit's worth of a long text.
+    expect(cutText("é".repeat(10), 5)).toEqual({ text: "éé", truncated: true });
+    expect(cutText("a😀".repeat(4), 3)).toEqual({ text: "a", truncated: true });
+    expect(cutText("ab", 2)).toEqual({ text: "ab", truncated: false });
+  });
+
+  it("[C6.5] LOW-1: 16 M characters of entities, words, tags or lone '<' stop at their time, every pass included", () => {
+    const N = 16_000_000;
+    const rep = (s: string) => s.repeat(Math.ceil(N / s.length)).slice(0, N);
+    // (Each made a flat string, as a decoded page is.)
+    const flat = (s: string) => new TextDecoder().decode(new TextEncoder().encode(s));
+    for (const html of [rep("&amp;"), rep("ab "), rep("<b>&amp;"), rep("<"), rep(" "), "<title>" + rep(" "), rep('<a title=">">x'),
+      "<a " + rep("b=1 "), "<a " + rep("="), "<!--" + rep("-"), "<!DOCTYPE" + rep("x"), "<" + rep("a"), "<script>" + rep("</scrip")].map(flat)) {
+      const unit = html.slice(0, 12);
+      const t = performance.now();
+      const r = readHtml(html, t + 100);
+      const ms = performance.now() - t;
+      expect(r.cut || ms < 100, unit).toBe(true); // (a native search may finish the page in time)
+      expect(ms, unit).toBeLessThan(100 + 150); // measured overrun: under 15 ms
+    }
+  });
+
+  it("[C6.5] a '>' inside a quoted attribute value doesn't end the tag", () => {
+    expect(htmlToText('<a title=">no" href=\'x>no\'>yes</a>')).toBe("yes");
+    expect(htmlToText('<a title = ">no">yes')).toBe("yes");
+    expect(htmlToText('<a b"c>yes')).toBe("yes"); // a quote not after "=" is part of a name
+    expect(htmlToText('<p>before<a title=">never closed')).toBe("before");
+  });
+
+  it("[C6.5] entities and spaces as before: unknown and unterminated entities stay, a name the prototype has is not an entity", () => {
+    expect(htmlToText("a &amp b &foo; c &constructor; &#0; &#x110000; &#12345678; &shy;d &AMP; &#X3B1; &#x1F600;")).toBe("a &amp b &foo; c &constructor; &#12345678; d & α 😀");
+    expect(htmlToText("a \t \n \n\n\n b&#10;&#10;&#10;c<br><br><br>d")).toBe("a\n\nb\n\nc\n\nd");
+    expect(htmlToText("<title> A \n &amp;\tB </title>x")).toBe("A & B\n\nx");
+    // A tag, a comment's end or a closing tag across the edge of a search's window (2^18 characters) is still found.
+    for (let k = -10; k <= 3; k++) {
+      const x = "x".repeat((1 << 18) + k);
+      expect(htmlToText(x + "</p>y")).toBe(x + "\ny");
+      expect(htmlToText("<!--" + x + "-->y")).toBe("y");
+      expect(htmlToText("<script>" + x + "</script>y")).toBe("y");
+      expect(htmlToText("<script>" + x + "</scriptx></script>y")).toBe("y");
+      expect(htmlToText("<p " + x + ">y")).toBe("y");
+    }
+  });
+});
