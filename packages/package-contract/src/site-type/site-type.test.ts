@@ -34,6 +34,15 @@ describe("the definition's cross-field rules (contract §5 Validation)", () => {
     expect(r.ok && "figures" in r.def).toBe(false);
     expect(problems((x) => { x.figures = x.assets; }).join()).toMatch(/name one/);
   });
+  it("[ES-14a] reserves `tools` on tasks (ids Alembic knows) and `rules` (refused while declared), schema id unchanged (contract draft 15)", () => {
+    const withTask = (t: Record<string, unknown>) => (d: any) => { d.tasks = [{ id: "t", title: "T", summary: "S", instruction: "I", size: "small", ...t }]; };
+    expect(problems(withTask({ tools: ["fetch", "read"] }))).toEqual([]);
+    expect(problems(withTask({ tools: ["shell"] })).join()).toMatch(/tasks\.0\.tools\.0/);
+    expect(problems(withTask({ rules: [] }))).toEqual([]);
+    expect(problems(withTask({ rules: [{ id: "x" }] })).join()).toMatch(/rules are reserved/);
+    expect(problems((d) => { d.rules = [{ id: "x" }]; }).join()).toMatch(/rules are reserved/);
+    expect(base().schema).toBe("alembic.site-type/1");
+  });
   it("refuses private entries outside private/ and public folders inside it", () => {
     expect(problems((d) => { d.private.push({ path: "secret", who: "editor" }); }).join()).toMatch(/must be under private/);
     expect(problems((d) => { d.folders.push({ path: "private/x", who: "editor" }); }).join()).toMatch(/declare it in private/);

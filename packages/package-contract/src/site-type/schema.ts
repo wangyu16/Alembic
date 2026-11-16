@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { TASK_SIZE_IDS } from "../task-sizes";
+import { AGENT_TOOL_IDS } from "../agent-tools";
 
 export const SITE_TYPE_SCHEMA = "alembic.site-type/1";
 
@@ -54,6 +55,12 @@ const FrontEntry = z.discriminatedUnion("show", [
 ]);
 
 /**
+ * Reserved for task regulations (contract draft 15, owner 2026-11-16): the name only. Alembic never ignores a
+ * regulation it can't apply, so a definition that declares any rule is refused when loaded (`siteTypeProblems`).
+ */
+const Rules = z.array(z.record(z.string(), z.unknown())).max(50);
+
+/**
  * A named task the type package's assistant release can do (contract draft 14): the person sees the title and the
  * summary; the job receives the instruction. `offer`: the one task offered when a course was last worked on by an
  * older release (an upgrade). Alembic never writes such instructions itself.
@@ -68,6 +75,10 @@ const TaskDef = z.object({
   /** Who may start it: any editor (the default) or the owner and deputy. */
   who: z.enum(["editor", "lead"]).optional(),
   offer: z.boolean().optional(),
+  /** Reserved (contract draft 15): the assistant commands the job is granted, by ids Alembic knows. No behaviour yet. */
+  tools: z.array(z.enum(AGENT_TOOL_IDS)).max(20).optional(),
+  /** Reserved for task regulations (contract draft 15): a definition declaring any is refused until their shape is defined. */
+  rules: Rules.optional(),
 }).strict();
 
 export const SiteTypeSchema = z.object({
@@ -104,6 +115,7 @@ export const SiteTypeSchema = z.object({
     unitLinks: z.array(Id).max(30).optional(),
   }).strict().optional(),
   tasks: z.array(TaskDef).max(20).optional(),
+  rules: Rules.optional(),
 }).strict();
 
 export type SiteType = z.infer<typeof SiteTypeSchema>;
@@ -200,6 +212,9 @@ export function siteTypeProblems(def: SiteType): string[] {
   const offered = (def.tasks ?? []).filter((t) => t.offer);
   if (offered.length > 1) out.push("only one task can be offered");
   for (const t of offered) if (t.who !== "lead") out.push(`task "${t.id}" is offered, so only the owner and deputy start it: say who "lead"`);
+  // Reserved names (draft 15): no regulation is applied yet, so none may be declared.
+  if (def.rules?.length) out.push("rules are reserved: this Alembic can't apply task regulations yet");
+  for (const t of def.tasks ?? []) if (t.rules?.length) out.push(`task "${t.id}": rules are reserved: this Alembic can't apply task regulations yet`);
 
   // Licences: files are root files nothing else places, named LICENSE or with an accepted text ending.
   if (def.licences) {

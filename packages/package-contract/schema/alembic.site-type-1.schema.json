@@ -661,6 +661,35 @@
           },
           "offer": {
             "type": "boolean"
+          },
+          "tools": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "handin",
+                "figure",
+                "status",
+                "pull",
+                "push",
+                "event",
+                "fetch",
+                "changes"
+              ]
+            }
+          },
+          "rules": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
           }
         },
         "required": [
@@ -671,6 +700,17 @@
           "size"
         ],
         "additionalProperties": false
+      }
+    },
+    "rules": {
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
       }
     }
   },
