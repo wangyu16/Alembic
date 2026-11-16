@@ -4,6 +4,7 @@
  * sandbox's own key for Alembic is an instabox Secret the worker never sees.
  */
 import { fetchLimitsFromEnv, orchestratorPass, promotePending, restingFrom, SandboxResting, type AgentKey, type SandboxExec, type SqlClient } from "@alembic/package-ops";
+import { ASSISTANT_MODELS } from "@alembic/ai-assist";
 
 export function instaboxSandbox(apiKey: string, machineId: string, base = "https://api.instabox.sh"): SandboxExec {
   const call = async (path: string, body: unknown, timeoutMs: number) => {
@@ -43,5 +44,5 @@ export function agentKeysFromEnv(v: string | undefined): AgentKey[] {
 
 export async function agentPass(d: { sql: SqlClient; sandbox: SandboxExec; keys: AgentKey[]; host: string; holder: string; log: (m: string) => void }): Promise<void> {
   await promotePending(d.sql);
-  await orchestratorPass({ sql: d.sql, sandbox: d.sandbox, keys: d.keys, host: d.host, holder: d.holder, models: ["claude-haiku-5-5", "claude-sonnet-5-5"], maxMinutes: 30, assistantPins: process.env["ALEMBIC_ASSISTANT_PINS"], fetchLimits: fetchLimitsFromEnv(process.env["ALEMBIC_FETCH_LIMITS"]), log: d.log });
+  await orchestratorPass({ sql: d.sql, sandbox: d.sandbox, keys: d.keys, host: d.host, holder: d.holder, models: [...ASSISTANT_MODELS], maxMinutes: 30, assistantPins: process.env["ALEMBIC_ASSISTANT_PINS"], fetchLimits: fetchLimitsFromEnv(process.env["ALEMBIC_FETCH_LIMITS"]), log: d.log });
 }

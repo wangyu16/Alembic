@@ -10,6 +10,8 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { assistantReleaseFor, DEFAULT_SITE_TYPE, type FetchLimits } from "@alembic/package-contract";
+import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
+import { AGENT_COMMANDS, agentAllowedTools, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
 import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
 import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
@@ -111,7 +113,7 @@ table inet alembic_${user} {
 }
 EOF
 sudo tee /usr/local/bin/alembic >/dev/null <<'EOF'
-${HELPER}
+${agentHelper()}
 EOF
 sudo chmod 755 /usr/local/bin/alembic
 sudo mkdir -p /usr/local/lib/alembic
@@ -122,39 +124,8 @@ sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs
 echo ok`;
 }
 
-/** The course assistant's one way to Alembic (every request carries the sandbox key placeholder and the job). */
-const HELPER = `#!/bin/bash
-. "$HOME/.alembic-env"
-# The job's headers come from a mode-600 file, never a command line (attack round 2, H1).
-A=(-s -m 60 -K "$HOME/.alembic-curl")
-case "$1" in
-  read)    curl "\${A[@]}" --get --data-urlencode "path=$2" "$ALEMBIC_HOST/api/agent/file" ;;
-  handin)  curl "\${A[@]}" -H "content-type: application/json" --data-binary "@$2" "$ALEMBIC_HOST/api/agent/changesets" ;;
-  figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;
-  status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;
-  # Web pages through the fetch proxy (C6): GET only, the job's allowed hosts only, returned as JSON with the text.
-  fetch)   curl "\${A[@]}" -m 90 --get --data-urlencode "url=$2" \${3:+--data-urlencode "raw=1"} "$ALEMBIC_HOST/api/agent/fetch" ;;
-  changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;
-  # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
-  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
-  push)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
-  event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;
-  *) echo "usage: alembic read <path> | fetch <url> [raw] | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
-esac
-echo`;
-
-/** What the harness is told about its one tool (a type package adds its own skills, §16). */
-export const HARNESS_GUIDE = `You are a course assistant working on one course through the command \`alembic\` (run it with Bash):
-- \`alembic read <path>\` prints JSON {path, head, version, text}
-- \`alembic handin <file.json>\` hands in a change. The JSON is {"changesetId": "<8-64 chars of A-Za-z0-9_->", "files": [{"path": "...", "baseVersion": "<the version from read>", "text": "<the whole new text>"}]}; build it with jq so the text is escaped.
-- \`alembic figure <changesetId> <course path> <local file>\` adds a picture (PNG, JPEG, GIF, WebP or a safe SVG; at most 4 MB) at that path, e.g. assets/<chapter>/figure.png; then refer to it from the page as usual
-- \`alembic status <changesetId>\` shows what became of it
-- \`alembic pull <folder>\` puts the whole course in a folder; edit the files there (or run tools on them), then \`alembic push <folder>\` hands in what changed and pulls again. \`alembic push <folder> --dry-run\` shows what it would hand in. Pull again before more work if the course may have changed.
-- \`alembic event progress "<text>"\` tells the person what you are doing
-- \`alembic fetch <url>\` reads a web page (only the hosts this course allows, e.g. Wikipedia and the course's own linked sources) and prints JSON {url, finalUrl, status, contentType, text, truncated}; a web page comes back as plain text (add \`raw\` after the address for its HTML). Nothing else on the internet is reachable. A refusal prints {error} and says why.
-You never write to the course any other way. Keep each file's header block exactly as it is.
-End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON, commands, scripts, file paths, codes such as hashes, or words like push, pull, commit or branch, even when the request used them; the teacher sees your last message as the result.
-`;
+/** What the harness is told about its one tool, with every command (the table: agent-commands.ts). */
+export const HARNESS_GUIDE = agentGuide();
 
 /** End everything a course user runs or has scheduled (attack round H1: nothing outlives its job). */
 // Schedules first (nothing can start again), then kill(-1) as the user: the kernel signals all of that user's processes at
@@ -201,7 +172,8 @@ fi
 ${asUser} ln -s "$C" ${dir}/assistant`;
 }
 
-export function launchScript(user: string, job: string, maxMinutes: number, release: { sha256: string; bytes: number } | null = null): string {
+/** `cmds`: the commands this job is granted (agent-commands.ts; every one unless a grant selects fewer). */
+export function launchScript(user: string, job: string, maxMinutes: number, release: { sha256: string; bytes: number } | null = null, cmds: readonly AgentCommand[] = AGENT_COMMANDS): string {
   const home = `/home/${user}`;
   const dir = `${home}/jobs/${job}`;
   const asUser = `sudo -u ${user} -H`;
@@ -221,7 +193,7 @@ ${release ? releaseScript(release, job, dir, asUser) : ""}
 unset ALEMBIC_JOB_SECRET_VALUE
 ${asUser} tee ${dir}/task.txt >/dev/null
 ${asUser} sh -c 'cat > ${dir}/CLAUDE.md' <<'GUIDE_EOF'
-${HARNESS_GUIDE}${release ? RELEASE_GUIDE : ""}GUIDE_EOF
+${agentGuide(cmds)}${release ? RELEASE_GUIDE : ""}GUIDE_EOF
 ${asUser} sh -c 'cat > ${dir}/run.sh' <<'RUN_EOF'
 #!/bin/bash
 cd "$(dirname "$0")"
@@ -235,14 +207,14 @@ export ANTHROPIC_BASE_URL="$ALEMBIC_HOST/api/agent/ai" ANTHROPIC_API_KEY=sandbox
 export ANTHROPIC_CUSTOM_HEADERS="x-alembic-sandbox: $ALEMBIC_SANDBOX
 x-alembic-job: $ALEMBIC_JOB
 x-alembic-job-secret: $ALEMBIC_JOB_SECRET"
-# Models (owner, 2026-11-02): Haiku 5.5 by default; Sonnet 5.5 allowed when a task needs it (\`--model claude-sonnet-5-5\`).
-export ANTHROPIC_MODEL=claude-haiku-5-5 ANTHROPIC_SMALL_FAST_MODEL=claude-haiku-5-5 CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000
+# Models (owner, 2026-11-02; named in packages/ai-assist): the default; the strong one allowed when a task needs it (\`--model ${ASSISTANT_STRONG_MODEL}\`).
+export ANTHROPIC_MODEL=${ASSISTANT_MODEL} ANTHROPIC_SMALL_FAST_MODEL=${ASSISTANT_MODEL} CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 # A type package's tools may run for minutes (a full check of a large course): let one command run up to 20 minutes,
 # inside the job's own limit, instead of Claude Code's 2-minute default (found live: a job ended with its hand-back
 # still running in the background, so nothing was pushed).
 export BASH_DEFAULT_TIMEOUT_MS=1200000 BASH_MAX_TIMEOUT_MS=1200000
-timeout ${Math.round(maxMinutes * 60)} claude -p --allowedTools "Bash(alembic:*),Bash(jq:*),Bash(cat:*),Bash(ls:*),Bash(mkdir:*)${release ? ",Bash(node:*)" : ""},Write,Read,Edit,Glob,Grep" --output-format json < task.txt > result.json 2> harness.err
+timeout ${Math.round(maxMinutes * 60)} claude -p --allowedTools "${agentAllowedTools(cmds, release !== null)}" --output-format json < task.txt > result.json 2> harness.err
 echo $? > exit.code
 RUN_EOF
 ${asUser} chmod 700 ${dir}/run.sh

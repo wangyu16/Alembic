@@ -1,0 +1,123 @@
+/**
+ * The course assistant's commands (agent-runtime §16, docs/specs/v3/extension-seams-v3.md §5): one table that
+ * generates the sandbox's `alembic` helper, the harness's guide and its allowed tools. A new command is one row here
+ * (and its id in package-contract's `AGENT_TOOL_IDS`); a grant (a task's or add-on's `tools`, reserved) selects rows.
+ * The helper only shapes what the assistant is given and told: the server's checks on every request stay the boundary.
+ */
+import { grantedAgentTools, type AgentToolId } from "@alembic/package-contract";
+
+export interface AgentCommand {
+  /** The id a grant names (`AGENT_TOOL_IDS`). */
+  readonly id: AgentToolId;
+  /** Its part of the helper's usage line. */
+  readonly usage: string;
+  /** Its arm(s) of the helper's `case` (bash; comment lines allowed). */
+  readonly helper: string;
+  /** Its line in the harness's guide, if it has one (`changes` is the sync script's own). */
+  readonly guide?: string;
+}
+
+export const AGENT_COMMANDS: readonly AgentCommand[] = [
+  {
+    id: "read",
+    usage: "read <path>",
+    helper: `  read)    curl "\${A[@]}" --get --data-urlencode "path=$2" "$ALEMBIC_HOST/api/agent/file" ;;`,
+    guide: "- `alembic read <path>` prints JSON {path, head, version, text}",
+  },
+  {
+    id: "handin",
+    usage: "handin <file.json>",
+    helper: `  handin)  curl "\${A[@]}" -H "content-type: application/json" --data-binary "@$2" "$ALEMBIC_HOST/api/agent/changesets" ;;`,
+    guide: '- `alembic handin <file.json>` hands in a change. The JSON is {"changesetId": "<8-64 chars of A-Za-z0-9_->", "files": [{"path": "...", "baseVersion": "<the version from read>", "text": "<the whole new text>"}]}; build it with jq so the text is escaped.',
+  },
+  {
+    id: "figure",
+    usage: "figure <changesetId> <path> <file>",
+    helper: `  figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;`,
+    guide: "- `alembic figure <changesetId> <course path> <local file>` adds a picture (PNG, JPEG, GIF, WebP or a safe SVG; at most 4 MB) at that path, e.g. assets/<chapter>/figure.png; then refer to it from the page as usual",
+  },
+  {
+    id: "status",
+    usage: "status <changesetId>",
+    helper: `  status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;`,
+    guide: "- `alembic status <changesetId>` shows what became of it",
+  },
+  {
+    id: "pull",
+    usage: "pull <folder>",
+    helper: `  # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
+  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;`,
+    guide: "- `alembic pull <folder>` puts the whole course in a folder; edit the files there (or run tools on them), then `alembic push <folder>` hands in what changed and pulls again. `alembic push <folder> --dry-run` shows what it would hand in. Pull again before more work if the course may have changed.",
+  },
+  {
+    id: "push",
+    usage: "push <folder> [--dry-run]",
+    helper: `  push)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;`,
+  },
+  {
+    id: "event",
+    usage: "event <progress|message|handover-note> <text>",
+    helper: `  event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;`,
+    guide: '- `alembic event progress "<text>"` tells the person what you are doing',
+  },
+  {
+    id: "fetch",
+    usage: "fetch <url> [raw]",
+    helper: `  # Web pages through the fetch proxy (C6): GET only, the job's allowed hosts only, returned as JSON with the text.
+  fetch)   curl "\${A[@]}" -m 90 --get --data-urlencode "url=$2" \${3:+--data-urlencode "raw=1"} "$ALEMBIC_HOST/api/agent/fetch" ;;`,
+    guide: "- `alembic fetch <url>` reads a web page (only the hosts this course allows, e.g. Wikipedia and the course's own linked sources) and prints JSON {url, finalUrl, status, contentType, text, truncated}; a web page comes back as plain text (add `raw` after the address for its HTML). Nothing else on the internet is reachable. A refusal prints {error} and says why.",
+  },
+  {
+    id: "changes",
+    usage: "changes [<commit>]",
+    helper: `  changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;`,
+  },
+];
+
+/** The commands a grant selects (no grant: every one, as today), in the table's order. */
+export function agentCommandsFor(tools?: readonly string[] | null): AgentCommand[] {
+  const ids = new Set<string>(grantedAgentTools(tools));
+  return AGENT_COMMANDS.filter((c) => ids.has(c.id));
+}
+
+/** The sandbox's `alembic` helper: the course assistant's one way to Alembic (every request carries the job's headers). */
+export function agentHelper(cmds: readonly AgentCommand[] = AGENT_COMMANDS): string {
+  return `#!/bin/bash
+. "$HOME/.alembic-env"
+# The job's headers come from a mode-600 file, never a command line (attack round 2, H1).
+A=(-s -m 60 -K "$HOME/.alembic-curl")
+case "$1" in
+${cmds.map((c) => c.helper).join("\n")}
+  *) echo "usage: alembic ${cmds.map((c) => c.usage).join(" | ")}"; exit 2 ;;
+esac
+echo`;
+}
+
+/** What the harness is told about its one tool (a type package adds its own skills, §16). */
+export function agentGuide(cmds: readonly AgentCommand[] = AGENT_COMMANDS): string {
+  return `You are a course assistant working on one course through the command \`alembic\` (run it with Bash):
+${cmds.flatMap((c) => (c.guide ? [c.guide] : [])).join("\n")}
+You never write to the course any other way. Keep each file's header block exactly as it is.
+End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON, commands, scripts, file paths, codes such as hashes, or words like push, pull, commit or branch, even when the request used them; the teacher sees your last message as the result.
+`;
+}
+
+/** The harness's own tools besides \`alembic\` (Claude Code's names); \`node\` only when the course type's release is in the job. */
+const HARNESS_SHELL = ["jq", "cat", "ls", "mkdir"] as const;
+const HARNESS_FILES = ["Write", "Read", "Edit", "Glob", "Grep"] as const;
+
+/**
+ * The harness's `--allowedTools`: the helper (all of it when every command is granted, as today; else only the granted
+ * commands), its shell tools, node with a release, its file tools. The sandbox's helper itself is shared by every course
+ * user and carries every command; a grant narrows what this job's harness may run and is told.
+ */
+export function agentAllowedTools(cmds: readonly AgentCommand[] = AGENT_COMMANDS, release = false): string {
+  const all = AGENT_COMMANDS.every((c) => cmds.includes(c));
+  return [
+    ...(all ? ["Bash(alembic:*)"] : cmds.map((c) => `Bash(alembic ${c.id}:*)`)),
+    ...HARNESS_SHELL.map((t) => `Bash(${t}:*)`),
+    ...(release ? ["Bash(node:*)"] : []),
+    ...HARNESS_FILES,
+  ].join(",");
+}
+
