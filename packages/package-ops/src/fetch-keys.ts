@@ -5,7 +5,7 @@
  * Like the gateway key: a random token for the server, only its sha256 stored, good only while its job runs.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { assembleFetchPolicy, linkSourceHost, type FetchHostRule, type FetchLimits, type JobFetchPolicy } from "@alembic/package-contract";
+import { assembleFetchPolicy, linkSourcePage, type FetchHostRule, type FetchLimits, type JobFetchPolicy } from "@alembic/package-contract";
 import type { SqlClient } from "./sql-queue-store";
 
 export async function fetchPolicyForJob(sql: SqlClient, i: {
@@ -17,14 +17,15 @@ export async function fetchPolicyForJob(sql: SqlClient, i: {
   limits?: Partial<FetchLimits>;
 }): Promise<JobFetchPolicy> {
   const rules = (await sql.query<FetchHostRule>(`select host, rule, scope from public.fetch_hosts`)).rows;
-  // The course's own link sources the asker could open themselves, AI use allowed, not removed (agent-runtime R.26).
+  // The course's own link sources the asker could open themselves, AI use allowed, not removed (agent-runtime R.26),
+  // each pinned to its page (never its whole host: C6 audit round 1).
   const links = (await sql.query<{ title: string }>(
     `select title from public.sources
       where package_id = $1 and kind = 'link' and ai_allowed and removed_at is null and (uploader_id = $2::uuid or shared_with_course)
       limit 500`, [i.packageId, i.invokerId])).rows;
   return assembleFetchPolicy({
     rules, siteTypeKey: i.siteTypeKey, packageId: i.packageId, alembicHost: i.alembicHost,
-    sourceHosts: links.map((l) => linkSourceHost(l.title)).filter((h): h is string => !!h),
+    sourcePages: links.map((l) => linkSourcePage(l.title)).filter((h): h is string => !!h),
     ...(i.jobHosts ? { jobHosts: i.jobHosts } : {}),
     ...(i.limits ? { limits: i.limits } : {}),
   });

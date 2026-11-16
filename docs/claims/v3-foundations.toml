@@ -550,7 +550,7 @@ note = "agent-runtime-v3 §23 (C6)."
 
 [[claim]]
 id = "C6.2"
-claim = "A fetch key works only for its own running job: no key, a malformed, revoked, expired or replaced key, or a key whose job is no longer running is refused; a sandbox opens only its own running job's sealed key (another job's sealed key, a wrong job secret or sandbox key get nothing); only the key, url and raw reach the proxy; members and the public can neither read the tables nor call the functions."
+claim = "A fetch key works only for its own running job: no key, a malformed, revoked, expired or replaced key, or a key whose job is no longer running is refused; a sandbox opens only its own running job's sealed key (another job's sealed key, a wrong job secret or sandbox key get nothing); only the key, url and raw reach the proxy; an address carrying the sandbox's key or the job's secret (encoded any number of times, any case, in part) is refused; members and the public can neither read the tables nor call the functions."
 oracle = "invariant"
 bound_to = [
   "apps/fetch-proxy/src/proxy.test.ts :: no key, a malformed key, or a key the database doesn't accept (another job's ended job, revoked, expired) is refused",
@@ -559,12 +559,14 @@ bound_to = [
   "apps/web/src/lib/fetch-proxy.sql.test.ts :: the sandbox gets only its own running job's fetch key: another job's sealed key, the wrong secret or another sandbox key get nothing",
   "apps/web/src/lib/fetch-proxy.sql.test.ts :: a key is good only while its job runs: an ended job's key is revoked and its sealed copy gone; a revoked or expired key, or one whose job stopped, is refused",
   "apps/web/src/lib/fetch-proxy.sql.test.ts :: members and the public can't read or call any of it",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: LOW-1 (audit round 1): an address carrying the sandbox's key or the job's secret, encoded any number of times, in any case or in part, is refused before anything",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-1: the sandbox's own credentials in an address, in any case and through repeated encoding, whole or in part",
 ]
 note = "agent-runtime-v3 §23 (C6)."
 
 [[claim]]
 id = "C6.3"
-claim = "No fetch reaches an internal address: loopback, metadata, private and IPv6 loopback addresses in any notation (decimal, octal, hexadecimal, short, mapped), localhost, .internal and Alembic's own host are refused before any lookup; an allowed name resolving to any internal address is refused; the connection goes to the address that was checked, resolved once per hop (no DNS rebinding); every redirect is checked again."
+claim = "No fetch reaches an internal address: loopback, metadata, private and IPv6 loopback addresses in any notation (decimal, octal, hexadecimal, short, mapped), localhost, .internal and Alembic's own host are refused before any lookup; an allowed name resolving to any internal address is refused, addresses judged by range after parsing (IPv4-mapped, -compatible, SIIT, NAT64, 6to4 with an internal IPv4 address, Teredo, site-local, discard and documentation ranges included); the connection goes to the address that was checked, resolved once per hop (no DNS rebinding); every redirect is checked again; secrets are looked for through repeated percent-encoding."
 oracle = "probe"
 bound_to = [
   "packages/package-contract/src/fetch-policy.test.ts :: decimal, octal, hexadecimal, short and IPv6 forms of internal addresses are refused before any lookup",
@@ -573,24 +575,30 @@ bound_to = [
   "apps/fetch-proxy/src/proxy.test.ts :: DNS rebinding: the name is resolved once per hop and the connection goes to the checked address",
   "apps/fetch-proxy/src/proxy.test.ts :: the pinned transport connects to the given address and never looks the name up",
   "apps/fetch-proxy/src/proxy.test.ts :: every redirect is checked again: to an internal address, a host that resolves inside, a host not allowed, Alembic's own host, another port; too many redirects",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-2: addresses are judged by range after parsing, every IPv6 form of an internal IPv4 address included",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-1: secrets are found through repeated percent-encoding; Alembic's own key shapes are markers",
 ]
 note = "agent-runtime-v3 §23 (C6)."
 
 [[claim]]
 id = "C6.4"
-claim = "A job's fetch policy comes from data, not code: the operator's list by scope (everyone, the course type, the course), the course's own AI-allowed link sources the asker could open (exact hosts), hosts a job definition adds, Alembic's own host always denied, limits clamped to ceilings; the proxy reads a stored policy back only when well formed."
+claim = "A job's fetch policy comes from data, not code: the operator's list by scope (everyone, the course type, the course), the course's own AI-allowed link sources the asker could open (each pinned to its page: that path, below it only for a folder address, never with a query unless the source has exactly that one; never its whole host), hosts a job definition adds, Alembic's own host always denied, limits clamped to ceilings; the proxy reads a stored policy back only when well formed."
 oracle = "conformance"
 bound_to = [
   "packages/package-contract/src/fetch-policy.test.ts :: the operator's list (everyone, the course type, the course), the course's own link sources and the job's hosts; never an IP; Alembic's own host denied; limits clamped to their ceilings",
   "packages/package-contract/src/fetch-policy.test.ts :: a stored policy is read back only when well formed (the proxy fails closed)",
-  "packages/package-contract/src/fetch-policy.test.ts :: a link source's host is read from its stored title",
-  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the course's own link sources are read per asker; the policy holds only host names",
+  "packages/package-contract/src/fetch-policy.test.ts :: a link source's page is read from its stored title",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the course's own link sources are read per asker, each as its page; the policy holds only host names",
+  "packages/package-contract/src/fetch-policy.test.ts :: MEDIUM: a course link on a shared host (Google Forms) opens that page only: no form submission, no other form, no query",
+  "packages/package-contract/src/fetch-policy.test.ts :: a folder address opens what's below it (no query); a home page only itself; an address with a query only exactly",
+  "packages/package-contract/src/fetch-policy.test.ts :: a stored policy can't widen a page back to a host",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: a course link is its page, not its host: another page of the same host, or the page with a query, is refused",
 ]
 note = "agent-runtime-v3 §23 (C6)."
 
 [[claim]]
 id = "C6.5"
-claim = "Size, time and type limits hold: a page too large by its declared length, by what arrives or after decompression is refused; a page that trickles, stalls or never answers ends at its limit; only the listed media types are read; the text handed back is cut at its limit, never inside a character."
+claim = "Size, time and type limits hold: a page too large by its declared length, by what arrives or after decompression is refused; a page that trickles, stalls or never answers ends at its limit; only the listed media types are read; turning a page into text is linear in the page (5 MB of adversarial markup in well under a second) and stops at the fetch's deadline; the text handed back is cut at its limit, never inside a character."
 oracle = "probe"
 bound_to = [
   "packages/package-contract/src/fetch-policy.test.ts :: content types: only the listed media types, parameters ignored",
@@ -598,6 +606,10 @@ bound_to = [
   "apps/fetch-proxy/src/proxy.test.ts :: slow-loris: a page that trickles forever, one that stops sending, and one that never answers all end at their limits",
   "apps/fetch-proxy/src/proxy.test.ts :: only the listed content types are read; another type of a successful answer is refused; an error page comes back empty",
   "apps/fetch-proxy/src/proxy.test.ts :: the text handed back is cut at its limit, never inside a character",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: 5 MB of adversarial markup (unclosed tags, comments, scripts) becomes text in well under a second, each",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: the text is the same as before for ordinary pages",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: given a time, reading stops there and the text so far comes back marked cut (no timer can fire meanwhile)",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: through the proxy, 5 MB of '<' comes back within the deadline, and the deadline's timers still run",
 ]
 note = "agent-runtime-v3 §23 (C6)."
 
@@ -611,6 +623,20 @@ bound_to = [
   "apps/web/src/lib/fetch-proxy.sql.test.ts :: the rate per job and minute and the quota per job hold (refused attempts count); the log keeps no body",
 ]
 note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.8"
+claim = "The proxy runs with least privilege and bounded memory (C6 audit round 1): its own database role calls fetch_begin and fetch_end and nothing more than the public may (no table, no membership, no login until the owner gives one); one memory budget and a cap on reads at once for the whole proxy, a job's byte limit lowered to what one read may hold, matching its 256 MB container; the deploy script hands it only that role's address (or refuses), says truly what Docker's DNS answers, and appends web.env whole."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: LOW-3 (audit round 1): the proxy's own role can call fetch_begin and fetch_end and nothing more than the public may: no table, no login until the owner gives it one",
+  "apps/fetch-proxy/src/proxy.test.ts :: LOW-6: one memory budget and a cap on reads at once for the whole proxy; a job's byte limit lowered to what one read may hold",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-3: the proxy gets FETCH_PROXY_DATABASE_URL (the alembic_fetch_proxy role) or the script refuses; never the full-privilege address",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-4: the compose comment says what is true: Docker's DNS still answers the service names; the checks refuse them",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-5: web.env gets a newline first when its last line has none, so the added line stays whole",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-6: the container's memory and the proxy's budget agree (256 MB; 120 MB for reads, at most four at once; Node's heap below the rest)",
+]
+note = "agent-runtime-v3 §23 (C6, audit round 1)."
 
 [[claim]]
 id = "C6.7"

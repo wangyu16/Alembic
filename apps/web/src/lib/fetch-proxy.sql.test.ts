@@ -73,7 +73,7 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
     const [b] = await begin(token);
     expect(b!.job_id).toBe("aj-f00000000001");
     expect(b!.policy["allow"]).toEqual(["openstax.org", "wikipedia.org"]); // the operator's default and this course's rule, not another course's
-    expect(b!.policy["allowExact"]).toEqual(["webbook.nist.gov"]); // the asker's own AI-allowed link; not another's private one, not a no-AI one
+    expect(b!.policy["allowPages"]).toEqual(["webbook.nist.gov/chemistry/"]); // the asker's own AI-allowed link, its page only; not another's private one, not a no-AI one
     expect(b!.policy["deny"]).toEqual(["alembic-test.orz.how", "orz.how", "supabase.co"]);
     expect((b!.policy["limits"] as Record<string, unknown>)["perMinute"]).toBe(3); // the operator's override
     expect(ran.join("\n")).not.toMatch(/afk_[A-Za-z0-9_-]{20}/);
@@ -139,9 +139,9 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
     expect(await begin(k4)).toHaveLength(0); // stopped by a person: refused at once, before the orchestrator revokes it
   });
 
-  it("[C6.4] the course's own link sources are read per asker; the policy holds only host names", async () => {
+  it("[C6.4] the course's own link sources are read per asker, each as its page; the policy holds only host names", async () => {
     const p = await fetchPolicyForJob(sql, { packageId: pkg, invokerId: owner, siteTypeKey: "oer-course@1", alembicHost: "https://alembic-test.orz.how", jobHosts: ["doi.org", "10.0.0.1"] });
-    expect(p.allowExact).toEqual(["private-notes.example"]); // the owner's own link; the co-author's private one isn't theirs
+    expect(p.allowPages).toEqual(["private-notes.example/x"]); // the owner's own link, its page; the co-author's private one isn't theirs
     expect(p.allow).toEqual(["doi.org", "openstax.org", "wikipedia.org"]);
   });
 
@@ -155,4 +155,27 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
       }
     }
   });
+
+  it("[C6.8] LOW-3 (audit round 1): the proxy's own role can call fetch_begin and fetch_end and nothing more than the public may: no table, no login until the owner gives it one", async () => {
+    const R = "alembic_fetch_proxy";
+    const role = (await db.query<{ rolcanlogin: boolean; rolsuper: boolean; rolbypassrls: boolean; rolcreaterole: boolean; rolinherit: boolean }>(`select rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolinherit from pg_roles where rolname = $1`, [R])).rows[0];
+    expect(role).toEqual({ rolcanlogin: false, rolsuper: false, rolbypassrls: false, rolcreaterole: false, rolinherit: false });
+    expect((await db.query(`select 1 from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = $1`, [R])).rows).toHaveLength(0); // a member of nothing
+    const can = async (f: string) => (await db.query<{ ok: boolean }>(`select has_function_privilege($1, $2, 'execute') as ok`, [R, `public.${f}`])).rows[0]!.ok;
+    expect(await can("fetch_begin(text)")).toBe(true);
+    expect(await can("fetch_end(bigint, text, int, bigint, text)")).toBe(true);
+    expect(await can("fetch_revoke_job(text)")).toBe(false);
+    // No table or view anywhere outside the catalogs.
+    const tables = (await db.query<{ t: string }>(
+      `select format('%I.%I', n.nspname, c.relname) as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind in ('r', 'v', 'm', 'p', 'f') and n.nspname not in ('pg_catalog', 'information_schema')
+          and (has_table_privilege($1, c.oid, 'select') or has_table_privilege($1, c.oid, 'insert') or has_table_privilege($1, c.oid, 'update') or has_table_privilege($1, c.oid, 'delete'))`, [R])).rows;
+    expect(tables).toEqual([]);
+    // Every other function it may call, anyone (the public role, anon) may call too.
+    const extra = (await db.query<{ f: string }>(
+      `select p.oid::regprocedure::text as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname not in ('pg_catalog', 'information_schema') and has_function_privilege($1, p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')`, [R])).rows.map((r) => r.f);
+    expect(extra.sort()).toEqual(["fetch_begin(text)", "fetch_end(bigint,text,integer,bigint,text)"]);
+  });
 });
+

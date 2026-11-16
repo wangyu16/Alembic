@@ -624,7 +624,10 @@ effect at once: the database check requires a running job.
 the key, so the proxy needs nothing else:
 - host suffixes allowed or denied in the operator's list `fetch_hosts` with scope `all`, `type:<course type>` or
   `course:<course>` (defaults: Wikipedia allowed; `orz.how` and `supabase.co` denied);
-- exact hosts of the course's own link sources the asker could open themselves, AI use allowed, not removed (R.26);
+- the pages of the course's own link sources the asker could open themselves, AI use allowed, not removed (R.26),
+  never their whole hosts: a source address without a query allows that path, and what is below it only when it
+  ends with `/` and isn't the host's root, never with a query; one with a query allows exactly that address; an encoded
+  slash or backslash in the path is refused (`linkSourcePage`, `pageAllows`);
 - hosts a job definition adds (`jobHosts`, for later task add-ons);
 - Alembic's own host, always denied; a denial always wins; IP addresses and single labels are never a rule;
 - limits: defaults (`FETCH_LIMITS`: 5 MB read, 512 KB of text back, 20 s per fetch, 8 s of silence, 5 redirects,
@@ -634,15 +637,33 @@ the key, so the proxy needs nothing else:
 
 **The proxy** (`apps/fetch-proxy`) for each request: GET only; the key (`fetch_begin`: live key, running job, the
 job's per-minute and per-job counts under a lock on the key row, refused attempts included); the stored policy read
-back strictly (malformed → refused); at most two reads of a job at once. Then every hop: the address against the
+back strictly (malformed → refused); at most two reads of a job at once, and for the whole proxy one memory budget
+(`FETCH_PROXY_MEMORY_MB`, 120 MB of its 256 MB container) and a cap on reads at once (`FETCH_PROXY_MAX_READS`, 4): a
+read reserves 8 × its byte limit (pieces, their joined copy, the decoded text, the readable text, the cut copy), a
+job's byte limit is lowered to budget ÷ 8, and a read that doesn't fit is refused for now (503). With the defaults: 40
+MB a read, three at once. Then every hop: the address against the
 policy (§2's rules: http(s) on ports 80 and 443 only, no credentials, no IP literal in any notation, Alembic's hosts, the allowlist, query
-≤ 512 bytes, no token-shaped strings), DNS once, **every** resolved address against the forbidden ranges (loopback,
-private, link-local and metadata, CGNAT, multicast, their IPv6 and mapped forms), and the connection pinned to the
+≤ 512 bytes, no token-shaped strings), DNS once, **every** resolved address against the forbidden ranges, parsed to
+bytes and judged by range, anything unparsable refused (IPv4: this network, private, CGNAT, loopback, link-local and
+metadata, protocol, documentation, 6to4 relay, benchmarking, multicast, reserved; IPv6: ::/96 compatible, mapped,
+SIIT, NAT64 64:ff9b::/96 and 64:ff9b:1::/48, discard 100::/64, Teredo, documentation, 6to4 2002::/16 whose IPv4
+address is forbidden, unique-local, link-local, site-local fec0::/10, multicast), and the connection pinned to the
 checked address (its own lookup answers with that address only; TLS still verifies the host name), so a second DNS
 answer can never be used. Redirects are followed by hand, each a new hop. Limits: one deadline for everything, a
 longest silence, bytes on the wire and after decompression, declared length, media type (another type of a successful
 answer is refused; an error page comes back empty). The answer: `{url, finalUrl, status, contentType, text,
-truncated}`; a web page as readable text (scripts and styles dropped), or its HTML with `raw`.
+truncated}`; a web page as readable text (scripts and styles dropped), or its HTML with `raw`. The text is made in
+one linear pass (`readHtml`: no regular expression that can backtrack over the page; at most 16 M characters), and
+it stops at the fetch's deadline with the text so far, marked truncated, since no timer fires while it runs.
+
+**The proxy's database role.** `alembic_fetch_proxy` (0098), not the service role: it may call `fetch_begin` and
+`fetch_end` and nothing more than the public may (no table, no membership), a few connections, 5 s per statement.
+Created without a login; the owner gives it one (0098's OWNER STEP) and the deploy script refuses to run without its
+address (`FETCH_PROXY_DATABASE_URL`).
+
+The web route also refuses an address that carries the sandbox's key or the job's secret (as given or after up to
+five rounds of percent-decoding, any case, any 12-character stretch of either), and the secret markers are looked for
+through the same rounds of decoding.
 
 **The log.** `fetch_log`: job, address (only its host when refused), status, bytes, outcome, times. Never a body.
 No cookies, no forwarded headers, a fixed user agent.
@@ -650,7 +671,8 @@ No cookies, no forwarded headers, a fixed user agent.
 **Testing network.** The sandbox already reaches the Alembic host, which reaches the proxy on the compose network;
 the proxy reaches the internet like the gateway. No VM or sandbox network change. The proxy shares the compose
 network with web, worker and gateway: their names and addresses are private and refused by the address check, and
-single-label names are never allowed. Production (S6): the proxy on Fly beside the gateway, with the same path.
+single-label names are never allowed. (Its `dns:` setting only names the upstream resolvers: Docker's own DNS
+still answers the compose service names inside the network.) Production (S6): the proxy on Fly beside the gateway, with the same path.
 
 | Claim | What | Tests |
 |---|---|---|
@@ -661,6 +683,27 @@ single-label names are never allowed. Production (S6): the proxy on Fly beside t
 | C6.5 | oversize (declared, streamed, gzip bomb), slow-loris (trickle, stall, silence), content types, text cut at its limit | `apps/fetch-proxy/src/proxy.test.ts`, `packages/package-contract/src/fetch-policy.test.ts` |
 | C6.6 | rate per job and minute, quota per job (refused attempts count), two at once; the log has no body column | `apps/web/src/lib/fetch-proxy.sql.test.ts`, `apps/fetch-proxy/src/proxy.test.ts` |
 | C6.7 | a starting job gets a sealed fetch key and its policy; the sandbox never sees the key; the assistant's guide and tool name `alembic fetch` | `apps/web/src/lib/fetch-proxy.sql.test.ts` |
+| C6.8 | least privilege and bounded memory: the proxy's own role (fetch_begin and fetch_end only), one memory budget and a cap on reads at once matching its container; the deploy script hands it only that role's address, appends web.env whole | `apps/web/src/lib/fetch-proxy.sql.test.ts`, `apps/fetch-proxy/src/proxy.test.ts`, `apps/fetch-proxy/src/deploy-script.test.ts` |
 
 Not yet: `fetch_log` retention (90 days, with the event log) is a scheduled delete still to add; try mode (C7) keeps
 its own fixed Wikipedia fetch.
+
+Audit round 1 (2026-11-16; probes in the audit's `e2e.ts`, `redos.ts`), each with a test that failed before its fix:
+- MEDIUM, quadratic text: the regular expressions that turned HTML into text took quadratic time on unclosed tags
+  (80 KB of `<` held the event loop 35 s; the deadline could never fire). Now one linear pass with a hard input cap
+  and the deadline checked inside it; 5 MB of `<`, `<p`, `<!--`, `<script`, `<title>` and the like each take well
+  under a second, and a fetch of 5 MB of `<` answers within its deadline (C6.5).
+- MEDIUM, a link source opened its whole host: with any path and query, a shared host's link (a Google Form) let a
+  job send data with a GET (`formResponse?entry…=`). Now a link source is its page (the rule above); the operator's
+  `fetch_hosts` and a job's hosts stay host suffixes, the operator's choice (C6.4).
+- LOW-1: the route refuses an address carrying the sandbox's key or the job's secret; secret markers are found through
+  repeated encoding (`%2565yJ…`), and Alembic's `afk_`/`agk_` keys are markers too (C6.2, C6.3).
+- LOW-2: addresses were judged by their spelling; now parsed and judged by range (C6.3; the auditor's
+  `::127.0.0.1`, `::7f00:1`, `::ffff:7f00:1`, `::ffff:0:7f00:1`, `fec0::1`, `2002:7f00:1::`, `100::1`, `64:ff9b::7f00:1`).
+- LOW-3: the proxy had the full-privilege database address; now its own role (above) and the deploy script refuses
+  without `FETCH_PROXY_DATABASE_URL`, never falling back (C6.8).
+- LOW-4: the deploy script said the VM's names never resolve in the proxy's container; Docker's DNS still answers the
+  service names (refused by the single-label rule and the address check) (C6.8).
+- LOW-5: the web.env line gets a newline first when the file's last line has none (C6.8).
+- LOW-6: the proxy's memory had no global bound; now the budget and cap above, tied to the 256 MB container and a
+  160 MB Node heap (C6.8).

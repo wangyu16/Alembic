@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { Readable, pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { allowedContentType, checkJobFetchUrl, isForbiddenAddress, parseJobFetchPolicy, type JobFetchPolicy } from "@alembic/package-contract/fetch-policy";
-import { cutText, decodeBody, htmlToText } from "./text";
+import { cutText, decodeBody, readHtml } from "./text";
 
 export interface Upstream {
   status: number;
@@ -48,7 +48,35 @@ export interface ProxyDeps {
   resolve(host: string): Promise<{ address: string; family: 4 | 6 }[]>;
   open(r: OpenRequest): Promise<Upstream>;
   log?(m: string): void;
+  /** The proxy's memory for reads (default `PROXY_MEMORY`). */
+  memory?: ProxyMemory;
 }
+
+/**
+ * Memory (C6 audit round 1): every read reserves its worst case, `READ_MEMORY_FACTOR` × its byte limit (the pieces
+ * read, their joined copy, the decoded text at two bytes a character, the readable text, the cut copy), from one
+ * budget for the whole proxy, and at most `maxConcurrent` reads run at once. A job's byte limit is lowered to what one
+ * read may hold (budget ÷ factor). The container has 256 MB (deploy-testing.sh): a budget of 120 MB leaves the rest to
+ * Node itself. With the default 5 MB limit: 40 MB a read, at most 3 at once; at the 20 MB ceiling: 15 MB, one.
+ */
+export interface ProxyMemory { budgetBytes: number; maxConcurrent: number }
+export const READ_MEMORY_FACTOR = 8;
+export const PROXY_MEMORY: ProxyMemory = { budgetBytes: 120 * 1024 * 1024, maxConcurrent: 4 };
+
+/** The memory settings from the environment (`FETCH_PROXY_MEMORY_MB`, `FETCH_PROXY_MAX_READS`); defaults otherwise. */
+export function proxyMemoryFromEnv(env: Record<string, string | undefined>): ProxyMemory {
+  const num = (v: string | undefined, d: number, max: number) => {
+    const n = Number(v);
+    return v && Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), max) : d;
+  };
+  return {
+    budgetBytes: num(env["FETCH_PROXY_MEMORY_MB"], PROXY_MEMORY.budgetBytes / 1024 / 1024, 4096) * 1024 * 1024,
+    maxConcurrent: num(env["FETCH_PROXY_MAX_READS"], PROXY_MEMORY.maxConcurrent, 64),
+  };
+}
+
+let reserved = 0;
+let inFlight = 0;
 
 export type ProxyReply = { status: number; body: Record<string, unknown> };
 
@@ -91,9 +119,17 @@ export async function handleFetch(method: string, reqUrl: string, headers: Recor
   if (!target || target.length > 4096) return finish({ status: 400, body: { error: "give one web address (url)" } }, null, null, 0, "no url");
   const n = active.get(begun.jobId) ?? 0;
   if (n >= PER_JOB_CONCURRENCY) return finish({ status: 429, body: { error: "one web read at a time; wait for the last one" } }, hostOnly(target), null, 0, "busy");
+  const mem = deps.memory ?? PROXY_MEMORY;
+  const maxBytes = Math.max(1, Math.min(policy.limits.maxBytes, Math.floor(mem.budgetBytes / READ_MEMORY_FACTOR)));
+  const need = maxBytes * READ_MEMORY_FACTOR;
+  if (inFlight >= mem.maxConcurrent || reserved + need > mem.budgetBytes) {
+    return finish({ status: 503, body: { error: "the web reader is busy; try again in a moment" } }, hostOnly(target), null, 0, "proxy busy");
+  }
   active.set(begun.jobId, n + 1);
+  inFlight++;
+  reserved += need;
   try {
-    const r = await fetchFollowing(target, policy, q.get("raw") === "1", deps);
+    const r = await fetchFollowing(target, { ...policy, limits: { ...policy.limits, maxBytes } }, q.get("raw") === "1", deps);
     return finish({ status: 200, body: r.body }, r.url, r.status, r.bytes, "ok");
   } catch (e) {
     if (e instanceof Refusal) {
@@ -103,6 +139,8 @@ export async function handleFetch(method: string, reqUrl: string, headers: Recor
     deps.log?.(`fetch failed: ${(e as Error).message}`);
     return finish({ status: 502, body: { error: "the page couldn't be read" } }, hostOnly(target), null, 0, "upstream error");
   } finally {
+    inFlight--;
+    reserved -= need;
     const m = (active.get(begun.jobId) ?? 1) - 1;
     if (m <= 0) active.delete(begun.jobId); else active.set(begun.jobId, m);
   }
@@ -110,6 +148,7 @@ export async function handleFetch(method: string, reqUrl: string, headers: Recor
 
 async function fetchFollowing(target: string, p: JobFetchPolicy, raw: boolean, deps: ProxyDeps) {
   const L = p.limits;
+  const started = Date.now();
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(new Refusal(504, "the page took too long", "timeout")), L.timeoutMs);
   const deadline = <T>(work: Promise<T>): Promise<T> => new Promise<T>((res, rej) => {
@@ -161,9 +200,14 @@ async function fetchFollowing(target: string, p: JobFetchPolicy, raw: boolean, d
     if (Number.isFinite(declared) && declared > L.maxBytes) { res.destroy(); throw new Refusal(413, `the page is larger than ${L.maxBytes} bytes`, "too large"); }
     const { bytes, wire } = await readLimited(res, header(res.headers, "content-encoding"), L.maxBytes, L.idleMs, ctl.signal);
     const decoded = decodeBody(bytes, ctHeader);
-    const asText = !raw && (type === "text/html" || type === "application/xhtml+xml") ? htmlToText(decoded) : decoded;
-    const cut = cutText(asText, L.maxTextBytes);
-    return { url: target, status: res.status, bytes: wire, body: { ...meta, text: cut.text, truncated: cut.truncated } };
+    if (ctl.signal.aborted || Date.now() - started > L.timeoutMs) throw new Refusal(504, "the page took too long", "timeout");
+    // Linear in the page, and the page is bounded (C6 audit round 1); no timer fires while it runs, so it stops itself
+    // at the deadline and the text so far comes back, marked cut.
+    const html = !raw && (type === "text/html" || type === "application/xhtml+xml")
+      ? readHtml(decoded, performance.now() + Math.max(0, L.timeoutMs - (Date.now() - started)))
+      : { text: decoded, cut: false };
+    const cut = cutText(html.text, L.maxTextBytes);
+    return { url: target, status: res.status, bytes: wire, body: { ...meta, text: cut.text, truncated: cut.truncated || html.cut } };
   } catch (e) {
     up?.destroy();
     if (ctl.signal.aborted && !(e instanceof Refusal && e.status !== 504)) throw ctl.signal.reason;

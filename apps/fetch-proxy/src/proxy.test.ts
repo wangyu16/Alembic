@@ -8,8 +8,8 @@ import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assembleFetchPolicy, type FetchLimits } from "@alembic/package-contract/fetch-policy";
-import { handleFetch, keyHash, type Begun, type OpenRequest, type ProxyDeps } from "./proxy";
-import { cutText, htmlToText } from "./text";
+import { handleFetch, keyHash, proxyMemoryFromEnv, PROXY_MEMORY, READ_MEMORY_FACTOR, type Begun, type OpenRequest, type ProxyDeps, type ProxyMemory } from "./proxy";
+import { cutText, HTML_INPUT_CAP, htmlToText, readHtml } from "./text";
 import { openPinned } from "./transport";
 
 const KEY = "afk_" + "k".repeat(43);
@@ -35,11 +35,11 @@ afterAll(() => { server.closeAllConnections(); server.close(); });
 function policy(limits: Partial<FetchLimits> = {}) {
   return assembleFetchPolicy({
     rules: [{ host: "wikipedia.org", rule: "allow", scope: "all" }, { host: "inside.example", rule: "allow", scope: "all" }, { host: "orz.how", rule: "deny", scope: "all" }],
-    siteTypeKey: "oer-course@1", packageId: "p1", alembicHost: "https://alembic-test.orz.how", sourceHosts: ["webbook.nist.gov"], limits,
+    siteTypeKey: "oer-course@1", packageId: "p1", alembicHost: "https://alembic-test.orz.how", sourcePages: ["webbook.nist.gov/chemistry/"], limits,
   });
 }
 
-function deps(o: { limits?: Partial<FetchLimits>; dns?: Record<string, string[]>; begin?: Begun | null; resolve?: ProxyDeps["resolve"] } = {}) {
+function deps(o: { limits?: Partial<FetchLimits>; dns?: Record<string, string[]>; begin?: Begun | null; resolve?: ProxyDeps["resolve"]; memory?: ProxyMemory } = {}) {
   const ends: { url: string | null; status: number | null; bytes: number; outcome: string }[] = [];
   const opened: OpenRequest[] = [];
   const dns: Record<string, string[]> = { "en.wikipedia.org": [PUBLIC], "webbook.nist.gov": [PUBLIC], "inside.example": ["10.0.0.5"], ...o.dns };
@@ -53,6 +53,7 @@ function deps(o: { limits?: Partial<FetchLimits>; dns?: Record<string, string[]>
       if (r.ip !== PUBLIC) throw new Error(`the test would have connected to ${r.ip}`);
       return openPinned({ ...r, protocol: "http:", ip: "127.0.0.1", port });
     }),
+    ...(o.memory ? { memory: o.memory } : {}),
   };
   return Object.assign(d, { ends, opened });
 }
@@ -222,3 +223,94 @@ describe("the fetch proxy (C6)", () => {
     expect((await get("http://en.wikipedia.org/", d)).status).toBe(200);
   });
 });
+
+describe("C6 audit round 1", () => {
+  const ADVERSARIAL: [string, string][] = [["<", "<"], ["<p", "<p"], ["<!--", "<!--"], ["<script", "<script"], ["<script ", "<script "], ["<title>", "<title>"],
+    ["<p>", "<p>"], ["</", "</"], ["<a b='", "<a b='"], ["<!", "<!"], ["<?", "<?"], ["<style>x", "<style>x"], ["mixed", "<p<!--<script</title<"]];
+  const FIVE_MB = 5 * 1024 * 1024;
+
+  it("[C6.5] MEDIUM: 5 MB of adversarial markup (unclosed tags, comments, scripts) becomes text in well under a second, each", () => {
+    for (const [name, unit] of ADVERSARIAL) {
+      const html = unit.repeat(Math.ceil(FIVE_MB / unit.length));
+      const t = performance.now();
+      htmlToText(html);
+      expect(performance.now() - t, name).toBeLessThan(1000);
+    }
+  });
+
+  it("[C6.5] MEDIUM: the text is the same as before for ordinary pages", () => {
+    expect(htmlToText("<p>a &amp; b &#x3b1;</p><style>p{}</style>")).toBe("a & b α");
+    expect(htmlToText("<html><head><title>T &amp; U</title><meta charset=utf-8><script>x()</script></head><body><h1>Head</h1><p>One<br>two</p><!-- c --><div>3 &lt; 4</div></body></html>"))
+      .toBe("T & U\n\nHead\n\nOne\ntwo\n\n3 < 4");
+    expect(htmlToText("<title>A</title><p>body without a head closed</p>")).toBe("A\n\nbody without a head closed");
+    expect(htmlToText("x < y and y > z <b>bold</b><SCRIPT type=x>alert(1)</SCRIPT >end<svg><text>no</text></svg>.")).toBe("x < y and y > z bold end .");
+    expect(htmlToText("before<script>never closed")).toBe("before");
+    expect(htmlToText("a<p")).toBe("a");
+    expect(htmlToText("x".repeat(10) + "<p>".repeat(3))).toBe("x".repeat(10));
+    expect(HTML_INPUT_CAP).toBeGreaterThanOrEqual(PROXY_MEMORY.budgetBytes / READ_MEMORY_FACTOR);
+  });
+
+  it("[C6.5] MEDIUM: given a time, reading stops there and the text so far comes back marked cut (no timer can fire meanwhile)", () => {
+    const html = "<div>x</div>".repeat(Math.ceil(FIVE_MB / 12));
+    const t = performance.now();
+    const r = readHtml(html, t + 20);
+    expect(performance.now() - t).toBeLessThan(250);
+    expect(r.cut).toBe(true);
+    expect(r.text.startsWith("x\n\nx")).toBe(true);
+    expect(readHtml("<p>a</p>").cut).toBe(false);
+    expect(readHtml("<p>" + "a".repeat(HTML_INPUT_CAP)).cut).toBe(true);
+  });
+
+  it("[C6.5] MEDIUM: through the proxy, 5 MB of '<' comes back within the deadline, and the deadline's timers still run", async () => {
+    const body = "<".repeat(FIVE_MB);
+    routes.set("/lt", (_q, s) => s.writeHead(200, { "content-type": "text/html" }).end(body));
+    let ticks = 0;
+    const iv = setInterval(() => ticks++, 100);
+    const t = performance.now();
+    const r = await get("http://en.wikipedia.org/lt", deps({ limits: { maxBytes: 6 * 1024 * 1024, timeoutMs: 3000 } }));
+    const ms = performance.now() - t;
+    clearInterval(iv);
+    expect(r.status).toBe(200);
+    expect(ms).toBeLessThan(3000);
+    expect(ticks).toBeGreaterThanOrEqual(Math.floor(ms / 100) - 3); // the event loop never stalled for long
+  });
+
+  it("[C6.8] LOW-6: one memory budget and a cap on reads at once for the whole proxy; a job's byte limit lowered to what one read may hold", async () => {
+    const release: (() => void)[] = [];
+    routes.set("/hold6", (_q, s) => { release.push(() => s.writeHead(200, { "content-type": "text/plain" }).end("ok")); });
+    // At most one read at once.
+    const one = deps({ memory: { budgetBytes: 100 * 1024 * 1024, maxConcurrent: 1 } });
+    const a = get("http://en.wikipedia.org/hold6", one);
+    await vi.waitFor(() => expect(release).toHaveLength(1));
+    const busy = await get("http://en.wikipedia.org/hold6", one);
+    expect([busy.status, one.ends.at(-1)!.outcome]).toEqual([503, "proxy busy"]);
+    release.shift()!();
+    expect((await a).status).toBe(200);
+    // Room in the budget for one read of 16 KB, not two.
+    const lim = { maxBytes: 16 * 1024 };
+    const budget = deps({ limits: lim, memory: { budgetBytes: 16 * 1024 * READ_MEMORY_FACTOR * 1.5, maxConcurrent: 4 } });
+    const b = get("http://en.wikipedia.org/hold6", budget);
+    await vi.waitFor(() => expect(release).toHaveLength(1));
+    expect((await get("http://en.wikipedia.org/hold6", budget)).status).toBe(503);
+    release.shift()!();
+    expect((await b).status).toBe(200);
+    // A job allowed 5 MB on a proxy whose budget holds 1 KB a read gets 1 KB.
+    routes.set("/two-kb", (_q, s) => s.writeHead(200, { "content-type": "text/plain" }).end("x".repeat(2048)));
+    expect((await get("http://en.wikipedia.org/two-kb", deps({ memory: { budgetBytes: 1024 * READ_MEMORY_FACTOR, maxConcurrent: 4 } }))).status).toBe(413);
+    // The defaults: 120 MB for reads (a 256 MB container), the default 5 MB limit → 40 MB a read → three at once.
+    expect(PROXY_MEMORY).toEqual({ budgetBytes: 120 * 1024 * 1024, maxConcurrent: 4 });
+    expect(Math.floor(PROXY_MEMORY.budgetBytes / (5 * 1024 * 1024 * READ_MEMORY_FACTOR))).toBe(3);
+    expect(proxyMemoryFromEnv({ FETCH_PROXY_MEMORY_MB: "64", FETCH_PROXY_MAX_READS: "2" })).toEqual({ budgetBytes: 64 * 1024 * 1024, maxConcurrent: 2 });
+    expect(proxyMemoryFromEnv({ FETCH_PROXY_MEMORY_MB: "x" })).toEqual(PROXY_MEMORY);
+  });
+
+  it("[C6.4] MEDIUM: a course link is its page, not its host: another page of the same host, or the page with a query, is refused", async () => {
+    expect((await get("https://webbook.nist.gov/chemistry/fluid/", deps())).status).toBe(200);
+    for (const u of ["https://webbook.nist.gov/cgi/cbook.cgi?Name=x", "https://webbook.nist.gov/chemistry/?q=secret", "https://webbook.nist.gov/"]) {
+      const d = deps();
+      expect((await get(u, d)).status, u).toBe(403);
+      expect(d.opened, u).toHaveLength(0);
+    }
+  });
+});
+

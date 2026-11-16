@@ -35,4 +35,21 @@ describe("the fetch pass-through (C6)", () => {
     expect(init!.method).toBe("GET");
     expect(init!.headers).toEqual({ "x-fetch-key": "afk_" + "k".repeat(43) });
   });
+
+  it("[C6.2] LOW-1 (audit round 1): an address carrying the sandbox's key or the job's secret, encoded any number of times, in any case or in part, is refused before anything", async () => {
+    process.env["FETCH_PROXY_URL"] = "http://fetch-proxy:4200";
+    const KEY = "sbk_" + "Q7xw9Lm2Zp".repeat(4), SECRET = "Hh3Kd8Rt0Y".repeat(4);
+    const real = { ...sb, "x-alembic-sandbox": KEY, "x-alembic-job-secret": SECRET };
+    const enc = (s: string, times: number) => { let x = s; for (let i = 0; i < times; i++) x = encodeURIComponent(x); return x; };
+    for (const target of [
+      `https://en.wikipedia.org/wiki/${KEY}`, `https://en.wikipedia.org/wiki/x?q=${SECRET}`, `https://en.wikipedia.org/wiki/${SECRET.toLowerCase()}`,
+      `https://en.wikipedia.org/wiki/${enc(`%${SECRET.slice(0, 1).charCodeAt(0).toString(16)}${SECRET.slice(1)}`, 2)}`,
+      `https://en.wikipedia.org/wiki/${SECRET.slice(5, 20)}`,
+    ]) {
+      const res = await route.GET(new Request(`https://x/api/agent/fetch?url=${enc(target, 1)}`, { headers: real }));
+      expect(res.status, target).toBe(400);
+    }
+    expect(up).not.toHaveBeenCalled();
+    expect((await route.GET(new Request(`https://x/api/agent/fetch?url=${enc("https://en.wikipedia.org/wiki/Gas", 1)}`, { headers: real }))).status).toBe(200);
+  });
 });

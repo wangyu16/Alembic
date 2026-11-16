@@ -8,7 +8,14 @@
 --
 -- Every attempt is logged (job, address, status, bytes, outcome); bodies never are. The log also is the rate limit:
 -- `fetch_begin` counts the job's attempts of the last minute and in all, under a lock on the key row.
--- Service role only.
+-- Service role only, and the proxy's own role (below), which may call only fetch_begin and fetch_end.
+--
+-- OWNER STEP (once, in the SQL editor, after this migration; C6 audit round 1): the proxy's role is created without a
+-- login. Give it one with a password of your own and store its address for the deploy script:
+--   alter role alembic_fetch_proxy with login password '<a long random password>';
+-- then add to ~/alembic-testing.env (the pooler, session or transaction mode, user `alembic_fetch_proxy.<project ref>`):
+--   FETCH_PROXY_DATABASE_URL=postgresql://alembic_fetch_proxy.<project ref>:<password>@<pooler host>:6543/postgres
+-- apps/fetch-proxy/scripts/deploy-testing.sh refuses to run without it (never the full-privilege address).
 --
 -- READ-ONLY PRE-CHECK: none. DEPLOY ORDER: after 0097; before the worker and web that mint and pass fetch keys.
 
@@ -111,3 +118,17 @@ begin
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
 end $$;
+
+-- The fetch proxy's own database role (C6 audit round 1): not the service role. It can call fetch_begin and fetch_end
+-- and read nothing: no table, no other function of its own (beyond what every role may already call), no membership.
+-- Created without a login; the owner gives it one (above). A short statement time and a few connections at most.
+do $$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'alembic_fetch_proxy') then
+    create role alembic_fetch_proxy nologin noinherit nocreatedb nocreaterole noreplication connection limit 8;
+  end if;
+end $$;
+alter role alembic_fetch_proxy set statement_timeout = '5s';
+grant usage on schema public to alembic_fetch_proxy;
+grant execute on function public.fetch_begin(text) to alembic_fetch_proxy;
+grant execute on function public.fetch_end(bigint, text, int, bigint, text) to alembic_fetch_proxy;

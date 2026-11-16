@@ -4,6 +4,7 @@
  * own fetch key is opened here and passed to the proxy inside the VM, which does every other check (the key again, the
  * allowed hosts, addresses, redirects, sizes, types, the rate) and the logging. Only `url` and `raw` are passed on.
  */
+import { carriesCredential } from "@alembic/package-contract";
 import { sandboxFetchKey } from "@/lib/agent-endpoint";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,8 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const url = q.get("url");
   if (!url || url.length > 4096) return fail(400, "give one web address (url)");
+  const own = ["x-alembic-sandbox", "x-alembic-job-secret"].map((h) => req.headers.get(h) ?? "");
+  if (carriesCredential(url, own)) return fail(400, "this address carries the sandbox's own credentials; it isn't read");
   const key = await sandboxFetchKey(req);
   if (!key) return fail(401, "this sandbox has no such running job");
   const to = new URL(`${proxy.replace(/\/$/, "")}/fetch`);
