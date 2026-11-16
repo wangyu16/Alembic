@@ -20,8 +20,11 @@ export async function GET(req: Request) {
   if (!url || url.length > 4096) return fail(400, "give one web address (url)");
   const own = ["x-alembic-sandbox", "x-alembic-job-secret"].map((h) => req.headers.get(h) ?? "");
   if (carriesCredential(url, own)) return fail(400, "this address carries the sandbox's own credentials; it isn't read");
-  const key = await sandboxFetchKey(req);
-  if (!key) return fail(401, "this sandbox has no such running job");
+  const got = await sandboxFetchKey(req);
+  if (!got) return fail(401, "this sandbox has no such running job");
+  // The job's grant lacks `fetch` (a task that doesn't read the web; seams audit M2).
+  if ("notGranted" in got) return fail(403, "this task wasn't given web reading");
+  const key = got.key;
   const to = new URL(`${proxy.replace(/\/$/, "")}/fetch`);
   to.searchParams.set("url", url);
   if (q.get("raw") === "1") to.searchParams.set("raw", "1");

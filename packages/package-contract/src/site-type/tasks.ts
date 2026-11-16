@@ -47,12 +47,15 @@ export function taskRequest(task: TaskDefinition): string {
 export const TASK_SOURCES = ["type", "addon"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 
-/** The ready-made task's identity a job records when it is started from one (extension-seams-v3 §2). */
-export interface TaskIdentity { taskId: string; source: TaskSource }
+/**
+ * The ready-made task's identity a job records when it is started from one (extension-seams-v3 §2), with its grant:
+ * the task's (or add-on's) `tools`, recorded on the job as `grantedAgentTools(tools)` (none: every command).
+ */
+export interface TaskIdentity { taskId: string; source: TaskSource; tools?: readonly string[] }
 
-/** A course-type task's identity. */
+/** A course-type task's identity (and its grant, when it names one). */
 export function typeTaskIdentity(task: TaskDefinition): TaskIdentity {
-  return { taskId: task.id, source: "type" };
+  return { taskId: task.id, source: "type", ...(task.tools ? { tools: [...task.tools] } : {}) };
 }
 
 /**

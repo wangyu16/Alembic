@@ -56,9 +56,9 @@ export function siteType(key: string): LoadedSiteType {
  */
 export class UnknownCourseType extends Error {
   readonly plain: string;
-  constructor(readonly key: string) {
+  constructor(readonly key: string, plain?: string) {
     super(`Alembic doesn't carry site type ${key}`);
-    this.plain = `This course follows the course type “${key}”, which this Alembic doesn't have yet. Nothing was changed.`;
+    this.plain = plain ?? `This course follows the course type “${key}”, which this Alembic doesn't have yet. Nothing was changed.`;
   }
 }
 
@@ -71,6 +71,29 @@ export function siteTypeKeyOf(m: { type?: unknown } | null | undefined): string 
   const t = m?.type;
   if (t === undefined || t === null) return DEFAULT_SITE_TYPE;
   return typeof t === "string" ? t : String(t);
+}
+
+/**
+ * The one alias table (extension-seams-v3 §6, audit round 1 L4): a type package's name for its type, as a package it
+ * delivers may write it, and the course type key Alembic records. Coursewerk's site-type.json names its type
+ * `oer-course` (version 1.x) without the major; a package bringing in a course may say the same. Read only where a
+ * package comes in from outside (import, bring-in); a course's own recorded `type` is always the full key.
+ */
+export const IMPORT_TYPE_ALIASES: Readonly<Record<string, string>> = { "oer-course": "oer-course@1" };
+
+/**
+ * A package's `type` as Alembic records it: an alias read through `IMPORT_TYPE_ALIASES`, anything else as it is.
+ * A key Alembic doesn't carry throws `UnknownCourseType` whose plain sentence names the keys this Alembic carries.
+ */
+export function importedSiteTypeOf(m: { type?: unknown } | null | undefined): LoadedSiteType {
+  const given = siteTypeKeyOf(m);
+  const key = Object.prototype.hasOwnProperty.call(IMPORT_TYPE_ALIASES, given) ? IMPORT_TYPE_ALIASES[given]! : given;
+  const t = SITE_TYPES.get(key);
+  if (!t) {
+    const carried = [...SITE_TYPES.keys()].map((k) => `“${k}”`).join(", ");
+    throw new UnknownCourseType(given, `This course follows the course type “${given}”, which this Alembic doesn't have yet. It expects ${SITE_TYPES.size === 1 ? "" : "one of "}${carried} (the type's name and its major version). Nothing was changed.`);
+  }
+  return t;
 }
 
 /** The course's own type, loaded: from its `type` (none: the default). An unknown type throws `UnknownCourseType`. */

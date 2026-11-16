@@ -39,14 +39,14 @@ export function agentKeys(): AgentKey[] {
  * agent holds only a placeholder) and the job it names, which must be running in that sandbox. Returns the job's
  * claims and its sealed gateway key, or null.
  */
-export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims: AgentClaims; sealed: string | null; fetchSealed: string | null } | null> {
+export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims: AgentClaims; sealed: string | null; fetchSealed: string | null; tools: string[] } | null> {
   const key = req.headers.get("x-alembic-sandbox") ?? "";
   const job = req.headers.get("x-alembic-job") ?? "";
   // The job's own secret (only its course user can read it), so knowing a job id is never enough (attack round H1).
   const secret = req.headers.get("x-alembic-job-secret") ?? "";
   if (!/^[A-Za-z0-9_-]{32,200}$/.test(key) || !/^aj-[a-z0-9]{12}$/.test(job) || !/^[A-Za-z0-9_-]{32,100}$/.test(secret)) return null;
-  const { rows } = await sql.query<{ package_id: string; session_id: string; invoker_id: string | null; sealed: string | null; fetch_sealed: string | null }>(
-    `select j.package_id, j.session_id, j.invoker_id::text as invoker_id, j.gateway_key_sealed as sealed, j.fetch_key_sealed as fetch_sealed
+  const { rows } = await sql.query<{ package_id: string; session_id: string; invoker_id: string | null; sealed: string | null; fetch_sealed: string | null; tools: string[] | null }>(
+    `select j.package_id, j.session_id, j.invoker_id::text as invoker_id, j.gateway_key_sealed as sealed, j.fetch_key_sealed as fetch_sealed, j.tools
        from public.agent_jobs j
        join public.agent_sessions s on s.id = j.session_id and s.package_id = j.package_id
        join public.agent_sandboxes b on b.ref = s.sandbox_ref and b.retired_at is null
@@ -60,7 +60,7 @@ export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims
   );
   const r = rows[0];
   if (!r || !r.invoker_id) return null;
-  return { claims: { package_id: r.package_id, session_id: r.session_id, job_id: job, invoker_id: r.invoker_id }, sealed: r.sealed, fetchSealed: r.fetch_sealed };
+  return { claims: { package_id: r.package_id, session_id: r.session_id, job_id: job, invoker_id: r.invoker_id }, sealed: r.sealed, fetchSealed: r.fetch_sealed, tools: r.tools ?? [] };
 }
 
 /**
@@ -454,10 +454,17 @@ export async function sandboxGatewayKey(req: Request): Promise<string | null> {
   return sb?.sealed ? openForJob(sb.sealed, sb.claims.job_id, agentKeys()) : null;
 }
 
-/** The fetch key for a web read from a sandbox (C6, §23): the job's own, opened from its sealed copy; never handed to the agent. */
-export async function sandboxFetchKey(req: Request): Promise<string | null> {
+/**
+ * The fetch key for a web read from a sandbox (C6, §23): the job's own, opened from its sealed copy; never handed to the
+ * agent. Null: no such running job (or no key). `notGranted`: the job's grant (agent_jobs.tools) lacks `fetch`, whatever
+ * its row holds (audit round 1 M2).
+ */
+export async function sandboxFetchKey(req: Request): Promise<{ key: string } | { notGranted: true } | null> {
   const sql = directDb();
   if (!sql) return null;
   const sb = await sandboxJob(req, sql);
-  return sb?.fetchSealed ? openForJob(sb.fetchSealed, fetchSealId(sb.claims.job_id), agentKeys()) : null;
+  if (!sb) return null;
+  if (!sb.tools.includes("fetch")) return { notGranted: true };
+  const key = sb.fetchSealed ? openForJob(sb.fetchSealed, fetchSealId(sb.claims.job_id), agentKeys()) : null;
+  return key ? { key } : null;
 }

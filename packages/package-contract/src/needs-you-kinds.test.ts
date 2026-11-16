@@ -57,4 +57,11 @@ describe("[ES-1] the Needs-you kind registry", () => {
     expect(genericAnswer({}, "OK")).toEqual({ choice: "OK" });
     expect(genericAnswer({}, 3)).toBeNull();
   });
+
+  it("[ES-1k] an item whose payload sets `choices` is answered through the generic card ({choice}), whatever its kind, as needs_you_answer requires (audit L3)", () => {
+    expect(rendersGeneric("to-confirm", {})).toBe(false);
+    expect(rendersGeneric("to-confirm", { choices: ["Keep", "Drop"] })).toBe(true);
+    expect(rendersGeneric("to-confirm", { choices: [] })).toBe(true);
+    expect(genericChoices({ choices: ["a", "b", "c", "d", "e", "f", "g"] })).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
 });

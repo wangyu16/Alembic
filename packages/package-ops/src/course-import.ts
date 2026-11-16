@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import {
   assertPathAllowedInWorkingRepo,
   profileFor,
-  siteTypeOf,
+  importedSiteTypeOf,
   UnknownCourseType,
   type ContentProfile,
   type SiteType,
@@ -103,13 +103,14 @@ export function planCourseImport(i: ImportInput): ImportResult {
   if (raw) {
     try { given = JSON.parse(new TextDecoder().decode(raw)) as Partial<WorkingManifestV3>; } catch { return { ok: false, problems: ["alembic.json isn't valid JSON"] }; }
   }
-  // The package's course type (its alembic.json `type`; none: the default type). One this Alembic doesn't carry is
-  // refused, never imported as the default type (extension-seams-v3 §6).
-  let type: ReturnType<typeof siteTypeOf>;
+  // The package's course type (its alembic.json `type`; none: the default type; Coursewerk's unversioned name through
+  // the one alias table). One this Alembic doesn't carry is refused naming what it expects, never imported as the
+  // default type (extension-seams-v3 §6).
+  let type: ReturnType<typeof importedSiteTypeOf>;
   let profile: ContentProfile;
   try {
-    type = siteTypeOf(given);
-    profile = profileFor(given);
+    type = importedSiteTypeOf(given);
+    profile = profileFor({ ...given, type: type.key });
   } catch (e) {
     if (e instanceof UnknownCourseType) return { ok: false, problems: [e.plain] };
     throw e;

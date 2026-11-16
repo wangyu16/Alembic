@@ -80,6 +80,17 @@ export function agentCommandsFor(tools?: readonly string[] | null): AgentCommand
   return AGENT_COMMANDS.filter((c) => ids.has(c.id));
 }
 
+/**
+ * The order of the helper's case arms and of its usage line, as the helper was written before the table, so it stays
+ * byte-identical (audit round 1 L5). A command missing from a list goes last, in the table's order.
+ */
+const HELPER_ARM_ORDER: readonly string[] = ["read", "handin", "figure", "status", "fetch", "changes", "pull", "push", "event"];
+const HELPER_USAGE_ORDER: readonly string[] = ["read", "fetch", "pull", "push", "handin", "figure", "status", "changes", "event"];
+const inOrder = (cmds: readonly AgentCommand[], order: readonly string[]): AgentCommand[] => {
+  const at = (c: AgentCommand) => { const i = order.indexOf(c.id); return i < 0 ? order.length : i; };
+  return [...cmds].sort((a, b) => at(a) - at(b));
+};
+
 /** The sandbox's `alembic` helper: the course assistant's one way to Alembic (every request carries the job's headers). */
 export function agentHelper(cmds: readonly AgentCommand[] = AGENT_COMMANDS): string {
   return `#!/bin/bash
@@ -87,8 +98,8 @@ export function agentHelper(cmds: readonly AgentCommand[] = AGENT_COMMANDS): str
 # The job's headers come from a mode-600 file, never a command line (attack round 2, H1).
 A=(-s -m 60 -K "$HOME/.alembic-curl")
 case "$1" in
-${cmds.map((c) => c.helper).join("\n")}
-  *) echo "usage: alembic ${cmds.map((c) => c.usage).join(" | ")}"; exit 2 ;;
+${inOrder(cmds, HELPER_ARM_ORDER).map((c) => c.helper).join("\n")}
+  *) echo "usage: alembic ${inOrder(cmds, HELPER_USAGE_ORDER).map((c) => c.usage).join(" | ")}"; exit 2 ;;
 esac
 echo`;
 }

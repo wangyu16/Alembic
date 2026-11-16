@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { fetchKeyHash, fetchPolicyForJob, fetchSealId, HARNESS_GUIDE, mintFetchKey, openForJob, orchestratorPass, sandboxKeyHash, sealForJob, type SandboxExec, type SqlClient } from "@alembic/package-ops";
-import { assembleFetchPolicy } from "@alembic/package-contract";
+import { AGENT_TOOL_IDS, assembleFetchPolicy, CORE_AGENT_TOOLS } from "@alembic/package-contract";
 import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 
 vi.mock("server-only", () => ({}));
@@ -21,6 +21,7 @@ vi.mock("@/lib/course-v3", () => ({ courseRepo: async () => { throw new Error("n
 const KEY = { kid: "f1", secret: new Uint8Array(32).fill(7) };
 process.env["ALEMBIC_AGENT_KEYS"] = `f1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { sandboxFetchKey } = await import("./agent-endpoint");
+const { queueAssistantJob } = await import("./assistant-jobs");
 
 let sql: SqlClient;
 let owner: string, co: string, pkg: string, pkg2: string;
@@ -106,7 +107,7 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
     await db.query(`update public.agent_jobs set job_secret_hash = $2 where id = $1`, ["aj-f00000000001", sandboxKeyHash(SECRET)]);
     const sreq = (key: string, job: string, secret: string) => new Request("https://x/api/agent/fetch?url=x", { headers: { "x-alembic-sandbox": key, "x-alembic-job": job, "x-alembic-job-secret": secret } });
     const mine = await sandboxFetchKey(sreq(SB, "aj-f00000000001", SECRET));
-    expect(mine).toMatch(/^afk_/);
+    expect(mine && "key" in mine ? mine.key : null).toMatch(/^afk_/);
     expect(await sandboxFetchKey(sreq(SB, "aj-f00000000001", "jsk_" + "w".repeat(40)))).toBeNull();
     expect(await sandboxFetchKey(sreq("sbk_" + "g".repeat(40), "aj-f00000000001", SECRET))).toBeNull();
     expect(await sandboxFetchKey(sreq(SB, "aj-f00000000002", SECRET))).toBeNull();
@@ -176,6 +177,41 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
       `select p.oid::regprocedure::text as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname not in ('pg_catalog', 'information_schema') and has_function_privilege($1, p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')`, [R])).rows.map((r) => r.f);
     expect(extra.sort()).toEqual(["fetch_begin(text)", "fetch_end(bigint,text,integer,bigint,text)"]);
+  });
+
+  it("[ES-17b] SECURITY (seams audit M2): a job whose grant lacks `fetch` gets no fetch key; the sandbox route is told no; a key minted for it anyway is refused by fetch_begin", async () => {
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where status in ('running', 'cancelled', 'starting')`);
+    await db.query(`insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits, tools) values ('aj-f00000000009', 'as-ffffffffffff', $1, $2, 'invoker', 'tidy chapter 1', 'starting', 50, $3::text[])`, [pkg, co, [...CORE_AGENT_TOOLS]]);
+    ran.length = 0;
+    expect((await orchestratorPass(cfg())).started).toBe("aj-f00000000009");
+    expect((await row("aj-f00000000009"))["fetch_key_sealed"]).toBeNull();
+    expect((await db.query(`select 1 from public.fetch_keys where job_id = 'aj-f00000000009'`)).rows).toHaveLength(0);
+    const launch = ran.find((c) => c.includes("echo started"))!;
+    expect(launch).not.toContain("`alembic fetch <url>`"); // not told about it
+    expect(launch).not.toContain("Bash(alembic:*)");
+    expect(launch).toContain("Bash(alembic read:*)");
+    const SB = "sbk_" + "f".repeat(40), SECRET = "jsk_" + "r".repeat(40);
+    await db.query(`update public.agent_jobs set job_secret_hash = $2 where id = $1`, ["aj-f00000000009", sandboxKeyHash(SECRET)]);
+    const req = new Request("https://x/api/agent/fetch?url=x", { headers: { "x-alembic-sandbox": SB, "x-alembic-job": "aj-f00000000009", "x-alembic-job-secret": SECRET } });
+    expect(await sandboxFetchKey(req)).toEqual({ notGranted: true });
+    // Even a sealed key put on the row is never opened for a job without the grant.
+    await db.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, ["aj-f00000000009", sealForJob("afk_" + "z".repeat(43), fetchSealId("aj-f00000000009"), KEY)]);
+    expect(await sandboxFetchKey(req)).toEqual({ notGranted: true });
+    const p = assembleFetchPolicy({ rules: [], siteTypeKey: "oer-course@1", packageId: pkg, alembicHost: "https://alembic-test.orz.how" });
+    expect(await begin(await mintFetchKey(sql, "aj-f00000000009", p))).toHaveLength(0);
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where id = 'aj-f00000000009'`);
+  });
+
+  it("[ES-17c] a queued job records its grant: a ready-made task's `tools` (the core commands plus those named), none given: every command (today's default, with fetch)", async () => {
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where status in ('running', 'cancelled', 'starting')`);
+    expect(await queueAssistantJob(pkg2, co, "check chapter 1", 5, { taskId: "check", source: "type", tools: [] })).toBeNull();
+    const t1 = (await db.query<{ tools: string[] }>(`select tools from public.agent_jobs where package_id = $1 and status = 'starting'`, [pkg2])).rows[0]!.tools;
+    expect(t1).toEqual([...CORE_AGENT_TOOLS]);
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where package_id = $1 and status = 'starting'`, [pkg2]);
+    expect(await queueAssistantJob(pkg2, co, "read about gases", 5)).toBeNull();
+    const t2 = (await db.query<{ tools: string[] }>(`select tools from public.agent_jobs where package_id = $1 and status = 'starting'`, [pkg2])).rows[0]!.tools;
+    expect(t2).toEqual([...AGENT_TOOL_IDS]);
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where package_id = $1 and status = 'starting'`, [pkg2]);
   });
 });
 

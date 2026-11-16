@@ -90,12 +90,12 @@ export function mayDecideKind(kind: string, role: Role | string | null | undefin
 }
 
 /**
- * Does this item show (and answer) through the generic card? A kind this code doesn't know, or a payload of a newer
- * version than it reads.
+ * Does this item show (and answer) through the generic card? A kind this code doesn't know, a payload of a newer
+ * version than it reads, or a payload that sets `choices` (needs_you_answer then takes only `{ choice }`).
  */
-export function rendersGeneric(kind: string, payload: { v?: unknown } | null | undefined): boolean {
+export function rendersGeneric(kind: string, payload: { v?: unknown; choices?: unknown } | null | undefined): boolean {
   const v = typeof payload?.v === "number" ? payload.v : 1;
-  return !isKnownNeedsYouKind(kind) || v > NEEDS_YOU_PAYLOAD_VERSION;
+  return !isKnownNeedsYouKind(kind) || v > NEEDS_YOU_PAYLOAD_VERSION || (payload != null && payload.choices !== undefined);
 }
 
 /** The choices a generic item offers: its own `payload.choices` (strings, at most 6), else just OK. */

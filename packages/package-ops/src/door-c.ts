@@ -140,6 +140,13 @@ export function classifyPushedContent(i: {
   /** Every path at the pushed head. */
   pathsAfter: ReadonlySet<string>;
   pusherIsOwner: boolean;
+  /**
+   * The course's recorded type (`packages.manifest->>'type'`; null: none recorded, the default type). The worker
+   * always gives it: it fetches the manifests only when a push touches alembic.json or removes a file, so without it a
+   * second type's own files would be judged by the default type's (audit round 1 M1). Not given (tests, callers with
+   * both manifests): the type the manifests name.
+   */
+  courseType?: string | null;
 }): ContentVerdict {
   const v: ContentVerdict = { undo: [] };
   const undo = (path: string, why: string) => { if (!v.undo.some((u) => u.path === path)) v.undo.push({ path, why }); };
@@ -149,12 +156,12 @@ export function classifyPushedContent(i: {
   // The course's own type (`type` is Alembic's: a push never changes it). One this Alembic doesn't carry: nothing a
   // push changes can be checked, so all of it is undone (extension-seams-v3 §6: never the default type's rules).
   const course = before ?? parse(i.manifestAfter);
-  const typeKey = siteTypeKeyOf(course);
+  const typeKey = i.courseType !== undefined ? siteTypeKeyOf({ type: i.courseType }) : siteTypeKeyOf(course);
   if (!SITE_TYPES.has(typeKey)) {
     for (const f of i.files) undo(f.path, `this course's type (${typeKey}) isn't one this Alembic has`);
     return v;
   }
-  const profile = profileFor(course);
+  const profile = profileFor({ ...(course ?? {}), type: typeKey });
   // The manifest: valid under the profile, Alembic's fields unchanged, the licence only by the owner.
   if (touched.has("alembic.json")) {
     const after = parse(i.manifestAfter);

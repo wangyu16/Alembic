@@ -1,8 +1,8 @@
 /** GET /api/agent/fetch (C6, agent-runtime-v3 §23): the sandbox's pass-through to the fetch proxy inside the VM. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-let key: string | null = "afk_" + "k".repeat(43);
-vi.mock("@/lib/agent-endpoint", () => ({ sandboxFetchKey: async () => key }));
+let key: string | null | { notGranted: true } = "afk_" + "k".repeat(43);
+vi.mock("@/lib/agent-endpoint", () => ({ sandboxFetchKey: async () => (key === null || typeof key === "object" ? key : { key }) }));
 const route = await import("./route");
 
 const sb = { "x-alembic-sandbox": "sbk_x", "x-alembic-job": "aj-000000000001", "x-alembic-job-secret": "s" };
@@ -22,6 +22,15 @@ describe("the fetch pass-through (C6)", () => {
     expect((await route.GET(new Request("https://x/api/agent/fetch", { headers: sb }))).status).toBe(400);
     key = null;
     expect((await route.GET(new Request("https://x/api/agent/fetch?url=https://en.wikipedia.org/", { headers: sb }))).status).toBe(401);
+    expect(up).not.toHaveBeenCalled();
+  });
+
+  it("[ES-17b] a job whose grant lacks `fetch` is refused (403) before anything is passed on (seams audit M2)", async () => {
+    process.env["FETCH_PROXY_URL"] = "http://fetch-proxy:4200";
+    key = { notGranted: true };
+    const res = await route.GET(new Request("https://x/api/agent/fetch?url=https://en.wikipedia.org/", { headers: sb }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "this task wasn't given web reading" });
     expect(up).not.toHaveBeenCalled();
   });
 

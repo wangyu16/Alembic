@@ -4,7 +4,7 @@
  * contract's shape only on an add-on change, and keep every add-on's data.
  */
 import { describe, expect, it } from "vitest";
-import { activeProfile, siteType, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
+import { activeProfile, siteType, DEFAULT_SITE_TYPE, SITE_TYPES } from "@alembic/package-contract";
 import { applyCourseOp, parseCourseOp } from "./course-ops";
 import { planCourseImport } from "./course-import";
 import { classifyPushedContent } from "./door-c";
@@ -51,6 +51,42 @@ describe("course operations follow the course's own type (ES-12)", () => {
     expect(v.undo.map((u) => u.path)).toEqual(["study-guide/gases.md"]);
     const ok = classifyPushedContent({ files: [{ path: "study-guide/gases.md", status: "modified", bytes: enc("# Gases\n") }], manifestBefore: text(base), manifestAfter: text(base), pathsAfter: paths, pusherIsOwner: true });
     expect(ok.undo).toEqual([]);
+  });
+
+  it("[ES-12m] Door C judges a push by the course's recorded type even when neither manifest was fetched (audit M1): a second type's own files are its own", () => {
+    // A second carried type whose licence files differ from the default type's.
+    const def = siteType(DEFAULT_SITE_TYPE);
+    const other = JSON.parse(JSON.stringify(def.definition));
+    for (const c of other.licences.choices) c.files = { "LICENCE-B.txt": Object.values(c.files)[0] };
+    if (other.licences.citation) other.licences.citation.file = "CITE-B.cff";
+    const map = SITE_TYPES as Map<string, unknown>;
+    map.set("other@1", { ...def, key: "other@1", definition: other });
+    try {
+      const files = [{ path: "LICENCE-B.txt", status: "modified" as const, bytes: enc("forged licence") }];
+      const after = new Set(["LICENCE-B.txt", "alembic.json"]);
+      // Only a licence file changed, so the worker fetched no manifest: the course's recorded type decides.
+      const v = classifyPushedContent({ files, manifestBefore: null, manifestAfter: null, pathsAfter: after, pusherIsOwner: false, courseType: "other@1" });
+      expect(v.undo).toEqual([{ path: "LICENCE-B.txt", why: "the licence files are written by Alembic" }]);
+      // The recorded type wins over a manifest that names another (a push never changes `type`).
+      const m = text({ ...base });
+      expect(classifyPushedContent({ files, manifestBefore: m, manifestAfter: m, pathsAfter: after, pusherIsOwner: false, courseType: "other@1" }).undo.map((u) => u.path)).toEqual(["LICENCE-B.txt"]);
+      // A recorded type Alembic doesn't carry: the push is undone whole, never judged by the default type.
+      const u = classifyPushedContent({ files: [{ path: "study-guide/gases.md", status: "modified", bytes: enc("# G\n") }], manifestBefore: null, manifestAfter: null, pathsAfter: paths, pusherIsOwner: true, courseType: "gone-type@1" });
+      expect(u.undo.map((x) => x.path)).toEqual(["study-guide/gases.md"]);
+      // No type recorded (null): the default type, as every course before types were recorded.
+      expect(classifyPushedContent({ files, manifestBefore: null, manifestAfter: null, pathsAfter: after, pusherIsOwner: false, courseType: null }).undo).toEqual([]);
+    } finally {
+      map.delete("other@1");
+    }
+  });
+
+  it("[ES-12n] importing Coursewerk's unversioned `oer-course` reads it as `oer-course@1` (the one alias table); any other unknown key is refused naming what Alembic expects (audit L4)", () => {
+    const plan = planCourseImport({ files: new Map([["alembic.json", enc(JSON.stringify({ title: "X", type: "oer-course", units: [] }))]]), packageId: "pkg-b" });
+    expect(plan.ok && plan.plan.manifest.type).toBe("oer-course@1");
+    const bad = planCourseImport({ files: new Map([["alembic.json", enc(JSON.stringify({ title: "X", type: "lab-course", units: [] }))]]), packageId: "pkg-b" });
+    expect(bad).toEqual({ ok: false, problems: [expect.stringMatching(/“lab-course”.*“oer-course@1”/)] });
+    const other = planCourseImport({ files: new Map([["alembic.json", enc(JSON.stringify({ title: "X", type: "lab-course@2", units: [] }))]]), packageId: "pkg-b" });
+    expect(other).toEqual({ ok: false, problems: [expect.stringMatching(/“lab-course@2”.*“oer-course@1”/)] });
   });
 
   it("[ES-12l] Publish's unit rules take the course's definition; a page name says only the file for an unknown type", () => {

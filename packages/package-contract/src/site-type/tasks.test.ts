@@ -61,6 +61,8 @@ describe("[ES-9] a job's ready-made task by its recorded identity (extension-sea
     const r = withTasks([upgrade, check]);
     if (!r.ok) throw new Error(r.problems.join());
     expect(typeTaskIdentity(upgrade as never)).toEqual({ taskId: "upgrade", source: "type" });
+    // [ES-17d] its grant goes with it (the job records it): a task's `tools` when it names them, else none (every command).
+    expect(typeTaskIdentity({ ...upgrade, tools: ["read"] } as never)).toEqual({ taskId: "upgrade", source: "type", tools: ["read"] });
     // By id, even when the request text says nothing of it.
     expect(jobTaskTitle({ task: "anything", task_id: "check", task_source: "type" }, r.def)).toBe("Check a chapter");
     // Old rows: the request as taskRequest wrote it.

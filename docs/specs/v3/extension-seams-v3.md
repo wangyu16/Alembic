@@ -1,7 +1,7 @@
 # Extension seams (v3)
 
 Status: **built 2026-11-16** on phase5/workspace-v3 (migration 0099); **part 2 built 2026-11-16** (§5–§9, ES-11…ES-16;
-no migration). Why: the owner (2026-11-16) said add-ons that
+no migration); **audit round 1 fixed 2026-11-16** (§10; 0099 edited in place, not yet applied anywhere). Why: the owner (2026-11-16) said add-ons that
 regulate task types or provide task tools, Coursewerk revisions and display changes come later and must plug in
 **additively, without changing the existing design**. An extensibility review found five places where a new kind,
 task or size meant editing several hard-coded lists (and one where forgetting a list was a security hole). This spec
@@ -32,8 +32,8 @@ makes each of them a table.
   `rankOfKind`), the push (`pushWordsOf`) and the Needs-you page (`mayDecideKind`, `needsYouKind`) read the registry.
 - **Unknown kind:** decider `lead`; label "Needs your decision" (or the database's label for a kind added as data);
   rank 3; push words "something that needs you"; no one-click email link.
-- **Generic card:** an item whose kind the page doesn't know, or whose `payload.v` is newer than
-  `NEEDS_YOU_PAYLOAD_VERSION`, shows `payload.title`, `payload.detail` and one button per `payload.choices` (strings,
+- **Generic card:** an item whose kind the page doesn't know, whose `payload.v` is newer than
+  `NEEDS_YOU_PAYLOAD_VERSION`, or whose payload sets `choices` (round 1 L3), shows `payload.title`, `payload.detail` and one button per `payload.choices` (strings,
   at most 6; "OK" when there are none) and answers `{ choice }`. The server action checks the choice against the
   item's own choices (`genericAnswer`) and `needs_you_answer` checks it again; a refusal is said on the page,
   never dropped silently.
@@ -55,7 +55,8 @@ makes each of them a table.
 
 ## §2 Ready-made tasks and sizes
 
-- **Task identity:** `agent_jobs.task_id` (the task's id) and `agent_jobs.task_source` (`type` = the course type's
+- **Task identity:** `agent_jobs.task_id` (the task's id; an add-on's is `<add-on id>:<task id>`, e.g.
+  `course-website:prepare-term`, SITE-TYPE-CONTRACT draft 15) and `agent_jobs.task_source` (`type` = the course type's
   definition, `addon` = reserved for add-ons), both null for a typed request, set together (CHECK). Written by
   `queueAssistantJob` when `startTaskAction` starts a ready-made task (`typeTaskIdentity`). Members may read them.
 - **Title:** `jobTaskTitle(job)` names the task from its id (the definition's title); a job from before 0099 falls
@@ -89,11 +90,12 @@ billing class; see ledger-v3 §4.1.
   guide (`agentGuide`, `HARNESS_GUIDE`) and `--allowedTools` (`agentAllowedTools`). The ids are package-contract's
   `AGENT_TOOL_IDS` (a test keeps them equal). A new command is one row and its id.
 - **Grants:** `agentCommandsFor(tools)` selects rows for a task's or add-on's `tools` (§9, reserved). No grant: every
-  command, so today's guide and allowedTools are byte-identical (the helper's case arms only reorder). With a grant,
+  command, so today's guide, helper and allowedTools are byte-identical (the helper keeps its old arm and usage order,
+  round 1 L5). With a grant,
   the core commands (all but `fetch`) stay, `fetch` only when named; allowedTools then names `Bash(alembic <id>:*)` per
   granted command instead of `Bash(alembic:*)`. The helper in the sandbox is shared by every course user and carries
   every command; the server's checks on each request stay the boundary. `launchScript` takes the commands; the
-  orchestrator passes none yet (no definition names `tools`).
+  orchestrator passes the job's recorded grant (`agent_jobs.tools`, §10 M2).
 - **Models:** the assistant's model names live in `packages/ai-assist/src/assistant-models.ts` (`ASSISTANT_MODEL`,
   `ASSISTANT_STRONG_MODEL`, `ASSISTANT_MODELS`; CLAUDE.md rule 6); the orchestrator's harness settings and the
   worker's gateway-key allowance read them.
@@ -142,8 +144,9 @@ billing class; see ledger-v3 §4.1.
   front page). The course website is the first row; `profile-bridge`, `setAddon`, the studio outline, the course
   page and its actions, Publish (`addonsAllowPublish`, replacing `addonAllowsPublish`) and the site builder read it.
 - **`setAddon`** accepts any registered id (else refused, as before for anything but the course website).
-- **Manifest `addons`:** `[{ id, major }]` (contract §10), or the old `["course-website"]`; both are read
-  (`addonIds`, `addonOn`, `addonsOn`). The new shape is written only by an add-on change (`addonsAfter`); every other
+- **Manifest `addons`:** `[{ id, major }]` (contract §10), or the old `["course-website"]` (= major 1); both are read
+  (`addonIds`, `addonOn`, `addonsOn`). An add-on is on only at the major Alembic carries; another major is off (kept,
+  never read as this version; round 1 L2). The new shape is written only by an add-on change (`addonsAfter`); every other
   write keeps what the course had. An id Alembic doesn't carry is kept.
 - The course website's own panel (terms, exams, its on/off wording) stays its own UI; only its data comes from the row.
 
@@ -160,6 +163,37 @@ Schema `alembic.site-type/1`, optional, no behaviour yet: a task's `tools` (ids 
 fails the definition's load) and `rules` on a task and on the type (any declared rule refuses the definition until
 Alembic defines their shape: a regulation is never silently ignored). `AddonDef` reserves `tasks` (ids prefixed with
 the add-on's id), `tools` and `rules`. The family contract §10 says the same for add-ons.
+
+## §10 Audit round 1 (2026-11-16)
+
+Auditor probes `/tmp/seams-audit/` (sql P1–P11, ts, cmds) against bcc0b18…dc4da20. Each finding is a test that failed
+before its fix.
+
+- **M1 Door C judged a second type's files by the default type.** The worker fetches the manifests only when a push
+  touches `alembic.json` or removes a file; with both null, `classifyPushedContent` fell back to `DEFAULT_SITE_TYPE`.
+  Now the worker passes the course's recorded type (`courseType`, read by `ownFilesOf` from `packages.manifest->>'type'`)
+  and it decides; null = none recorded = the default type; a type Alembic doesn't carry undoes the push whole. ES-12m.
+- **M2 every job got a fetch key.** `agent_jobs.tools` (0099 §7) records the job's grant, written by
+  `queueAssistantJob` as `grantedAgentTools(identity.tools)` (the task's `tools` via `typeTaskIdentity`, else every
+  command); the column's default is every command, so a job queued by older code keeps today's grant. The default
+  grant keeps `fetch` (C6 gives it to assistant jobs). The orchestrator mints and seals a fetch key only when the grant
+  has `fetch` and launches with the granted commands; `sandboxFetchKey` answers `notGranted` (the route: 403) for a job
+  without it, whatever its row holds; `fetch_begin` refuses a key whose job lacks it. ES-17a–d.
+- **M3** `task_id` allows one `:`-segment (add-on tasks, contract draft 15). ES-4b.
+- **L1 the owner could rewrite `packages.manifest`'s `type`** through 0025's column grant (and so pick another type's
+  Door C rules and fetch hosts). Trigger `packages_type_unchanged` (0099 §8) refuses a change of the effective type
+  (none = `oer-course@1`) by `authenticated`/`anon`; Alembic's roles may; course creation is an insert. Smallest option:
+  no column move, no write-path change. ES-18a.
+- **L2** `addonOn` ignored `major`: an unknown major is now off. ES-13f. (Switching the add-on on in Alembic writes the
+  carried major in its place; switching off drops it, as before.)
+- **L3** an item of a kind outside the code registry (`needs_you_kinds.own_card` false: added as data) or whose payload
+  sets `choices` is answered only by `{choice}` (SQL and `rendersGeneric`); `choices` is checked on raise (a list of at
+  most 6 short texts) and only the first 6 answer. ES-1a, ES-1k, ES-2c/d.
+- **L4** import reads Coursewerk's unversioned `oer-course` as `oer-course@1` through the one alias table
+  `IMPORT_TYPE_ALIASES` (package-contract `site-type/index.ts`, `importedSiteTypeOf`; only where a package comes in
+  from outside); any other unknown key is refused naming the keys Alembic carries. ES-12n.
+- **L5** the helper with no grant is byte-identical to before the table (`HELPER_ARM_ORDER`, `HELPER_USAGE_ORDER`).
+  ES-11f.
 
 ## Claims and tests
 
@@ -201,6 +235,24 @@ the add-on's id), `tools` and `rules`. The family contract §10 says the same fo
 | ES-15d `addonData` survives every course operation | `packages/package-ops/src/course-type.test.ts` |
 | ES-16 the fetch entry-point inventory lists the editor's AI suggestion (`edit-actions.ts`) with why | `apps/web/src/app/include-fetch-entry-points.test.ts` |
 
-Deploy: migration 0099 before the web build that selects `task_id`/`task_source` and reads `notify_items.label`.
+| Claim (audit round 1) | Test |
+|---|---|
+| ES-1a (r1) registry kinds have `own_card`; data kinds don't | `apps/web/src/lib/extension-seams.sql.test.ts` |
+| ES-1k a payload with `choices` renders and answers generic | `packages/package-contract/src/needs-you-kinds.test.ts` |
+| ES-2c SECURITY data kinds / items with choices answer only `{choice}` | `extension-seams.sql.test.ts` |
+| ES-2d at most 6 choices on raise; only the first 6 answer | same |
+| ES-4b add-on task ids `<add-on>:<task>` | same |
+| ES-11f no grant: helper byte-identical to before the table | `packages/package-ops/src/agent-commands.test.ts` |
+| ES-12m Door C judges by the course's recorded type when no manifest was fetched | `packages/package-ops/src/course-type.test.ts` |
+| ES-12n `oer-course` imports as `oer-course@1`; other unknown keys refused naming the expected key | same |
+| ES-13f an add-on is on only at its carried major | `packages/package-contract/src/site-type/addons.test.ts` |
+| ES-17a a job records its grant; default every command (with fetch); members read, nobody signed in writes | `extension-seams.sql.test.ts` |
+| ES-17b SECURITY no `fetch` in the grant: no key minted, route 403, `fetch_begin` refuses | `apps/web/src/lib/fetch-proxy.sql.test.ts`, `apps/web/src/app/api/agent/fetch/route.test.ts` |
+| ES-17c a queued job records the task's grant, else every command | `fetch-proxy.sql.test.ts` |
+| ES-17d a type task's identity carries its `tools` | `packages/package-contract/src/site-type/tasks.test.ts` |
+| ES-18a SECURITY the owner can't change a course's type through `packages.manifest` | `extension-seams.sql.test.ts` |
+
+Deploy: migration 0099 before the web build that selects `task_id`/`task_source`, reads `notify_items.label` and
+writes `agent_jobs.tools`, and before the worker whose orchestrator reads `agent_jobs.tools`.
 Part 2 needs no migration; it reads `packages.manifest->>'type'` (the projected settings) where only a course's id is
 in hand.

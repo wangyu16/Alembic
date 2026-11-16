@@ -139,15 +139,19 @@ export function addonIds(m: { addons?: ReadonlyArray<AddonEntry> | undefined } |
   return (m?.addons ?? []).map((a) => (typeof a === "string" ? a : a.id));
 }
 
-/** Does the course have this add-on on? */
+/**
+ * Does the course have this add-on on? Only at the major Alembic carries (the old string shape is major 1): an entry
+ * of another major, or an id Alembic doesn't carry, is off; it is never read as another version (audit round 1 L2).
+ */
 export function addonOn(m: { addons?: ReadonlyArray<AddonEntry> | undefined } | null | undefined, id: string): boolean {
-  return addonIds(m).includes(id);
+  const def = addonDef(id);
+  if (!def) return false;
+  return (m?.addons ?? []).some((a) => (typeof a === "string" ? a === id && def.major === 1 : a.id === id && a.major === def.major));
 }
 
-/** The carried add-ons a course has on, in the registry's order. */
+/** The carried add-ons a course has on (at their carried major), in the registry's order. */
 export function addonsOn(m: { addons?: ReadonlyArray<AddonEntry> | undefined } | null | undefined): AddonDef[] {
-  const on = new Set(addonIds(m));
-  return ADDONS.filter((a) => on.has(a.id));
+  return ADDONS.filter((a) => addonOn(m, a.id));
 }
 
 /**

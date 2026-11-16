@@ -60,6 +60,19 @@ describe("the add-on registry (extension-seams-v3 §7)", () => {
     expect(WorkingManifestV3Schema.parse({ ...base, addons: [{ id: "course-website", major: 1 }] }).addons).toEqual([{ id: "course-website", major: 1 }]);
     expect(WorkingManifestV3Schema.safeParse({ ...base, addons: [{ id: "Bad Id", major: 1 }] }).success).toBe(false);
   });
+
+  it("[ES-13f] an add-on is on only at the major Alembic carries: an unknown major is off, never read as another version (audit L2)", () => {
+    const at = (major: number) => ({ addons: [{ id: COURSE_WEBSITE, major }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" });
+    expect(addonOn(at(1), COURSE_WEBSITE)).toBe(true);
+    expect(addonOn({ addons: [COURSE_WEBSITE] }, COURSE_WEBSITE)).toBe(true); // the old shape is major 1
+    expect(addonOn(at(2), COURSE_WEBSITE)).toBe(false);
+    expect(addonsOn(at(2))).toEqual([]);
+    expect(addonIds(at(2))).toEqual([COURSE_WEBSITE]); // still listed (and kept), just not on
+    // Publish treats it as off: the home page and the term's pages stay off the website.
+    expect(addonsAllowPublish(HOME_PAGE, at(2))).toBe(false);
+    expect(addonsAllowPublish("current/fall-2026/syllabus.md", at(2))).toBe(false);
+    expect(addonsAllowPublish(HOME_PAGE, at(1))).toBe(true);
+  });
 });
 
 describe("an add-on's own data (extension-seams-v3 §8)", () => {

@@ -244,13 +244,18 @@ async function handleWorkingPush(cfg: DoorCConfig, packageId: string, client: Do
  * (none recorded: the default type). A type this Alembic doesn't carry: null (every changed file is looked at, and
  * the content check undoes them: extension-seams-v3 §6).
  */
-async function ownFilesOf(sql: SqlClient, packageId: string): Promise<{ has(path: string): boolean } | null> {
+/**
+ * The course's recorded type (null: none recorded) and its own files (licence files, Alembic's notes), or null files
+ * for a type this Alembic doesn't carry. The type is also what the content check judges by (audit round 1 M1).
+ */
+async function ownFilesOf(sql: SqlClient, packageId: string): Promise<{ type: string | null; own: { has(path: string): boolean } | null }> {
   const { rows } = await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [packageId]);
-  const key = siteTypeKeyOf(rows[0]);
-  if (!SITE_TYPES.has(key)) return null;
+  const type = rows[0]?.type ?? null;
+  const key = siteTypeKeyOf({ type });
+  if (!SITE_TYPES.has(key)) return { type, own: null };
   const licence = licenceFileNames(key);
   const serverOnly = profileFor({ type: key }).serverOnlyFiles;
-  return { has: (p) => licence.has(p) || serverOnly.includes(p) };
+  return { type, own: { has: (p) => licence.has(p) || serverOnly.includes(p) } };
 }
 
 async function ownNewer(sql: SqlClient, packageId: string, line: string, sha: string): Promise<boolean> {
@@ -308,7 +313,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
   // Second stage, by content (contract v3 §13.6): fetch only what the rules look at.
   const shaOf = new Map(entries.map((e) => [e.path, e.sha]));
   const sizeOf = new Map(entries.map((e) => [e.path, (e as { size?: number }).size ?? 0]));
-  const own = await ownFilesOf(sql, packageId);
+  const { type: courseType, own } = await ownFilesOf(sql, packageId);
   const relevant = changed.filter((c) => verdict.edits.includes(c.path) && (
     !own || c.path === "alembic.json" || own.has(c.path) ||
     c.status === "removed" || // any deleted file: a chapter part is restored, a status is dropped (round 1 audit M1)
@@ -335,7 +340,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
       `select pr.github_username as login, pr.id from public.course_members m join public.profiles pr on pr.id = m.user_id where m.package_id = $1 and m.role = 'owner'`, [course.id]);
     const owner0 = own[0];
     const pusherIsOwner = !!(owner0?.login && ev.pusher_login && owner0.login.toLowerCase() === ev.pusher_login.toLowerCase());
-    const content = classifyPushedContent({ files, manifestBefore: mBefore, manifestAfter: mAfter ?? mBefore, pathsAfter: new Set(entries.filter((e) => e.type === "blob").map((e) => e.path)), pusherIsOwner });
+    const content = classifyPushedContent({ files, manifestBefore: mBefore, manifestAfter: mAfter ?? mBefore, pathsAfter: new Set(entries.filter((e) => e.type === "blob").map((e) => e.path)), pusherIsOwner, courseType });
     for (const u of content.undo) {
       verdict.undo.push(u);
       verdict.edits = verdict.edits.filter((p) => p !== u.path);
@@ -686,7 +691,7 @@ async function onRewrite(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const mine = entries(mineT), theirs = entries(theirsT);
   // What the later push changed after the rewrite's head: its ordinary page edits are kept (nothing of the line is lost:
   // the snapshot holds it); anything else it changed is put back with the rest (its versions stay in History).
-  const later = prior ? await keptAfter(client, coords, prior.over, after, theirsT, await ownFilesOf(cfg.sql, packageId)) : { kept: [] as string[], statusOf: new Map<string, string>() };
+  const later = prior ? await keptAfter(client, coords, prior.over, after, theirsT, (await ownFilesOf(cfg.sql, packageId)).own) : { kept: [] as string[], statusOf: new Map<string, string>() };
   // A later page is kept only when the rewrite left it as it was at the line (G5 r5 L-D); otherwise the rewrite changed
   // it too, so it is put back and listed in the later item (the later version stays in History). One call, only here.
   if (prior && later.kept.length) {

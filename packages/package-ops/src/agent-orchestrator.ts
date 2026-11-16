@@ -11,7 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { assistantReleaseFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, type FetchLimits } from "@alembic/package-contract";
 import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
-import { AGENT_COMMANDS, agentAllowedTools, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
+import { AGENT_COMMANDS, agentAllowedTools, agentCommandsFor, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
 import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
 import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
@@ -293,7 +293,7 @@ async function settle(c: OrchestratorConfig): Promise<void> {
 async function startOne(c: OrchestratorConfig): Promise<string | null> {
   const { sql, sandbox } = c;
   // The time limit runs from the start, not from the wait in the queue (attack round M1).
-  const claimed = await sql.query<JobRow & { queued: string }>(
+  const claimed = await sql.query<JobRow & { queued: string; tools: string[] | null }>(
     `with room as (
        select b.max_jobs - (select count(*) from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
                              where j.status = 'running' and s.sandbox_ref = b.ref) as free
@@ -306,7 +306,7 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
                 and (select free from room) > 0
               order by j2.started_at limit 1 for update of j2 skip locked) old
       where j.id = old.id
-      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, old.queued::text as queued)
+      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, j.tools, old.queued::text as queued)
      -- The session's sandbox is set in the same statement: a crash can't leave a claim recovery doesn't see (round 2, M1).
      , sess as (update public.agent_sessions s set sandbox_ref = $1, updated_at = now(),
                         state = case when s.state like 'paused%' then s.state else 'running' end
@@ -341,14 +341,20 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const secret = randomBytes(32).toString("base64url");
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
       [j.id, sealForJob(gw, j.id, key), key.kid, createHash("sha256").update(secret).digest("hex")]);
-    // The job's fetch key (C6): its policy assembled from data now, sealed for the server like the gateway key.
-    const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: typeKey, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
-    const fk = await mintFetchKey(sql, j.id, policy, (c.maxMinutes ?? 30) + 10);
-    await sql.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, [j.id, sealForJob(fk, fetchSealId(j.id), key)]);
+    // The job's grant (agent_jobs.tools, recorded when it was queued; extension-seams-v3 §5): the commands it is told
+    // about and may run. Every command is today's grant (guide and allowedTools as before).
+    const cmds = agentCommandsFor(j.tools ?? null);
+    // The job's fetch key (C6), only when the grant includes `fetch` (audit round 1 M2): its policy assembled from
+    // data now, sealed for the server like the gateway key.
+    if (cmds.some((x) => x.id === "fetch")) {
+      const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: typeKey, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
+      const fk = await mintFetchKey(sql, j.id, policy, (c.maxMinutes ?? 30) + 10);
+      await sql.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, [j.id, sealForJob(fk, fetchSealId(j.id), key)]);
+    }
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
     // The course type's own release, if it has one (agent-runtime §20).
     const release = assistantReleaseFor(typeKey, c.assistantPins);
-    const script = launchScript(user, j.id, c.maxMinutes ?? 30, release);
+    const script = launchScript(user, j.id, c.maxMinutes ?? 30, release, cmds);
     const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);
     await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', '{"text":"The assistant started."}'::jsonb)`, [j.session_id, j.id]);

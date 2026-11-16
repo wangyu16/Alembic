@@ -5,6 +5,27 @@ import { AGENT_TOOL_IDS, CORE_AGENT_TOOLS, grantedAgentTools } from "@alembic/pa
 import { AGENT_COMMANDS, agentAllowedTools, agentCommandsFor, agentGuide, agentHelper } from "./agent-commands";
 import { HARNESS_GUIDE, launchScript, prepareScript } from "./agent-orchestrator";
 
+/** The helper exactly as it was before the table (agent-orchestrator.ts at 09dd33f^), kept to hold it byte-identical. */
+const HELPER_BEFORE = `#!/bin/bash
+. "$HOME/.alembic-env"
+# The job's headers come from a mode-600 file, never a command line (attack round 2, H1).
+A=(-s -m 60 -K "$HOME/.alembic-curl")
+case "$1" in
+  read)    curl "\${A[@]}" --get --data-urlencode "path=$2" "$ALEMBIC_HOST/api/agent/file" ;;
+  handin)  curl "\${A[@]}" -H "content-type: application/json" --data-binary "@$2" "$ALEMBIC_HOST/api/agent/changesets" ;;
+  figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;
+  status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;
+  # Web pages through the fetch proxy (C6): GET only, the job's allowed hosts only, returned as JSON with the text.
+  fetch)   curl "\${A[@]}" -m 90 --get --data-urlencode "url=$2" \${3:+--data-urlencode "raw=1"} "$ALEMBIC_HOST/api/agent/fetch" ;;
+  changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;
+  # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
+  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
+  push)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
+  event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;
+  *) echo "usage: alembic read <path> | fetch <url> [raw] | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
+esac
+echo`;
+
 const TODAY_TOOLS = "Bash(alembic:*),Bash(jq:*),Bash(cat:*),Bash(ls:*),Bash(mkdir:*),Write,Read,Edit,Glob,Grep";
 
 describe("the assistant's commands are one table (extension-seams-v3 §5)", () => {
@@ -32,6 +53,12 @@ describe("the assistant's commands are one table (extension-seams-v3 §5)", () =
     expect(s).toContain(`--allowedTools "${TODAY_TOOLS}"`);
     expect(s).toContain(HARNESS_GUIDE);
     expect(launchScript("cx", "aj-abcdefghijkl", 30, { sha256: "a".repeat(64), bytes: 3 })).toContain(`--allowedTools "${TODAY_TOOLS.replace(",Write", ",Bash(node:*),Write")}"`);
+  });
+
+  it("[ES-11f] with no grant the helper is byte-identical to the one before the table, its case arms and usage line in their old order (audit L5)", () => {
+    expect(agentHelper()).toBe(HELPER_BEFORE);
+    expect(agentHelper(agentCommandsFor())).toBe(HELPER_BEFORE);
+    expect(prepareScript("cx", "https://alembic.example")).toContain(HELPER_BEFORE);
   });
 
   it("[ES-11d] a grant selects rows: the core commands always, the others only when named; unknown names add nothing", () => {
