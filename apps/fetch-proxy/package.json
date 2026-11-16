@@ -1,0 +1,15 @@
+{
+  "name": "@alembic/fetch-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fetch proxy (C6): the course assistant's only way to read web pages. GET only, per-job keys, the job's allowed hosts, every hop's addresses checked and pinned, size, time, type and rate limits; logs without bodies.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@alembic/package-contract": "workspace:*",
+    "postgres": "^3.4.9"
+  }
+}

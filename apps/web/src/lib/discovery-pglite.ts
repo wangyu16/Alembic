@@ -65,7 +65,11 @@ create table auth.users (
   id uuid primary key,
   email text,
   raw_user_meta_data jsonb default '{}',
-  banned_until timestamptz
+  banned_until timestamptz,
+  -- The sign-in service's token columns and times (migration 0097 repairs NULLs in them).
+  confirmation_token text, recovery_token text, email_change_token_new text, email_change text, phone_change text,
+  phone_change_token text, email_change_token_current text, reauthentication_token text,
+  created_at timestamptz default now(), updated_at timestamptz default now()
 );
 grant all on auth.users to ${OWNER_ROLE};
 create table auth.identities (

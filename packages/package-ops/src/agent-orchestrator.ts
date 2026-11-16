@@ -9,9 +9,10 @@
  * stopped. The harness is a type package's command (§16); the first one is Claude Code headless.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { assistantReleaseFor, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
+import { assistantReleaseFor, DEFAULT_SITE_TYPE, type FetchLimits } from "@alembic/package-contract";
 import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
+import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
@@ -69,6 +70,8 @@ export interface OrchestratorConfig {
   holder?: string;
   /** The operator's release pins (`ALEMBIC_ASSISTANT_PINS`, agent-runtime §20), over the pinned ones. */
   assistantPins?: string;
+  /** The operator's overrides of the fetch limits (`ALEMBIC_FETCH_LIMITS`); the hosts come from \`fetch_hosts\` (C6). */
+  fetchLimits?: Partial<FetchLimits>;
   log?: (m: string) => void;
 }
 
@@ -129,12 +132,14 @@ case "$1" in
   handin)  curl "\${A[@]}" -H "content-type: application/json" --data-binary "@$2" "$ALEMBIC_HOST/api/agent/changesets" ;;
   figure)  jq -nc --arg id "$2" --arg p "$3" --rawfile c <(base64 -w0 "$4") '{changesetId:$id,files:[{path:$p,encoding:"base64",content:$c}]}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/changesets" ;;
   status)  curl "\${A[@]}" "$ALEMBIC_HOST/api/agent/changesets/$2" ;;
+  # Web pages through the fetch proxy (C6): GET only, the job's allowed hosts only, returned as JSON with the text.
+  fetch)   curl "\${A[@]}" -m 90 --get --data-urlencode "url=$2" \${3:+--data-urlencode "raw=1"} "$ALEMBIC_HOST/api/agent/fetch" ;;
   changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;
   # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
   pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
   push)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs push "$2" "$3" ;;
   event)   jq -nc --arg k "$2" --arg t "$3" '{kind:$k,payload:{text:$t}}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/events" ;;
-  *) echo "usage: alembic read <path> | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
+  *) echo "usage: alembic read <path> | fetch <url> [raw] | pull <folder> | push <folder> [--dry-run] | handin <file.json> | figure <changesetId> <path> <file> | status <changesetId> | changes [<commit>] | event <progress|message|handover-note> <text>"; exit 2 ;;
 esac
 echo`;
 
@@ -146,6 +151,7 @@ export const HARNESS_GUIDE = `You are a course assistant working on one course t
 - \`alembic status <changesetId>\` shows what became of it
 - \`alembic pull <folder>\` puts the whole course in a folder; edit the files there (or run tools on them), then \`alembic push <folder>\` hands in what changed and pulls again. \`alembic push <folder> --dry-run\` shows what it would hand in. Pull again before more work if the course may have changed.
 - \`alembic event progress "<text>"\` tells the person what you are doing
+- \`alembic fetch <url>\` reads a web page (only the hosts this course allows, e.g. Wikipedia and the course's own linked sources) and prints JSON {url, finalUrl, status, contentType, text, truncated}; a web page comes back as plain text (add \`raw\` after the address for its HTML). Nothing else on the internet is reachable. A refusal prints {error} and says why.
 You never write to the course any other way. Keep each file's header block exactly as it is.
 End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON, commands, scripts, file paths, codes such as hashes, or words like push, pull, commit or branch, even when the request used them; the teacher sees your last message as the result.
 `;
@@ -273,11 +279,12 @@ async function finishJob(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_
   if (only) {
     // Only from the state it was read in (audit L1): a Stop meanwhile, or another sandbox's claim, is never overwritten.
     const { rows } = await sql.query<{ id: string }>(
-      `update public.agent_jobs set status = $2, summary = $3, ended_at = now(), gateway_key_sealed = null, job_secret_hash = null, cleanup_pending = $5
+      `update public.agent_jobs set status = $2, summary = $3, ended_at = now(), gateway_key_sealed = null, fetch_key_sealed = null, job_secret_hash = null, cleanup_pending = $5
         where id = $1 and status = $4 and ended_at is null returning id`,
       [j.id, status, summary.slice(0, 4000), only.from, only.cleanupLater === true]);
     if (!rows.length) return false;
     if (j.ai_job_id) await sql.query(`select public.gateway_revoke_job($1::uuid)`, [j.ai_job_id]);
+    await sql.query(`select public.fetch_revoke_job($1)`, [j.id]);
     await sql.query(`update public.agent_sessions set state = 'idle', updated_at = now() where id = $1 and state = 'running'`, [j.session_id]);
     return true;
   }
@@ -287,8 +294,9 @@ async function finishJob(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_
       [j.session_id, j.id, text.length > 60_000 ? JSON.stringify({ ...note, result: String(note["result"] ?? "").slice(0, 50_000) }) : text]);
   }
   if (j.ai_job_id) await sql.query(`select public.gateway_revoke_job($1::uuid)`, [j.ai_job_id]);
+  await sql.query(`select public.fetch_revoke_job($1)`, [j.id]);
   await sql.query(
-    `update public.agent_jobs set status = $2, summary = $3, ended_at = now(), gateway_key_sealed = null, job_secret_hash = null where id = $1`,
+    `update public.agent_jobs set status = $2, summary = $3, ended_at = now(), gateway_key_sealed = null, fetch_key_sealed = null, job_secret_hash = null where id = $1`,
     [j.id, status, summary.slice(0, 4000)]);
   await sql.query(`update public.agent_sessions set state = 'idle', updated_at = now() where id = $1 and state = 'running'`, [j.session_id]);
   return true;
@@ -357,6 +365,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const secret = randomBytes(32).toString("base64url");
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
       [j.id, sealForJob(gw, j.id, key), key.kid, createHash("sha256").update(secret).digest("hex")]);
+    // The job's fetch key (C6): its policy assembled from data now, sealed for the server like the gateway key.
+    const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: DEFAULT_SITE_TYPE, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
+    const fk = await mintFetchKey(sql, j.id, policy, (c.maxMinutes ?? 30) + 10);
+    await sql.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, [j.id, sealForJob(fk, fetchSealId(j.id), key)]);
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
     // The course type's own release, if it has one (agent-runtime §20).
     const release = assistantReleaseFor(DEFAULT_SITE_TYPE, c.assistantPins);
@@ -390,8 +402,9 @@ async function unclaim(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id
     await sql.query(`select public.ledger_release($1::uuid) where exists (select 1 from public.holds where job_id = $1::uuid and status = 'open')`, [j.ai_job_id]);
     await sql.query(`update public.ai_jobs set status = 'done' where id = $1::uuid and status = 'running'`, [j.ai_job_id]);
   }
+  await sql.query(`select public.fetch_revoke_job($1)`, [j.id]);
   await sql.query(
-    `update public.agent_jobs set status = 'starting', started_at = $2::timestamptz, ai_job_id = null, course_user = null, gateway_key_sealed = null, signing_kid = null, job_secret_hash = null
+    `update public.agent_jobs set status = 'starting', started_at = $2::timestamptz, ai_job_id = null, course_user = null, gateway_key_sealed = null, fetch_key_sealed = null, signing_kid = null, job_secret_hash = null
       where id = $1 and status = 'running'`, [j.id, j.queued]); // its place in the queue and its wait so far kept
   await sql.query(`update public.agent_sessions set state = 'idle', updated_at = now() where id = $1 and state = 'running'`, [j.session_id]);
 }
@@ -495,6 +508,13 @@ async function shiftClocks(c: OrchestratorConfig): Promise<void> {
                  where s.sandbox_ref = $1 and j.status = 'running' and j.ai_job_id is not null)
      update public.gateway_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => $2))
        from u, b where k.job_id = u.ai_job_id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10]);
+  // The fetch keys the same way (C6).
+  await c.sql.query(
+    `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null),
+          u as (select j.id, j.started_at + (now() - b.t) as ns from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
+                 where s.sandbox_ref = $1 and j.status = 'running')
+     update public.fetch_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => $2))
+       from u, b where k.job_id = u.id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10]);
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null)
      update public.agent_jobs j set started_at = j.started_at + (now() - b.t)

@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./block-parse": "./src/block-parse.ts"
+    "./block-parse": "./src/block-parse.ts",
+    "./fetch-policy": "./src/fetch-policy.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

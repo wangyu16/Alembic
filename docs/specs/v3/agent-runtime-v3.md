@@ -111,6 +111,13 @@ and returns a signed link valid for 60 s.
   
   The agent can't create any other item kind (Approve, Both changed,
   Reconnect GitHub, Publish…).
+
+  > **Amended 2026-11-16 (extension-seams-v3 §3):** the posted kinds are
+  > the database's list (`EVENT_KINDS` = the 0069 CHECK). A posted
+  > `question` event is a line in the activity log only and raises no item:
+  > the assistant asks through a hand-in's digest (§14.1). A kind newer than
+  > the build knows is stored as `progress` with `payload.kind`, never
+  > refused and never an approval.
 - **An answer is never an approval, a publish, or a permission grant.**
   Approvals and Tier-3 actions happen only through their own UI and
   endpoints.
@@ -595,3 +602,65 @@ Audit round 1 of the rest (2026-11-08):
   minutes; spend caps are unchanged.
 - Ending a job from the rest only acts on the state it was read in (a Stop, or another sandbox's claim, is never
   overwritten).
+
+## 23. The fetch proxy (C6, 2026-11-16)
+
+The course assistant's only way to read a web page. Mechanism only: which hosts a job may read and how much are
+data, never code, so a later add-on (a task type, a task tool) adds hosts or limits without new wiring.
+
+**The path.** A job runs `alembic fetch <url> [raw]`, a subcommand of the one tool (§20), so `Bash(alembic:*)` already
+allows it and no new route opens in the sandbox: `GET <Alembic host>/api/agent/fetch?url=…` with the job's usual
+headers (sandbox key, job, job secret; §18). The web route checks the sandbox and its running job, opens the job's own
+fetch key (sealed under `<job id>/fetch`, never interchangeable with the gateway key) and passes only `url` and `raw`
+to the proxy inside the VM (`FETCH_PROXY_URL`, `http://fetch-proxy:4200`, not published to the host). The sandbox
+never holds a key and reaches nothing new: the egress rule (DNS + the Alembic host on 443) is unchanged.
+
+**The key.** Minted when a job starts, beside the gateway key: random, only its sha256 stored (`fetch_keys`, 0098),
+bound to the agent job, valid while the job is `running` and unexpired (limit + 10 minutes, moved on by a sandbox's
+rest like the gateway key), revoked when the job ends, is put back to waiting, or a new key is minted. A Stop takes
+effect at once: the database check requires a running job.
+
+**The policy (data).** Assembled when the job starts (`fetchPolicyForJob` → `assembleFetchPolicy`) and stored with
+the key, so the proxy needs nothing else:
+- host suffixes allowed or denied in the operator's list `fetch_hosts` with scope `all`, `type:<course type>` or
+  `course:<course>` (defaults: Wikipedia allowed; `orz.how` and `supabase.co` denied);
+- exact hosts of the course's own link sources the asker could open themselves, AI use allowed, not removed (R.26);
+- hosts a job definition adds (`jobHosts`, for later task add-ons);
+- Alembic's own host, always denied; a denial always wins; IP addresses and single labels are never a rule;
+- limits: defaults (`FETCH_LIMITS`: 5 MB read, 512 KB of text back, 20 s per fetch, 8 s of silence, 5 redirects,
+  20 a minute, 300 per job; HTML, XHTML, plain, Markdown, CSV, JSON, XML), the operator's overrides
+  (`ALEMBIC_FETCH_LIMITS`, JSON, on the worker), each clamped to a hard ceiling. PDFs are not read: a person uploads
+  one as a source (R.26), whose text Alembic already extracts.
+
+**The proxy** (`apps/fetch-proxy`) for each request: GET only; the key (`fetch_begin`: live key, running job, the
+job's per-minute and per-job counts under a lock on the key row, refused attempts included); the stored policy read
+back strictly (malformed → refused); at most two reads of a job at once. Then every hop: the address against the
+policy (§2's rules: http(s) on ports 80 and 443 only, no credentials, no IP literal in any notation, Alembic's hosts, the allowlist, query
+≤ 512 bytes, no token-shaped strings), DNS once, **every** resolved address against the forbidden ranges (loopback,
+private, link-local and metadata, CGNAT, multicast, their IPv6 and mapped forms), and the connection pinned to the
+checked address (its own lookup answers with that address only; TLS still verifies the host name), so a second DNS
+answer can never be used. Redirects are followed by hand, each a new hop. Limits: one deadline for everything, a
+longest silence, bytes on the wire and after decompression, declared length, media type (another type of a successful
+answer is refused; an error page comes back empty). The answer: `{url, finalUrl, status, contentType, text,
+truncated}`; a web page as readable text (scripts and styles dropped), or its HTML with `raw`.
+
+**The log.** `fetch_log`: job, address (only its host when refused), status, bytes, outcome, times. Never a body.
+No cookies, no forwarded headers, a fixed user agent.
+
+**Testing network.** The sandbox already reaches the Alembic host, which reaches the proxy on the compose network;
+the proxy reaches the internet like the gateway. No VM or sandbox network change. The proxy shares the compose
+network with web, worker and gateway: their names and addresses are private and refused by the address check, and
+single-label names are never allowed. Production (S6): the proxy on Fly beside the gateway, with the same path.
+
+| Claim | What | Tests |
+|---|---|---|
+| C6.1 | GET only, at the web route and the proxy; an allowed page comes back as text, logged without its body | `apps/fetch-proxy/src/proxy.test.ts`, `apps/web/src/app/api/agent/fetch/route.test.ts` |
+| C6.2 | no, malformed, revoked, expired or replaced key refused, and any key whose job isn't running; the sandbox opens only its own running job's key (another job's sealed key, a wrong secret or sandbox key get nothing); only the key, `url` and `raw` reach the proxy; members and the public can't read or call any of it | `apps/web/src/lib/fetch-proxy.sql.test.ts`, the two above |
+| C6.3 | 127.0.0.1, 169.254.169.254, `[::1]`, decimal, octal, hexadecimal and short IPv4 forms, mapped IPv6, `localhost`, `.internal`, Alembic's host refused before any lookup; an allowed name resolving to any internal address refused; DNS rebinding: one lookup per hop and the connection goes to the checked address; every redirect re-checked (metadata, IPv6 loopback, a name resolving inside, a host not allowed, Alembic's host) | `packages/package-contract/src/fetch-policy.test.ts`, `apps/fetch-proxy/src/proxy.test.ts` |
+| C6.4 | the policy comes from data: the operator's list by scope, the course's own AI-allowed link sources per asker (exact hosts), the job's hosts, Alembic's host denied, limits clamped; read back only when well formed | `packages/package-contract/src/fetch-policy.test.ts`, `apps/web/src/lib/fetch-proxy.sql.test.ts` |
+| C6.5 | oversize (declared, streamed, gzip bomb), slow-loris (trickle, stall, silence), content types, text cut at its limit | `apps/fetch-proxy/src/proxy.test.ts`, `packages/package-contract/src/fetch-policy.test.ts` |
+| C6.6 | rate per job and minute, quota per job (refused attempts count), two at once; the log has no body column | `apps/web/src/lib/fetch-proxy.sql.test.ts`, `apps/fetch-proxy/src/proxy.test.ts` |
+| C6.7 | a starting job gets a sealed fetch key and its policy; the sandbox never sees the key; the assistant's guide and tool name `alembic fetch` | `apps/web/src/lib/fetch-proxy.sql.test.ts` |
+
+Not yet: `fetch_log` retention (90 days, with the event log) is a scheduled delete still to add; try mode (C7) keeps
+its own fixed Wikipedia fetch.

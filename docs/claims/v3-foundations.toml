@@ -534,3 +534,89 @@ bound_to = [
   "apps/web/src/lib/jsonb-params.scan.test.ts :: no server code casts a parameter straight to jsonb",
 ]
 note = "agent-runtime-v3 §22 (Release D, D1). Coursewerk's half: its digest, plan approvals, corrections and interrupts as digest questions; answers recorded with its own tools."
+
+# ─── C6 the fetch proxy (agent-runtime-v3 §23, 2026-11-16) ───────────────────────────
+
+[[claim]]
+id = "C6.1"
+claim = "The fetch path takes GET only, at the web route and at the proxy; an allowed page comes back as readable text (scripts dropped; raw on request) and its fetch is logged without the body."
+oracle = "conformance"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: reads an allowed page as text: GET upstream, the title and text without scripts; raw=1 keeps the HTML; logged without the body",
+  "apps/fetch-proxy/src/proxy.test.ts :: any method but GET is refused before anything else",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: only GET is exported (Next answers any other method with 405)",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.2"
+claim = "A fetch key works only for its own running job: no key, a malformed, revoked, expired or replaced key, or a key whose job is no longer running is refused; a sandbox opens only its own running job's sealed key (another job's sealed key, a wrong job secret or sandbox key get nothing); only the key, url and raw reach the proxy; members and the public can neither read the tables nor call the functions."
+oracle = "invariant"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: no key, a malformed key, or a key the database doesn't accept (another job's ended job, revoked, expired) is refused",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: without the proxy, a sandbox credential, an address or the job's own key, nothing is passed on",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: the job's key goes to the proxy in its own header with only the address (and raw); the sandbox's headers and cookies stay behind",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the sandbox gets only its own running job's fetch key: another job's sealed key, the wrong secret or another sandbox key get nothing",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: a key is good only while its job runs: an ended job's key is revoked and its sealed copy gone; a revoked or expired key, or one whose job stopped, is refused",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: members and the public can't read or call any of it",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.3"
+claim = "No fetch reaches an internal address: loopback, metadata, private and IPv6 loopback addresses in any notation (decimal, octal, hexadecimal, short, mapped), localhost, .internal and Alembic's own host are refused before any lookup; an allowed name resolving to any internal address is refused; the connection goes to the address that was checked, resolved once per hop (no DNS rebinding); every redirect is checked again."
+oracle = "probe"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: decimal, octal, hexadecimal, short and IPv6 forms of internal addresses are refused before any lookup",
+  "apps/fetch-proxy/src/proxy.test.ts :: internal addresses in every notation are refused without a lookup or a connection; the log keeps only the host",
+  "apps/fetch-proxy/src/proxy.test.ts :: an allowed name that resolves to an internal address (or to any internal one among several) is refused",
+  "apps/fetch-proxy/src/proxy.test.ts :: DNS rebinding: the name is resolved once per hop and the connection goes to the checked address",
+  "apps/fetch-proxy/src/proxy.test.ts :: the pinned transport connects to the given address and never looks the name up",
+  "apps/fetch-proxy/src/proxy.test.ts :: every redirect is checked again: to an internal address, a host that resolves inside, a host not allowed, Alembic's own host, another port; too many redirects",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.4"
+claim = "A job's fetch policy comes from data, not code: the operator's list by scope (everyone, the course type, the course), the course's own AI-allowed link sources the asker could open (exact hosts), hosts a job definition adds, Alembic's own host always denied, limits clamped to ceilings; the proxy reads a stored policy back only when well formed."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: the operator's list (everyone, the course type, the course), the course's own link sources and the job's hosts; never an IP; Alembic's own host denied; limits clamped to their ceilings",
+  "packages/package-contract/src/fetch-policy.test.ts :: a stored policy is read back only when well formed (the proxy fails closed)",
+  "packages/package-contract/src/fetch-policy.test.ts :: a link source's host is read from its stored title",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the course's own link sources are read per asker; the policy holds only host names",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.5"
+claim = "Size, time and type limits hold: a page too large by its declared length, by what arrives or after decompression is refused; a page that trickles, stalls or never answers ends at its limit; only the listed media types are read; the text handed back is cut at its limit, never inside a character."
+oracle = "probe"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: content types: only the listed media types, parameters ignored",
+  "apps/fetch-proxy/src/proxy.test.ts :: too large: by its declared length, by what arrives, and after decompression (a gzip bomb)",
+  "apps/fetch-proxy/src/proxy.test.ts :: slow-loris: a page that trickles forever, one that stops sending, and one that never answers all end at their limits",
+  "apps/fetch-proxy/src/proxy.test.ts :: only the listed content types are read; another type of a successful answer is refused; an error page comes back empty",
+  "apps/fetch-proxy/src/proxy.test.ts :: the text handed back is cut at its limit, never inside a character",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.6"
+claim = "Each job's fetches are rate limited per minute and capped per job (refused attempts count), at most two at once; the log records job, address, status, bytes and outcome and has no place for a body."
+oracle = "conformance"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: over the job's rate or quota is refused (429); a policy that can't be read fails closed",
+  "apps/fetch-proxy/src/proxy.test.ts :: at most two reads of one job at once",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the rate per job and minute and the quota per job hold (refused attempts count); the log keeps no body",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.7"
+claim = "A starting job gets a fetch key sealed for the server with its policy assembled from data; the key never reaches the sandbox; the assistant's one tool and its guide name `alembic fetch`."
+oracle = "scenario"
+bound_to = [
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: a starting job gets a fetch key sealed for the server, its policy assembled from data; the sandbox never sees the key; the assistant is told about `alembic fetch`",
+]
+note = "agent-runtime-v3 §23 (C6)."

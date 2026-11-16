@@ -128,6 +128,11 @@ const JUSTIFIED: Record<string, string> = {
   // fetch goes to the operator's own gateway (a fixed URL from the settings, never from the request), which refuses any
   // call without a valid per-job key; from a sandbox, that key is the job's own, opened only for a running job there.
   "app/api/agent/ai/v1/messages/route.ts": "a sandbox, not a person; fetches the operator's gateway only, which needs a per-job key",
+  // The course assistant's web reads (C6, agent-runtime §23): the caller is a sandbox. The one fetch goes to the operator's
+  // own fetch proxy (a fixed URL from the settings), with the job's own key opened only for a running job there; the
+  // proxy reads the address only within the job's allowed hosts, checks every resolved address and every redirect, and
+  // refuses Alembic's own hosts and every private, loopback and metadata address.
+  "app/api/agent/fetch/route.ts": "a sandbox, not a person; fetches the operator's fetch proxy only, which needs the job's key and enforces its allowlist and address checks",
 };
 
 describe("entry points that make the server fetch (security loop r1, M5)", () => {
@@ -146,6 +151,7 @@ describe("entry points that make the server fetch (security loop r1, M5)", () =>
   it("[P5.S.6.b] the inventory of such entry points is pinned (a new one needs review)", () => {
     expect(REACHING).toEqual([
       "app/api/agent/ai/v1/messages/route.ts",
+      "app/api/agent/fetch/route.ts",
       // Hand to my computer (hand-out-v3 §3): the owner's own sources, by 60-second links the server makes itself.
       "app/api/hand-out/[packageId]/route.ts",
       "app/api/preview/route.ts",

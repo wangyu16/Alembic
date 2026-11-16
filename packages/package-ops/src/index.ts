@@ -38,6 +38,7 @@ export * from "./course-committer";
 export * from "./door-c";
 export * from "./course-create-v3";
 export * from "./gateway-keys";
+export * from "./fetch-keys";
 export * from "./publisher";
 export * from "./sql-queue-store";
 export * from "./sync-entry";
