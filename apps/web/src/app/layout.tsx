@@ -33,7 +33,15 @@ export const metadata: Metadata = {
   description:
     "An open educational resource ecosystem for STEM — raw course materials in, refined reusable OER out.",
   // The installed app (Door F, offline-v3.md "The installed app"): the Home Screen icon and name on an iPhone or iPad.
-  icons: { apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }] },
+  // Listing `icons` here replaces Next's automatic link for app/icon.svg, so the favicon is named too: the drop as
+  // SVG for browsers that take it, favicon.ico (16/32/48) for the rest.
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: { capable: true, title: "Alembic", statusBarStyle: "default" },
 };
 
