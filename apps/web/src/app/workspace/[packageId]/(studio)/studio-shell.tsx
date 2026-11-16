@@ -231,13 +231,13 @@ export function StudioShell(p: {
         </Link>
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-muted">
           {/* On a phone only the page you're on shows; the course is one tap away in the outline. */}
-          <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate font-serif text-[15px] text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
+          <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate py-0.5 font-serif text-[15px] leading-5 text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
           {here ? (
             <>
-              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate hover:text-accent md:inline" title={here.unit}>{here.unit}</a></> : null}
+              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate py-0.5 leading-5 hover:text-accent md:inline-block" title={here.unit}>{here.unit}</a></> : null}
               <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "xl:block"}`} />
               {inHistory ? (
-                <><a href={docHref(p.packageId, docPath!)} className="hidden truncate hover:text-accent sm:inline">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
+                <><a href={docHref(p.packageId, docPath!)} className="hidden truncate py-0.5 leading-5 hover:text-accent sm:inline-block">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
               ) : <span className="shrink-0 whitespace-nowrap text-ink">{here.label}</span>}
             </>
           ) : section ? (
