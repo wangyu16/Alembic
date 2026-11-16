@@ -228,19 +228,31 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
   return { ok: true, value: out };
 }
 
-export const EVENT_KINDS = ["message", "tool", "progress", "handover-note"] as const;
+/**
+ * The event kinds, the same list as the database's (agent_session_events.kind, migration 0069): extension-seams-v3 §3.
+ * A `question` event is a line in the activity log like any other; it raises no Needs-you item (the assistant asks
+ * through a hand-in's digest, §14.1).
+ */
+export const EVENT_KINDS = ["message", "tool", "progress", "question", "handover-note"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 const MAX_EVENT_BYTES = 64 * 1024;
+/** What a kind this build doesn't know may look like; it is kept as `progress` with `payload.kind`. */
+const FUTURE_KIND = /^[a-z][a-z0-9-]{0,39}$/;
 
-/** An event (§4.4). Questions come only in a hand-in's digest (§14.1), so `question` is not an event the agent posts. */
+/**
+ * An event (§4.4). A kind from a newer assistant than this build knows is stored as `progress` with its kind in
+ * `payload.kind`, never refused and never stored under a kind the database doesn't have.
+ */
 export function parseEvent(raw: unknown): ParseResult<{ kind: EventKind; payload: Record<string, unknown> }> {
   if (!isObj(raw)) return { ok: false, reason: "an event is { kind, payload }" };
   const kind = raw["kind"];
-  if (typeof kind !== "string" || !(EVENT_KINDS as readonly string[]).includes(kind)) return { ok: false, reason: `kind: one of ${EVENT_KINDS.join(", ")}` };
+  if (typeof kind !== "string" || !FUTURE_KIND.test(kind)) return { ok: false, reason: `kind: one of ${EVENT_KINDS.join(", ")} (or a newer kind: lowercase letters, digits and hyphens)` };
   const payload = raw["payload"] ?? {};
   if (!isObj(payload)) return { ok: false, reason: "payload: an object" };
-  if (bytes(JSON.stringify(payload)) > MAX_EVENT_BYTES) return { ok: false, reason: "payload: at most 64 KiB" };
-  return { ok: true, value: { kind: kind as EventKind, payload } };
+  const known = (EVENT_KINDS as readonly string[]).includes(kind);
+  const stored = known ? payload : { ...payload, kind };
+  if (bytes(JSON.stringify(stored)) > MAX_EVENT_BYTES) return { ok: false, reason: "payload: at most 64 KiB" };
+  return { ok: true, value: { kind: known ? (kind as EventKind) : "progress", payload: stored } };
 }
 
 /** The text a `.jsonl` append writes, when the log is still the version it was read at (else null: stale). */

@@ -95,9 +95,15 @@ describe("reading the agent's hand-in (agent-runtime §11, §14, §15)", () => {
     ]) expect(parseDigest({ questions: [{ ...q, ...bad }] }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false);
   });
 
-  it("[K1.40] events: a closed list of kinds (no questions, no approvals), payloads at most 64 KiB", () => {
+  it("[K1.40] events: the database's kinds; a newer kind is kept as progress (never an approval); payloads at most 64 KiB", () => {
     expect(parseEvent({ kind: "progress", payload: { text: "Reading chapter 6" } }).ok).toBe(true);
-    for (const kind of ["question", "approve", "publish", "both-changed"]) expect(parseEvent({ kind, payload: {} }).ok).toBe(false);
+    // [ES-7] The kinds are the database's (question included); a newer kind is kept as progress with payload.kind,
+    // never refused and never stored under a kind the database lacks (extension-seams-v3 §3).
+    expect(parseEvent({ kind: "question", payload: { text: "Which?" } })).toEqual({ ok: true, value: { kind: "question", payload: { text: "Which?" } } });
+    for (const kind of ["approve", "publish", "both-changed"]) {
+      expect(parseEvent({ kind, payload: { text: "x" } })).toEqual({ ok: true, value: { kind: "progress", payload: { text: "x", kind } } });
+    }
+    for (const kind of ["", "Approve", "a b", "x".repeat(41), 7]) expect(parseEvent({ kind, payload: {} }).ok).toBe(false);
     expect(parseEvent({ kind: "message", payload: { t: "x".repeat(70_000) } }).ok).toBe(false);
   });
 

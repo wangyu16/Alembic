@@ -161,9 +161,17 @@ describe("the agent endpoints (agent-runtime §2, §4, §14, §15)", () => {
     expect(await handIn(c, { changesetId: "cs-log-0002", appends: [{ path: "private/coursewerk/LOG.jsonl", baseVersion: sha("old"), append: "x" }] })).toMatchObject({ status: 409, body: { status: "refused" } });
   });
 
-  it("[K1.41] events: no questions or approvals, at most 120 a minute; a paused session takes no hand-in", async () => {
+  it("[K1.41] events: a question or a newer kind is only a log line (never a Needs-you item or an approval), at most 120 a minute; a paused session takes no hand-in", async () => {
     const c = await ctx();
-    expect((await postEvent(c, { kind: "question", payload: {} })).status).toBe(400);
+    // [ES-7] extension-seams-v3 §3: the database's kinds (question included); a newer kind is kept as progress.
+    const items = async () => (await db.query<{ n: number }>(`select count(*)::int as n from public.needs_you`)).rows[0]!.n;
+    const before = await items();
+    expect((await postEvent(c, { kind: "question", payload: { text: "Which?" } })).status).toBe(201);
+    expect((await postEvent(c, { kind: "approve", payload: { text: "x" } })).status).toBe(201);
+    const last = await db.query<{ kind: string; payload: { kind?: string } }>(`select kind, payload from public.agent_session_events where session_id = $1 order by seq desc limit 2`, [SESSION]);
+    expect(last.rows.map((r) => [r.kind, r.payload.kind ?? null])).toEqual([["progress", "approve"], ["question", null]]);
+    expect(await items()).toBe(before);
+    expect((await postEvent(c, { kind: "Not A Kind", payload: {} })).status).toBe(400);
     expect((await postEvent(c, { kind: "progress", payload: { text: "Reading chapter 6" } })).status).toBe(201);
     await db.query(`insert into public.agent_session_events (session_id, kind) select $1, 'tool' from generate_series(1, 130)`, [SESSION]);
     expect((await postEvent(c, { kind: "progress", payload: {} })).status).toBe(429);
