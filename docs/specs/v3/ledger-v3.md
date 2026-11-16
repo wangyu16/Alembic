@@ -203,6 +203,19 @@ demo budget for try mode). Quick asks hold and capture on the asker's
 account. The **existing `ai.ts` governor path is removed** for every AI call
 that moves to the ledger: its rate-limit and budget checks fail open (L-18).
 
+### 4.1 `ai_jobs.kind` is a billing class, never a task kind (2026-11-16)
+
+`ai_jobs.kind` (`request`, `automatic`, `checkpoint`, `deputy-draft`,
+`quick-ask`, `try`) says **who pays and under which rules** (§3.3, §3.4,
+§4, §11): it is a billing class. It never names what the work is. A new
+task (a ready-made task of the course type, a task an add-on brings, a new
+Needs-you action that starts a job) maps to an **existing** billing class,
+usually `request` (the person who starts it pays) or `automatic` (the
+course allowance pays); it never adds a value to this list. What the task
+is lives on the job (`agent_jobs.task_id`, `task_source`, migration 0099;
+extension-seams-v3 §2). A new billing class is a ledger change (new payer
+rules, new claims here), never a side effect of a new task.
+
 ## 5. Units (A-4)
 
 One credit has a price in USD (`credit_prices(version, usd_per_credit,

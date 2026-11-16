@@ -8,6 +8,24 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 
 
+## 2026-11-16 — Extension seams: kinds, tasks and sizes as data
+
+Owner (2026-11-16): add-ons, Coursewerk revisions and display changes must plug in additively. Decisions
+(docs/specs/v3/extension-seams-v3.md, migration 0099):
+
+- **Needs-you kinds are rows, not lists.** `needs_you.kind` references `needs_you_kinds` instead of a CHECK list (the
+  additive option: a new kind is an insert, no constraint rewrite). A kind without a decider is the owner's or
+  deputy's; unknown kinds get a generic card. This also closed a hole: a kind missing from `needs_you_answer`'s list
+  was any member's.
+- **`method-version` is legacy.** The course type's update offer is kind `update`, decided by owner and deputy, per the
+  owner's 2026-11-05 decision (course-type-upgrades.md), which supersedes design §2.2/§5.8 "owner-only".
+  `method-version` stays registered, owner-only, never raised, so no meaning changes.
+- **One rank order** (design §6.3): the checkpoint and the email had drifted; the registry's order is now both.
+- **A ready-made task is recorded by id** (`agent_jobs.task_id`, `task_source`); its title isn't recovered from the
+  request text. Sizes are one table; an unknown size is refused, not read as `small`.
+- **Agent event kinds** equal the database's; a newer kind is stored as `progress` with `payload.kind`.
+- **`ai_jobs.kind` is a billing class**; a new task maps to an existing one (ledger-v3 §4.1).
+
 ## 2026-11-13 — Door C, the rest: snapshot before restore, leaks by place, public edits brought in at Publish
 
 Spec: [specs/v3/door-c-v3.md](specs/v3/door-c-v3.md) (S1 / B1).
