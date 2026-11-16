@@ -57,3 +57,7 @@ Status: **approved by the owner 2026-11-05** (owner and deputy start updates, as
 - **Buttons:** Needs you shows *Start the update* with the size's usual cost and *Not now*; the assistant panel shows
   the ready-made tasks the person may start (`assistant/task-shortcuts.tsx`, `startTaskAction`), folded under the
   request form. Starting the offered task answers the offer.
+- **Task identity (2026-11-16, extension-seams-v3 §2):** a job started from a ready-made task records
+  `agent_jobs.task_id` and `task_source = 'type'`; the panel names it from the definition by id (older jobs by their
+  request). The offer is kind `update`, decided by owner and deputy (registry `NEEDS_YOU_KINDS`); the design's
+  `method-version` kind is never raised.

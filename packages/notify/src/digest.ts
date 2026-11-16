@@ -6,45 +6,37 @@
  * that's true. Simple items get a one-click link that opens a confirmation
  * page (see action-token.ts). Educator language only.
  */
+import { isKnownNeedsYouKind, needsYouKind, NEEDS_YOU_KINDS, NEEDS_YOU_UNKNOWN, type NeedsYouKind } from "@alembic/package-contract";
 import { esc, type Email } from "./mailer";
 
 export const DIGEST_CAP = 10;
 
-export type NeedsYouKind =
-  | "approve" | "question" | "to-confirm" | "problem" | "review" | "edited-elsewhere"
-  | "both-changed" | "suggestion" | "update" | "ready" | "credit" | "method-version" | "reconnect";
+// The kinds, their labels and ranks come from the one registry (package-contract needs-you-kinds.ts,
+// extension-seams-v3 §1); these names stay for the callers that use them.
+export type { NeedsYouKind };
 
-export const NEEDS_YOU_RANK: Record<NeedsYouKind, number> = {
-  approve: 0,
-  problem: 1, "both-changed": 1, reconnect: 1, credit: 1,
-  question: 2, "to-confirm": 2,
-  review: 3, "edited-elsewhere": 3, suggestion: 3, update: 3, ready: 3, "method-version": 3,
-};
+export const NEEDS_YOU_RANK = Object.fromEntries(NEEDS_YOU_KINDS.map((k) => [k.id, k.rank])) as Record<NeedsYouKind, number>;
 
-export const NEEDS_YOU_LABEL: Record<NeedsYouKind, string> = {
-  approve: "Approve",
-  question: "Question from the assistant",
-  "to-confirm": "Please confirm",
-  problem: "Problem to fix",
-  review: "Ready for your review",
-  "edited-elsewhere": "Changed outside Alembic",
-  "both-changed": "Two versions to choose between",
-  suggestion: "Suggestion",
-  update: "Update available",
-  ready: "Ready to publish",
-  credit: "AI credit running low",
-  "method-version": "Course checks can be updated",
-  reconnect: "Reconnect your GitHub account",
-};
+export const NEEDS_YOU_LABEL = Object.fromEntries(NEEDS_YOU_KINDS.map((k) => [k.id, k.label])) as Record<NeedsYouKind, string>;
+
+/** A kind's rank, any kind (an unknown one ranks as information). */
+export const rankOfKind = (kind: string): number => needsYouKind(kind).rank;
+
+/** A kind's label: the registry's, else the label the database gave (a kind added as data), else the generic one. */
+export const labelOfKind = (kind: string, dbLabel?: string | null): string =>
+  isKnownNeedsYouKind(kind) ? needsYouKind(kind).label : dbLabel?.trim() || NEEDS_YOU_UNKNOWN.label;
 
 /** Kinds that can be answered in one step from the email, and that step. */
-export const ONE_CLICK: Partial<Record<NeedsYouKind, { action: string; label: string }>> = {
+export const ONE_CLICK: Partial<Record<string, { action: string; label: string }>> = {
   "to-confirm": { action: "confirm", label: "Confirm" },
 };
 
 export interface DigestItem {
   id: string;
-  kind: NeedsYouKind;
+  /** Any kind: one this code doesn't know gets the generic label and no one-click link. */
+  kind: NeedsYouKind | (string & {});
+  /** The database's label for the kind (needs_you_kinds), used when this code doesn't know the kind. */
+  label?: string;
   chapter: string | null;
   title?: string;
   createdAt: string;
@@ -74,7 +66,7 @@ interface Ranked { course: DigestCourse; item: DigestItem }
 export function rankItems(courses: DigestCourse[]): Ranked[] {
   return courses
     .flatMap((course) => course.items.map((item) => ({ course, item })))
-    .sort((a, b) => NEEDS_YOU_RANK[a.item.kind] - NEEDS_YOU_RANK[b.item.kind] || a.item.createdAt.localeCompare(b.item.createdAt));
+    .sort((a, b) => rankOfKind(a.item.kind) - rankOfKind(b.item.kind) || a.item.createdAt.localeCompare(b.item.createdAt));
 }
 
 export function buildDigest(input: DigestInput): Email {
@@ -108,8 +100,9 @@ export function buildDigest(input: DigestInput): Email {
       if (chapter) { text.push(`  ${chapter}`); html.push(`<h3 style="font-size:14px">${esc(chapter)}</h3>`); }
       html.push("<ul>");
       for (const item of items) {
-        const line = item.title ? `${NEEDS_YOU_LABEL[item.kind]}: ${item.title}` : NEEDS_YOU_LABEL[item.kind];
-        const one = item.canDecide === false ? undefined : ONE_CLICK[item.kind];
+        const label = labelOfKind(item.kind, item.label);
+        const line = item.title ? `${label}: ${item.title}` : label;
+        const one = item.canDecide === false || !isKnownNeedsYouKind(item.kind) ? undefined : ONE_CLICK[item.kind];
         const link = one ? input.actionLink(item, one.action) : null;
         text.push(`  - ${line}${link ? ` (${one!.label}: ${link})` : ""}`);
         html.push(`<li>${esc(line)}${link ? ` — <a href="${esc(link)}">${esc(one!.label)}</a>` : ""}</li>`);

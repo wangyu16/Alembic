@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { NEEDS_YOU_LABEL, NEEDS_YOU_RANK, type NeedsYouKind } from "@alembic/notify";
-import { readyTaskTitle } from "@alembic/package-contract";
+import { labelOfKind } from "@alembic/notify";
+import { genericChoices, isKnownNeedsYouKind, jobTaskTitle, mayDecideKind, needsYouKind, rendersGeneric } from "@alembic/package-contract";
 import { retireOldOffers } from "@/lib/update-offer";
 import { LocalTime } from "@/lib/local-time";
 import { directDb } from "@/lib/db";
@@ -25,15 +25,13 @@ import { JOB_SIZES } from "../assistant/sizes";
 const updateCost = (size: string | undefined) => { const s = JOB_SIZES.find((x) => x.id === size); return s ? `${s.usually}; at most ${s.hold} credits` : ""; };
 
 /** Suggestions from other teachers sit with the owner's own decisions, not at the bottom (blind round A M3). */
-const rankOf = (i: { kind: NeedsYouKind; payload: { from?: string } | null }) => (i.kind === "suggestion" && i.payload?.from === "adopter" ? NEEDS_YOU_RANK.approve : NEEDS_YOU_RANK[i.kind]);
+const rankOf = (i: { kind: string; payload: { from?: string } | null }) => (i.kind === "suggestion" && i.payload?.from === "adopter" ? needsYouKind("approve").rank : needsYouKind(i.kind).rank);
 const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.length <= 3 ? n.join(", ") : `${n.slice(0, 3).join(", ")} and ${n.length - 3} more`; };
 
-/** Kinds only the owner (or deputy) decides — mirrors needs_you_answer. */
-const OWNER_KINDS = new Set(["approve", "to-confirm", "suggestion", "update", "method-version", "reconnect", "ready"]);
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed", "edited-elsewhere"]);
 
-interface Item { id: string; kind: NeedsYouKind; chapter: string | null; target_path?: string | null; payload: { title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -56,8 +54,8 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     .eq("package_id", packageId)
     .in("state", ["waiting", "shown"]);
   // An update already waiting or running: the offer points to it instead of starting another (round U, 2).
-  const { data: activeJobs } = await supabase.from("agent_jobs").select("task").eq("package_id", packageId).in("status", ["starting", "running"]).limit(3);
-  const updateUnderWay = ((activeJobs ?? []) as Array<{ task: string }>).some((j) => readyTaskTitle(j.task) !== null);
+  const { data: activeJobs } = await supabase.from("agent_jobs").select("task, task_id, task_source").eq("package_id", packageId).in("status", ["starting", "running"]).limit(3);
+  const updateUnderWay = ((activeJobs ?? []) as Array<{ task: string; task_id?: string | null; task_source?: string | null }>).some((j) => jobTaskTitle(j) !== null);
   // At most one offer of the course type's update shows, the newest (a guard, should one not be retired yet).
   const offers = ((data ?? []) as Item[]).filter((i) => i.kind === "update" && i.payload?.from === "course-type").sort((a, b) => b.created_at.localeCompare(a.created_at));
   const items = ((data ?? []) as Item[])
@@ -87,6 +85,13 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
   // Stored texts read plainly when shown (final spot-check 1, 6): "your computer" for its owner, old items included.
   const owners = items.some((i) => /computer/i.test(`${i.payload?.title ?? ""} ${i.payload?.detail ?? ""}`)) ? await computerOwners(packageId) : [];
   const shownAs = { chapters, owners, viewerId: user.id };
+  // A kind this build doesn't know (added as data, e.g. by an add-on) reads by the database's name for it (extension-seams-v3 §1).
+  const unknownKinds = [...new Set(items.map((i) => i.kind).filter((k) => !isKnownNeedsYouKind(k)))];
+  const dbLabels = new Map<string, string>();
+  if (unknownKinds.length) {
+    const { data: kinds } = await supabase.from("needs_you_kinds").select("id, label").in("id", unknownKinds);
+    for (const k of (kinds ?? []) as Array<{ id: string; label: string }>) dbLabels.set(k.id, k.label);
+  }
   const groups = new Map<string, Item[]>();
   for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
@@ -99,15 +104,20 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     const title = stored === undefined ? undefined
       : i.kind === "both-changed" && i.payload?.path && /^Two (versions of|changes to)\b/.test(stored) ? `Two versions of “${pageName(i.payload.path, chapters)}”`
       : itemText(computerForViewer(stored, i.payload as { computer?: unknown; computerOwner?: unknown }, user.id), shownAs);
-    const canAct = decides || !OWNER_KINDS.has(i.kind);
+    // Who may answer it comes from the kind registry; a kind it doesn't know is the owner's or deputy's.
+    const canAct = mayDecideKind(i.kind, role as string);
+    // A kind this build doesn't know, or a newer payload than it reads: the generic card (title, detail, choices).
+    const generic = rendersGeneric(i.kind, i.payload);
+    const label = labelOfKind(i.kind, dbLabels.get(i.kind));
     return (
       <>
       {/* Updates read by their own titles (blind round 3 P4): the original's news, or the course's checks. */}
-      {i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
+      {generic ? <p><span className="font-medium">{label}</span>{title ? `: ${title}` : ""}</p>
+        : i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
         // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
         : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
-        : <p><span className="font-medium">{NEEDS_YOU_LABEL[i.kind]}</span>{title ? `: ${title}` : ""}</p>}
-      {i.kind === "update" && i.payload?.from === "course-type"
+        : <p><span className="font-medium">{label}</span>{title ? `: ${title}` : ""}</p>}
+      {!generic && i.kind === "update" && i.payload?.from === "course-type"
         ? <div className="mt-1 space-y-1 text-muted">
             {/* D5 in a teacher's words (blind read 2): what improves, optional, what it costs and why, and what if ignored. */}
             <p>The assistant has a newer version of the checks it runs on courses like this one. Updating lets it read your course again with them, so its checks and suggestions follow the newer version.</p>
@@ -120,7 +130,19 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
         // The pages by their titles, never file paths (blind round A M3).
         <p className="mt-1 text-muted">For {listOf(i.payload.paths.map((p) => pageName(p, chapters)))}.</p>
       ) : null}
-      {i.kind === "question" && i.payload?.digest && i.payload.questions ? (
+      {generic ? (
+        // The generic card (extension-seams-v3 §1): the item's own choices (or OK), answered as {choice}; the server
+        // checks the choice against the item again.
+        !canAct ? <p className="mt-1 text-muted">Waiting for the course owner.</p> : (
+          <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2" data-testid="generic-item">
+            <input type="hidden" name="packageId" value={packageId} />
+            <input type="hidden" name="id" value={i.id} />
+            {genericChoices(i.payload).map((c, k) => (
+              <button key={c} name="choice" value={c} className={k === 0 ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"}>{c}</button>
+            ))}
+          </form>
+        )
+      ) : i.kind === "question" && i.payload?.digest && i.payload.questions ? (
         <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
       ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
         <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />

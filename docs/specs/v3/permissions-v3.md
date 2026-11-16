@@ -221,3 +221,18 @@ package. Built and tested on PGlite and the testing project first.
 > - Invitations are matched on GitHub's numeric user id
 >   (`course_invitations.invitee_github_id`, against `auth.identities`),
 >   never on the login.
+
+> **Amended 2026-11-16 (extension seams, migration 0099; extension-seams-v3 §1):**
+> - Who answers a Needs-you item is read from `needs_you_kinds.decider`
+>   (`member` | `lead` = owner or deputy | `owner`), seeded from
+>   package-contract `NEEDS_YOU_KINDS`. A kind without a decider is the
+>   owner's or deputy's (fail closed; before, a kind missing from
+>   needs_you_answer's list was any member's). Deciders of the 13 existing
+>   kinds are unchanged.
+> - **Course-type updates:** design §2.2 "Take a new Coursewerk version:
+>   owner" and §5.8 "owner-only" are superseded by the owner's decision of
+>   2026-11-05 (course-type-upgrades.md: "the owner and deputy start
+>   updates"); the offer is kind `update` (`payload.from = "course-type"`),
+>   decider `lead`, as matrix row `update.take`. The design's separate
+>   `method-version` kind is never raised; it stays registered, owner-only,
+>   so its meaning doesn't change.

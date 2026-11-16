@@ -3,7 +3,7 @@
 import type { DigestQuestion } from "@alembic/package-ops";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { can, type Role } from "@alembic/package-contract";
+import { can, genericAnswer, rendersGeneric, type Role } from "@alembic/package-contract";
 import { MAX_STATUS_PATHS, parseCourseOp, relicenceCheck } from "@alembic/package-ops";
 import { normalizePath } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -17,8 +17,20 @@ export async function answerItemAction(formData: FormData): Promise<void> {
   const packageId = String(formData.get("packageId") ?? "");
   const id = String(formData.get("id") ?? "");
   // The kind comes from the item itself, never from the form.
-  const { data: item } = await supabase.from("needs_you").select("kind").eq("id", id).eq("package_id", packageId).maybeSingle();
+  const { data: item } = await supabase.from("needs_you").select("kind, payload").eq("id", id).eq("package_id", packageId).maybeSingle();
   const kind = item?.kind as string | undefined;
+  const payload = (item as { payload?: { v?: unknown; choices?: unknown } | null } | null)?.payload ?? null;
+  // A kind this build doesn't know (or a newer payload): the generic card's {choice}, one of the item's own choices,
+  // checked here and again in needs_you_answer. Never dropped silently: a refusal says why (extension-seams-v3 §1).
+  if (kind && rendersGeneric(kind, payload)) {
+    const back = (m: string) => redirect(`/workspace/${packageId}/needs-you?m=${encodeURIComponent(m)}`);
+    const generic = genericAnswer(payload, String(formData.get("choice") ?? ""));
+    if (!generic) return back("That answer isn't one of the choices.");
+    const { error } = await supabase.rpc("needs_you_answer", { p_id: id, p_answer: generic });
+    if (error) return back(error.message.slice(0, 200));
+    revalidatePath(`/workspace/${packageId}/needs-you`);
+    return;
+  }
   let answer: Record<string, unknown>;
   if (kind === "question") {
     const text = String(formData.get("text") ?? "").trim().slice(0, 2000);

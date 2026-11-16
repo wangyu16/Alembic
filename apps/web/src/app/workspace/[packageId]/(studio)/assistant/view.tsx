@@ -1,7 +1,7 @@
 import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { assistantReleaseFor, can, DEFAULT_SITE_TYPE, readyTaskTitle, tasksFor, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, can, DEFAULT_SITE_TYPE, jobTaskTitle, tasksFor, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -14,7 +14,7 @@ import { pageName } from "@/lib/page-name";
 import { openHandout } from "@/lib/handout";
 import { Since } from "../handout-banner";
 
-type Job = { id: string; task: string; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
+type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
 const STATUS: Record<string, string> = {
   starting: "Getting ready…", running: "Working…", done: "Finished", failed: "Didn't finish", cancelled: "Stopped", paused: "Paused",
 };
@@ -33,7 +33,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const mayAsk = can(role as Role, "agent.talk");
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
     supabase.from("packages").select("title").eq("id", packageId).maybeSingle(),
-    supabase.from("agent_jobs").select("id, task, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
+    supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
   const jobs = (jobRows ?? []) as Job[];
@@ -88,7 +88,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
             <h2 className={`font-medium ${recent.status === "done" ? "text-ok" : "text-muted"}`}>{STATUS[recent.status] ?? recent.status}</h2>
             <span className="text-xs text-muted"><LocalTime at={recent.ended_at!} />{recent.settled_at ? ` · ${Number(recent.spent_credits).toFixed(1)} credits` : " · credit being settled"}{landed(recent.id) ? ` · ${landed(recent.id)} change${landed(recent.id) === 1 ? "" : "s"} saved` : ""}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent.task)}</p>
+          <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent)}</p>
           {recent.summary ? <ReportText className="mt-2 text-sm" text={recent.summary} /> : null}
         </section>
       ) : null}
@@ -98,7 +98,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
             <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}</h2>
             <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
           </div>
-          <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live.task)}</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live)}</p>
           {waiting ? <p className="mt-1 text-sm text-muted">The assistant is finishing other work first; this starts as soon as it is free. Nothing is spent while it waits.</p> : null}
           {(events ?? []).length ? (
             <ol className="mt-3 space-y-1 text-sm text-muted" data-testid="assistant-progress">
@@ -137,7 +137,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
                   <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
                   <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {j.settled_at ? `${Number(j.spent_credits).toFixed(1)} credits` : "credit being settled (a few minutes)"}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
                 </div>
-                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j.task)}</p>
+                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j)}</p>
                 {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
               </li>
             ))}
@@ -151,4 +151,5 @@ export async function AssistantView({ packageId, message, panel = false, from = 
 
 /** A request as the person wrote it, with its scope line in words (the page's file stays for the assistant only). */
 // A ready-made task shows its title (its instruction is the course type's, not the person's words: round U, 1).
-const shownTask = (t: string) => { const title = readyTaskTitle(t); return title ? `${title} (a ready-made task)` : t.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };
+/** A ready-made task by its recorded identity (extension-seams-v3 §2; older jobs by their request), else the request. */
+const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">) => { const title = jobTaskTitle(j); return title ? `${title} (a ready-made task)` : j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };

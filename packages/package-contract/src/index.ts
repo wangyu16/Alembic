@@ -26,3 +26,5 @@ export * from "./profile";
 export * from "./files";
 export * from "./site-type";
 export * from "./asset-about";
+export * from "./needs-you-kinds";
+export * from "./task-sizes";

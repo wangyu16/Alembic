@@ -6,9 +6,9 @@
  */
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { taskSize } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { addOriginalChapter, acceptSuggestion, combineWithAssistant, declineSuggestion, keepMine, muteSuggestions, sendSuggestion, takeUpdates, withdrawSuggestion, type Decision } from "@/lib/upstream";
-import { JOB_SIZES } from "../assistant/sizes";
 import { checkUserRateLimit } from "@/lib/rate-limit-server";
 
 async function signedIn(): Promise<string> {
@@ -33,7 +33,8 @@ export async function decideUpdateAction(packageId: string, what: "take" | "keep
   const actor = await signedIn();
   const to = `/workspace/${packageId}/sharing`;
   const keys = keysOf(form);
-  const hold = (size: string) => JOB_SIZES.find((s) => s.id === size)?.hold ?? JOB_SIZES[0].hold;
+  // One size table; an unknown size is an error, never the smallest (extension-seams-v3 §2).
+  const hold = (size: string) => { const s = taskSize(size); if (!s) throw new Error(`unknown task size: ${size}`); return s.hold; };
   // Per-page choices where both changed the same passage (`c:<key>`), and the page version they were made on (`v:<key>`).
   const choices: Record<string, "ours" | "theirs"> = {};
   const previewed: Record<string, string> = {};

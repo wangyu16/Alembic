@@ -48,6 +48,21 @@ describe("buildDigest", () => {
   });
 });
 
+describe("[ES-10] a kind the email doesn't know (extension-seams-v3 §1)", () => {
+  it("[ES-10a] reads by the database's label, else a generic one; never 'undefined'; no one-click link; ranked as information", () => {
+    const e = buildDigest(base([{ title: "Chem", url: "https://c", items: [
+      { id: "x", kind: "addon-check", chapter: null, title: "Look at this", createdAt: "2026-10-19T00:00:00Z" },
+      { id: "y", kind: "addon-other", label: "A check from an add-on", chapter: null, createdAt: "2026-10-19T00:00:00Z" },
+      item("a", "approve", null, "Plan"),
+    ] }]));
+    expect(e.text).toContain("Needs your decision: Look at this");
+    expect(e.text).toContain("A check from an add-on");
+    expect(e.text + e.html).not.toMatch(/undefined/);
+    expect(e.text).not.toContain("act?i=x");
+    expect(e.text.indexOf("Approve: Plan")).toBeLessThan(e.text.indexOf("Needs your decision"));
+  });
+});
+
 describe("buildInvitation", () => {
   it("names the inviter and course, links to accept, and is sent once per invitation", () => {
     const e = buildInvitation({ invitationId: "inv1", to: "b@example.org", inviterName: "Ada", courseTitle: "Chem <1>", role: "co-author", acceptUrl: "https://a/accept?t=x", expiresAt: new Date("2026-11-10T00:00:00Z") });

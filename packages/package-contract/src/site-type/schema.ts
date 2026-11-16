@@ -8,6 +8,7 @@
  * applies it.
  */
 import { z } from "zod";
+import { TASK_SIZE_IDS } from "../task-sizes";
 
 export const SITE_TYPE_SCHEMA = "alembic.site-type/1";
 
@@ -62,7 +63,8 @@ const TaskDef = z.object({
   title: Label,
   summary: z.string().min(1).max(200),
   instruction: z.string().min(1).max(4000),
-  size: z.enum(["small", "chapter", "large"]),
+  // One size table for every task (task-sizes.ts, extension-seams-v3 §2).
+  size: z.enum(TASK_SIZE_IDS),
   /** Who may start it: any editor (the default) or the owner and deputy. */
   who: z.enum(["editor", "lead"]).optional(),
   offer: z.boolean().optional(),

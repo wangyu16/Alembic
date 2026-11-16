@@ -14,7 +14,7 @@
  * - The payload carries only kind words, the course title and an in-app
  *   address: never course text, a file name or a path (the lock screen is public).
  */
-import type { NeedsYouKind } from "./digest";
+import { needsYouKind, NEEDS_YOU_KINDS, type NeedsYouKind } from "@alembic/package-contract";
 
 export const PUSH_MIN_GAP_MS = 60 * 60_000;
 export const QUIET_FROM_HOUR = 21;
@@ -22,27 +22,16 @@ export const QUIET_UNTIL_HOUR = 7;
 /** The longest course title a notification shows. */
 export const PUSH_TITLE_MAX = 80;
 
-/** What one item says on a lock screen when it is the only one: the kind, never its text. */
-export const PUSH_KIND_WORDS: Record<NeedsYouKind, string> = {
-  approve: "something to approve",
-  question: "a question from the assistant",
-  "to-confirm": "something to confirm",
-  problem: "a problem to fix",
-  review: "something ready for your review",
-  "edited-elsewhere": "a page changed outside Alembic",
-  "both-changed": "two versions to choose between",
-  suggestion: "a suggestion",
-  update: "an update available",
-  ready: "ready to publish",
-  credit: "AI credit running low",
-  "method-version": "course checks that can be updated",
-  reconnect: "please reconnect your GitHub account",
-};
+/** What one item says on a lock screen when it is the only one: the kind, never its text (from the registry). */
+export const PUSH_KIND_WORDS = Object.fromEntries(NEEDS_YOU_KINDS.map((k) => [k.id, k.pushWords])) as Record<NeedsYouKind, string>;
+
+/** Any kind's words; a kind this code doesn't know says only "something that needs you", never undefined. */
+export const pushWordsOf = (kind: string): string => needsYouKind(kind).pushWords;
 
 export type PushEvent =
   | {
       source: "item";
-      kind: NeedsYouKind;
+      kind: NeedsYouKind | (string & {});
       /** When the item was raised (ISO). */
       at: string;
       /** The item names this person (rather than everyone on the course). */
@@ -161,7 +150,7 @@ export function pushWords(events: PushEvent[]): { body: string; panel: "needs-yo
   const items = events.filter((e): e is Extract<PushEvent, { source: "item" }> => e.source === "item");
   const jobs = events.filter((e): e is Extract<PushEvent, { source: "job" }> => e.source === "job");
   const parts: string[] = [];
-  if (items.length === 1) parts.push(PUSH_KIND_WORDS[items[0]!.kind]);
+  if (items.length === 1) parts.push(pushWordsOf(items[0]!.kind));
   else if (items.length > 1) parts.push(`${items.length} things need you`);
   if (jobs.length) parts.push(jobs.some((j) => j.status === "done") ? "the assistant finished" : "the assistant couldn't finish");
   return { body: parts.join(" · "), panel: items.length ? "needs-you" : "assistant" };

@@ -27,6 +27,11 @@ describe("what a notification says", () => {
     expect(send[0]!.through).toBe("2026-10-20T14:50:00Z");
   });
 
+  it("[ES-10b] a kind this build doesn't know says only 'something that needs you' (never undefined)", () => {
+    const { send } = plan([course([{ source: "item", kind: "addon-check", at: "2026-10-20T14:50:00Z", addressedToMe: true, canDecide: true }])]);
+    expect(send[0]!.payload.body).toBe("something that needs you");
+  });
+
   it("several items are bundled: 'N things need you'", () => {
     const { send } = plan([course([item("2026-10-20T14:00:00Z", "approve"), item("2026-10-20T14:10:00Z", "problem"), item("2026-10-20T14:20:00Z")])]);
     expect(send.map((s) => s.payload.body)).toEqual(["3 things need you"]);

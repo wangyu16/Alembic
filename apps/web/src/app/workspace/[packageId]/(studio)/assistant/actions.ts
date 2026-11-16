@@ -1,10 +1,10 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { can, tasksFor, taskRequest, type Role } from "@alembic/package-contract";
+import { can, tasksFor, taskRequest, taskSize, typeTaskIdentity, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
-import { JOB_SIZES, MAX_TASK } from "./sizes";
+import { MAX_TASK } from "./sizes";
 import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
@@ -28,9 +28,11 @@ async function editor(packageId: string) {
 export async function startAssistantAction(formData: FormData): Promise<void> {
   const packageId = String(formData.get("packageId") ?? "");
   const task = String(formData.get("task") ?? "").trim();
-  const size = JOB_SIZES.find((s) => s.id === formData.get("size")) ?? JOB_SIZES[0];
+  const size = taskSize(formData.get("size"));
   const { user, ok } = await editor(packageId);
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
+  // An unknown size is refused, never read as the smallest (extension-seams-v3 §2).
+  if (!size) return back(packageId, "Choose a size for the request.");
   if (!task) return back(packageId, "Say what the assistant should do.");
   if (task.length > MAX_TASK) return back(packageId, `Please keep the request under ${MAX_TASK} characters.`);
   // The scope chip (workspace UI v3 §5): the request carries where it may work, in words and with the page's file.
@@ -62,8 +64,10 @@ export async function startTaskAction(formData: FormData): Promise<void> {
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
   const task = tasksFor(role).find((t) => t.id === formData.get("task"));
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
-  const size = JOB_SIZES.find((s) => s.id === task.size) ?? JOB_SIZES[0];
-  const refused = await queueJob(packageId, user.id, taskRequest(task), size.hold);
+  const size = taskSize(task.size);
+  if (!size) return back(packageId, "That task's size isn't one Alembic knows, so it wasn't started.", from);
+  // The job records which task it is (agent_jobs.task_id/task_source), so it is named by the task, not by its text.
+  const refused = await queueJob(packageId, user.id, taskRequest(task), size.hold, typeTaskIdentity(task));
   if (refused) return back(packageId, refused, from);
   // The update's offer stays until the course records the release (it then goes by itself); while the job waits or
   // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).

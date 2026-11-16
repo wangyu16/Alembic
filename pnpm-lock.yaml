@@ -246,7 +246,11 @@ importers:
         specifier: workspace:*
         version: link:../package-contract
 
-  packages/notify: {}
+  packages/notify:
+    dependencies:
+      '@alembic/package-contract':
+        specifier: workspace:*
+        version: link:../package-contract
 
   packages/package-contract:
     dependencies:

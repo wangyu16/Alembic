@@ -54,3 +54,20 @@ describe("the course type's tasks (contract draft 14)", () => {
     expect(readyTaskTitle("Task from the course type: x")).toBeNull();
   });
 });
+
+describe("[ES-9] a job's ready-made task by its recorded identity (extension-seams-v3 §2)", () => {
+  it("[ES-9a] named from the task by id; an old job (no id) from its request; a typed request is none", async () => {
+    const { jobTaskTitle, typeTaskIdentity } = await import(".");
+    const r = withTasks([upgrade, check]);
+    if (!r.ok) throw new Error(r.problems.join());
+    expect(typeTaskIdentity(upgrade as never)).toEqual({ taskId: "upgrade", source: "type" });
+    // By id, even when the request text says nothing of it.
+    expect(jobTaskTitle({ task: "anything", task_id: "check", task_source: "type" }, r.def)).toBe("Check a chapter");
+    // Old rows: the request as taskRequest wrote it.
+    expect(jobTaskTitle({ task: taskRequest(upgrade as never) }, r.def)).toBe("Bring this course up to date");
+    expect(jobTaskTitle({ task: "Fix the typo in 5.2", task_id: null, task_source: null }, r.def)).toBeNull();
+    // A task the definition no longer has, or an add-on's: still a ready-made task, never a typed request.
+    expect(jobTaskTitle({ task: "x", task_id: "gone", task_source: "type" }, r.def)).toBe("A ready-made task");
+    expect(jobTaskTitle({ task: "x", task_id: "lint", task_source: "addon" }, r.def)).toBe("A ready-made task");
+  });
+});
