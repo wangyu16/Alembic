@@ -233,7 +233,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
       {role === "owner" ? (
         <HandoutPanel packageId={packageId} out={handout ? { at: handout.at, returning: handout.state === "returning" } : null}
-          lateOk={lastOut?.state === "taken-back" || lastOut?.state === "back"} maxBytes={HANDOUT_LIMITS.zipBytes} maxLabel="100 MB"
+          lateOk={lastOut?.state === "taken-back" || lastOut?.state === "back" ? lastOut.state : null} maxBytes={HANDOUT_LIMITS.zipBytes} maxLabel="100 MB"
           takeBack={takeBackAction.bind(null, packageId)} />
       ) : null}
       {mayAddChapters ? (

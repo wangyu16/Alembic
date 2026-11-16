@@ -78,9 +78,9 @@ export default function ComputerPage() {
           <p>
             Lost the folder, or changed your mind? <strong>Download the folder
             again</strong>, or <strong>Take it back without the computer</strong>: the
-            course stays as it is in Alembic. If the folder turns up later,{" "}
-            <strong>Bring in a folder you took back without the computer</strong> brings
-            in its page changes.
+            course stays as it is in Alembic. If the folder turns up later, the overview
+            offers <strong>Took the course back here while it was on your computer? Bring in
+            that folder’s page changes</strong>, which brings in its page changes.
           </p>
         </GuideNote>
       </GuideSection>

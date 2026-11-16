@@ -202,7 +202,8 @@ function BringBack({ packageId, maxBytes, maxLabel, late, onDone }: { packageId:
 export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeBack }: {
   packageId: string;
   out: { at: string; returning: boolean } | null;
-  lateOk: boolean;
+  /** How the last hand-out ended, when its folder may still be brought in: taken back here, or brought back. */
+  lateOk: "taken-back" | "back" | null;
   maxBytes: number;
   maxLabel: string;
   takeBack: () => Promise<{ ok: boolean; message: string }>;
@@ -288,7 +289,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
             Hand the course to your computer to work on it there, in your own editor or with your course type’s tools. You get one zipped folder, with the
             sources you uploaded beside it. Everyone can keep editing here; the assistant waits until the course comes back.
           </p>
-          <button type="button" className="btn btn-primary btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>
+          <button type="button" className="btn btn-primary btn-plain-phone btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>
         </>
       ) : shown.returning ? (
         <>
@@ -308,7 +309,10 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       {error ? <p role="alert" className="mt-2 break-words text-sm text-danger">{error}</p> : null}
       {!shown && lateOk ? (
         <details className="mt-4 min-w-0 border-t border-edge-soft pt-3 text-sm">
-          <summary className={`${TAP} text-muted`}>Bring in a folder you took back without the computer</summary>
+          {/* Said for the case it is for (blind read 2): the folder of the last hand-out, after it ended. */}
+          <summary className={`${TAP} text-muted`}>{lateOk === "taken-back"
+            ? "Took the course back here while it was on your computer? Bring in that folder’s page changes"
+            : "Kept working in the folder after bringing it back? Bring in its page changes"}</summary>
           <p className="mt-1 text-muted">Only its page changes come in, as changes made elsewhere; the course’s review history stays as it is.</p>
           <BringBack packageId={packageId} maxBytes={maxBytes} maxLabel={maxLabel} late onDone={(n) => say(n, "in")} />
         </details>
