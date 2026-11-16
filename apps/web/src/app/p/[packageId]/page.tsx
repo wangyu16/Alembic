@@ -352,7 +352,7 @@ export default async function CoursePage({
 
       <footer className="flex flex-wrap items-start justify-between gap-2 text-xs text-faint">
         <span>
-          Listed <time dateTime={course.listed_at}>{course.listed_at.slice(0, 10)}</time>
+          Listed <LocalDate at={course.listed_at} />
         </span>
         <ReportControl
           packageId={course.package_id}
