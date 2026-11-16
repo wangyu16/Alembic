@@ -57,6 +57,14 @@ every course, and the add-on being on or off decides what Publish takes from
 them and what the workspace offers. Making placement per course comes with the
 core reading definitions directly (contract §14).
 
+Since 2026-11-16 (extension-seams-v3 §6–§7) the add-on is the first row of the
+add-on registry (`ADDONS`, `site-type/addons.ts`): its places, publish filter,
+outline section, starters, front-page lines and switch-on come from that row,
+and a course records it as `{ "id": "course-website", "major": 1 }` once it is
+next switched on or off (the old `["course-website"]` is still read). Its places
+are still accepted in every course (this interim) because the path rules stay
+path-level.
+
 ## 6. Claims
 
 - **K1.30** With the add-on on, only the current term's term files go out (pages

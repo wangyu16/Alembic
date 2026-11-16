@@ -8,6 +8,27 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 
 
+## 2026-11-16 — Extension seams part 2: each course's own type, add-ons as rows, reserved names
+
+Extensibility review after part 1 (docs/specs/v3/extension-seams-v3.md §5–§9, no migration):
+
+- **A course follows its own type.** `profileFor`/`siteTypeOf(manifest)` replace the global default wherever a course
+  is in hand; a type Alembic doesn't carry is refused in plain words, never read as the default (that would apply
+  another type's places and rules). Courses that record no type keep the default. The contract's path rules
+  (`canWritePath`, `fileKind`, spaces, `isPage`) stay path-level with the default type's placement until the core reads
+  definitions directly (SITE-TYPE-CONTRACT §14); the remaining no-course places are pinned by a scan test with reasons.
+  Where only a course's id is in hand, its type comes from the projection (`packages.manifest->>'type'`), which is
+  written at creation and never changes (`type` is Alembic's, Door C undoes a change).
+- **Add-ons are rows** (`ADDONS`), the course website the first; `alembic.json` `addons` is `[{id, major}]` (contract
+  §10), the old id list still read, and the new shape written only by an add-on change so untouched courses are never
+  rewritten. `addonData` keeps any add-on's data (16 KB each) across every write; the rest of the schema still drops
+  unknown keys.
+- **Reserved, no behaviour:** task `tools` (known command ids; unknown fails the load), `rules` (any declared rule
+  refuses the definition until defined: a regulation is never silently ignored), add-on `tasks`/`tools`/`rules`
+  (contract draft 15, family root).
+- **One command table** (`AGENT_COMMANDS`) generates the helper, guide and allowedTools; grants select rows, the core
+  commands always. The assistant's model names moved to `packages/ai-assist` (CLAUDE.md rule 6).
+
 ## 2026-11-16 — Extension seams: kinds, tasks and sizes as data
 
 Owner (2026-11-16): add-ons, Coursewerk revisions and display changes must plug in additively. Decisions

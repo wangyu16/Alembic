@@ -1,6 +1,7 @@
 # Extension seams (v3)
 
-Status: **built 2026-11-16** on phase5/workspace-v3 (migration 0099). Why: the owner (2026-11-16) said add-ons that
+Status: **built 2026-11-16** on phase5/workspace-v3 (migration 0099); **part 2 built 2026-11-16** (§5–§9, ES-11…ES-16;
+no migration). Why: the owner (2026-11-16) said add-ons that
 regulate task types or provide task tools, Coursewerk revisions and display changes come later and must plug in
 **additively, without changing the existing design**. An extensibility review found five places where a new kind,
 task or size meant editing several hard-coded lists (and one where forgetting a list was a security hole). This spec
@@ -80,6 +81,86 @@ refused and never stored under a kind the database lacks.
 `ai_jobs.kind` is a billing class (who pays, under which rules), never a task kind. A new task maps to an existing
 billing class; see ledger-v3 §4.1.
 
+## §5 The assistant's commands (part 2)
+
+- **One table:** `AGENT_COMMANDS` (`packages/package-ops/src/agent-commands.ts`), one row per command
+  `{ id, usage, helper, guide? }`: `read`, `handin`, `figure`, `status`, `pull`, `push`, `event`, `fetch` (C6),
+  `changes`. It generates the sandbox's `alembic` helper (`agentHelper`, installed by `prepareScript`), the harness
+  guide (`agentGuide`, `HARNESS_GUIDE`) and `--allowedTools` (`agentAllowedTools`). The ids are package-contract's
+  `AGENT_TOOL_IDS` (a test keeps them equal). A new command is one row and its id.
+- **Grants:** `agentCommandsFor(tools)` selects rows for a task's or add-on's `tools` (§9, reserved). No grant: every
+  command, so today's guide and allowedTools are byte-identical (the helper's case arms only reorder). With a grant,
+  the core commands (all but `fetch`) stay, `fetch` only when named; allowedTools then names `Bash(alembic <id>:*)` per
+  granted command instead of `Bash(alembic:*)`. The helper in the sandbox is shared by every course user and carries
+  every command; the server's checks on each request stay the boundary. `launchScript` takes the commands; the
+  orchestrator passes none yet (no definition names `tools`).
+- **Models:** the assistant's model names live in `packages/ai-assist/src/assistant-models.ts` (`ASSISTANT_MODEL`,
+  `ASSISTANT_STRONG_MODEL`, `ASSISTANT_MODELS`; CLAUDE.md rule 6); the orchestrator's harness settings and the
+  worker's gateway-key allowance read them.
+
+## §6 Every course follows its own type (part 2)
+
+- **Resolution:** `siteTypeKeyOf(manifest)` (its `type`; none: `DEFAULT_SITE_TYPE`, as every course before types
+  were recorded), `siteTypeOf(manifest)` / `definitionOf(manifest)` (package-contract `site-type/index.ts`) and
+  `profileFor(manifest)` (`profile/index.ts`, cached per type, with the add-ons' places). A type Alembic doesn't carry
+  throws `UnknownCourseType` with a plain sentence (`plain`); it is never read as the default type.
+- **Threaded** where a course is in hand: course operations (`applyCourseOp`: parts, licences, details, unit
+  problems; `parseCourseOp(raw, def?)` checks against the course's definition when given, else any carried type's,
+  and apply re-checks), chapter parts (`chapterParts(profile)`, `chapterPartPath/Text(…, profile)`, `addChapters`),
+  course creation (the new course's type, then everything from it), import and bring-in (the package's `type`), the
+  adaptation (the copy follows the original's `type`; its harness by that type), Publish (`publish-job`: the
+  definition for `unitOf`, `isOnWebsite`; unknown type stops Publish), Door C (`classifyPushedContent`, the worker's
+  prefilter and rewrite keep-list), the committer (how a file combines `kindForPath(path, def)`, licence files,
+  parts on delete, citation file, restore snapshots), the hand-back (`planHandBack` by the course's type), the
+  assistant (orchestrator: release and fetch rules by `packages.manifest->>'type'`; hand-in: the update's release and
+  offered task; pull: records folders), handouts (each course's type's release, worker and web), the site builder
+  (`courseIndexText` by the public manifest's type), the studio outline, course and publish pages, assets, history
+  restore, the update offer, ready-made tasks (`startTaskAction`, assistant view), shared elements (licence openness
+  by the element's course type; figure folder by the using course's type).
+- **Unknown type:** refused with its plain sentence by course operations, import/bring-in/adaptation, Publish (stops),
+  the publish page, the committer (file rows), the orchestrator (the job fails to start before anything is held);
+  Door C undoes the whole push; display helpers show nothing of another type (`pageName` names by file,
+  `courseOutline` lists files by name, wording stays empty, no tasks, no related pages); the manifest schema lifts no
+  details and checks no reserved slugs (now checked on the whole manifest by the course's type).
+- **No course in hand (pinned):** `course-type-scan.test.ts` lists every file that may use `activeProfile` or
+  `DEFAULT_SITE_TYPE`, with the reason: the contract's path rules (`access.ts`, `contract-v3.ts`, `files.ts`,
+  `status.ts`: one placement for every course until the core reads definitions directly, SITE-TYPE-CONTRACT §14), the
+  profile and site-type modules, defaults of pure helpers for callers with no course (tests, `tasks.ts`,
+  `website.ts`, `publisher.ts`, `chapter-parts.ts`, `upstream-v3.ts`), a new course's type (`course-create-v3.ts`,
+  `v3-actions.ts`), the guide and try mode (describe the default type), the client editor's suggested figure folder
+  and the studio panel's remembered relation. A new use fails the test until it is listed with a reason.
+- **Known remaining defaults (display only):** `pageName`/`namePaths` take the course as an optional third argument;
+  most callers still pass none and name pages by the default type's labels. With one type this is identical; the next
+  type threads them (the scan doesn't flag a missing optional argument).
+
+## §7 The add-on registry (part 2)
+
+- **Registry:** `ADDONS` (`packages/package-contract/src/site-type/addons.ts`), one `AddonDef` per add-on: `id`,
+  `major`, `label`; its places (`rootFiles`, `folders`, `privateSubfolders`, `pathClass`, `owns`); the publish filter
+  `allowsPublish(path, m, on)`; `switchOn` (the manifest's other changes and the files it starts); `summary`;
+  `outline` (files first among the course's, and its own section); `starters`; `front` (its lines on the website's
+  front page). The course website is the first row; `profile-bridge`, `setAddon`, the studio outline, the course
+  page and its actions, Publish (`addonsAllowPublish`, replacing `addonAllowsPublish`) and the site builder read it.
+- **`setAddon`** accepts any registered id (else refused, as before for anything but the course website).
+- **Manifest `addons`:** `[{ id, major }]` (contract §10), or the old `["course-website"]`; both are read
+  (`addonIds`, `addonOn`, `addonsOn`). The new shape is written only by an add-on change (`addonsAfter`); every other
+  write keeps what the course had. An id Alembic doesn't carry is kept.
+- The course website's own panel (terms, exams, its on/off wording) stays its own UI; only its data comes from the row.
+
+## §8 An add-on's own data (part 2)
+
+`addonData: { <add-on id>: <JSON> }` in alembic.json: kept exactly as it is on every write, for add-ons Alembic
+doesn't carry too; at most 10 entries, each at most 16 KB of JSON (`MAX_ADDON_DATA_BYTES`). Never public (the public
+manifest omits it and refuses it). The working manifest's schema is otherwise unchanged: other unknown keys are still
+dropped.
+
+## §9 Reserved names (part 2; SITE-TYPE-CONTRACT draft 15)
+
+Schema `alembic.site-type/1`, optional, no behaviour yet: a task's `tools` (ids from `AGENT_TOOL_IDS`; an unknown id
+fails the definition's load) and `rules` on a task and on the type (any declared rule refuses the definition until
+Alembic defines their shape: a regulation is never silently ignored). `AddonDef` reserves `tasks` (ids prefixed with
+the add-on's id), `tools` and `rules`. The family contract §10 says the same for add-ons.
+
 ## Claims and tests
 
 | Claim | Test |
@@ -104,4 +185,22 @@ billing class; see ledger-v3 §4.1.
 | ES-9a/b task title from the recorded identity, old rows by their request; the job records it | `site-type/tasks.test.ts`, `assistant/actions.test.ts` |
 | ES-10a/b email and push fallbacks never say "undefined" | `packages/notify/src/notify.test.ts`, `push.test.ts` |
 
+| ES-11a/b one command table: ids = `AGENT_TOOL_IDS`; helper, usage, guide, allowedTools generated; `alembic fetch` a row | `packages/package-ops/src/agent-commands.test.ts` |
+| ES-11c no grant: every command, guide and allowedTools as before | same, `agent-release.test.ts`, `apps/web/src/lib/fetch-proxy.sql.test.ts` (C6.7) |
+| ES-11d a grant selects rows (core always; `fetch` only when named) | `agent-commands.test.ts` |
+| ES-11e no model names in package-ops or the worker | same |
+| ES-12a/b `activeProfile` / `DEFAULT_SITE_TYPE` only in the pinned no-course places | `packages/package-contract/src/profile/course-type-scan.test.ts` |
+| ES-12d/e no type or the default: today's profile; an unknown type refused in plain words | `packages/package-contract/src/site-type/course-type.test.ts` |
+| ES-12f/g details and reserved slugs by the course's type; parts by its profile | same |
+| ES-12h–l operations, licences/details, import, Door C, Publish's unit rules, page names by the course's type; unknown refused | `packages/package-ops/src/course-type.test.ts` |
+| ES-13a/b the registry: course website first; places as before; publish filter exactly today's for both shapes | `packages/package-contract/src/site-type/addons.test.ts` |
+| ES-13c `addons` both shapes read; new shape written only by an add-on change; unknown ids kept | same; `course-ops.test.ts` (K1.31) |
+| ES-13d/e `setAddon` any registered id; untouched courses keep the old shape | `packages/package-ops/src/course-type.test.ts` |
+| ES-14a task `tools` (known ids) and `rules` (refused) reserved; schema id unchanged | `packages/package-contract/src/site-type/site-type.test.ts` |
+| ES-15a–c `addonData` survives read/write, capped, never public; other unknown keys still dropped | `addons.test.ts` |
+| ES-15d `addonData` survives every course operation | `packages/package-ops/src/course-type.test.ts` |
+| ES-16 the fetch entry-point inventory lists the editor's AI suggestion (`edit-actions.ts`) with why | `apps/web/src/app/include-fetch-entry-points.test.ts` |
+
 Deploy: migration 0099 before the web build that selects `task_id`/`task_source` and reads `notify_items.label`.
+Part 2 needs no migration; it reads `packages.manifest->>'type'` (the projected settings) where only a course's id is
+in hand.
