@@ -151,7 +151,7 @@ describe("planning a return (H.7, H.8, H.9)", () => {
     const big = new Map(course());
     for (let k = 0; k < 12; k++) big.set(`study-guide/atoms-extra-${k}.md`, enc(`# ${k}\n`));
     const tags = planBundle(tree(big)).tags;
-    const r = planHandBack({ files: new Map([["alembic.json", enc("{}")], ["study-guide/gases.md", enc("# Gases\n\nPV = nRT\n")], ["private/coursewerk/LOG.jsonl", enc(LOG1)], ["private/coursewerk/LOG.2.jsonl", enc(LOG2)]]), packageId: "pkg-chem-abc123", units: UNITS, title: "Chem", tags, late: false });
+    const r = planHandBack({ files: new Map([["alembic.json", enc(JSON.stringify({ title: "Chem", units: UNITS }))], ["study-guide/gases.md", enc("# Gases\n\nPV = nRT\n")], ["private/coursewerk/LOG.jsonl", enc(LOG1)], ["private/coursewerk/LOG.2.jsonl", enc(LOG2)]]), packageId: "pkg-chem-abc123", units: UNITS, title: "Chem", tags, late: false });
     expect(r).toMatchObject({ ok: false, message: "This zip is missing most of the course:" });
   });
 });

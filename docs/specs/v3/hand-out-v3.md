@@ -30,8 +30,9 @@ One zip, built from the course **at the hand-out version** (the head commit reco
 downloading again always gives the same files:
 
 - `<course-slug>/` — the course folder: the working tree (every chapter, page, picture, course file, `alembic.json`,
-  the records under `private/coursewerk/` and `provenance/coursewerk/`, every source **pointer**
-  `private/sources/<id>.json`), and `.alembic/handout.json` (which course and which hand-out; it lets a return find
+  the records under `private/coursewerk/` and `provenance/coursewerk/`, the **pointer** `private/sources/<id>.json`
+  of every source not removed, without the account id of whoever added it unless that is the owner (blind round G9,
+  §18)), and `.alembic/handout.json` (which course and which hand-out; it lets a return find
   its hand-out). Left out: `.github/` and the template's server-only notes (as the assistant's pull).
 - `<course-slug> - my sources/` — **only the source files the owner uploaded** (not removed), each under its own
   name (as uploaded; " (2)" before the extension on a clash, never the internal id). Co-authors' sources stay as pointers. This folder sits **beside** the course folder on
@@ -272,7 +273,7 @@ Block H passed on test course 1. Fixes from it:
 - **The summary names the pages by title** (collapsed past ten), never a file's path, and flags pages also changed in
   Alembic since the hand-out (one comparison of the hand-out commit with the head) as "will need your choice if the
   changes meet". Parts not removed are named by title. Changes to the course's settings file (chapters, title;
-  edited, removed or cut short) are a plain line: "Changes to the course's settings aren't brought back: make them in
+  edited or removed; cut short: refused since G9, §18) are a plain line: "Changes to the course's settings aren't brought back: make them in
   Alembic", never a refusal.
 - **History and Needs you for a page changed in both places:** the return's changes carry `keptSummary` ("The version
   from <owner>'s computer is kept beside this one: choose in Needs you"), which the committer already uses as History's
@@ -306,3 +307,21 @@ phrase into "your computer" for the owner (Needs you's rendering is being rework
 it). Left out, in plain words without paths (`plainLeftOut`). A tab coming back into view reads the course's state
 again; the panel's links and toggles are at least 24 px tall; the first step reads "Sending the folder…".
 
+## 18. Blind round G9 (2026-11-16)
+
+- **H5, damaged records are refused, never "nothing changed".** A folder whose hand-out note (`.alembic/handout.json`)
+  is present but cut short or missing which course and hand-out it is, whose settings file (`alembic.json`) is present
+  but not a readable object with a title and a chapter list, or (normal return) whose changed review-history record
+  (`.json` under the records folders) can't be read, is refused before anything is claimed: "Some of the course's own
+  records in this folder are damaged (cut short or unreadable), so it can't be brought back:", what is damaged, and
+  what to do (zip again from an undamaged copy, or download again and copy the changed pages in). A damaged note is
+  no longer read as "no note" (which took the course's latest hand-out). Only whether a file can be read is looked
+  at, never what it says; the log keeps Coursewerk's chain check. A settings file edited (still readable) or removed
+  stays the plain note of §16. A zip itself cut short was already refused ("That file isn't a zip archive").
+  Oracle: `handout.g9.test.ts`.
+- **H1, the folder holds the course as the owner may see it.** `planBundle(tree, { ownerId })` leaves out the pointer
+  of every removed source (anyone's) and any pointer it can't read, and drops `uploader` from pointers of sources
+  another person added (the owner sees those pointers anyway, `source.see-pointer`; their account id is not theirs to
+  carry away). The tags are those of the files handed out. A hand-out already `out` when this lands keeps its old
+  tags: its pointers may be listed as left out on return (harmless; Alembic's own files are never taken).
+  Oracle: `handout.g9.test.ts` (owner and co-author).

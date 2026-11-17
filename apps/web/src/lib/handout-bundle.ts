@@ -72,7 +72,8 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
       const bytes = await read(head, e.path);
       if (bytes) tree.push({ path: e.path, bytes });
     }
-    const plan = planBundle(tree);
+    // The course as the owner may see it: no removed source, no other person's account id (blind round G9, H1).
+    const plan = planBundle(tree, { ownerId: userId });
     const at = open?.at ?? new Date().toISOString();
     const mtime = new Date(at);
     const course: Zippable = {};

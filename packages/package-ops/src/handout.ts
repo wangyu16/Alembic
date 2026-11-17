@@ -87,20 +87,40 @@ export interface BundlePlan {
 }
 
 /**
- * The course folder of a hand-out: the course's files at the hand-out version, except GitHub's and Alembic's own
- * (`.github/`, `.alembic/`) and the template's server-only notes. Source pointers stay (co-authors' sources go only
- * as pointers); records stay whole.
+ * A source pointer as the owner's folder holds it (blind round G9, H1): none for a removed source (or a pointer that
+ * can't be read: fail closed), and without the account id of whoever added it unless that is the owner. The owner may
+ * see every live pointer (access `source.see-pointer`); a removed source, or another person's account id, isn't
+ * theirs to carry away. The owner's own pointers are kept as they are.
  */
-export function planBundle(tree: Iterable<{ path: string; bytes: Uint8Array }>): BundlePlan {
+function pointerForOwner(bytes: Uint8Array, ownerId: string | undefined): Uint8Array | null {
+  let p: unknown;
+  try { p = JSON.parse(dec.decode(bytes)); } catch { return null; }
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const o = p as Record<string, unknown>;
+  if (o["removedAt"] !== undefined && o["removedAt"] !== null) return null;
+  if (ownerId !== undefined && o["uploader"] === ownerId) return bytes;
+  const { uploader: _drop, ...rest } = o;
+  return enc.encode(`${JSON.stringify(rest, null, 2)}\n`);
+}
+
+/**
+ * The course folder of a hand-out: the course's files at the hand-out version, except GitHub's and Alembic's own
+ * (`.github/`, `.alembic/`) and the template's server-only notes. Source pointers stay for the sources not removed
+ * (co-authors' sources go only as pointers, without their account ids: `ownerId` is the owner handing it out);
+ * records stay whole. The tags are those of the files as handed out.
+ */
+export function planBundle(tree: Iterable<{ path: string; bytes: Uint8Array }>, opts: { ownerId?: string } = {}): BundlePlan {
   const files = new Map<string, Uint8Array>();
   const tags: Record<string, string> = {};
   let bytes = 0;
   for (const f of [...tree].sort((a, b) => a.path.localeCompare(b.path))) {
     if (f.path.startsWith(".github/") || f.path.startsWith(".alembic/") || f.path === ".gitignore") continue;
     if (isServerOnlyPath(f.path) && !f.path.startsWith("private/sources/")) continue;
-    files.set(f.path, f.bytes);
-    tags[f.path] = versionTag(f.path, f.bytes);
-    bytes += f.bytes.length;
+    const kept = f.path.startsWith("private/sources/") ? (f.path.endsWith(".json") ? pointerForOwner(f.bytes, opts.ownerId) : null) : f.bytes;
+    if (!kept) continue;
+    files.set(f.path, kept);
+    tags[f.path] = versionTag(f.path, kept);
+    bytes += kept.length;
   }
   const parts = logPartsIn(files.keys());
   const log = parts.map((p) => dec.decode(files.get(p)!)).join("");
@@ -135,6 +155,36 @@ export function courseFolderOf(files: ReadonlyMap<string, Uint8Array>): { files:
   const out = new Map<string, Uint8Array>();
   for (const [p, b] of given) if (p.startsWith(top)) out.set(p.slice(top.length), b);
   return { files: out, ignored: [...tops].filter((t) => t !== courses[0]) };
+}
+
+/** Said when a folder's own records are damaged (blind round G9, H5): what's wrong is listed, then what to do. */
+export const DAMAGED_RECORDS = "Some of the course's own records in this folder are damaged (cut short or unreadable), so it can't be brought back:";
+export const DAMAGED_WHAT_TO_DO = "What to do: zip the folder again from an undamaged copy, or download the course again here and copy the pages you changed into it, then bring it back.";
+const DAMAGED_MARKER = "The note that tells Alembic which hand-out this folder came from is damaged.";
+
+/**
+ * The folder's own records that are damaged (blind round G9, H5): the course's settings file present but not a
+ * readable settings object (a title and a chapter list), and, on a normal return, a review-history record changed on
+ * the computer that can't be read at all. Only whether a file can be read is looked at, never what it says.
+ */
+function damagedRecords(given: ReadonlyMap<string, Uint8Array>, tags: Readonly<Record<string, string>>, late: boolean): string[] {
+  const out: string[] = [];
+  const settings = given.get("alembic.json");
+  if (settings) {
+    let m: unknown = null;
+    try { m = JSON.parse(dec.decode(settings)); } catch { /* cut short */ }
+    const o = m && typeof m === "object" && !Array.isArray(m) ? (m as Record<string, unknown>) : null;
+    if (!o || typeof o["title"] !== "string" || !Array.isArray(o["units"])) out.push("The course's settings file (its title and chapters) is cut short or damaged.");
+  }
+  if (!late) {
+    let records = 0;
+    for (const [p, b] of given) {
+      if (!isRecordsPath(p) || !p.endsWith(".json") || tags[p] === versionTag(p, b)) continue;
+      try { JSON.parse(dec.decode(b)); } catch { records++; }
+    }
+    if (records) out.push(records === 1 ? "A file of the course's review history is cut short or damaged." : `${records} files of the course's review history are cut short or damaged.`);
+  }
+  return out;
 }
 
 export function readHandoutMarker(files: ReadonlyMap<string, Uint8Array>): { course: string; handout: string; title?: string } | null {
@@ -204,6 +254,8 @@ export function planHandBack(i: {
   const picked = courseFolderOf(i.files);
   if (!picked) return { ok: false, message: NO_COURSE_FOLDER, problems: [] };
   const given = picked.files;
+  const damaged = [...(given.has(HANDOUT_MARKER) && !readHandoutMarker(given) ? [DAMAGED_MARKER] : []), ...damagedRecords(given, i.tags, i.late)];
+  if (damaged.length) return { ok: false, message: DAMAGED_RECORDS, problems: [...damaged, DAMAGED_WHAT_TO_DO] };
   const host = given.get(COURSEWERK_HOST);
   if (host) {
     let state: unknown = null;
@@ -403,7 +455,10 @@ export function plainChainProblems(raw: readonly string[]): string[] {
 }
 
 function findHandout(input: { packageId: string; files: ReadonlyMap<string, Uint8Array> }, all: HandoutRow[]): HandoutRow | { message: string; problems: string[] } {
-  const marker = readHandoutMarker(courseFolderOf(input.files)?.files ?? input.files);
+  const folder = courseFolderOf(input.files)?.files ?? input.files;
+  const marker = readHandoutMarker(folder);
+  // A damaged note is never read as "no note" (which would take the course's latest hand-out): G9, H5.
+  if (!marker && folder.has(HANDOUT_MARKER)) return { message: DAMAGED_RECORDS, problems: [DAMAGED_MARKER, DAMAGED_WHAT_TO_DO] };
   if (marker && marker.course !== input.packageId) return { message: marker.title ? `This is the folder of another course, “${marker.title}”.` : "This is the folder of another course.", problems: ["Bring it back on that course's page."] };
   const h = marker ? all.find((x) => x.id === marker.handout) : all[0];
   if (!h) return { message: all.length ? "This folder is from a hand-out this course no longer knows." : "This course hasn't been handed to a computer.", problems: [] };
