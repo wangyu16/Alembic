@@ -31,11 +31,17 @@ export function unitPlaceholder(course?: Course): string {
 /** The "start every document" tick box, from the type's unit documents and its required ones. */
 export function startDocumentsText(course?: Course): string {
   if (!known(course)) return "Start every document of each unit now";
+  return `Start every document of each ${def(course).names.unit ?? "unit"} now`;
+}
+
+/** The tick box's detail, shown under it in small type (G9 blind run: the label was a whole paragraph). */
+export function startDocumentsHint(course?: Course): string {
+  if (!known(course)) return "";
   const unit = def(course).names.unit ?? "unit";
   const profile = profileFor(course);
   const all = profile.unitParts.map((p) => p.label.toLowerCase());
   const required = profile.unitParts.filter((p) => profile.requiredParts.includes(p.id)).map((p) => p.label.toLowerCase());
-  return `Start every document of each ${unit} now (${list(all)}); without this, each starts with its ${list(required)}`;
+  return `That is the ${list(all)}. Without it, each ${unit} starts with its ${list(required)}; you can start the others later.`;
 }
 
 /** The names of the documents the type keeps off the website (`website: false`): planning pages, private to the course. */

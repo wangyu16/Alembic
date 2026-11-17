@@ -7,7 +7,7 @@ import { clientForCourse } from "@/lib/github";
 import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
-import { offWebsiteLabels, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
+import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
 import { addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
@@ -199,7 +199,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <div className="flex items-baseline gap-2">
                 <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
                 <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
-                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length}`}</span> : null}
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length} for the website`}</span> : null}
               </div>
               {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
               <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
@@ -251,9 +251,12 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
               <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder(settings)} />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="start" defaultChecked /> {startDocumentsText(settings)}
-            </label>
+            <div className="text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="start" defaultChecked aria-describedby="start-hint" /> {startDocumentsText(settings)}
+              </label>
+              {startDocumentsHint(settings) ? <p id="start-hint" className="ml-6 mt-0.5 text-xs text-muted">{startDocumentsHint(settings)}</p> : null}
+            </div>
             <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
           </form>
         </details>

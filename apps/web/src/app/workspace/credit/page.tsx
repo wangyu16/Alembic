@@ -136,7 +136,8 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
             ))}
           </form>
         ) : (
-          <p className="mt-2 text-sm text-muted">Buying credit isn’t available yet. Credit given by the Alembic team appears here.</p>
+          <p className="mt-2 text-sm text-muted">Buying credit isn’t available yet. Credit given by the Alembic team appears here.{" "}
+            <Link href="/contact" className="link">Ask for credit</Link></p>
         )}
         {canBuy ? <p className="mt-2 text-xs text-muted">Payments go through Stripe. The price is fixed when the payment page opens. Bought credit doesn’t expire.</p> : null}
       </section>

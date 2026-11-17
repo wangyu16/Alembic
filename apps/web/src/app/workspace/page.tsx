@@ -13,7 +13,7 @@ import { BringInForm } from "./bring-in-form";
 import { NewCourseDraft } from "./new-course-draft";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
 import { v3Enabled } from "@/lib/db";
-import { courseLicences, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
+import { courseLicences, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
 import { reconcileArchivedPackages } from "./lifecycle-actions";
 import { PackageActions } from "./_components/package-actions";
 import { PackageSnapshots } from "./_components/package-snapshots";
@@ -157,9 +157,12 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
               Chapters, one per line (optional; you can add more later)
               <textarea name="chapters" rows={3} className="input mt-1 w-full" placeholder={unitPlaceholder()} />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="start" /> {startDocumentsText()}
-            </label>
+            <div className="text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="start" aria-describedby="start-hint" /> {startDocumentsText()}
+              </label>
+              {startDocumentsHint() ? <p id="start-hint" className="ml-6 mt-0.5 text-xs text-muted">{startDocumentsHint()}</p> : null}
+            </div>
             <div><SubmitButton className="btn btn-primary" pending="Creating… (about 15 seconds)">Create course</SubmitButton></div>
           </form>
           {/* Door E (design §7.5a): the second way in, a course made on a computer. */}
