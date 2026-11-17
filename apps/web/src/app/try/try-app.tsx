@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { loadKit, type OrzEditor } from "@/lib/orz-editor/kit";
 import { trySaveStatus } from "@/lib/try/notice";
+import { labelSaveButton } from "@/lib/try/save-label";
 
 type Status = "working" | "done" | "example";
 interface Step { part: string; title: string; purpose: string; status: Status }
@@ -166,12 +167,14 @@ function TryEditor({ file }: { file: File }) {
           },
         },
       });
+      // Its Save button downloads a copy: it says so, not "Save now" (G9 re-check).
+      if (host.current && !labelSaveButton(host.current)) void (ed as { ready?: Promise<unknown> }).ready?.then(() => { if (!gone && host.current) labelSaveButton(host.current); });
     }).catch((e: Error) => setFailed(e.message));
     return () => { gone = true; ed?.destroy(); };
   }, [file]);
   return (
     <div className="mt-2">
-      <p className="text-xs text-muted">You can edit this. Nothing is kept here when you leave; the Save button downloads your own copy to your computer.</p>
+      <p className="text-xs text-muted">You can edit this. Nothing is kept here when you leave; Download a copy saves your own copy to your computer.</p>
       {failed ? <p className="text-danger">{failed}</p> : null}
       <div ref={host} className="h-[70vh] rounded border" />
     </div>
