@@ -8,6 +8,24 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 
 
+## 2026-11-17 — "Not started" is a mechanical test against the starter (G9 critic 4)
+
+The G9 new-teacher walkthrough's "Mark 7 website drafts completed" put untouched Slides and Practice starters
+("First objective", "Write the question here.") on the website. Alembic must not judge whether a page is ready
+(FD-09/FD-10: that is Coursewerk's), so the fix is a byte comparison, not a reading:
+
+- A page is **not started** when the text after its header equals the text after the header of the starter its
+  course type gives that place in the course, with `{{title}}`/`{{uid}}` filled from the page's own header,
+  ignoring only line endings, spaces at line ends and blank lines at the very start and end. One character
+  changed anywhere in the body and it is started; a document without a starter is never "not started"; the
+  header is not compared (an editor may add settings to it). `stillStarter` / `starterTemplateFor` in
+  `packages/package-contract/src/site-type/starter-check.ts`, read once per file version (`lib/untouched-starters.ts`).
+- Publish and the overview label such drafts "not started (still the starter text)"; the bulk "Mark … completed"
+  buttons (the whole course and each chapter) leave them as drafts. Each can still be marked completed from the
+  page itself: nothing is refused, only the one-click bulk step skips them.
+- "Contains the starter's placeholder lines" was considered and rejected: deciding which lines are placeholders
+  would be a content rule.
+
 ## 2026-11-16 — Extension seams part 2: each course's own type, add-ons as rows, reserved names
 
 Extensibility review after part 1 (docs/specs/v3/extension-seams-v3.md §5–§9, no migration):

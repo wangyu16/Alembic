@@ -10,7 +10,8 @@ import { LocalTime } from "@/lib/local-time";
 import { requestPublishAction, setStatusAction } from "./actions";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
-import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, publishedSuffix, publishSummary, siteView } from "@/lib/publish-view";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
+import { untouchedStarters } from "@/lib/untouched-starters";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 
@@ -89,7 +90,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
   const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
   const partLabel = (path: string) => courseNames.get(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
-  type Row = { path: string; label: string; status: FileStatus; fate: Fate };
+  type Row = { path: string; label: string; status: FileStatus; fate: Fate; fresh?: boolean };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
   let otherChanges = 0;
@@ -108,6 +109,12 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   }
   // Published files deleted since come off too.
   for (const [p, r] of published) if (!blobs.has(p) && p !== "alembic.json" && !p.startsWith(".") && (r.unit.startsWith("chapter:") || r.unit === "course" || r.unit.startsWith("asset:"))) otherChanges++;
+  // Website pages still exactly their starter text (G9 critic 4): labelled "not started", and the "Mark … completed"
+  // buttons leave them as drafts (each can still be marked from the page itself). A mechanical comparison, not a reading.
+  // Only drafts and pages about to go up are read (each version once): what is already live was put there by someone.
+  const forWebsite = [...byChapter.values()].flat().concat(coursePages).filter((r) => r.fate !== "kept" && (r.status === "draft" || r.fate === "goes-up"));
+  const fresh = await untouchedStarters(c.client, { owner: c.owner, repo: c.name }, manifest, blobs, forWebsite.map((r) => r.path));
+  for (const r of forWebsite) if (fresh.has(r.path)) r.fresh = true;
   const order = new Map(profile.unitParts.map((p, i) => [p.label, i]));
   for (const rows of byChapter.values()) rows.sort((a, b) => (order.get(a.label) ?? 99) - (order.get(b.label) ?? 99) || a.path.localeCompare(b.path));
   const all = [...byChapter.values()].flat().concat(coursePages);
@@ -115,6 +122,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const comingOff = all.filter((r) => r.fate === "comes-off").length;
   // Drafts a teacher can complete to put on the website; planning pages (kept off it by the course type) are not among them.
   const drafts = all.filter((r) => r.status === "draft" && r.fate !== "kept");
+  const toMark = drafts.filter((r) => !r.fresh);
+  const freshDrafts = drafts.length - toMark.length;
+  const onWebsite = all.filter((r) => r.fate === "live" || r.fate === "waits" || r.fate === "comes-off").length;
   // Counted as the overview and the outline count (pages in chapters); whole-course pages are named apart.
   const courseDrafts = coursePages.filter((r) => r.status === "draft" && r.fate !== "kept").map((r) => r.label);
   // A page's name with its chapter, for what the last Publish kept ("Atoms: Study guide").
@@ -132,13 +142,13 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const mark = (rows: Row[], status: "completed" | "draft") => setStatusAction.bind(null, packageId, rows.map((r) => r.path).join("|"), status, here);
 
   const chapterRow = (key: string, title: string, rows: Row[]) => {
-    const toComplete = rows.filter((r) => r.status === "draft" && r.fate !== "kept");
+    const toComplete = rows.filter((r) => r.status === "draft" && r.fate !== "kept" && !r.fresh);
     const websiteRows = rows.filter((r) => r.fate !== "kept");
     return (
       <tr key={key} className="align-top" data-testid={`chapter-${key}`}>
         <td className="py-2 pr-3 font-medium">{title}</td>
         <td className="py-2">
-          {rows.length && rows.every((r) => r.fate === "live" || r.fate === "kept") ? (
+          {rows.length && rows.every((r) => (r.fate === "live" || r.fate === "kept") && !r.fresh) ? (
             // Nothing will change here: one quiet line; the pages are a click away.
             <details>
               <summary className="cursor-pointer text-sm text-muted">{allLiveLine(rows.filter((r) => r.fate === "live").length, rows.filter((r) => r.fate === "kept").length)}</summary>
@@ -152,6 +162,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
                 <li key={r.path} className="flex flex-wrap items-center gap-2">
                   <a href={docHref(packageId, r.path)} className="part">{r.status === "completed" ? "✓ " : ""}{r.label}</a>
                   <span className={`badge ${FATE[r.fate].tone}`}>{FATE[r.fate].label}</span>
+                  {r.fresh ? <span className="badge badge-warn" data-testid="not-started" title="The page's text is exactly as it was started; nothing has been written in it yet.">not started (still the starter text)</span> : null}
                 </li>
               ))}
             </ul>
@@ -201,6 +212,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         ) : last.outcome?.status === "committed" ? (
           <div className="mt-1 text-sm">
             <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{publishedSuffix(Boolean(last.outcome.unchanged), last.outcome.kept?.length ?? 0)}. {chaptersOnWebsiteLine(last.outcome.published.length, manifest.units.length)}</p>
+            {/* When the website follows, and its link once it is live (G9 critic 4). */}
+            {siteBuilding ? <p className="mt-1 text-muted" role="status" data-testid="site-building">{SITE_BUILDING_LINE}</p>
+              : site.kind === "live" ? <p className="mt-1" data-testid="site-live">On the website now: <a className="link-action" href={site.url} target="_blank" rel="noreferrer">{site.url}</a></p> : null}
             {keptLine((last.outcome.kept ?? []).map(namedPage)) ? <p className="mt-1" data-testid="publish-kept">{keptLine((last.outcome.kept ?? []).map(namedPage))}</p> : null}
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
@@ -219,15 +233,23 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         <div className="flex flex-wrap items-center gap-3">
           {canPublish ? (busy || saving
             ? <button type="button" disabled className="btn btn-ghost">{busy ? "Publishing…" : `Saving ${saving} change${saving === 1 ? "" : "s"}…`}</button>
+            // Nothing a Publish would change (G9 critic 4): said on the button itself, the reason beside it.
+            : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed" })
+            ? <button type="button" disabled className="btn btn-ghost" data-testid="publish-nothing">Nothing new to put up</button>
             : <SubmitButton pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
           <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
-            {publishSummary({ saving, goingUp, comingOff, otherChanges, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
+            {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
           </p>
-          {drafts.length && !saving && lead ? (
-            <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(drafts, "completed")}>Mark {drafts.length === 1 ? "1 website draft" : `${drafts.length} website drafts`} completed</button>
+          {toMark.length && !saving && lead ? (
+            <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</button>
           ) : null}
         </div>
+        {freshDrafts && !saving && lead ? (
+          <p className="mt-2 text-sm text-muted" data-testid="not-started-skipped">
+            {freshDrafts === 1 ? "1 draft is" : `${freshDrafts} drafts are`} not started (still the starter text), so the buttons here leave {freshDrafts === 1 ? "it" : "them"} as {freshDrafts === 1 ? "a draft" : "drafts"}. To put {freshDrafts === 1 ? "it" : "one"} up anyway, mark it completed from the page itself.
+          </p>
+        ) : null}
 
         <div className="mt-4"><table className="data-table stack-sm">
           <thead><tr className="text-left"><th className="py-1">Chapter</th><th>Pages</th><th /></tr></thead>

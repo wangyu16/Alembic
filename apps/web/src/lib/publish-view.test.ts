@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, publishedSuffix, publishSummary, siteView } from "./publish-view";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, siteView } from "./publish-view";
 
 describe("the website line on the Publish page", () => {
   it("[RC.3] a failed website build names each problem with its file (at most 20)", () => {
@@ -56,9 +56,33 @@ describe("G9 re-check: the Publish page's result and summary lines", () => {
 
   it("drafts are counted as the overview counts them (pages in chapters), whole-course pages named apart", () => {
     const base = { saving: 0, goingUp: 0, comingOff: 0, otherChanges: 0 };
-    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: ["About this course"] })).toBe("Everything completed is already on the website. Drafts: 2 pages in chapters, and About this course.");
-    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: [] })).toBe("Everything completed is already on the website. 2 pages in chapters are drafts.");
-    expect(publishSummary({ ...base, chapterDrafts: 0, courseDrafts: ["About this course"] })).toBe("Everything completed is already on the website. About this course is a draft.");
+    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: ["About this course"] })).toBe("Mark pages completed first: only completed pages go up. Drafts: 2 pages in chapters, and About this course.");
+    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: [] })).toBe("Mark pages completed first: only completed pages go up. 2 pages in chapters are drafts.");
+    expect(publishSummary({ ...base, chapterDrafts: 0, courseDrafts: ["About this course"] })).toBe("Mark pages completed first: only completed pages go up. About this course is a draft.");
+    expect(publishSummary({ ...base, chapterDrafts: 0, courseDrafts: [] })).toBe("Everything completed is already on the website.");
     expect(publishSummary({ ...base, goingUp: 1, otherChanges: 2, chapterDrafts: 1, courseDrafts: [] })).toBe("Publish will put up 1 page and update 2 other files. 1 page in chapters is a draft.");
+  });
+});
+
+describe("G9 critic 4: nothing new to put up", () => {
+  const page = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/publish/page.tsx"), "utf8");
+  const n = { goingUp: 0, comingOff: 0, otherChanges: 0, onWebsite: 3, siteFailed: false };
+  it("no page going up or coming off and no other change: nothing new", () => {
+    expect(nothingNew(n)).toBe(true);
+    expect(nothingNew({ ...n, goingUp: 1 })).toBe(false);
+    expect(nothingNew({ ...n, comingOff: 1 })).toBe(false);
+  });
+  it("other files alone count only for a website that has pages (first Publish: '0 pages and 2 other files' is nothing)", () => {
+    expect(nothingNew({ ...n, otherChanges: 2 })).toBe(false);
+    expect(nothingNew({ ...n, otherChanges: 2, onWebsite: 0 })).toBe(true);
+    expect(publishSummary({ saving: 0, goingUp: 0, comingOff: 0, otherChanges: 2, onWebsite: 0, chapterDrafts: 6, courseDrafts: ["About this course"] }))
+      .toBe("Mark pages completed first: only completed pages go up. Drafts: 6 pages in chapters, and About this course.");
+  });
+  it("a website whose last build failed can always be published again", () => {
+    expect(nothingNew({ ...n, siteFailed: true })).toBe(false);
+  });
+  it("the page disables Publish with the reason on the button, and says when the website follows", () => {
+    expect(page()).toMatch(/Nothing new to put up/);
+    expect(page()).toMatch(/SITE_BUILDING_LINE/);
   });
 });

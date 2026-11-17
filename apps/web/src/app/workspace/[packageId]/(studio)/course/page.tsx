@@ -18,7 +18,8 @@ import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
 import { pageName as readyName } from "@/lib/page-name";
-import { courseRepo, freshHead } from "@/lib/course-v3";
+import { blobsAt, courseRepo, freshHead } from "@/lib/course-v3";
+import { untouchedStarters } from "@/lib/untouched-starters";
 import { withWaitingStatus } from "@/lib/pending-status-map";
 import { lastHandout, openHandout } from "@/lib/handout";
 import { HANDOUT_LIMITS } from "@alembic/package-ops";
@@ -107,6 +108,11 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const on = addonsOn(settings);
   const o = courseOutline(Array.isArray(chapters) ? chapters : [], docs.filter((d) => !on.some((a) => a.owns(d))), settings);
   const currentTerm = site.terms.find((t) => t.slug === site.current) ?? null;
+  // Draft website pages still exactly their starter text: "not started" (G9 critic 4; the same mechanical test as Publish).
+  const draftPages = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).map((x) => x.path).filter((p) => isPage(p) && onWebsite(p) && statusOf(status, p) === "draft");
+  const notStarted = cr && draftPages.length
+    ? await untouchedStarters(cr.client, { owner: cr.owner, repo: cr.name }, settings, await blobsAt(cr.client, { owner: cr.owner, repo: cr.name }, head), draftPages).catch((e) => { if (githubBusy(e)) throw e; return new Set<string>(); })
+    : new Set<string>();
   const missingStarters = (addonDef(COURSE_WEBSITE)?.starters ?? []).filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
@@ -222,6 +228,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
                         <span className="min-w-0 flex-1 truncate">{x.label}</span>
                         {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
+                        {notStarted.has(x.path) ? <span className="shrink-0 text-xs text-warn" data-testid="not-started" title="Not started: the page's text is still exactly the starter text">not started</span> : null}
                         <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
                       </a>
                     </li>

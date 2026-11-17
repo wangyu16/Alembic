@@ -64,19 +64,33 @@ export function keptLine(names: ReadonlyArray<string>): string | null {
 }
 
 /**
+ * Whether Publish has nothing new to put up (G9 critic 4: the button invited a Publish that would change nothing, or
+ * "put up 0 pages and update 2 other files" before any page was completed): no page goes up or comes off, and no other
+ * file changes for pages already on the website. A website whose last build failed may always be published again.
+ */
+export function nothingNew(i: { goingUp: number; comingOff: number; otherChanges: number; onWebsite: number; siteFailed: boolean }): boolean {
+  if (i.siteFailed || i.goingUp || i.comingOff) return false;
+  return i.otherChanges === 0 || i.onWebsite === 0;
+}
+
+/** Said under "Published" while the website is being built (G9 critic 4): when it changes, and that the link follows. */
+export const SITE_BUILDING_LINE = "The website updates in about a minute; its link shows here as soon as it is live (this page checks by itself).";
+
+/**
  * The line beside Publish. While a status change (or another course operation) is still being saved, Publish waits
  * and says why; the list below may still show the pages as they were, so no counts are given (G9 re-check: "Saving
  * 1 change…" beside "✓ … goes up" for a page just set back to draft). Drafts count the website's pages in chapters,
  * as the overview and the outline do, and name the whole-course ones apart (G9 re-check: About this course).
  */
-export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string> }): string {
+export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string>; onWebsite?: number }): string {
   if (i.saving > 0) {
     return `Publish waits until ${i.saving === 1 ? "a change to this course is" : `${i.saving} changes to this course are`} saved (a few seconds); until then the list below may show the pages as they were. This page updates by itself.`;
   }
-  const what = i.goingUp || i.comingOff || i.otherChanges
-    ? `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}.`
-    : "Everything completed is already on the website.";
   const ch = i.chapterDrafts, course = i.courseDrafts;
+  const what = !nothingNew({ ...i, onWebsite: i.onWebsite ?? 1, siteFailed: false })
+    ? `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}.`
+    : ch || course.length ? "Mark pages completed first: only completed pages go up."
+    : "Everything completed is already on the website.";
   let drafts = "";
   if (ch && course.length) drafts = ` Drafts: ${plural(ch, "page", "pages")} in chapters, and ${course.join(", ")}.`;
   else if (ch) drafts = ` ${ch === 1 ? "1 page in chapters is a draft" : `${ch} pages in chapters are drafts`}.`;
