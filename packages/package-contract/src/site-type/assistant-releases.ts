@@ -13,12 +13,13 @@ export interface AssistantRelease {
 
 /** Pinned releases by site type key (`type@major`). */
 export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
-  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.5: v1.0.4 with compact
-  // review records (shared prompt parts stored once) and the record-history chain check (scripts/records_check.mjs).
+  // Coursewerk's job release, built by its scripts/pack_job_release.mjs from orz-coursewerk v1.0.6: v1.0.5 with Needs-you
+  // questions in the instructor's words and one-click answers (the hand-in adds `digest.remaining`, additive) and every
+  // answer of a digest recorded (v1.0.5's apply kept only the first of each digest). Never below v1.0.5 (compact records).
   "oer-course@1": {
-    version: "coursewerk-1.0.5",
-    sha256: "04e164d631c69765d554669827680ec413980655f75d65be2252fffc6fa52441",
-    bytes: 8973596,
+    version: "coursewerk-1.0.6",
+    sha256: "c3d504ce7fa771962b740f54284cfbd7666a6636bebc59ca67a6ba9f871ce445",
+    bytes: 9075662,
   },
 };
 

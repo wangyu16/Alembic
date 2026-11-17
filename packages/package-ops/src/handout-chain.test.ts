@@ -1,7 +1,7 @@
 /**
  * The hand-back's chain check and the queued entries' records, run as the server runs them: Coursewerk's own
  * `scripts/records_check.mjs` and `nextRecord`, from a release unpacked by `ensureRelease` (hand-out-v3 §9; claims
- * H.6, H.11). Uses the family's Coursewerk checkout (the pinned v1.0.5); skipped where it isn't there.
+ * H.6, H.11). Uses the family's Coursewerk checkout (the pinned release); skipped where it isn't there.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
