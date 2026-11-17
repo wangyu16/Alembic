@@ -4,7 +4,7 @@ import "server-only";
  * course type: the whole-course documents, the units with their documents, This semester (the course-website
  * add-on), Assets, Private. Read once per visit to a course (the studio layout persists across its pages).
  */
-import { addonsOn, isAboutPath, type AddonEntry, type Harness, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
+import { addonsOn, isAboutPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
 import { clientForCourse } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseOutline } from "@/lib/course-outline";
@@ -13,7 +13,7 @@ import { assetRoots } from "@/lib/assets-index";
 import { assetContentType } from "@/lib/course-assets";
 
 export type PageState = "completed" | "draft" | "withdrawn" | null;
-export interface OutlineItem { label: string; path: string; state: PageState; private?: boolean }
+export interface OutlineItem { label: string; path: string; state: PageState; private?: boolean; /** A page kept off the website by the course type (planning). */ planning?: boolean }
 export interface OutlineUnit { slug: string; title: string; items: OutlineItem[] }
 export interface StudioOutline {
   units: OutlineUnit[];
@@ -58,7 +58,7 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
   const state = (p: string): PageState => (isPage(p) ? (statusOf(status, p) as PageState) : null);
   // A file named in capitals (ATTRIBUTION.md) reads as a normal name.
   const calm = (label: string) => (/^[A-Z0-9 _-]{4,}$/.test(label) ? label.charAt(0) + label.slice(1).toLowerCase() : label);
-  const item = (label: string, path: string): OutlineItem => ({ label: calm(label), path, state: state(path), ...(path.startsWith("private/") ? { private: true } : {}) });
+
   // The add-ons the course has on (the registry): their files have their own places, not among the course-wide ones.
   const on = addonsOn(settings);
   const rest = docs.filter((d) => !on.some((a) => a.owns(d)));
@@ -66,6 +66,11 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
   const typeKey = siteTypeKeyOf(settings);
   const def = SITE_TYPES.get(typeKey)?.definition;
   const unitsWord = def?.names.units ?? "units";
+  // Planning pages (kept off the website) are marked, so a unit's progress counts what the overview counts (G9).
+  const item = (label: string, path: string): OutlineItem => ({
+    label: calm(label), path, state: state(path), ...(path.startsWith("private/") ? { private: true } : {}),
+    ...(def && isPage(path) && !isOnWebsite(path, def) ? { planning: true } : {}),
+  });
   // Assets: the files the Assets view shows (Alembic's kinds, under the course type's asset places; no descriptions).
   const roots = def ? assetRoots(def) : [];
   // The course website's section (the only add-on with one today): its home page first among the course's documents.

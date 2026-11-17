@@ -1,7 +1,9 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canWritePath, isOnWebsite, isPage, normalizePath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
+import { canWritePath, isOnWebsite, isPage, normalizePath, SITE_TYPES, siteTypeKeyOf, statusOf, unitPartForPath, type StatusMap } from "@alembic/package-contract";
+import { pageName } from "@alembic/package-ops";
+import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { pendingStatus } from "@/lib/pending-status";
 import { relatedDocs } from "@/lib/related-docs";
@@ -101,7 +103,8 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
           historyHref={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`}
           bar={<>
             {/* The page's own controls: in the studio they sit in its bar, after where the page is. */}
-            <h1 className="sr-only">{docTitle(text) ?? path}</h1>
+            {/* The page by its name, as History and the bar say it ("Gases · Study guide"), never its file (G9 blind run). */}
+            <h1 className="sr-only">{unitPartForPath(path) ? pageName(path, await chapterTitles(packageId)) : docTitle(text) ?? pageName(path)}</h1>
             {isPage(path) ? (
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}

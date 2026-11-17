@@ -464,12 +464,18 @@ function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, on
   );
 }
 
-/** A unit's progress in the outline: its pages completed of all its pages ("4/5"; all done in green). */
+/**
+ * A unit's progress in the outline: its website pages completed ("2/3"; all done in green), the same count as the
+ * course overview's chapter cards (G9 blind run: the outline said 0/5 where the overview said 0 of 3). Planning pages,
+ * kept off the website, aren't counted; the tooltip says so.
+ */
 function UnitProgress({ items }: { items: OutlineItem[] }) {
-  const pages = items.filter((i) => i.state !== null);
+  const pages = items.filter((i) => i.state !== null && !i.planning);
   if (!pages.length) return null;
   const done = pages.filter((i) => i.state === "completed").length;
-  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={`${done} of ${pages.length} page${pages.length === 1 ? "" : "s"} completed`}>{done}/{pages.length}</span>;
+  const planning = items.filter((i) => i.state !== null && i.planning).length;
+  const said = `${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planning ? ` (${planning} planning page${planning === 1 ? "" : "s"} not counted)` : ""}`;
+  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={said}><span aria-hidden>{done}/{pages.length}</span><span className="sr-only">{said}</span></span>;
 }
 
 function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; hasPrivate: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
@@ -493,7 +499,8 @@ function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, 
         <MenuLink href="/workspace">All your courses</MenuLink>
         <MenuLink href="/portal">Discover</MenuLink>
         <MenuLink href="/guide">Guide</MenuLink>
-        <div className="flex items-center justify-between px-2 py-1.5 text-ink">Theme <ThemeToggle initial={theme} /></div>
+        {/* Switching the theme is a menu choice: the menu closes after it (G9 blind run). */}
+        <div className="flex items-center justify-between px-2 py-1.5 text-ink">Theme <span data-close className="contents"><ThemeToggle initial={theme} /></span></div>
         <OfflineMenuSection packageId={packageId} hasPrivate={hasPrivate} />
         {/* Door F: the installed app (shown only where this browser can install it). */}
         <InstallAppButton look="menu" />

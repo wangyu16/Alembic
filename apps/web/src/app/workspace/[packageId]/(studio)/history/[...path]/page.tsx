@@ -87,7 +87,8 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
 
   return (
     <main className="mx-auto max-w-4xl p-6">
-      <p className="text-sm"><a className="underline" href={docHref}>← Back to the document</a></p>
+      {/* The bar's trail links the page from a tablet up (G9 blind run: the same link twice); a phone shows only "History" there. */}
+      <p className="text-sm sm:hidden"><a className="underline" href={docHref}>← Back to the document</a></p>
       <h1 className="page-title mt-2">History</h1>
       <p className="mt-1 text-sm text-muted">{unitPartForPath(path) ? pageName(path, chapters) : pageTitle(current, path)}: {page > 1
         ? `versions ${first} to ${first + h.entries.length - 1}, newest first`
