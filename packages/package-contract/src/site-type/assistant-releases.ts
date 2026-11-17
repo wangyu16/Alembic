@@ -18,7 +18,7 @@ export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
   // answer of a digest recorded (v1.0.5's apply kept only the first of each digest). Never below v1.0.5 (compact records).
   "oer-course@1": {
     version: "coursewerk-1.0.6",
-    sha256: "c3d504ce7fa771962b740f54284cfbd7666a6636bebc59ca67a6ba9f871ce445",
+    sha256: "d8a4dc746c1eddf8728c5bcec915174a52397075f10b2cd9e1697ee01085a7d0",
     bytes: 9075662,
   },
 };
