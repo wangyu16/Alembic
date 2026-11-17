@@ -239,7 +239,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             <>
               {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
               <input type="hidden" name="task" value={i.payload.task} />
-              <SubmitButton className="btn btn-primary btn-sm" pending="Starting…" formAction={startTaskAction}>Start the update</SubmitButton>
+              <SubmitButton className="btn btn-primary btn-sm" pending="Getting ready…" name="start" formAction={startTaskAction}>Start the update</SubmitButton>
               <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
               <button className="link-action" title="It comes back with the next release.">Not now</button>
             </>

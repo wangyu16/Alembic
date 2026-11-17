@@ -13,14 +13,20 @@ type State =
   | { at: "uploading"; percent: number | null }
   | { at: "checking" }
   | { at: "creating" }
-  | { at: "failed"; message: string; problems: string[] }
-  | { at: "made"; packageId: string; title: string; leftOut: Array<{ path: string; why: string }> };
+  | { at: "failed"; message: string; problems: string[] };
 
 const NOW: Record<"uploading" | "checking" | "creating", string> = {
   uploading: "Sending the zip…",
   checking: "Checking the course…",
   creating: "Making the course… (a minute or two for a large one)",
 };
+
+/** What was left out, in one line for the course's overview (the first few by name, then how many more). */
+export function leftOutNote(title: string, leftOut: ReadonlyArray<{ path: string; why: string }>): string {
+  const n = leftOut.length;
+  const named = leftOut.slice(0, 5).map((x) => `${x.path} (${x.why})`).join("; ");
+  return `“${title}” was brought in. ${n} ${n === 1 ? "file was" : "files were"} left out: ${named}${n > 5 ? `; and ${n - 5} more` : ""}.`.slice(0, 1500);
+}
 
 /**
  * Bring in a course from my computer (design §7.5a): choose the zipped course folder; it is sent, checked and made
@@ -65,8 +71,9 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
           finished = true;
           // The course list below gains the new course at once (it would otherwise show it only after a reload).
           // Done: the form empties, so a second click can't make the same course twice (blind round E2).
-          if (line.leftOut.length) { setState({ at: "made", packageId: line.packageId, title: line.title, leftOut: line.leftOut }); setFile(null); setTitle(""); if (fileInput.current) fileInput.current.value = ""; router.refresh(); }
-          else router.push(`/workspace/${line.packageId}/course`);
+          // Always on to the new course's overview (G9 blind run); what was left out is said there, at the top.
+          setFile(null); setTitle(""); if (fileInput.current) fileInput.current.value = "";
+          router.push(`/workspace/${line.packageId}/course${line.leftOut.length ? `?m=${encodeURIComponent(leftOutNote(line.title, line.leftOut))}` : ""}`);
         } else {
           finished = true;
           setState({ at: "failed", message: line.message, problems: line.problems ?? [] });
@@ -120,14 +127,6 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
         <div role="alert" className="text-sm text-danger" data-testid="bring-in-problems">
           <p>{state.message}</p>
           {state.problems.length ? <ul className="mt-1 list-disc pl-5">{state.problems.map((p, k) => <li key={k}>{p}</li>)}</ul> : null}
-        </div>
-      ) : null}
-      {state.at === "made" ? (
-        <div role="status" className="text-sm" data-testid="bring-in-made">
-          <p className="text-ok">“{state.title}” is in your courses. {state.leftOut.length} {state.leftOut.length === 1 ? "file was" : "files were"} left out:</p>
-          <ul className="mt-1 list-disc pl-5 text-muted">{state.leftOut.slice(0, 100).map((x) => <li key={x.path}>{x.path}: {x.why}</li>)}</ul>
-          {state.leftOut.length > 100 ? <p className="text-muted">…and {state.leftOut.length - 100} more.</p> : null}
-          <p className="mt-2"><a className="btn btn-primary btn-sm" href={`/workspace/${state.packageId}/course`}>Open the course</a></p>
         </div>
       ) : null}
     </form>
