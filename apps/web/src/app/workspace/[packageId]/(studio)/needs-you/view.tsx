@@ -17,6 +17,7 @@ import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemActio
 import { restoreVersionAction } from "../history/actions";
 import { parseCourseOp } from "@alembic/package-ops";
 import { DigestItem, ProposalItem } from "./assistant-items";
+import { AnswerForm } from "./answer-form";
 import { SubmitButton } from "../../../submit-button";
 import { startAssistantAction, startTaskAction } from "../assistant/actions";
 import { JOB_SIZES } from "../assistant/sizes";
@@ -134,13 +135,13 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
         // The generic card (extension-seams-v3 §1): the item's own choices (or OK), answered as {choice}; the server
         // checks the choice against the item again.
         !canAct ? <p className="mt-1 text-muted">Waiting for the course owner.</p> : (
-          <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2" data-testid="generic-item">
+          <AnswerForm action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2" testId="generic-item">
             <input type="hidden" name="packageId" value={packageId} />
             <input type="hidden" name="id" value={i.id} />
             {genericChoices(i.payload).map((c, k) => (
               <button key={c} name="choice" value={c} className={k === 0 ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"}>{c}</button>
             ))}
-          </form>
+          </AnswerForm>
         )
       ) : i.kind === "question" && i.payload?.digest && i.payload.questions ? (
         <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
@@ -169,11 +170,11 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                   <SubmitButton className="btn btn-primary btn-sm" pending="Starting…">{ps.length === 1 ? "Let the assistant check it" : "Let the assistant check them"}</SubmitButton>
                 </form>
                 <span className="text-xs text-muted">{size.usually}; at most {size.hold} credits</span>
-                <form action={answerItemAction}>
+                <AnswerForm action={answerItemAction}>
                   <input type="hidden" name="packageId" value={packageId} />
                   <input type="hidden" name="id" value={i.id} />
                   <button className="link-action">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
-                </form>
+                </AnswerForm>
               </div>
             </div>
           );
@@ -181,7 +182,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
       ) : !canAct ? (
         <p className="mt-1 text-muted">Waiting for the course owner.</p>
       ) : HERE.has(i.kind) ? (
-        <form action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2">
+        <AnswerForm action={answerItemAction} className="mt-2 flex flex-wrap items-center gap-2">
           <input type="hidden" name="packageId" value={packageId} />
           <input type="hidden" name="id" value={i.id} />
           {i.kind === "question" ? (
@@ -245,7 +246,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
           ) : (
             <button className="link-action" title="It won't come back unless it changes.">Dismiss</button>
           )}
-        </form>
+        </AnswerForm>
       ) : (
         <p className="mt-1"><Link className="link-action" href={`/workspace/${packageId}`}>Open the course to decide</Link></p>
       )}

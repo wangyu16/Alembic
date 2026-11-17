@@ -1,6 +1,7 @@
 import { licenceLabelOf, type CourseOp } from "@alembic/package-ops";
 import { pageName } from "@/lib/page-name";
 import { answerDigestAction, decideProposalAction } from "./actions";
+import { AnswerForm } from "./answer-form";
 
 type Q = { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string };
 type A = Record<string, { answer?: string; words?: string } | string>;
@@ -14,7 +15,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
   const recommended = open.filter((q) => q.recommended && (q.words !== "required" || q.wordsSuggested)).length;
   const shown = (a: A[string]) => (typeof a === "string" ? a : a.answer ?? "");
   return (
-    <form action={answerDigestAction} className="mt-2 space-y-3" data-testid="digest">
+    <AnswerForm action={answerDigestAction} className="mt-2 space-y-3" testId="digest">
       <input type="hidden" name="packageId" value={packageId} />
       <input type="hidden" name="id" value={id} />
       {questions.filter((q) => q.id in answered).map((q) => (
@@ -56,7 +57,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
         {recommended ? <button className="btn btn-ghost btn-sm" name="acceptAll" value="1" formNoValidate>Accept all suggested ({recommended})</button> : null}
       </div>
       <p className="text-xs text-muted">Questions you leave empty stay open. Your answers, with your name and your words, go to the assistant, which records them in the course next time it works.</p>
-    </form>
+    </AnswerForm>
   );
 }
 

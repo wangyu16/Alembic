@@ -28,7 +28,7 @@ export async function answerItemAction(formData: FormData): Promise<void> {
     if (!generic) return back("That answer isn't one of the choices.");
     const { error } = await supabase.rpc("needs_you_answer", { p_id: id, p_answer: generic });
     if (error) return back(error.message.slice(0, 200));
-    revalidatePath(`/workspace/${packageId}/needs-you`);
+    revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
     return;
   }
   let answer: Record<string, unknown>;
@@ -50,7 +50,7 @@ export async function answerItemAction(formData: FormData): Promise<void> {
     return; // decided elsewhere (approvals, conflicts…), not from this page
   }
   await supabase.rpc("needs_you_answer", { p_id: id, p_answer: answer });
-  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
 }
 
 /**
@@ -76,7 +76,7 @@ export async function restoreChapterFromItemAction(packageId: string, id: string
     return; // e.g. the same key queued by the other decider: their restore stands
   }
   await supabase.rpc("needs_you_answer", { p_id: id, p_answer: { decision: "restored" } });
-  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
 }
 
 /**
@@ -111,7 +111,7 @@ export async function answerDigestAction(formData: FormData): Promise<void> {
   const sql = directDb();
   if (!sql) return;
   await recordDigestAnswers(sql, { id, packageId, userId: user.id, answers });
-  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
 }
 
 /**
@@ -154,7 +154,7 @@ export async function decideProposalAction(packageId: string, id: string, approv
     // Not queued: the item opens again, so the approval isn't silently lost (round 2, L2).
     if (!queued) await directDb()?.query(`update public.needs_you set state = 'waiting', answer = null, answered_by = null, answered_at = null where id = $1::uuid and package_id = $2`, [id, packageId]);
   }
-  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
 }
 
 /**
@@ -183,6 +183,6 @@ export async function markBroughtInReadyAction(packageId: string, id: string): P
     return; // the same key queued already by another click: that change stands
   }
   await supabase.rpc("needs_you_answer", { p_id: id, p_answer: { decision: "completed" } });
-  revalidatePath(`/workspace/${packageId}/needs-you`);
+  revalidatePath(`/workspace/${packageId}`, "layout"); // the list and the bar's count (G9)
   revalidatePath(`/workspace/${packageId}/course`);
 }
