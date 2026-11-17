@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { leftOutNote } from "@/lib/bring-in-note";
 
 type Line =
   | { stage: "checking" | "creating" }
@@ -20,13 +21,6 @@ const NOW: Record<"uploading" | "checking" | "creating", string> = {
   checking: "Checking the course…",
   creating: "Making the course… (a minute or two for a large one)",
 };
-
-/** What was left out, in one line for the course's overview (the first few by name, then how many more). */
-export function leftOutNote(title: string, leftOut: ReadonlyArray<{ path: string; why: string }>): string {
-  const n = leftOut.length;
-  const named = leftOut.slice(0, 5).map((x) => `${x.path} (${x.why})`).join("; ");
-  return `“${title}” was brought in. ${n} ${n === 1 ? "file was" : "files were"} left out: ${named}${n > 5 ? `; and ${n - 5} more` : ""}.`.slice(0, 1500);
-}
 
 /**
  * Bring in a course from my computer (design §7.5a): choose the zipped course folder; it is sent, checked and made
@@ -73,7 +67,8 @@ export function BringInForm({ maxBytes, maxLabel }: { maxBytes: number; maxLabel
           // Done: the form empties, so a second click can't make the same course twice (blind round E2).
           // Always on to the new course's overview (G9 blind run); what was left out is said there, at the top.
           setFile(null); setTitle(""); if (fileInput.current) fileInput.current.value = "";
-          router.push(`/workspace/${line.packageId}/course${line.leftOut.length ? `?m=${encodeURIComponent(leftOutNote(line.title, line.leftOut))}` : ""}`);
+          const note = line.leftOut.length ? leftOutNote(line.title, line.leftOut) : null;
+          router.push(`/workspace/${line.packageId}/course${note ? `?m=${encodeURIComponent(note.m)}&lo=${encodeURIComponent(note.lo)}` : ""}`);
         } else {
           finished = true;
           setState({ at: "failed", message: line.message, problems: line.problems ?? [] });

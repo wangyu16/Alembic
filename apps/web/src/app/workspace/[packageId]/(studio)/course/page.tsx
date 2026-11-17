@@ -35,9 +35,9 @@ const ROLE_LINE: Record<string, string> = {
 };
 
 /** A v3 course's home: its chapters and their documents, straight from the working repo (RC.14). */
-async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string }> }) {
+async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string }> }) {
   const { packageId } = await params;
-  const { m: message } = await searchParams;
+  const { m: message, lo: leftOutDetails } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
   const {
@@ -133,7 +133,18 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         </nav>
       </div>
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
-      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+      {message ? (
+        <div className="notice mt-4" role="status">
+          <p>{message}</p>
+          {/* What a course brought in left out: in words above, the files and why only here (G9 re-check). */}
+          {leftOutDetails ? (
+            <details className="mt-1 text-sm" data-testid="left-out-details">
+              <summary className="cursor-pointer">Which files, and why</summary>
+              <ul className="mt-1 list-disc pl-5 text-muted">{leftOutDetails.split("\n").slice(0, 51).map((l, k) => <li key={k} className="break-all">{l}</li>)}</ul>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       {/* A course brought in from a computer (design §7.5a): the pages it had marked completed, offered, never applied. */}
       {readyOffer && mayAddChapters ? (
         <form action={answerItemAction} className="notice mt-4 flex flex-wrap items-center gap-3" data-testid="bring-in-ready">
