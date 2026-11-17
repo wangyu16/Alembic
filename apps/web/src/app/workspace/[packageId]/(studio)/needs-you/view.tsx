@@ -63,6 +63,16 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     .filter((i) => !(i.kind === "update" && i.payload?.from === "course-type") || i === offers[0])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
     .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
+  // Question sets answered in full since the assistant last started (G9 critic 4): still listed, folded and not counted,
+  // so "Send answers" visibly lands; they leave once the assistant has started again and taken them.
+  const { data: lastJob } = await supabase.from("agent_jobs").select("started_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(1).maybeSingle();
+  const { data: answeredRows } = await supabase
+    .from("needs_you")
+    .select("id, kind, chapter, payload, answer, created_at, addressed_to, target_path")
+    .eq("package_id", packageId).eq("kind", "question").eq("origin", "agent").eq("state", "answered").eq("payload->>digest", "true")
+    .gt("answered_at", (lastJob?.started_at as string | undefined) ?? "1970-01-01T00:00:00Z")
+    .order("answered_at", { ascending: false }).limit(5);
+  const answeredSets = ((answeredRows ?? []) as Item[]).filter((i) => i.addressed_to.includes(user.id));
   // Two-version items whose common base is unknown: "Use the other version" then replaces the whole page, and says so.
   const wholeOf = new Set<string>();
   // The version that was put in the page when the two changes met, so "see the difference" compares the two
@@ -94,7 +104,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     for (const k of (kinds ?? []) as Array<{ id: string; label: string }>) dbLabels.set(k.id, k.label);
   }
   const groups = new Map<string, Item[]>();
-  for (const i of items) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
+  for (const i of [...items, ...answeredSets]) groups.set(i.chapter ?? "Course", [...(groups.get(i.chapter ?? "Course") ?? []), i]);
 
   /** One item's words and buttons (the same for a card and for an earlier one inside it). */
   const itemBody = (i: Item) => {

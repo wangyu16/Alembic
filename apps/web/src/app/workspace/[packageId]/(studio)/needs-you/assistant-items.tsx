@@ -12,15 +12,25 @@ type A = Record<string, { answer?: string; words?: string } | string>;
  */
 export function DigestItem({ packageId, id, questions, answered = {} }: { packageId: string; id: string; questions: Q[]; answered?: A }) {
   const open = questions.filter((q) => !(q.id in answered));
+  const done = questions.filter((q) => q.id in answered);
   const recommended = open.filter((q) => q.recommended && (q.words !== "required" || q.wordsSuggested)).length;
   const shown = (a: A[string]) => (typeof a === "string" ? a : a.answer ?? "");
+  // Answered questions fold away (G9 critic 4): they wait for the assistant, not for the person.
+  const folded = done.length ? (
+    <details className="text-sm" data-testid="digest-answered">
+      <summary className="cursor-pointer text-muted">{answeredLine(done.length)}</summary>
+      <ul className="mt-1 space-y-1 border-l border-edge pl-3 text-muted">
+        {done.map((q) => <li key={q.id} className="whitespace-pre-wrap">{q.text} <span className="text-ink">— you answered: {shown(answered[q.id]!)}</span></li>)}
+      </ul>
+    </details>
+  ) : null;
+  // Every question answered: nothing more to send, only the folded answers.
+  if (!open.length) return <div className="mt-2" data-testid="digest">{folded}</div>;
   return (
     <AnswerForm action={answerDigestAction} className="mt-2 space-y-3" testId="digest">
       <input type="hidden" name="packageId" value={packageId} />
       <input type="hidden" name="id" value={id} />
-      {questions.filter((q) => q.id in answered).map((q) => (
-        <p key={q.id} className="text-sm text-muted" data-testid="digest-answered">{q.text} <span className="text-ink">— you answered: {shown(answered[q.id]!)}</span></p>
-      ))}
+      {folded}
       {open.map((q) => (
         <fieldset key={q.id} className="space-y-1" data-testid="digest-question">
           <legend className="whitespace-pre-wrap">{q.text}</legend>
@@ -47,7 +57,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
           {q.words ? (
             <label className="block text-sm">
               {q.words === "required" ? "In your own words" : "In your own words (if you like)"}
-              <textarea name={`w:${q.id}`} rows={2} maxLength={1000} defaultValue={q.wordsSuggested ?? ""} className="input mt-1 w-full" data-testid="digest-words" />
+              <textarea name={`w:${q.id}`} data-words-required={q.words === "required" ? "" : undefined} rows={2} maxLength={1000} defaultValue={q.wordsSuggested ?? ""} className="input mt-1 w-full" data-testid="digest-words" />
             </label>
           ) : null}
         </fieldset>
@@ -59,6 +69,11 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
       <p className="text-xs text-muted">Questions you leave empty stay open. Your answers, with your name and your words, go to the assistant, which records them in the course next time it works.</p>
     </AnswerForm>
   );
+}
+
+/** The folded line over a digest's answered questions: they go to the assistant when it next works. */
+export function answeredLine(n: number): string {
+  return `Answered${n > 1 ? ` (${n})` : ""} — the assistant takes your answers next time`;
 }
 
 /** A course change in plain words. */

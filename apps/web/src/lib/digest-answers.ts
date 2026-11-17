@@ -25,3 +25,34 @@ export async function recordDigestAnswers(sql: SqlClient, i: { id: string; packa
   );
   return r.rows.length > 0;
 }
+
+type FormLike = { get(name: string): unknown };
+type Question = { id: string; choices?: string[]; recommended?: string; words?: "required" | "optional"; wordsSuggested?: string };
+
+/**
+ * The answers a digest form carries (G9 critic 4): each question on its own, a chosen answer one of its choices, the
+ * person's own words where the question asks for them. A question answered without the words it needs is not taken,
+ * and is named in `needWords`, so the person is told instead of the answer vanishing ("Send answers" left all six
+ * questions open, with nothing said). Questions left empty are simply open. Pure.
+ */
+export function digestAnswersFrom(questions: readonly Question[], form: FormLike, who: { userId: string; at: string; acceptAll?: boolean }): { answers: Record<string, DigestAnswer>; needWords: string[] } {
+  const answers: Record<string, DigestAnswer> = {};
+  const needWords: string[] = [];
+  for (const q of questions) {
+    const v = who.acceptAll ? q.recommended : String(form.get(`q:${q.id}`) ?? "").trim().slice(0, 1000);
+    if (!v) continue;
+    if (q.choices && !q.choices.includes(v)) continue;
+    const typed = String(form.get(`w:${q.id}`) ?? "").trim().slice(0, 1000);
+    const words = who.acceptAll ? (q.wordsSuggested ?? "") : typed;
+    if (q.words === "required" && !words) { needWords.push(q.id); continue; } // no answer without the person's own words
+    answers[q.id] = { answer: v, ...(q.words && words ? { words } : {}), by: who.userId, at: who.at, ...(who.acceptAll ? { via: "accept-all" } : {}) };
+  }
+  return { answers, needWords };
+}
+
+/** What the person is told when some answers weren't taken for want of their own words; null when all went. */
+export function needWordsLine(needWords: number, sent: number): string | null {
+  if (!needWords) return null;
+  const which = needWords === 1 ? "1 answer wasn't sent: it needs" : `${needWords} answers weren't sent: each needs`;
+  return `${which} a few words of your own in the box under it.${sent ? ` The other ${sent === 1 ? "answer was" : `${sent} answers were`} sent.` : ""}`;
+}
