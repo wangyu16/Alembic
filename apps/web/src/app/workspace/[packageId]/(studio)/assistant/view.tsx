@@ -14,6 +14,7 @@ import { pageName } from "@/lib/page-name";
 import { openHandout } from "@/lib/handout";
 import { Since } from "../handout-banner";
 import { afterReportLine, jobChanges, type ChangeRow } from "@/lib/assistant-changes";
+import { liveProgress } from "@/lib/assistant-progress";
 
 type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
 const STATUS: Record<string, string> = {
@@ -66,6 +67,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const queue = new Map((queueRows ?? []).map((q) => [q.id as string, q.status as string]));
   const changesOf = (job: string) => jobChanges(job, changes, queue);
   const landed = (job: string) => changesOf(job).landed;
+  // How long it has worked and its latest reported step, refreshed with the page (G9 critic 4).
+  const progress = live && live.status !== "cancelled" ? liveProgress({ startedAt: live.started_at, now: new Date(), events: events ?? [], landed: landed(live.id) }) : null;
   // Changes still waiting to go in (someone typing in their pages, or on their way into the course): the report was
   // written when it ended, so what has landed since is said from the changes as they are now (G9 blind run).
   // The page refreshes itself while a job of the last hour still has one on its way (one refresh after it lands).
@@ -114,15 +117,24 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       {live ? (
         <section className="panel mt-6 p-4" data-testid="assistant-live" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}</h2>
+            <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}{progress && live.status === "running" ? <span className="font-normal text-muted" data-testid="assistant-elapsed"> · {progress.working}</span> : null}</h2>
             <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
           </div>
           <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live, def)}</p>
           {waiting ? <p className="mt-1 text-sm text-muted">The assistant is finishing other work first; this starts as soon as it is free. Nothing is spent while it waits.</p> : null}
-          {(events ?? []).length ? (
-            <ol className="mt-3 space-y-1 text-sm text-muted" data-testid="assistant-progress">
-              {[...(events ?? [])].reverse().map((e) => <li key={e.seq}>{String((e.payload as { text?: unknown })?.text ?? "").slice(0, 300) || e.kind}</li>)}
-            </ol>
+          {/* How long it has worked and its latest reported step, refreshed with the page (G9 critic 4). */}
+          {progress ? (
+              <div className="mt-3 text-sm" data-testid="assistant-progress">
+                {progress.latest ? <p className="text-muted">{progress.latest}</p> : null}
+                {(events ?? []).length > 1 ? (
+                  <details className="mt-1 text-muted">
+                    <summary className="cursor-pointer text-xs">The latest steps ({(events ?? []).length})</summary>
+                    <ol className="mt-1 space-y-1">
+                      {[...(events ?? [])].reverse().map((e) => <li key={e.seq}>{String((e.payload as { text?: unknown })?.text ?? "").slice(0, 300) || e.kind}</li>)}
+                    </ol>
+                  </details>
+                ) : null}
+              </div>
           ) : null}
           {mayAsk && live.status !== "cancelled" ? (
             <form action={stopAssistantAction} className="mt-4">

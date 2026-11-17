@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creditActivity, entrySign, formatCredits, summarizeCredit, summaryAvailable, type CreditEntryRow } from "./credit-summary";
+import { creditActivity, entrySign, finishedLine, formatCredits, summarizeCredit, summaryAvailable, type CreditEntryRow } from "./credit-summary";
 
 const e = (kind: string, amount: number, job_id: string | null = null): CreditEntryRow => ({ kind, amount: String(amount), job_id });
 
@@ -83,5 +83,21 @@ describe("creditActivity", () => {
       at("hold", 5, "j", "01"), at("capture", 4, "j", "02"), at("overrun", 1, "j", "03"), at("refund", 4, "j", "04"), at("release", 0, "j", "05"),
     ]);
     expect(r).toMatchObject({ type: "task", setAside: 5, used: 4, refunded: 4, running: false, net: 2 });
+  });
+});
+
+describe("G9 critic 4: a finished task whose unused credit is on its way back", () => {
+  const ended = "2026-11-17T16:00:00Z";
+  it("says finished and when the unused part comes back, counting down from the settle delay", () => {
+    expect(finishedLine(ended, new Date("2026-11-17T16:00:00Z"), 11)).toBe("finished — the unused part comes back within about 11 minutes");
+    expect(finishedLine(ended, new Date("2026-11-17T16:03:00Z"), 11)).toBe("finished — the unused part comes back within about 8 minutes");
+    expect(finishedLine(ended, new Date("2026-11-17T16:10:30Z"), 11)).toBe("finished — the unused part comes back within about 1 minute");
+    expect(finishedLine(ended, new Date("2026-11-17T16:12:00Z"), 11)).toBe("finished — the unused part comes back any minute now");
+  });
+  it("the credit page uses the orchestrator's own delay, not a number of its own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const page = readFileSync(join(__dirname, "../app/workspace/credit/page.tsx"), "utf8");
+    expect(page).toMatch(/finishedLine\(.*SETTLE_AFTER_MINUTES\)/);
   });
 });

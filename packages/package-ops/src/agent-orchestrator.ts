@@ -274,12 +274,18 @@ async function finishJob(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_
   return true;
 }
 
+/**
+ * How long after a job ends its hold is released (the gateway's longest call is 10 minutes): the credit page says the
+ * unused part comes back "within about" this many minutes (G9 critic 4).
+ */
+export const SETTLE_AFTER_MINUTES = 11;
+
 /** Release the holds of ended jobs once no call can still be running (the gateway's longest call is 10 minutes). */
 async function settle(c: OrchestratorConfig): Promise<void> {
   const { sql } = c;
   const due = await sql.query<{ id: string; ai_job_id: string | null }>(
     `select id, ai_job_id::text from public.agent_jobs
-      where status in ('done', 'failed', 'cancelled') and settled_at is null and ended_at < now() - interval '11 minutes' limit 20`);
+      where status in ('done', 'failed', 'cancelled') and settled_at is null and ended_at < now() - interval '${SETTLE_AFTER_MINUTES} minutes' limit 20`);
   for (const j of due.rows) {
     if (j.ai_job_id) {
       await sql.query(`update public.ai_jobs set status = 'done' where id = $1::uuid and status = 'running'`, [j.ai_job_id]);

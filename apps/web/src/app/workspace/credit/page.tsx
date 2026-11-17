@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { TOPUP_AMOUNTS_CENTS } from "@/lib/stripe-topups";
 import { LocalDate, LocalTime } from "@/lib/local-time";
-import { creditActivity, entrySign, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
+import { creditActivity, entrySign, finishedLine, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
+import { SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
 import { buyCreditAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -73,6 +74,12 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
   const sum = summarizeCredit(history, pendingExpiry);
   // A task's entries as one row (blind read 2): what it set aside, used and gave back.
   const activity = creditActivity(history);
+  // Tasks still holding credit that have in fact finished (G9 critic 4): their unused part comes back a fixed time after.
+  const holding = activity.flatMap((r) => (r.type === "task" && r.running ? [r.jobId] : [])).slice(0, 100);
+  const { data: endedRows } = holding.length
+    ? await supabase.from("agent_jobs").select("ai_job_id, ended_at").in("ai_job_id", holding).not("ended_at", "is", null)
+    : { data: [] as Array<{ ai_job_id: string; ended_at: string }> };
+  const endedAt = new Map(((endedRows ?? []) as Array<{ ai_job_id: string; ended_at: string }>).map((j) => [j.ai_job_id, j.ended_at]));
   const rows: Array<{ label: string; value: number; sign: "+" | "−" | ""; always?: boolean }> = [
     { label: "Given to you by the Alembic team", value: sum.given, sign: "+", always: true },
     { label: "Bought", value: sum.bought, sign: "+" },
@@ -80,7 +87,7 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
     { label: "Moved to a course allowance", value: sum.toAllowances, sign: "−" },
     { label: "Used by the assistant", value: sum.used, sign: "−", always: true },
     { label: "Returned because a task failed", value: sum.returned, sign: "+" },
-    { label: "Set aside for tasks still running", value: sum.setAside, sign: "−" },
+    { label: "Set aside for tasks (until each one's unused part comes back)", value: sum.setAside, sign: "−" },
     { label: "Expired", value: sum.expired, sign: "−" },
     { label: "Taken back (a payment was refunded or disputed)", value: sum.takenBack, sign: "−" },
   ];
@@ -153,16 +160,19 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
                 r.type === "task" ? (
                   <li key={r.jobId} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 p-2">
                     <span>
-                      {r.running ? "Assistant task, still running" : "Assistant task"}
+                      {r.running && endedAt.has(r.jobId) ? <>Assistant task, <span data-testid="task-finished">{finishedLine(endedAt.get(r.jobId)!, now, SETTLE_AFTER_MINUTES)}</span></>
+                        : r.running ? "Assistant task, still running" : "Assistant task"}
                       <span className="block text-xs text-muted">
                         {r.setAside >= 0.005 ? <>Set aside {fmt(r.setAside)} · </> : null}used {fmt(r.used)}
-                        {r.running ? " so far" : null}
+                        {r.running && !endedAt.has(r.jobId) ? " so far" : null}
                         {r.returned >= 0.005 ? <> · {fmt(r.returned)} returned</> : null}
                         {r.refunded >= 0.005 ? <> · {fmt(r.refunded)} returned because it failed</> : null}
                       </span>
                     </span>
                     <span className="tabular-nums text-muted">
-                      {r.running
+                      {r.running && endedAt.has(r.jobId)
+                        ? <>{fmt(Math.max(0, r.setAside - r.used))} coming back</>
+                        : r.running
                         ? <>{fmt(r.net)} set aside</>
                         : <>{r.net >= 0.005 ? "− " : ""}{fmt(r.net)}</>}
                       {" · "}<LocalTime at={r.startedAt} />

@@ -172,3 +172,14 @@ export function creditActivity(entries: Array<CreditEntryRow & { created_at: str
   out.sort((a, b) => b.sortAt.localeCompare(a.sortAt));
   return out.map(({ sortAt: _s, ...r }) => r as CreditActivity);
 }
+
+/**
+ * A task that has finished but whose unused credit hasn't come back yet (G9 critic 4: three minutes after the job ended
+ * the page still said "still running, 34.40 set aside"). The hold is released a fixed time after the job ends
+ * (`SETTLE_AFTER_MINUTES`, the gateway's longest call), so the wait is said in minutes. Pure.
+ */
+export function finishedLine(endedAt: string, now: Date, settleMinutes: number): string {
+  const left = Math.ceil(settleMinutes - (now.getTime() - new Date(endedAt).getTime()) / 60_000);
+  const when = left <= 0 ? "any minute now" : `within about ${left} minute${left === 1 ? "" : "s"}`;
+  return `finished — the unused part comes back ${when}`;
+}
