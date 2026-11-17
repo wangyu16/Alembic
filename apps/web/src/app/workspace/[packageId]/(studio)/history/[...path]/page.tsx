@@ -18,9 +18,9 @@ import { RefreshWhilePending, RestoreButton } from "../restore-ui";
 export const dynamic = "force-dynamic";
 
 /** A document's History (history-v3 §1–§3): every version, 50 at a time, newest first; compare any two, restore one as the newest. */
-async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; m?: string; met?: string; w?: string; page?: string }> }) {
+async function HistoryInner({ params, searchParams }: { params: Promise<{ packageId: string; path: string[] }>; searchParams: Promise<{ a?: string; b?: string; v?: string; m?: string; met?: string; w?: string; page?: string }> }) {
   const { packageId, path: parts } = await params;
-  const { a, b, m, met, w, page: pageParam } = await searchParams;
+  const { a, b, v, m, met, w, page: pageParam } = await searchParams;
   const page = Math.min(Math.max(1, Number.parseInt(pageParam ?? "1", 10) || 1), 200);
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   let path: string;
@@ -59,6 +59,9 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   const valid = (x?: string) => (x && /^[0-9a-f]{40}$/.test(x) && h.entries.some((e) => e.sha === x) ? x : null);
   const ca = valid(a);
   const cb = b === "current" ? "current" : valid(b);
+  // One version on its own ("View this version", G9 critic 4): its text as it was, read-only.
+  const cv = isText && c ? valid(v) : null;
+  const viewed = cv ? { entry: h.entries.find((e) => e.sha === cv)!, text: (await c!.repo.readFile(cv, path)) ?? "" } : null;
   let texts: { a: string; b: string } | null = null;
   if (isText && c && ca && cb) {
     const [ta, tb] = await Promise.all([c.repo.readFile(ca, path), cb === "current" ? Promise.resolve(current) : c.repo.readFile(cb, path)]);
@@ -96,6 +99,18 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
         : h.entries.length === 1 ? "its only version" : `all ${h.entries.length} versions, newest first`}. Restoring brings a version back as the newest one; nothing is lost.</p>
       {said ? <p className="mt-3 notice" role="status" data-testid="history-message">{said}</p> : null}
       {pending ? <RefreshWhilePending /> : null}
+      {viewed ? (
+        <section className="panel mt-4 p-4" data-testid="version-view">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-medium">This version, <LocalTime at={viewed.entry.date} /></h2>
+            <span className="flex gap-3 text-sm">
+              <a className="link-action" href={`?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), a: viewed.entry.sha, b: "current" })}`}>Compare with the current text</a>
+              <a className="link-action" href={pageHref(page)}>Close</a>
+            </span>
+          </div>
+          <pre className="mt-3 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded border border-edge bg-elevated p-3 font-mono text-xs text-ink">{viewed.text}</pre>
+        </section>
+      ) : null}
       {texts ? (
         <section className="panel mt-4 p-4" data-testid="diff">
           <h2 className="font-medium">{twoMet ? "The two versions that met" : "Compared"}</h2>
@@ -106,10 +121,13 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
           <CompareLines before={texts.a} after={texts.b} beforeLabel={labels.a} afterLabel={labels.b} tall />
         </section>
       ) : null}
-      <form className="mt-4" method="get">
-        {/* The form's default button (Enter in a field) is Compare, never a Restore (audit r1). */}
-        <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
+      {/* Compare is a plain GET form of its own with only "from", "to" (and the page): the Restore buttons are in forms
+          of their own, so their hidden fields never reach the address (G9 critic 4: "?$ACTION_0:1=…"). The radios join
+          it by its id. */}
+      <form id="history-compare" method="get">
         {page > 1 ? <input type="hidden" name="page" value={page} /> : null}
+      </form>
+      <div className="mt-4">
         {/* Comparing two versions is a larger-screen task; on a phone the list keeps When, Who, What and Restore. */}
         <div className="overflow-x-auto">
         <table className="w-full text-sm" data-testid="history">
@@ -121,7 +139,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2 pr-2 text-muted">Now</td>
                 <td className="py-2 pr-2" />
                 <td className="py-2 pr-2 text-muted">The current text</td>
-                <td className="py-2 pr-2 whitespace-nowrap"><span className="invisible mr-2 inline-flex items-center gap-1" aria-hidden><input type="radio" disabled tabIndex={-1} /> from</span><label className="inline-flex items-center gap-1"><input type="radio" name="b" value="current" defaultChecked={cb === "current"} /> to</label></td>
+                <td className="py-2 pr-2 whitespace-nowrap"><span className="invisible mr-2 inline-flex items-center gap-1" aria-hidden><input type="radio" disabled tabIndex={-1} /> from</span><label className="inline-flex items-center gap-1"><input type="radio" form="history-compare" name="b" value="current" defaultChecked={cb === "current"} /> to</label></td>
                 <td />
               </tr>
             ) : null}
@@ -135,8 +153,13 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                     const r = readRestored(e.summary);
                     return r === "undated" ? "Restored an earlier version" : r ? <>Restored the version of <LocalTime at={r.at} /></> : yourComputer(plainSummary(e.summary, chapters), owners, user.id);
                   })()}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id, stillWaiting), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
-                {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
-                <td className="py-2">{(k > 0 || page > 1) && mayRestore ? <RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /> : k === 0 && page === 1 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}</td>
+                {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" form="history-compare" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" form="history-compare" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}
+                <td className="py-2">
+                  <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                    {isText ? <a className="link-action whitespace-nowrap py-1 text-sm" href={`?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), v: e.sha })}`} data-testid="view-version">View this version</a> : null}
+                    {(k > 0 || page > 1) && mayRestore ? <form><RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /></form> : k === 0 && page === 1 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}
+                  </span>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -145,10 +168,10 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
         {isText ? (
           <p className="mt-3 hidden items-center justify-end gap-3 text-sm text-muted sm:flex">
             Choose a “from” and a “to”, then
-            <button className="btn btn-ghost btn-sm">Compare</button>
+            <button form="history-compare" className="btn btn-ghost btn-sm">Compare</button>
           </p>
         ) : null}
-      </form>
+      </div>
       {page > 1 || h.more ? (
         <nav className="mt-4 flex gap-4 text-sm" aria-label="More versions">
           {page > 1 ? <a className="link-action inline-block py-1" href={pageHref(page - 1)}>← Newer versions</a> : null}
