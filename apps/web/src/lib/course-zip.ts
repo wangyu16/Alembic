@@ -140,6 +140,9 @@ export function readCourseZip(zip: Uint8Array, opts: { maxFiles?: number } = {})
   const raw = new Map<string, Uint8Array>();
   for (const e of entries) {
     if (e.local + 30 > zip.length || v.getUint32(e.local, true) !== SIG_LOC) { problems.push(`“${e.name}” can't be read from the zip (it is damaged). Zip the course folder again.`); continue; }
+    // The entry's own header may mark it protected where the archive's list doesn't (an unpacker may read either):
+    // refused the same way (blind round G9, E3).
+    if (v.getUint16(e.local + 6, true) & 1) { problems.push(`“${e.name}” is password-protected. Zip the course folder without a password.`); continue; }
     const start = e.local + 30 + v.getUint16(e.local + 26, true) + v.getUint16(e.local + 28, true);
     if (start + e.packed > zip.length) { problems.push(`“${e.name}” is cut short in the zip (it is damaged). Zip the course folder again.`); continue; }
     const data = zip.subarray(start, start + e.packed);
