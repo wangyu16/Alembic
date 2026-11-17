@@ -285,11 +285,11 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
       ) : null}
       {!shown ? (
         <>
+          {/* A side door, never the page's main action (G9 critic 4): a plain button, a short plain line. */}
           <p className="mt-1 text-sm text-muted">
-            Hand the course to your computer to work on it there, in your own editor or with your course type’s tools. You get one zipped folder, with the
-            sources you uploaded beside it. Everyone can keep editing here; the assistant waits until the course comes back.
+            Download the course as one folder to work on in your own tools, then bring it back. Editing here goes on; the assistant waits.
           </p>
-          <button type="button" className="btn btn-primary btn-plain-phone btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>
+          <button type="button" className="btn btn-ghost btn-sm mt-3" onClick={download} disabled={busy} aria-busy={busy} data-testid="hand-out">{busy ? "Preparing the folder…" : "Hand to my computer"}</button>
         </>
       ) : shown.returning ? (
         <>

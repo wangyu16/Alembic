@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PendingLink } from "@/components/pending-link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
 import { combineSize } from "@alembic/package-ops";
@@ -209,7 +210,7 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
               {noticeAt("suggest")}
               {!offered ? (
                 <p className="mt-1 text-sm">
-                  <Link prefetch={false} className="underline" href={`${base}/sharing?suggest=1#suggest`}>Find what you changed</Link>
+                  <PendingLink className="underline" href={`${base}/sharing?suggest=1#suggest`} pending="Looking for what you changed…">Find what you changed</PendingLink>
                   <span className="text-muted"> in documents that came from the original.</span>
                 </p>
               ) : offered.length === 0 ? (

@@ -167,9 +167,11 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
             <KeptOutline course={course} current={opened.kind === "course" && opened.page ? opened.page.path : null} onOpen={(p) => go(course.packageId, p)} />
           </aside>
         ) : null}
-        <main className="min-w-0 flex-1 overflow-auto">
+        <main className="flex min-w-0 flex-1 flex-col overflow-auto">
           {/* A refusal to keep Alembic's storage, said once, wherever the person is first (hands-on re-check). */}
-          <div className="mx-auto max-w-xl px-6 pt-4 empty:hidden"><StorageNote /></div>
+          {opened.kind === "course" && opened.page !== null
+            ? <StorageNote bar />
+            : <div className="mx-auto max-w-xl px-6 pt-4 empty:hidden"><StorageNote /></div>}
           {/* Arrived from a section that needs a connection (a bookmark, a link): say so, once (blind re-check F2). */}
           {arrivalNotice(at.n, opened.kind === "course" && opened.page !== null) ? (
             <p className="notice notice-warn rounded-none border-x-0 border-t-0 px-3 py-1.5 text-sm" role="status" data-testid="offline-arrival">{arrivalNotice(at.n, opened.kind === "course" && opened.page !== null)}</p>
@@ -189,7 +191,8 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
               <p>This page isn't kept on this device{opened.page.path.startsWith("private/") ? " (private pages are kept only when that is turned on for the course, in its More menu)" : ""}. It opens when you're back online.</p>
             </div>
           ) : (
-            <KeptPageEditor key={`${opened.course.packageId}:${opened.page.path}`} course={opened.course} path={opened.page.path} nonce={nonce} userId={opened.course.userId} />
+            // The editor fills what the notes above it leave (G9 critic 4: a note pushed it past the bottom).
+            <div className="min-h-0 flex-1"><KeptPageEditor key={`${opened.course.packageId}:${opened.page.path}`} course={opened.course} path={opened.page.path} nonce={nonce} userId={opened.course.userId} /></div>
           )}
         </main>
       </div>

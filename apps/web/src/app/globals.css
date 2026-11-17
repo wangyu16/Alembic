@@ -151,12 +151,6 @@ html[data-theme="light"] { color-scheme: light; }
     border: 1px solid var(--edge);
   }
   .btn-ghost:not(:disabled):hover { background: var(--elevated); }
-  /* Primary from a tablet up, an ordinary (ghost) button on a phone, where it isn't the main thing to do
-     (blind read 2: "Hand to my computer" was the most prominent action on a phone). */
-  @media (max-width: 639.98px) {
-    .btn-primary.btn-plain-phone { background: transparent; color: var(--ink); border: 1px solid var(--edge); }
-    .btn-primary.btn-plain-phone:not(:disabled):hover { background: var(--elevated); }
-  }
 
   .btn-danger {
     background: transparent;
