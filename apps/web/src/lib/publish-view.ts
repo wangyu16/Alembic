@@ -44,3 +44,42 @@ export function discoverLine(open: boolean): string {
     ? "Because the licence is open, publishing also lists the course on Discover, where other educators can find and adapt it."
     : "This licence isn't open, so the course stays off Discover; publishing puts up its website only.";
 }
+
+/**
+ * How the most recent Publish ended, after "Published <time>" (G9 re-check B4): a run that changed nothing on the
+ * website says why, when a page was kept at its published version because it is a draft ("nothing had changed" read
+ * as if an edit had been lost).
+ */
+export function publishedSuffix(unchanged: boolean, kept: number): string {
+  if (!unchanged) return "";
+  return kept ? ": the website stayed as it was" : " (nothing had changed)";
+}
+
+/** The pages a Publish kept at their published version, and why: "1 page stayed as published: it's a draft (…)". */
+export function keptLine(names: ReadonlyArray<string>): string | null {
+  const n = names.length;
+  if (!n) return null;
+  const shown = names.slice(0, 3).join(", ") + (n > 3 ? `, and ${n - 3} more` : "");
+  return `${plural(n, "page", "pages")} stayed as published: ${n === 1 ? "it's a draft" : "they're drafts"} (${shown}). Mark ${n === 1 ? "it" : "them"} completed to put the newer version up.`;
+}
+
+/**
+ * The line beside Publish. While a status change (or another course operation) is still being saved, Publish waits
+ * and says why; the list below may still show the pages as they were, so no counts are given (G9 re-check: "Saving
+ * 1 change…" beside "✓ … goes up" for a page just set back to draft). Drafts count the website's pages in chapters,
+ * as the overview and the outline do, and name the whole-course ones apart (G9 re-check: About this course).
+ */
+export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string> }): string {
+  if (i.saving > 0) {
+    return `Publish waits until ${i.saving === 1 ? "a change to this course is" : `${i.saving} changes to this course are`} saved (a few seconds); until then the list below may show the pages as they were. This page updates by itself.`;
+  }
+  const what = i.goingUp || i.comingOff || i.otherChanges
+    ? `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}.`
+    : "Everything completed is already on the website.";
+  const ch = i.chapterDrafts, course = i.courseDrafts;
+  let drafts = "";
+  if (ch && course.length) drafts = ` Drafts: ${plural(ch, "page", "pages")} in chapters, and ${course.join(", ")}.`;
+  else if (ch) drafts = ` ${ch === 1 ? "1 page in chapters is a draft" : `${ch} pages in chapters are drafts`}.`;
+  else if (course.length) drafts = ` ${course.join(", ")} ${course.length === 1 ? "is a draft" : "are drafts"}.`;
+  return what + drafts;
+}

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { allLiveLine, chaptersOnWebsiteLine, discoverLine, siteView } from "./publish-view";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, publishedSuffix, publishSummary, siteView } from "./publish-view";
 
 describe("the website line on the Publish page", () => {
   it("[RC.3] a failed website build names each problem with its file (at most 20)", () => {
@@ -28,5 +30,35 @@ describe("the Publish page's counted lines", () => {
   it("says that an open licence lists the course on Discover and a closed one keeps it off", () => {
     expect(discoverLine(true)).toMatch(/also lists the course on Discover/);
     expect(discoverLine(false)).toMatch(/stays off Discover/);
+  });
+});
+
+describe("G9 re-check: the Publish page's result and summary lines", () => {
+  const page = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/publish/page.tsx"), "utf8");
+
+  it("B4: a Publish that kept a draft at its published version says what stayed and why, not 'nothing had changed'", () => {
+    expect(publishedSuffix(true, 1)).toBe(": the website stayed as it was");
+    expect(keptLine(["Atoms: Study guide"])).toBe("1 page stayed as published: it's a draft (Atoms: Study guide). Mark it completed to put the newer version up.");
+    expect(keptLine(["A", "B", "C", "D"])).toMatch(/^4 pages stayed as published: they're drafts \(A, B, C, and 1 more\)/);
+    expect(publishedSuffix(true, 0)).toBe(" (nothing had changed)");
+    expect(publishedSuffix(false, 2)).toBe("");
+    expect(keptLine([])).toBeNull();
+    expect(page()).toMatch(/publishedSuffix\(Boolean\(last\.outcome\.unchanged\), last\.outcome\.kept\?\.length \?\? 0\)/);
+    expect(page()).not.toMatch(/\(nothing had changed\)/);
+  });
+
+  it("while a change is being saved, the line says Publish waits and why, with no counts that may be stale", () => {
+    const t = publishSummary({ saving: 1, goingUp: 1, comingOff: 0, otherChanges: 0, chapterDrafts: 2, courseDrafts: [] });
+    expect(t).toMatch(/^Publish waits until a change to this course is saved/);
+    expect(t).not.toMatch(/will put up|goes up|draft/);
+    expect(page()).toMatch(/publishSummary\(\{ saving,/);
+  });
+
+  it("drafts are counted as the overview counts them (pages in chapters), whole-course pages named apart", () => {
+    const base = { saving: 0, goingUp: 0, comingOff: 0, otherChanges: 0 };
+    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: ["About this course"] })).toBe("Everything completed is already on the website. Drafts: 2 pages in chapters, and About this course.");
+    expect(publishSummary({ ...base, chapterDrafts: 2, courseDrafts: [] })).toBe("Everything completed is already on the website. 2 pages in chapters are drafts.");
+    expect(publishSummary({ ...base, chapterDrafts: 0, courseDrafts: ["About this course"] })).toBe("Everything completed is already on the website. About this course is a draft.");
+    expect(publishSummary({ ...base, goingUp: 1, otherChanges: 2, chapterDrafts: 1, courseDrafts: [] })).toBe("Publish will put up 1 page and update 2 other files. 1 page in chapters is a draft.");
   });
 });

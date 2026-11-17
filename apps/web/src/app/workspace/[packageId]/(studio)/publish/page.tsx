@@ -10,7 +10,7 @@ import { LocalTime } from "@/lib/local-time";
 import { requestPublishAction, setStatusAction } from "./actions";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
-import { allLiveLine, chaptersOnWebsiteLine, discoverLine, siteView } from "@/lib/publish-view";
+import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, publishedSuffix, publishSummary, siteView } from "@/lib/publish-view";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 
@@ -115,6 +115,11 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const comingOff = all.filter((r) => r.fate === "comes-off").length;
   // Drafts a teacher can complete to put on the website; planning pages (kept off it by the course type) are not among them.
   const drafts = all.filter((r) => r.status === "draft" && r.fate !== "kept");
+  // Counted as the overview and the outline count (pages in chapters); whole-course pages are named apart.
+  const courseDrafts = coursePages.filter((r) => r.status === "draft" && r.fate !== "kept").map((r) => r.label);
+  // A page's name with its chapter, for what the last Publish kept ("Atoms: Study guide").
+  const chapterOf = new Map(manifest.units.flatMap((ch) => (byChapter.get(ch.slug) ?? []).map((r) => [r.path, ch.title] as const)));
+  const namedPage = (path: string) => { const ch = chapterOf.get(path); const label = partLabel(path); return ch ? `${ch}: ${label}` : label; };
   const planning = offWebsiteLabels(manifest);
 
   const last = requests?.[0] as { id: string; status: string; outcome: Outcome | null; finished_at: string | null } | undefined;
@@ -195,7 +200,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           <p className="mt-1 text-sm">Publishing… this page updates by itself.</p>
         ) : last.outcome?.status === "committed" ? (
           <div className="mt-1 text-sm">
-            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{last.outcome.unchanged ? " (nothing had changed)" : ""}. {chaptersOnWebsiteLine(last.outcome.published.length, manifest.units.length)}</p>
+            <p><strong>Published</strong> {last.finished_at ? <LocalTime at={last.finished_at} /> : ""}{publishedSuffix(Boolean(last.outcome.unchanged), last.outcome.kept?.length ?? 0)}. {chaptersOnWebsiteLine(last.outcome.published.length, manifest.units.length)}</p>
+            {keptLine((last.outcome.kept ?? []).map(namedPage)) ? <p className="mt-1" data-testid="publish-kept">{keptLine((last.outcome.kept ?? []).map(namedPage))}</p> : null}
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
               <details className="mt-1">
@@ -215,11 +221,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             ? <button type="button" disabled className="btn btn-ghost">{busy ? "Publishing…" : `Saving ${saving} change${saving === 1 ? "" : "s"}…`}</button>
             : <SubmitButton pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
-          <p className="text-sm text-muted" data-testid="publish-summary">
-            {goingUp || comingOff || otherChanges
-              ? `Publish will put up ${goingUp} page${goingUp === 1 ? "" : "s"}${comingOff ? `, take ${comingOff} off` : ""}${otherChanges ? ` and update ${otherChanges} other file${otherChanges === 1 ? "" : "s"}` : ""}.`
-              : "Everything completed is already on the website."}
-            {drafts.length ? ` ${drafts.length} website page${drafts.length === 1 ? " is a draft" : "s are drafts"}.` : ""}
+          <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
+            {publishSummary({ saving, goingUp, comingOff, otherChanges, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
           </p>
           {drafts.length && !saving && lead ? (
             <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(drafts, "completed")}>Mark {drafts.length === 1 ? "1 website draft" : `${drafts.length} website drafts`} completed</button>
