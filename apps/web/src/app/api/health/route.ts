@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { WORKER_RED_S } from "@alembic/notify";
 import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
+import { checkTemplates, TEMPLATE_CHECK_EVERY_MS } from "@/lib/setup-problems";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,9 @@ async function webDbAlive(): Promise<boolean | null> {
  * (where it is configured), or the worker hasn't been seen for WORKER_RED_S seconds. Never cached.
  */
 export async function GET() {
+  // The template repositories (G9 critic 3): checked at the first health check after the server starts, then every
+  // few hours; a problem shows red on the operator's health page. Never part of this answer, never waited for.
+  void checkTemplates({ minGapMs: TEMPLATE_CHECK_EVERY_MS }).catch((e: unknown) => console.error("template check:", (e as Error).message));
   let db = false;
   let workerAge: number | null = null;
   const service = createServiceClient();

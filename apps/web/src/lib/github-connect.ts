@@ -11,7 +11,7 @@ import "server-only";
  * here (the same record the install callback writes) and no trip to GitHub at all.
  */
 import type { User } from "@supabase/supabase-js";
-import { findInstallationForAccount } from "@alembic/github-bridge";
+import { findInstallationForAccount, installationState } from "@alembic/github-bridge";
 import { githubUserIdOf } from "@/lib/github-installation-owner";
 import { githubConfig } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -80,6 +80,39 @@ export async function connectGithub(user: User, opts: { cached?: boolean; now?: 
 export async function githubConnected(user: User, recordedInstallationId: number | null | undefined): Promise<boolean> {
   if (recordedInstallationId) return true;
   return (await connectGithub(user, { cached: true })).kind === "connected";
+}
+
+/** What the workspace's "Check" found (its notice): working, paused, gone, not connected, or couldn't tell. */
+export type GithubCheck = "github-ok" | "paused" | "gone" | "connect" | "check-failed" | "not-yours" | "unconfigured";
+
+/**
+ * The workspace's "Check" (G9 critic 3): the recorded installation is asked about afresh. Gone from GitHub: forgotten,
+ * and a new one on the person's account is found and recorded if there is one; paused: said so. Nothing recorded:
+ * looked for on the person's account, as connecting does.
+ */
+export async function checkGithub(user: User): Promise<GithubCheck> {
+  const cfg = githubConfig();
+  const admin = createServiceClient();
+  if (!cfg || !admin) return "unconfigured";
+  const { data: profile } = await admin.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle();
+  const recorded = profile?.github_installation_id as number | null | undefined;
+  if (recorded) {
+    let state: Awaited<ReturnType<typeof installationState>>;
+    try {
+      state = await installationState({ appId: cfg.appId, privateKey: cfg.privateKey, installationId: recorded });
+    } catch {
+      return "check-failed";
+    }
+    if (state === "active") return "github-ok";
+    if (state === "suspended") return "paused";
+    // Gone: forgotten (as courseMaker does), then one installed since is looked for.
+    await admin.from("profiles").update({ github_installation_id: null }).eq("id", user.id).eq("github_installation_id", recorded);
+  }
+  const c = await connectGithub(user);
+  if (c.kind === "connected") return "github-ok";
+  if (c.kind === "install") return recorded ? "gone" : "connect";
+  if (c.kind === "failed") return "check-failed";
+  return c.kind;
 }
 
 // The waiting adaptation's cookie lives in a module without "server-only", so sign-out (and its test) can clear it.

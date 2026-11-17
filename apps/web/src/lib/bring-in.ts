@@ -8,6 +8,7 @@
  *
  * The dependencies are passed in, so the whole path runs in tests without GitHub or a database.
  */
+import { classifyMakeFailure, MAKE_FAILURE_WORDS } from "./course-make-failure";
 import { isRecordsPath, newPackageId, siteTypeKeyOf } from "@alembic/package-contract";
 import {
   isLogPart, makeCourseRepo, plainChainProblems, planCourseImport, ReleaseUnavailable, type ChainCheck, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan,
@@ -115,7 +116,9 @@ export async function bringInCourse(
     made = await makeCourseRepo(maker.place, { packageId, title: courseTitle, message: ownMessage, files: first }, maker.deps);
   } catch (e) {
     console.error("bringIn:", (e as Error).message);
-    return { ok: false, message: "The course couldn't be made. Please try again." };
+    // Why, in plain words (G9 critic 3); a template that can't be reached is ours, and the operator was told.
+    const why = classifyMakeFailure(e);
+    return { ok: false, message: why === "unknown" ? "The course couldn't be made. Please try again." : MAKE_FAILURE_WORDS[why] };
   }
   if (!(await deps.record({ packageId, title: courseTitle, installationId: maker.installationId, manifest: plan.manifest, repo: made.repo, head: made.head, ownMessage }))) {
     return { ok: false, message: "The course was made but couldn't be added to your courses. Please try again, or ask for help." };

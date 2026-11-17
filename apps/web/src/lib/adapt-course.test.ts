@@ -1,6 +1,7 @@
 /** Adapting a published course into a new one (docs/specs/v3/adapt-suggest-update-v3.md §2), with fakes for GitHub and the database. */
 import { describe, expect, it } from "vitest";
 import type { CourseRepoDeps, FirstFile, UpstreamSnapshot } from "@alembic/package-ops";
+import { GitHubError } from "@alembic/github-bridge";
 import { adaptCourse, type AdaptDeps } from "./adapt-course";
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -65,5 +66,22 @@ describe("adapting a course", () => {
     expect(await adaptCourse({ upstreamId: "x" }, f.deps)).toMatchObject({ ok: false, message: expect.stringMatching(/Connect GitHub/) });
     const g = fakes({ link: async () => { throw new Error("db down"); } });
     expect(await adaptCourse({ upstreamId: "x" }, g.deps)).toMatchObject({ ok: true });
+  });
+});
+
+describe("adapting, when the course can't be made (G9 critic 3)", () => {
+  const failing = (e: unknown) => {
+    const f = fakes();
+    return fakes({ maker: async () => ({ ok: true, place: { owner: "bo", templateOwner: "alembic", privateTemplate: "tpl" }, installationId: 7, authorName: "Bo",
+      deps: { generateFromTemplate: async () => { throw e; }, waitForHead: async () => "0", commit: async () => "1" } }), upstream: f.deps.upstream });
+  };
+  it("a template we can't reach: our setup problem, no Git words", async () => {
+    const f = failing(new GitHubError("GitHub POST /repos/alembic/tpl/generate failed", 404, "Not Found"));
+    expect(await adaptCourse({ upstreamId: "x" }, f.deps)).toEqual({ ok: false, message: "Alembic couldn't start your course because of a setup problem on our side. We've been told; please try again later." });
+    expect(f.recorded).toHaveLength(0);
+  });
+  it("GitHub unreachable keeps its own reason; an unknown failure the general one", async () => {
+    expect(await adaptCourse({ upstreamId: "x" }, failing(new TypeError("fetch failed")).deps)).toMatchObject({ ok: false, message: expect.stringMatching(/couldn't be reached/) });
+    expect(await adaptCourse({ upstreamId: "x" }, failing(new Error("odd")).deps)).toEqual({ ok: false, message: "The course couldn't be made. Please try again." });
   });
 });

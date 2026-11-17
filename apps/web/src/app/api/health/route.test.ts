@@ -9,6 +9,8 @@ vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => (configure
 let webDb: (() => Promise<unknown>) | null = null;
 const query = vi.fn((_text: string) => webDb!());
 vi.mock("@/lib/db", () => ({ directDb: () => (webDb ? { query } : null) }));
+const checkTemplates = vi.fn(async (_o: { minGapMs?: number }) => null);
+vi.mock("@/lib/setup-problems", () => ({ checkTemplates: (o: { minGapMs?: number }) => checkTemplates(o), TEMPLATE_CHECK_EVERY_MS: 21_600_000 }));
 const { GET } = await import("./route");
 
 async function call() {
@@ -24,6 +26,14 @@ describe("[C9.7] GET /api/health", () => {
     const r = await call();
     expect(r).toEqual({ status: 200, cache: "no-store", body: { ok: true, db: true, web_db: null, worker_age_s: 42 } });
     expect(rpc).toHaveBeenCalledWith("monitor_liveness");
+    // The template check (G9 critic 3) rides on it, every few hours, never part of the answer.
+    expect(checkTemplates).toHaveBeenCalledWith({ minGapMs: 21_600_000 });
+  });
+
+  it("a template check that throws never changes the answer", async () => {
+    checkTemplates.mockImplementationOnce(async () => { throw new Error("boom"); });
+    answer = async () => ({ data: 1, error: null });
+    expect(await call()).toMatchObject({ status: 200, body: { ok: true } });
   });
 
   it("503 when the worker is stale or was never seen", async () => {

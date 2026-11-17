@@ -12,9 +12,10 @@ vi.mock("server-only", () => ({}));
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const cfg = { appId: "1", appSlug: "alembic-testing", privateKey: pem, templateOwner: "t", publicTemplate: "p", privateTemplate: "q" };
 let tokenFails = false;
+let generate: (i: unknown) => Promise<unknown> = async () => ({ owner: "manyu26", repo: "r" });
 vi.mock("@/lib/github", () => ({
   githubConfig: () => cfg,
-  clientForInstallation: async () => { if (tokenFails) throw new Error("Could not obtain an installation token (HTTP 404)"); return {}; },
+  clientForInstallation: async () => { if (tokenFails) throw new Error("Could not obtain an installation token (HTTP 404)"); return { generateFromTemplate: (i: unknown) => generate(i) }; },
 }));
 vi.mock("@/lib/db", () => ({ directDb: () => null }));
 
@@ -38,7 +39,8 @@ function query() {
   };
   return q;
 }
-vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => ({ from: () => query() }) }));
+const rpcs: Array<[string, Record<string, unknown>]> = [];
+vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => ({ from: () => query(), rpc: async (fn: string, args: Record<string, unknown>) => { rpcs.push([fn, args]); return { data: true, error: null }; } }) }));
 
 // A fake GitHub: installations by login, and the App's whole list.
 type Inst = { id: number; account: { login: string; type: string; id: number }; suspended_at: string | null };
@@ -57,7 +59,8 @@ const fakeGitHub = async (url: string) => {
 };
 vi.stubGlobal("fetch", fakeGitHub);
 
-const { connectGithub, githubConnected, forgetConnectLookups } = await import("./github-connect");
+const { checkGithub, connectGithub, githubConnected, forgetConnectLookups } = await import("./github-connect");
+const { GitHubError } = await import("@alembic/github-bridge");
 const { courseMaker } = await import("./course-create");
 
 /** A signed-in person whose GitHub sign-in says login `login`, GitHub id `id`. */
@@ -71,6 +74,8 @@ beforeEach(() => {
   installs = [];
   byId404 = false;
   tokenFails = false;
+  generate = async () => ({ owner: "manyu26", repo: "r" });
+  rpcs.length = 0;
   forgetConnectLookups();
 });
 
@@ -171,5 +176,67 @@ describe("a recorded installation GitHub no longer has", () => {
     tokenFails = true;
     expect(await courseMaker("u1")).toEqual({ ok: false, reason: "failed" });
     expect(writes).toEqual([]);
+  });
+});
+
+describe("the workspace's Check (G9 critic 3)", () => {
+  const me = person("manyu26", 4242);
+  it("a recorded installation GitHub still has: working", async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    installs = [inst(9001, "manyu26", 4242)];
+    expect(await checkGithub(me)).toBe("github-ok");
+    expect(writes).toEqual([]);
+  });
+  it("paused on GitHub: said so, kept", async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    installs = [inst(9001, "manyu26", 4242, true)];
+    expect(await checkGithub(me)).toBe("paused");
+    expect(writes).toEqual([]);
+  });
+  it("gone, none installed since: forgotten and said so", async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    expect(await checkGithub(me)).toBe("gone");
+    expect(profile["github_installation_id"]).toBeNull();
+  });
+  it("gone, but installed again since: the new one is recorded", async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    installs = [inst(9002, "manyu26", 4242)];
+    byId404 = true;
+    expect(await checkGithub(me)).toBe("github-ok");
+    expect(profile["github_installation_id"]).toBe(9002);
+  });
+  it("GitHub failing: couldn't check, nothing forgotten", async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    vi.stubGlobal("fetch", async () => ({ ok: false, status: 502, json: async () => ({}), text: async () => "" }));
+    try {
+      expect(await checkGithub(me)).toBe("check-failed");
+    } finally {
+      vi.stubGlobal("fetch", fakeGitHub);
+    }
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("a template the person's installation can't use (G9 critic 3)", () => {
+  const made = async () => {
+    profile = { ...profile, github_installation_id: 9001 };
+    const m = await courseMaker("u1");
+    if (!m.ok) throw new Error(m.reason);
+    return m.deps.generateFromTemplate({ templateOwner: "t", templateRepo: "q", owner: "manyu26", name: "c", private: true, description: "" });
+  };
+  it("404 on the template: the operator's setup problem is recorded, and the error goes on to the teacher's words", async () => {
+    generate = async () => { throw new GitHubError("GitHub POST /repos/t/q/generate failed", 404, "Not Found"); };
+    await expect(made()).rejects.toThrow(/HTTP 404/);
+    expect(rpcs).toEqual([["setup_problem_record", { p_kind: "course_template", p_detail: expect.stringContaining("t/q can't be used to make a course in manyu26's account") }]]);
+  });
+  it("any other failure is not a setup problem", async () => {
+    generate = async () => { throw new GitHubError("GitHub POST /repos/t/q/generate failed", 422, "name already exists on this account"); };
+    await expect(made()).rejects.toThrow(/HTTP 422/);
+    expect(rpcs).toEqual([]);
+  });
+  it("a course made shows the template fixed", async () => {
+    expect(await made()).toEqual({ owner: "manyu26", repo: "r" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rpcs).toEqual([["setup_problem_resolve", { p_kind: "course_template" }]]);
   });
 });

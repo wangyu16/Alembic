@@ -2,7 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createPackageAction } from "./actions";
-import { connectGithubAction, createCourseV3Action } from "./v3-actions";
+import { checkGithubAction, connectGithubAction, createCourseV3Action } from "./v3-actions";
+import { ForgetNotice } from "./forget-notice";
+import { MAKE_FAILURE_WORDS } from "@/lib/course-make-failure";
 import { adaptCourseV3Action, connectAndAdaptAction, findCourseToAdaptAction } from "./adapt-v3-actions";
 import { resolveCourseAddress } from "@/lib/upstream";
 import { licenceLabelOf } from "@alembic/package-ops";
@@ -50,23 +52,36 @@ const LICENSE_OPTION_LABEL: Record<(typeof LICENSES)[number], string> = {
 const UNIT_TERMS = ["chapter", "module", "lesson", "unit", "week"] as const;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const V3_NOTICE: Record<string, string> = {
+// The one-time notices' address parameters, dropped from the address once shown (G9 critic 3).
+const ONCE = ["notice", "connected", "adaptm", "t", "v3"] as const;
+
+const NOTICE: Record<string, string> = {
   missing: "Give the course a title and choose a licence.",
   connect: "Connect GitHub to create the course. What you typed is kept.",
   connected: "GitHub is connected. You can create the course now.",
   "not-yours": "That GitHub installation belongs to another account. Sign in with the account the App is installed on.",
   unconfigured: "GitHub isn't set up on this server.",
-  failed: "The course couldn't be created. Please try again.",
+  failed: MAKE_FAILURE_WORDS.unknown,
+  // Why a course couldn't be made (G9 critic 3): a template we can't reach is our setup problem, never the teacher's.
+  setup: MAKE_FAILURE_WORDS.setup,
+  busy: MAKE_FAILURE_WORDS.busy,
+  unreachable: MAKE_FAILURE_WORDS.unreachable,
+  access: MAKE_FAILURE_WORDS.access,
+  scope: MAKE_FAILURE_WORDS.scope,
+  "name-taken": MAKE_FAILURE_WORDS["name-taken"],
+  // The "Check" next to the GitHub connection.
+  "github-ok": "GitHub is connected and working.",
+  "check-failed": "GitHub couldn't be checked just now. Please try again in a minute.",
   "too-many": "That's more than 30 chapters. Create the course with up to 30, then add the rest on the course page.",
   "failed-connect": "GitHub couldn't be connected. Please try again.",
   gone: "Alembic can no longer reach your GitHub account: the Alembic App was removed from it or paused. Connect GitHub again to go on.",
   paused: "The Alembic App is paused on your GitHub account, so Alembic can't reach it. Resume it on GitHub (Settings, then Applications), then press Connect GitHub.",
 };
 
-export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string; t?: string; find?: string }> }) {
+export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ notice?: string; connected?: string; adapt?: string; adaptm?: string; t?: string; find?: string }> }) {
   const sp = await searchParams;
   // Back from installing the GitHub app (its callback says connected=1 / 0): the same notice as connecting here.
-  const v3 = sp.v3 ?? (sp.connected === "1" ? "connected" : sp.connected === "0" ? "failed-connect" : undefined);
+  const v3 = sp.notice ?? (sp.connected === "1" ? "connected" : sp.connected === "0" ? "failed-connect" : undefined);
   const v3On = v3Enabled();
   const supabase = await createSupabaseServerClient();
   const {
@@ -98,8 +113,11 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   const toAdapt = v3On && sp.adapt ? await resolveCourseAddress(sp.adapt) : null;
   // Is GitHub connected? An App installed directly on GitHub (never through Alembic) is found and recorded here, so
   // only a real need to connect is announced; the New course and adapt forms then connect it in the same click.
-  const { data: me } = v3On ? await supabase.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle() : { data: null };
+  const profileOf = async () => (await supabase.from("profiles").select("github_installation_id, github_username").eq("id", user.id).maybeSingle()).data;
+  const me = v3On ? await profileOf() : null;
   const connectFirst = v3On && !(await githubConnected(user, me?.github_installation_id as number | null | undefined));
+  // Who GitHub is connected as (one found on GitHub just now was recorded with its account).
+  const githubLogin = !v3On || connectFirst ? null : ((me?.github_installation_id ? me : await profileOf())?.github_username as string | null | undefined) ?? null;
   const needsGithub = toAdapt !== null && connectFirst;
   // A link naming a course that can't be adapted says so, as the address form does (blind re-check R5); a member of
   // that course is told it isn't published yet (anyone else learns nothing about a private course).
@@ -119,6 +137,8 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-10 px-6 py-12">
+      {/* Shown once: a reload or bookmark doesn't repeat a notice (G9 critic 3). */}
+      <ForgetNotice params={ONCE} />
       <header className="flex flex-col gap-3">
         <h1 className="font-serif text-4xl leading-[1.1] tracking-tight text-ink">
           Workspace.
@@ -140,8 +160,17 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <section className="panel p-6">
           <h2 className="text-lg font-medium text-ink">New course</h2>
           <p className="mt-1 text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
-          {v3 && V3_NOTICE[v3] && v3 !== "connected" ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
-          {v3 === "connect" || v3 === "not-yours" || v3 === "gone" || v3 === "paused" ? (
+          {/* The GitHub connection, as the guide describes it (G9 critic 3). */}
+          {connectFirst ? (
+            <p className="mt-2 text-sm text-muted" data-testid="github-connection">GitHub: not connected yet. Your first course connects it.</p>
+          ) : (
+            <form action={checkGithubAction} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="github-connection">
+              <span className="text-muted">GitHub connected{githubLogin ? <> as <strong className="font-medium text-ink">{githubLogin}</strong></> : null}</span>
+              <SubmitButton className="btn btn-ghost btn-sm" pending="Checking…">Check</SubmitButton>
+            </form>
+          )}
+          {v3 && NOTICE[v3] && v3 !== "connected" ? <p className={`mt-2 text-sm ${v3 === "github-ok" ? "text-ok" : "text-danger"}`} role={v3 === "github-ok" ? "status" : "alert"}>{NOTICE[v3]}</p> : null}
+          {v3 === "connect" || v3 === "not-yours" || v3 === "gone" || v3 === "paused" || v3 === "access" ? (
             <form action={connectGithubAction} className="mt-2">
               <SubmitButton className="btn btn-ghost btn-sm" pending="Connecting…">Connect GitHub</SubmitButton>
               <span className="ml-2 text-sm text-muted">Finds the Alembic App on your own GitHub account, or takes you to install it.</span>

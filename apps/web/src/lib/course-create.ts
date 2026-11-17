@@ -11,6 +11,8 @@ import { SqlQueueStore, type CourseRepoDeps, type CourseRepoPlace } from "@alemb
 import { clientForInstallation, githubConfig } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
+import { isTemplateUnreachable } from "@/lib/course-make-failure";
+import { recordSetupProblem, resolveSetupProblem } from "@/lib/setup-problems";
 
 export type CourseMaker =
   | { ok: false; reason: "unconfigured" | "connect" | "failed" | "gone" }
@@ -41,7 +43,18 @@ export async function courseMaker(userId: string): Promise<CourseMaker> {
     return { ok: false, reason: "failed" };
   }
   const deps: CourseRepoDeps = {
-    generateFromTemplate: (i) => client.generateFromTemplate(i),
+    // A template the person's installation can't use is Alembic's setup problem (G9 critic 3): the operator is told
+    // (the health page); a course made shows it fixed.
+    generateFromTemplate: async (i) => {
+      try {
+        const made = await client.generateFromTemplate(i);
+        void resolveSetupProblem("course_template");
+        return made;
+      } catch (e) {
+        if (isTemplateUnreachable(e)) await recordSetupProblem("course_template", `${i.templateOwner}/${i.templateRepo} can't be used to make a course in ${i.owner}'s account: ${(e as Error).message}`);
+        throw e;
+      }
+    },
     waitForHead: async (coords) => {
       // GitHub fills a generated repo shortly after the call returns.
       for (const ms of [500, 1000, 2000, 3000, 4000, 5000, 0]) {

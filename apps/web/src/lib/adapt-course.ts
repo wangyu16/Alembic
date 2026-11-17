@@ -6,6 +6,7 @@
  *
  * The dependencies are passed in, so the whole path runs in tests without GitHub or a database.
  */
+import { classifyMakeFailure, MAKE_FAILURE_WORDS } from "./course-make-failure";
 import { newPackageId, siteTypeKeyOf } from "@alembic/package-contract";
 import type { PublicReader } from "./upstream";
 import { makeCourseRepo, planAdaptation, type CourseRepoDeps, type CourseRepoPlace, type FirstFile, type ImportPlan, type LineageEntry, type UpstreamSnapshot } from "@alembic/package-ops";
@@ -54,7 +55,9 @@ export async function adaptCourse(i: { upstreamId: string; title?: string | null
     made = await makeCourseRepo(maker.place, { packageId, title, message: planned.message, files: first }, maker.deps);
   } catch (e) {
     console.error("adapt:", (e as Error).message);
-    return { ok: false, message: "The course couldn't be made. Please try again." };
+    // Why, in plain words (G9 critic 3); a template that can't be reached is ours, and the operator was told.
+    const why = classifyMakeFailure(e);
+    return { ok: false, message: why === "unknown" ? "The course couldn't be made. Please try again." : MAKE_FAILURE_WORDS[why] };
   }
   if (!(await deps.record({ packageId, title, installationId: maker.installationId, manifest: planned.plan.manifest, repo: made.repo, head: made.head, ownMessage: planned.message }))) {
     return { ok: false, message: "The course was made but couldn't be added to your courses. Please try again, or ask for help." };

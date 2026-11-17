@@ -10,7 +10,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { v3Enabled } from "@/lib/db";
 import { courseMaker, recordNewCourse } from "@/lib/course-create";
 import { recordDocVersion } from "@/lib/course-v3";
-import { connectGithub } from "@/lib/github-connect";
+import { checkGithub, connectGithub } from "@/lib/github-connect";
+import { classifyMakeFailure } from "@/lib/course-make-failure";
 
 /**
  * Create a v3 course (testing): its working repo is generated into the
@@ -31,12 +32,12 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   const license = courseLicences().choices.some((c) => c.id === chosen) ? { success: true as const, data: chosen } : { success: false as const };
   // One title per line: someone who knows their table of contents sets up the whole course at once (RC.26).
   const chapters = String(formData.get("chapters") ?? "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
-  if (chapters.length > 30) redirect("/workspace?v3=too-many");
+  if (chapters.length > 30) redirect("/workspace?notice=too-many");
   const startParts = formData.get("start") === "on";
-  if (!title || !license.success) redirect("/workspace?v3=missing");
+  if (!title || !license.success) redirect("/workspace?notice=missing");
 
   const admin = createServiceClient();
-  if (!admin) redirect("/workspace?v3=unconfigured");
+  if (!admin) redirect("/workspace?notice=unconfigured");
   // A repeated press (or double click) while the first one is still working: go to the course it made.
   const { data: recent } = await admin.from("packages").select("id").eq("owner_id", user.id).eq("title", title)
     .gte("created_at", new Date(Date.now() - 2 * 60_000).toISOString()).order("created_at", { ascending: false }).limit(1);
@@ -48,11 +49,11 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   // otherwise a plain message with Connect GitHub, never a silent trip to GitHub's page (G9 critic 2).
   if (!maker.ok && (maker.reason === "connect" || maker.reason === "gone")) {
     const c = await connectGithub(user!);
-    if (c.kind === "install") redirect(maker.reason === "gone" ? "/workspace?v3=gone" : c.url);
-    if (c.kind !== "connected") redirect(`/workspace?v3=${c.kind === "failed" ? "failed-connect" : c.kind}`);
+    if (c.kind === "install") redirect(maker.reason === "gone" ? "/workspace?notice=gone" : c.url);
+    if (c.kind !== "connected") redirect(`/workspace?notice=${c.kind === "failed" ? "failed-connect" : c.kind}`);
     maker = await courseMaker(user.id);
   }
-  if (!maker.ok) redirect(`/workspace?v3=${maker.reason}`);
+  if (!maker.ok) redirect(`/workspace?notice=${maker.reason === "failed" ? "unreachable" : maker.reason}`);
 
   // A new course starts up to date with the pinned release of its type's tools: no update is offered for it (D5/D6).
   const release = assistantReleaseFor(DEFAULT_SITE_TYPE, process.env["ALEMBIC_ASSISTANT_PINS"]);
@@ -64,11 +65,13 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
     );
   } catch (e) {
     console.error("createCourseV3:", (e as Error).message);
-    redirect("/workspace?v3=failed");
+    // Why, in plain words (G9 critic 3): a template that can't be reached is ours (course-create.ts told the operator).
+    const why = classifyMakeFailure(e);
+    redirect(`/workspace?notice=${why === "unknown" ? "failed" : why}`);
   }
 
   const recorded = await recordNewCourse({ userId: user.id, installationId: maker.installationId, packageId: created.packageId, title, manifest: created.manifest, repo: created.repo, head: created.head, ownMessage: `Created “${title}”` });
-  if (!recorded) redirect("/workspace?v3=failed");
+  if (!recorded) redirect("/workspace?notice=failed");
   // The first unit document the site type lists (its website order), as made for the new course.
   const def = definitionOf(created.manifest);
   const first = def.documents.find((d) => d.scope === "unit" && d.id === def.website?.unitLinks?.[0]) ?? def.documents.find((d) => d.scope === "unit");
@@ -98,5 +101,15 @@ export async function connectGithubAction(): Promise<void> {
   if (!user) redirect("/signin");
   const r = await connectGithub(user!);
   if (r.kind === "install") redirect(r.url);
-  redirect(`/workspace?v3=${r.kind}`);
+  redirect(`/workspace?notice=${r.kind}`);
+}
+
+/** The workspace's "Check" next to "GitHub connected as …": is the connection still there, paused, or gone? */
+export async function checkGithubAction(): Promise<void> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/signin");
+  redirect(`/workspace?notice=${await checkGithub(user!)}`);
 }

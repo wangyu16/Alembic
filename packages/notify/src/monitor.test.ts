@@ -12,7 +12,7 @@ describe("[C9.1] evaluateSignals", () => {
   it("is all green on a calm system, one reading per signal", () => {
     const r = evaluateSignals(calm);
     expect(r.map((x) => x.signal)).toEqual(["worker", "save_queue", "save_failed", "github_pushes", "ai_charges", "publish", "assistant_jobs",
-      "assistant_waiting", "credit_holds", "ledger"]);
+      "assistant_waiting", "credit_holds", "ledger", "setup"]);
     expect(worst(r.map((x) => x.state))).toBe("green");
   });
 
@@ -49,6 +49,14 @@ describe("[C9.1] evaluateSignals", () => {
     expect(stateOf({ ledger_problems: "0" }, "ledger")).toBe("green");
     const old = evaluateSignals(calm); // 0090 alone: no such keys
     for (const s of ["save_failed", "assistant_waiting", "ledger"]) expect(old.find((x) => x.signal === s)!.state).toBe("green");
+  });
+
+  it("setup problems (0100, G9 critic 3): any open one is red, named in plain words; absent from an older database: green", () => {
+    expect(stateOf({}, "setup")).toBe("green");
+    expect(stateOf({ setup_problems: 0, setup_problem_kinds: [] }, "setup")).toBe("green");
+    expect(stateOf({ setup_problems: "1", setup_problem_kinds: ["course_template"] }, "setup")).toBe("red");
+    const r = evaluateSignals({ ...calm, setup_problems: 1, setup_problem_kinds: ["course_template"] }).find((x) => x.signal === "setup")!;
+    expect(r.value).toMatch(/new courses can't be made: the course template repository can't be reached/);
   });
 
   it("counts a worker never seen as red, reads numbers sent as strings, and agrees with /api/health's line", () => {

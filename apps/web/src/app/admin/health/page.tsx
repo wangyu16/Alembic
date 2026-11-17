@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { evaluateSignals, signalLabel, worst, type RawSignals, type SignalState } from "@alembic/notify";
 import { requireAdmin } from "@/lib/admin";
+import { checkTemplates } from "@/lib/setup-problems";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,8 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
 export default async function AdminHealthPage() {
   const { service } = await requireAdmin();
   if (!service) return <main className="p-6">The service key isn’t configured.</main>;
+  // The template repositories, checked afresh (at most once a minute), so a fix shows here at once (G9 critic 3).
+  await checkTemplates().catch(() => null);
 
   const [{ data: raw, error }, { data: open }, { data: recent }] = await Promise.all([
     service.rpc("monitor_signals"),

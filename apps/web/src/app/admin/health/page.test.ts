@@ -6,6 +6,8 @@ const from = vi.fn();
 const requireAdmin = vi.fn();
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/admin", () => ({ requireAdmin: () => requireAdmin() }));
+const checkTemplates = vi.fn(async () => null);
+vi.mock("@/lib/setup-problems", () => ({ checkTemplates: () => checkTemplates() }));
 const { default: AdminHealthPage } = await import("./page");
 
 describe("[C9.8] /admin/health", () => {
@@ -14,6 +16,7 @@ describe("[C9.8] /admin/health", () => {
     await expect(AdminHealthPage()).rejects.toThrow("NEXT_REDIRECT");
     expect(rpc).not.toHaveBeenCalled();
     expect(from).not.toHaveBeenCalled();
+    expect(checkTemplates).not.toHaveBeenCalled();
   });
 
   it("an admin's page reads the signals and the open episodes", async () => {
@@ -27,6 +30,8 @@ describe("[C9.8] /admin/health", () => {
     expect(await AdminHealthPage()).toBeTruthy();
     expect(rpc).toHaveBeenCalledWith("monitor_signals");
     expect(from).toHaveBeenCalledWith("monitor_alerts");
+    // The template repositories are checked afresh on the operator's page (G9 critic 3).
+    expect(checkTemplates).toHaveBeenCalled();
   });
 
   it("the uptime-checker note keeps its words apart from the address", async () => {

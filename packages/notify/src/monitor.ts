@@ -27,10 +27,13 @@ export interface RawSignals {
   agent_starting_oldest_s?: number | string | null;
   /** Rows of the ledger's ledger_problems (0091; only from 0092's monitor_signals). */
   ledger_problems?: number | string | null;
+  /** Open setup problems on Alembic's side, and their kinds (only from 0100's monitor_signals). */
+  setup_problems?: number | string | null;
+  setup_problem_kinds?: string[] | null;
 }
 
 export type SignalName = "worker" | "save_queue" | "save_failed" | "github_pushes" | "ai_charges" | "publish" | "assistant_jobs"
-  | "assistant_waiting" | "credit_holds" | "ledger";
+  | "assistant_waiting" | "credit_holds" | "ledger" | "setup";
 
 export interface SignalReading {
   signal: SignalName;
@@ -89,6 +92,12 @@ export function age(seconds: number): string {
   return `${Math.floor(s / (24 * HOUR))} days`;
 }
 
+/** What each kind of setup problem (0100's setup_problems) means, for the operator. */
+export const SETUP_PROBLEM_WORDS: Record<string, string> = {
+  course_template: "new courses can't be made: the course template repository can't be reached (it must be public and a template)",
+  publish_template: "courses can't be published for the first time: the publish template repository can't be reached (it must be public and a template)",
+};
+
 const level = (v: number | null, t: { amber: number; red: number }): SignalState =>
   v === null ? "green" : v >= t.red ? "red" : v >= t.amber ? "amber" : "green";
 
@@ -109,6 +118,8 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
   const stN = num(raw.agent_starting) ?? 0;
   const stOldest = num(raw.agent_starting_oldest_s);
   const lp = num(raw.ledger_problems) ?? 0;
+  const sp = num(raw.setup_problems) ?? 0;
+  const spKinds = Array.isArray(raw.setup_problem_kinds) ? raw.setup_problem_kinds.filter((k): k is string => typeof k === "string") : [];
   const T = THRESHOLDS;
   return [
     {
@@ -183,6 +194,14 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
       state: lp > 0 ? "red" : "green",
       rule: "red when the credit records note something they couldn't do on their own",
     },
+    {
+      signal: "setup",
+      label: "Setup problems",
+      // Found by the template check (at start and every few hours) or by a course that couldn't be made because of it.
+      value: sp === 0 ? "none" : spKinds.length ? spKinds.map((k) => SETUP_PROBLEM_WORDS[k] ?? k).join("; ") : `${sp} open`,
+      state: sp > 0 ? "red" : "green",
+      rule: "red when something Alembic is set up with can't be reached (until it is found fixed)",
+    },
   ];
 }
 
@@ -216,6 +235,7 @@ const LABELS: Record<string, string> = {
   assistant_waiting: "Assistant requests waiting to start",
   credit_holds: "AI credit held for ended requests",
   ledger: "Credit problems to look at",
+  setup: "Setup problems",
   database: "Database",
   monitor: "The health check itself",
 };

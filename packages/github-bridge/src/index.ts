@@ -15,6 +15,7 @@ import { GitHubClient, type RepoCoords } from "./client";
 export * from "./http";
 export * from "./app-auth";
 export * from "./client";
+export * from "./template-check";
 
 export interface FileChange {
   path: string;

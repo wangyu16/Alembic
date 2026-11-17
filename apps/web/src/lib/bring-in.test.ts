@@ -4,6 +4,7 @@
  * history "Brought in from <name>'s computer on <date>"; the pages the computer marked completed are only offered.
  * A course that can't be brought in lists every problem, and nothing is made.
  */
+import { GitHubError } from "@alembic/github-bridge";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { zipSync, type Zippable } from "fflate";
@@ -177,5 +178,14 @@ describe("bringInCourse: a course's review history (FC-16 O6)", () => {
     expect(out).toMatchObject({ ok: false, problems: [`${LOG2}: larger than 4 MB`] });
     expect(deps.chainCheck).not.toHaveBeenCalled();
     expect(repo.generateFromTemplate).not.toHaveBeenCalled();
+  });
+});
+
+describe("bringing in, when the course can't be made (G9 critic 3)", () => {
+  it("a template we can't reach: our setup problem, in plain words; nothing recorded", async () => {
+    const { deps, repo } = fakeDeps();
+    vi.mocked(repo.generateFromTemplate).mockRejectedValueOnce(new GitHubError("GitHub POST /repos/t/p/generate failed", 404, "Not Found"));
+    expect(await bringInCourse({ zip: zipFolder(await fixtureCourse()) }, deps)).toEqual({ ok: false, message: "Alembic couldn't start your course because of a setup problem on our side. We've been told; please try again later." });
+    expect(deps.record).not.toHaveBeenCalled();
   });
 });

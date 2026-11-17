@@ -311,6 +311,40 @@ describe("monitor_record (episodes)", () => {
   });
 });
 
+describe("setup problems (0100, G9 critic 3)", () => {
+  it("one open problem per kind, counted again while open; resolved once found fixed; monitor_signals counts the open ones", async () => {
+    const base = await signals();
+    expect(base.setup_problems).toBe(0);
+    expect(base.setup_problem_kinds).toEqual([]);
+    await svc(`select public.setup_problem_record('course_template', 'fishdream25/alembic-private-template isn''t public')`);
+    await svc(`select public.setup_problem_record('course_template', 'again')`);
+    const rows = (await db.query<{ times: number; detail: string }>(`select times, detail from public.setup_problems where resolved_at is null`)).rows;
+    expect(rows).toEqual([{ times: 2, detail: "again" }]);
+    expect(await signals()).toMatchObject({ setup_problems: 1, setup_problem_kinds: ["course_template"] });
+    expect((await svc<{ r: boolean }>(`select public.setup_problem_resolve('course_template') as r`)).rows[0]!.r).toBe(true);
+    expect((await svc<{ r: boolean }>(`select public.setup_problem_resolve('course_template') as r`)).rows[0]!.r).toBe(false);
+    expect((await signals()).setup_problems).toBe(0);
+    // Raised again later: a new problem (the old one stays, resolved).
+    await svc(`select public.setup_problem_record('course_template', repeat('x', 900))`);
+    expect((await db.query<{ n: number; len: number }>(`select count(*)::int as n, max(length(detail))::int as len from public.setup_problems`)).rows[0]).toEqual({ n: 2, len: 500 });
+    expect(await attempt(() => svc(`select public.setup_problem_record('Bad Kind', 'x')`))).not.toBe("ok");
+    await svc(`select public.setup_problem_resolve('course_template')`);
+  });
+
+  it("only the service role records, resolves or reads them", async () => {
+    const u = await seedUser(db, "setup-visitor");
+    for (const [role, who] of [["anon", undefined], ["authenticated", u]] as const) {
+      for (const q of [`select public.setup_problem_record('course_template', 'x')`, `select public.setup_problem_resolve('course_template')`, `select * from public.setup_problems`]) {
+        expect(await attempt(() => asRole(db, role, () => db.query(q), who)), `${role}: ${q}`).not.toBe("ok");
+      }
+    }
+    const fns = (await db.query<{ prosecdef: boolean; proconfig: string[] | null }>(
+      `select prosecdef, proconfig from pg_proc where proname like 'setup\\_problem\\_%' and pronamespace = 'public'::regnamespace`)).rows;
+    expect(fns).toHaveLength(2);
+    for (const f of fns) { expect(f.prosecdef).toBe(true); expect(f.proconfig).toContain('search_path=""'); }
+  });
+});
+
 describe("access", () => {
   it("[C9.4] only the service role calls the functions or reads the tables", async () => {
     const u = await seedUser(db, "visitor");
