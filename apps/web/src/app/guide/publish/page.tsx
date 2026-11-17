@@ -115,8 +115,10 @@ export default function PublishPage() {
           </li>
         </ol>
         <p>
-          Pressing Publish again when nothing has changed is harmless: it says{" "}
-          <em>nothing had changed</em>.
+          Pressing Publish again when nothing has changed is harmless: it says
+          the website stayed as it was. When a page you edited is a draft, the
+          result names it: the website keeps its published version until you
+          mark it completed.
         </p>
       </GuideSection>
 
