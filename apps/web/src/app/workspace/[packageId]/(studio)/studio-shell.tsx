@@ -13,6 +13,7 @@ import { GotoPalette, loadGotoIndex, recentKey, rememberRecent } from "./goto-pa
 import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
+import { closePopovers, usePopoverMenus } from "@/lib/popover-menus";
 import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
 import { SignOutForm } from "@/components/sign-out-form";
 import { InstallAppButton } from "@/components/app-install";
@@ -69,29 +70,7 @@ export function StudioShell(p: {
   // elsewhere (also into the editor, which takes the focus away from this window), Esc, choosing an item, or a new
   // page closes them; opening one closes the other.
   useEffect(() => { closePopovers(); }, [pathname]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => closePopovers(e.target as Node);
-    const blur = () => closePopovers();
-    const click = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.closest?.("details[data-popover] a, details[data-popover] [data-close]")) closePopovers(); };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const d = document.querySelector<HTMLDetailsElement>("details[data-popover][open]");
-      if (!d) return;
-      e.stopPropagation();
-      closePopovers();
-      d.querySelector<HTMLElement>("summary")?.focus();
-    };
-    document.addEventListener("pointerdown", down);
-    document.addEventListener("click", click);
-    window.addEventListener("blur", blur);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("pointerdown", down);
-      document.removeEventListener("click", click);
-      window.removeEventListener("blur", blur);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, []);
+  usePopoverMenus();
 
   // Go to… (⌘K, Ctrl+K elsewhere): from anywhere in the course, also while typing in the editor. The editor's own
   // shortcuts use ⌘⇧K, never ⌘K (brief §11).
@@ -433,11 +412,6 @@ function StateDot({ state }: { state: OutlineItem["state"] }) {
       className={`size-1.5 shrink-0 rounded-full ${state === "completed" ? "bg-ok" : state === "withdrawn" ? "bg-warn" : "border border-muted"}`}
     />
   );
-}
-
-/** Close every open drop-down except the one holding `inside`. */
-function closePopovers(inside?: Node | null) {
-  document.querySelectorAll<HTMLDetailsElement>("details[data-popover][open]").forEach((d) => { if (!inside || !d.contains(inside)) d.open = false; });
 }
 
 function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, online, onPanel }: {
