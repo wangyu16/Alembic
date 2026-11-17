@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import { pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
+import { NewCourseDraft } from "./new-course-draft";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
 import { v3Enabled } from "@/lib/db";
 import { courseLicences, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
@@ -51,7 +52,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const V3_NOTICE: Record<string, string> = {
   missing: "Give the course a title and choose a licence.",
-  connect: "Connect GitHub first, then create the course again.",
+  connect: "Connect GitHub to create the course. What you typed is kept.",
   connected: "GitHub is connected. You can create the course now.",
   "not-yours": "That GitHub installation belongs to another account. Sign in with the account the App is installed on.",
   unconfigured: "GitHub isn't set up on this server.",
@@ -135,7 +136,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <section className="panel p-6">
           <h2 className="text-lg font-medium text-ink">New course</h2>
           <p className="mt-1 text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
-          {v3 && V3_NOTICE[v3] && !(toAdapt && v3 === "connected") ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
+          {v3 && V3_NOTICE[v3] && v3 !== "connected" ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
           {v3 === "connect" || v3 === "not-yours" ? (
             <form action={connectGithubAction} className="mt-2">
               <SubmitButton className="btn btn-ghost btn-sm" pending="Connecting…">Connect GitHub</SubmitButton>
@@ -143,6 +144,8 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
             </form>
           ) : null}
           <form action={createCourseV3Action} className="mt-4 flex flex-col gap-3">
+            {/* Kept in this browser across the trip to GitHub; created on its own once GitHub is connected (G9). */}
+            <NewCourseDraft uid={user.id} notice={toAdapt ? undefined : v3} made={packages.slice(0, 20).map((p) => ({ title: p.title as string, at: p.created_at as string }))} />
             <div className="flex flex-col gap-3 sm:flex-row">
               <input name="title" required placeholder="Course title" className="input min-w-0 flex-1" />
               {/* A select is as wide as its longest choice: held to its share of the row, never past the form. */}

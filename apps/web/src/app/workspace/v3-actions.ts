@@ -41,7 +41,15 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   const { data: recent } = await admin.from("packages").select("id").eq("owner_id", user.id).eq("title", title)
     .gte("created_at", new Date(Date.now() - 2 * 60_000).toISOString()).order("created_at", { ascending: false }).limit(1);
   if (recent?.[0]) redirect(`/workspace/${recent[0].id as string}/course`);
-  const maker = await courseMaker(user.id);
+  let maker = await courseMaker(user.id);
+  // GitHub not connected yet (the first course): connect it in this same press, or go to GitHub to install the App;
+  // the form is kept in the browser and the course is created on the way back (G9 blind run).
+  if (!maker.ok && maker.reason === "connect") {
+    const c = await connectGithub(user!);
+    if (c.kind === "install") redirect(c.url);
+    if (c.kind !== "connected") redirect(`/workspace?v3=${c.kind === "failed" ? "failed-connect" : c.kind}`);
+    maker = await courseMaker(user.id);
+  }
   if (!maker.ok) redirect(`/workspace?v3=${maker.reason}`);
 
   // A new course starts up to date with the pinned release of its type's tools: no update is offered for it (D5/D6).

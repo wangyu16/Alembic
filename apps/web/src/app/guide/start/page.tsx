@@ -88,15 +88,14 @@ export default function StartPage() {
         />
         <GuideNote>
           <p>
-            <strong>Your very first course only:</strong> instead of the course you see{" "}
-            <em>Connect GitHub first, then create the course again.</em> Press{" "}
-            <strong>Connect GitHub</strong>. GitHub shows a page for installing the
-            Alembic app: choose your own account and press <strong>Install</strong>. If
-            GitHub asks which of your projects Alembic may use, choose{" "}
-            <strong>All repositories</strong> (GitHub’s word for projects), so
-            Alembic can reach each new course it makes for you. You come back to your
-            Workspace, which says GitHub is connected. Type the title and chapters again
-            and press <strong>Create course</strong>.
+            <strong>Your very first course only:</strong> pressing{" "}
+            <strong>Create course</strong> first connects Alembic to your GitHub account.
+            GitHub shows a page for installing the Alembic app: choose your own account
+            and press <strong>Install</strong>. If GitHub asks which of your projects
+            Alembic may use, choose <strong>All repositories</strong> (GitHub’s word for
+            projects), so Alembic can reach each new course it makes for you. You come
+            back to your Workspace, which says GitHub is connected, and the course is
+            created from what you typed: nothing to type again.
           </p>
         </GuideNote>
       </GuideSection>
