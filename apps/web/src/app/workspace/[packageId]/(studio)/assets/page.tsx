@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { can, type Role } from "@alembic/package-contract";
+import { can, readAbout, type About, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { v3Enabled } from "@/lib/db";
+import { directDb, v3Enabled } from "@/lib/db";
 import { assetsIndex } from "@/lib/assets-index";
 import { assetSecret, assetUrlMap } from "@/lib/course-assets";
 import { courseRepo } from "@/lib/course-v3";
@@ -21,6 +21,7 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) redirect("/workspace");
   const idx = await assetsIndex(packageId);
+  const saving = await savingDescriptions(packageId);
   if (!idx) return <main className="mx-auto max-w-2xl p-6"><p>This course can’t be reached right now.</p></main>;
   const mayPrivate = can(role as Role, "edit.private");
   const secret = assetSecret();
@@ -42,7 +43,8 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
     group,
     groupOrder: order.get(key) ?? (i.usedBy.length ? 900 : 999),
     file: i.path.split("/").pop() ?? i.path,
-    about: i.about, unreadable: i.about === null,
+    // A description still on its way into the course shows as it will be, marked Saving… (G9 blind run).
+    about: saving.get(i.path) ?? i.about, unreadable: i.about === null && !saving.has(i.path), saving: saving.has(i.path),
     usedBy: i.usedBy.map((p) => { const u = unitOfPage(p); const part = pageName(p).split(" · ")[1]; return { path: p, name: u && part ? `${unitTitle.get(u)} · ${part}` : pageName(p) }; }),
     alt: i.alt,
   };
@@ -54,6 +56,23 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
       <AssetsBrowser packageId={packageId} items={items} canEdit={can(role as Role, "edit.materials")} />
     </main>
   );
+}
+
+/** Descriptions saved but not in the course yet (the write queue's waiting changes to `.about.json` files), newest last. */
+async function savingDescriptions(packageId: string): Promise<Map<string, About>> {
+  const out = new Map<string, About>();
+  const sql = directDb();
+  if (!sql) return out;
+  try {
+    const { rows } = await sql.query<{ files: Array<{ path?: unknown; text?: unknown }> | null }>(
+      `select payload->'files' as files from public.write_queue where package_id = $1 and kind = 'sync' and status in ('queued', 'processing', 'retry') order by created_at limit 200`, [packageId]);
+    for (const r of rows) for (const f of Array.isArray(r.files) ? r.files : []) {
+      if (typeof f.path !== "string" || !f.path.endsWith(".about.json") || typeof f.text !== "string") continue;
+      const a = readAbout(f.text);
+      if (a) out.set(f.path.slice(0, -".about.json".length), a.about);
+    }
+  } catch { /* the queue can't be read: the course's own descriptions are shown */ }
+  return out;
 }
 
 export default async function AssetsPage(props: Parameters<typeof AssetsInner>[0]) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { RefreshWhile } from "../publish/refresh-while";
 import { ImageOff, Lock, Search, X } from "lucide-react";
 import type { About } from "@alembic/package-contract";
 import { docHref } from "@/lib/studio";
@@ -13,12 +14,17 @@ import { removeAssetAction, saveAboutAction } from "./actions";
 type Item = {
   path: string; url: string | null; private: boolean; group: string; groupOrder: number; file: string;
   about: About | null; unreadable: boolean; usedBy: Array<{ path: string; name: string }>; alt: string | null;
+  /** A description on its way into the course (saved, not landed yet): shown as it will be, marked Saving… */
+  saving?: boolean;
 };
 
 const described = (a: About | null) => Boolean(a?.title || a?.shows);
 
 export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageId: string; items: Item[]; canEdit: boolean }) {
   const [items, setItems] = useState(initial);
+  // The page read again (while a description is saving): what the course has now wins.
+  useEffect(() => setItems(initial), [initial]);
+  const anySaving = items.some((i) => i.saving);
   const [q, setQ] = useState("");
   const [missingOnly, setMissingOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -37,6 +43,8 @@ export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageI
 
   return (
     <div className="mt-4">
+      {/* A description still on its way in (also after a reload): read again until it has landed (G9 blind run). */}
+      <RefreshWhile active={anySaving} everyMs={4000} />
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex min-w-0 flex-1 basis-64 items-center gap-2 rounded-md border border-edge bg-surface px-3">
           <Search aria-hidden className="size-4 shrink-0 text-muted" />
@@ -61,6 +69,7 @@ export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageI
                     <span className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate font-medium text-ink">{i.about?.title ?? i.file}</span>
                       {i.private ? <Lock aria-label="private" className="size-3 shrink-0 text-muted" /> : null}
+                      {i.saving ? <span className="shrink-0 text-[11px] text-muted" role="status">Saving…</span> : null}
                     </span>
                     {described(i.about) ? <span className="line-clamp-2 text-xs text-muted">{i.about?.shows ?? i.about?.topic ?? ""}</span>
                       : i.alt ? <span className="line-clamp-2 text-xs text-muted"><span className="text-accent">{canEdit ? "Describe it" : "Not described yet"}</span> · {i.alt}</span>
@@ -75,7 +84,7 @@ export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageI
       ))}
       {current ? (
         <AssetDetails key={current.path} packageId={packageId} item={current} canEdit={canEdit} onClose={() => setOpen(null)}
-          onSaved={(about) => setItems((all) => all.map((x) => (x.path === current.path ? { ...x, about, unreadable: false } : x)))}
+          onSaved={(about, saving) => setItems((all) => all.map((x) => (x.path === current.path ? { ...x, about, unreadable: false, saving } : x)))}
           onRemoved={() => { setItems((all) => all.filter((x) => x.path !== current.path)); setOpen(null); }} />
       ) : null}
     </div>
@@ -92,14 +101,15 @@ const FIELDS: Array<{ k: keyof About; label: string; hint: string; long?: boolea
   { k: "licence", label: "Licence", hint: "Leave empty for the course's licence" },
 ];
 
-function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About) => void; onRemoved: () => void }) {
+function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About, saving: boolean) => void; onRemoved: () => void }) {
   const [form, setForm] = useState<About>(item.about ?? {});
   const [note, setNote] = useState<string | null>(null);
   const [pending, start] = useTransition();
   // Typing not yet saved is never thrown away: closing asks first.
   const [saved, setSaved] = useState<About>(item.about ?? {});
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
-  const close = () => { if (!dirty || window.confirm("Close without saving what you typed?")) onClose(); };
+  // While it saves, closing is fine: the save goes on, and the asset says Saving… until it has landed (G9 blind run).
+  const close = () => { if (pending || !dirty || window.confirm("Close without saving what you typed?")) onClose(); };
   // Esc closes it wherever the focus is (also after Save, when the focus has left the fields).
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
@@ -108,10 +118,15 @@ function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }:
   });
   const save = () => start(async () => {
     setNote(null);
+    const before = item.about;
+    // Shown at once on the asset, marked Saving…, so closing now loses nothing.
+    onSaved(form, true);
     try {
       const r = await saveAboutAction(packageId, item.path, form);
-      if (r.ok) { onSaved(form); setSaved(form); setNote(r.pending ? "Saved; it reaches the course in a moment." : "Saved to the course."); } else setNote(r.message ?? "Not saved.");
+      if (r.ok) { onSaved(form, r.pending === true); setSaved(form); setNote(r.pending ? "Saved; it reaches the course in a moment." : "Saved to the course."); }
+      else { onSaved(before ?? {}, false); setNote(r.message ?? "Not saved."); }
     } catch {
+      onSaved(before ?? {}, false);
       setNote("Couldn't reach Alembic; what you typed is still here. Try again.");
     }
   });
@@ -162,6 +177,7 @@ function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }:
           {canEdit && !item.unreadable ? (
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="btn btn-primary" onClick={save} disabled={pending}>{pending ? "Saving to the course…" : "Save"}</button>
+              {pending ? <span className="text-sm text-muted">You can close this: saving goes on.</span> : null}
               {note ? <span className="text-sm text-muted" role="status">{note}</span> : null}
             </div>
           ) : null}
