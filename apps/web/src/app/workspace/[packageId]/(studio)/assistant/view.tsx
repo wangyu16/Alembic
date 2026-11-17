@@ -15,6 +15,8 @@ import { openHandout } from "@/lib/handout";
 import { Since } from "../handout-banner";
 
 type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
+/** A report that says some of its changes were waiting when it was written (the assistant's own words, so loosely). */
+const SAYS_WAITING = /\b(queued|pending|typing|isn['’]t saved yet|not saved yet|goes in once|wait(?:s|ing) (?:for|until))\b/i;
 const STATUS: Record<string, string> = {
   starting: "Getting ready…", running: "Working…", done: "Finished", failed: "Didn't finish", cancelled: "Stopped", paused: "Paused",
 };
@@ -55,7 +57,11 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const { data: changes } = jobs.length
     ? await supabase.from("agent_changesets").select("job_id, status").in("job_id", jobs.map((j) => j.id))
     : { data: [] as Array<{ job_id: string; status: string }> };
-  const landed = (job: string) => (changes ?? []).filter((c) => c.job_id === job && (c.status === "done" || c.status === "queued")).length;
+  const landed = (job: string) => (changes ?? []).filter((c) => c.job_id === job && c.status === "done").length;
+  // Changes still waiting to go in (someone typing in their pages, or on their way into the course): the report was
+  // written when it ended, so what has landed since is said from the changes as they are now (G9 blind run).
+  const waitingFor = (job: string) => (changes ?? []).filter((c) => c.job_id === job && (c.status === "pending" || c.status === "queued")).length;
+  const recentWaiting = recent ? waitingFor(recent.id) : 0;
 
   // The offered task (the update) only while the course isn't up to date with the pinned release (round U, 3).
   // The studio raises the offer (or marks it obsolete) from the course's own settings each time the course opens: an
@@ -83,7 +89,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
       {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
       <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone’s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
-      <RefreshWhile active={Boolean(live)} everyMs={4000} />
+      <RefreshWhile active={Boolean(live) || recentWaiting > 0} everyMs={4000} />
       {message ? <p className="notice mt-4" role="status">{message}</p> : null}
 
       {recent ? (
@@ -94,6 +100,11 @@ export async function AssistantView({ packageId, message, panel = false, from = 
           </div>
           <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent, def)}</p>
           {recent.summary ? <ReportText className="mt-2 text-sm" text={recent.summary} /> : null}
+          {recentWaiting > 0 ? (
+            <p className="mt-2 text-sm text-muted" role="status">{recentWaiting === 1 ? "One of its changes is" : `${recentWaiting} of its changes are`} still on the way into the course (someone may be typing in those pages; they go in once they pause). This updates by itself.</p>
+          ) : landed(recent.id) > 0 && recent.summary && SAYS_WAITING.test(recent.summary) ? (
+            <p className="mt-2 text-sm text-ok" role="status">Since this report: all its changes are saved in the course.</p>
+          ) : null}
         </section>
       ) : null}
       {live ? (
