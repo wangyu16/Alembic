@@ -12,7 +12,7 @@ import { v3Enabled } from "@/lib/db";
 import { courseMaker, recordNewCourse } from "@/lib/course-create";
 import { adaptCourse } from "@/lib/adapt-course";
 import { checkUserRateLimit } from "@/lib/rate-limit-server";
-import { linkAdapted, readUpstream, resolveCourseAddress } from "@/lib/upstream";
+import { linkAdapted, readUpstream, resolveCourseAddress, whyNotAdaptable } from "@/lib/upstream";
 
 async function signedIn(): Promise<string> {
   if (!v3Enabled()) redirect("/workspace");
@@ -24,9 +24,11 @@ async function signedIn(): Promise<string> {
 
 /** Find the course an address names; the workspace then shows it for confirmation. */
 export async function findCourseToAdaptAction(form: FormData): Promise<void> {
-  await signedIn();
-  const found = await resolveCourseAddress(String(form.get("address") ?? ""));
-  redirect(found ? `/workspace?adapt=${encodeURIComponent(found.id)}#adapt` : `/workspace?adaptm=${encodeURIComponent("No published course was found at that address.")}#adapt`);
+  const userId = await signedIn();
+  const address = String(form.get("address") ?? "");
+  const found = await resolveCourseAddress(address);
+  // Not found: why, in plain words (blind round G9, A1); a member of that course reads the actual reason.
+  redirect(found ? `/workspace?adapt=${encodeURIComponent(found.id)}#adapt` : `/workspace?adaptm=${encodeURIComponent(await whyNotAdaptable(address, userId))}#adapt`);
 }
 
 const back = (upstreamId: string, title: string, message: string): never =>

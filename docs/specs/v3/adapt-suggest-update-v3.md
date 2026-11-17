@@ -404,3 +404,10 @@ old data (the coordinator cleans them). The original's About wording is that cou
 | K3 (MEDIUM) "Changed outside Alembic" items could only open the course overview | decided where they sit: "Keep it as it is" (the change stays) and "See what changed" (that page's History); items without one page (several files, the course settings, reports) have "OK". Door C raises all its items as this one kind, so all are covered | `needs-you/actions.test.ts` [K3] |
 | K4 (MEDIUM) "Keep it as it is" showed "Using the other version…" | named buttons (as T2): each shows its own busy words | |
 
+
+**Blind round G9 (2026-11-16), A1:** "No published course was found at that address" gave no reason. The address
+form now says why (`whyNotAdaptable`, `lib/adapt-refusal.ts`): a member of the course the address names reads the
+actual reason (not published yet; its licence, named, doesn't allow adapting or it has no open licence; archived; an
+older format); anyone else reads one plain sentence, the same whether or not a course is there (what a course needs to
+be adapted, and to check the address), so a private course is still never disclosed. Oracle: `adapt-refusal.test.ts`.
+The `?adapt=<course>` link on the workspace page keeps its own wording (members: "isn't published yet").

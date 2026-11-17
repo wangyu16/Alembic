@@ -23,6 +23,7 @@ import { chapterTitles, chaptersFromManifest } from "@/lib/chapter-titles";
 import { courseLicences } from "@/lib/site-type-words";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
 import type { UpstreamRead } from "@/lib/adapt-course";
+import { adaptRefusal } from "@/lib/adapt-refusal";
 
 /** The most files and bytes one adaptation reads from the original. */
 export const MAX_ADAPT_FILES = 2000;
@@ -246,10 +247,10 @@ export async function readUpstream(upstreamId: string, reader?: PublicReader | n
  * repository on GitHub, an Alembic link (/p/<id>, /workspace/<id>, /e/<shared element>), or its id. Only courses that
  * can be adapted are found: v3, published, not archived (audit r1 L8). Null: not found.
  */
-export async function resolveCourseAddress(input: string, depth = 0): Promise<{ id: string; title: string; ownerName: string; licence: string | null } | null> {
-  const sql = directDb();
+/** What an address names: a course by its id, or a public repository (its website or GitHub page); null: neither. */
+async function addressTarget(sql: Sql, input: string, depth = 0): Promise<{ id: string | null; repo: { owner: string; name: string } | null } | null> {
   const raw = input.trim().slice(0, 500);
-  if (!sql || !raw) return null;
+  if (!raw) return null;
   let id: string | null = /^pkg-[a-z0-9-]{1,60}$/.test(raw) ? raw : null;
   let repo: { owner: string; name: string } | null = null;
   if (!id) {
@@ -258,7 +259,7 @@ export async function resolveCourseAddress(input: string, depth = 0): Promise<{ 
     if (!u) return null;
     // Alembic's own "Adapt" link (…?adapt=<course>), pasted as is (blind round 4 LOW): the course it names.
     const named = u.searchParams.get("adapt");
-    if (named && depth === 0) return resolveCourseAddress(named, 1);
+    if (named && depth === 0) return addressTarget(sql, named, 1);
     let seg: string[];
     try { seg = u.pathname.split("/").filter(Boolean).map(decodeURIComponent); } catch { return null; }
     const host = u.hostname.toLowerCase();
@@ -270,6 +271,36 @@ export async function resolveCourseAddress(input: string, depth = 0): Promise<{ 
       id = rows[0]?.package_id ?? null;
     }
   }
+  return id || repo ? { id, repo } : null;
+}
+
+/**
+ * Why an address names no course that can be adapted, for this person (blind round G9, A1): a member of the course it
+ * names reads the actual reason; anyone else the same plain sentence whether or not a course is there.
+ */
+export async function whyNotAdaptable(input: string, userId: string): Promise<string> {
+  const sql = directDb();
+  const t = sql ? await addressTarget(sql, input).catch(() => null) : null;
+  if (!sql || !t) return adaptRefusal(null);
+  type Row = { id: string; v3: boolean; archived: boolean; published: boolean; licence: string | null };
+  const cols = `p.id, coalesce(p.manifest ->> 'schemaVersion' = '3', false) as v3, p.archived_at is not null as archived,
+    exists (select 1 from public.publish_runs r where r.package_id = p.id and r.status in ('committed', 'site-built', 'site-failed') and r.public_sha is not null) as published,
+    p.manifest ->> 'license' as licence`;
+  const { rows } = t.id
+    ? await sql.query<Row>(`select ${cols} from public.packages p where p.id = $1`, [t.id])
+    : await sql.query<Row>(`select ${cols} from public.packages p where lower(p.public_repo ->> 'owner') = lower($1) and lower(p.public_repo ->> 'name') = lower($2) limit 1`, [t.repo!.owner, t.repo!.name]);
+  const r = rows[0];
+  if (!r) return adaptRefusal(null);
+  const member = (await roleOf(sql, r.id, userId).catch(() => "none" as Role)) !== "none";
+  return adaptRefusal({ member, v3: r.v3, archived: r.archived, published: r.published, licence: r.licence });
+}
+
+export async function resolveCourseAddress(input: string): Promise<{ id: string; title: string; ownerName: string; licence: string | null } | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  const t = await addressTarget(sql, input);
+  if (!t) return null;
+  const { id, repo } = t;
   const adaptable = `p.archived_at is null and p.manifest ->> 'schemaVersion' = '3'
     and exists (select 1 from public.publish_runs r where r.package_id = p.id and r.status in ('committed', 'site-built', 'site-failed') and r.public_sha is not null)`;
   const { rows } = id
