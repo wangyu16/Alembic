@@ -1,5 +1,17 @@
 import Link from "next/link";
 import { v3Enabled } from "@/lib/db";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+/** Signed in or not (any failure, e.g. no configuration at build time, reads as signed out). */
+async function signedIn(): Promise<boolean> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { data } = await supabase.auth.getUser();
+    return Boolean(data.user);
+  } catch {
+    return false;
+  }
+}
 
 /* Small copper stroke icons for the feature terms (16px grid, currentColor —
    same vocabulary as the publish-header icons). */
@@ -59,7 +71,8 @@ function PeopleIcon() {
   );
 }
 
-export default function Home() {
+export default async function Home() {
+  const member = await signedIn();
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-10 px-6 py-16 sm:py-24">
       <div className="flex flex-col gap-6">
@@ -75,10 +88,7 @@ export default function Home() {
           Every version of your course is kept, where each piece came from is
           recorded, and it’s published as a website{" "}
           <em className="font-serif">you own</em>.{" "}
-          <span className="text-muted">
-            You sign in with a free GitHub account, where your course is kept; Alembic
-            does the rest, so there is nothing technical to learn.
-          </span>
+          <span className="text-muted">Alembic does the rest, so there is nothing technical to learn.</span>
         </p>
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           You stay on the high ground —{" "}
@@ -90,23 +100,37 @@ export default function Home() {
         </p>
       </div>
 
-      {/* Two ways in, equally prominent: authors open their workspace;
-          visitors browse the shared courses (blind-critique 2026-10-26, A1). */}
-      <div className="flex flex-wrap items-center gap-4">
-        <Link href="/workspace" className="btn btn-primary">
-          Open your workspace
-        </Link>
-        <Link href="/portal" className="btn btn-primary">
-          Browse courses
-        </Link>
-        {v3Enabled() ? (
-          <Link href="/try" className="btn">
-            Try it: make a sample chapter
+      {/* One primary action (G9 blind run): signing in for a visitor, the workspace for someone signed in; browsing,
+          trying and the guide beside it. How signing in works is said next to the button. */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          {member ? (
+            <Link href="/workspace" className="btn btn-primary">
+              Open your workspace
+            </Link>
+          ) : (
+            <Link href="/signin" className="btn btn-primary">
+              Sign in with GitHub
+            </Link>
+          )}
+          <Link href="/portal" className="btn">
+            Browse courses
           </Link>
-        ) : null}
-        <Link href="/guide" className="link inline-block py-1 text-sm">
-          Read the guide
-        </Link>
+          {v3Enabled() ? (
+            <Link href="/try" className="btn">
+              Try it: make a sample chapter
+            </Link>
+          ) : null}
+          <Link href="/guide" className="link inline-block py-1 text-sm">
+            Read the guide
+          </Link>
+        </div>
+        {member ? null : (
+          <p className="max-w-2xl text-sm leading-relaxed text-muted">
+            You sign in with a free GitHub account: that is where your course is kept. No account yet? You can make
+            one, free, on GitHub’s sign-in page.
+          </p>
+        )}
       </div>
 
       <p className="max-w-2xl text-sm leading-relaxed text-muted">
