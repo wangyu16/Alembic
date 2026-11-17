@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -147,12 +147,42 @@ function run(args: string[], input: string | null, timeoutMs: number, cwd: strin
   });
 }
 
+/** Per unpacked release (its folder is named by its checksum, so the answer never changes): whether its check knows `--records`. */
+const recordsFlag = new Map<string, Promise<boolean>>();
+
 /**
- * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log>`): the returned private records
+ * Does this release's chain check also check the review records the log binds (`records_check.mjs --records`, FC-16
+ * O5; Coursewerk after 1.0.6)? Asked of the release itself, once: its usage line (`--help`) names the flag. An older
+ * release (1.0.6 and before) doesn't know it and is run without it. A probe that doesn't answer with a usage line at
+ * all isn't remembered (asked again next time); for this run the script's own text decides (it reads the flag).
+ */
+export function chainCheckChecksRecords(releaseDir: string, timeoutMs = 30_000): Promise<boolean> {
+  const known = recordsFlag.get(releaseDir);
+  if (known) return known;
+  const script = join(releaseDir, "scripts", "records_check.mjs");
+  const p = (async () => {
+    if (!existsSync(script)) return false;
+    const work = mkdtempSync(join(tmpdir(), "alembic-chain-probe-"));
+    try {
+      const r = await run([script, "--help"], null, timeoutMs, work);
+      const usage = `${r.stderr}\n${r.stdout}`;
+      if (!/usage:/i.test(usage)) { recordsFlag.delete(releaseDir); return readFileSync(script, "utf8").includes(`"--records"`); }
+      return /(^|[\s[])--records\b/.test(usage);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  })();
+  recordsFlag.set(releaseDir, p);
+  return p;
+}
+
+/**
+ * Coursewerk's chain check (`records_check.mjs --root <folder> --extends <earlier log> [--records]`): the returned private records
  * (`path → text`) are written into a temporary folder in Alembic's layout, the log as it was handed out into a file
  * beside it. `earlier` null: the log is checked on its own, with no `--extends` (a course brought in from a computer,
- * FC-16 O6). Fails closed: a check that can't run, or answers with something that isn't its JSON, is a problem, never
- * a pass.
+ * FC-16 O6). With a release whose check knows `--records` (`chainCheckChecksRecords`), the review records the log
+ * binds are checked too: one edited, missing or out of place is refused. Fails closed: a check that can't run, or
+ * answers with something that isn't its JSON, is a problem, never a pass.
  */
 export async function runChainCheck(releaseDir: string, returnedRecords: ReadonlyMap<string, string>, earlier: string | null, timeoutMs = 120_000): Promise<ChainCheck> {
   const script = join(releaseDir, "scripts", "records_check.mjs");
@@ -170,6 +200,7 @@ export async function runChainCheck(releaseDir: string, returnedRecords: Readonl
       writeFileSync(join(root, clean), t, "utf8");
     }
     const args = [script, "--root", root];
+    if (await chainCheckChecksRecords(releaseDir)) args.push("--records");
     if (earlier !== null) {
       const earlierFile = join(work, "earlier.jsonl");
       writeFileSync(earlierFile, earlier, "utf8");

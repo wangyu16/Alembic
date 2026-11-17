@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { coursewerkCheckout } from "./test-coursewerk";
+import { coursewerkCheckout, linkCheckoutDeps } from "./test-coursewerk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildLogLines, ensureRelease, ReleaseUnavailable, runChainCheck, untarGz, type LogEntry } from "./coursewerk-release";
 import { appendToParts } from "./handout";
@@ -29,6 +29,7 @@ describe.skipIf(!here)("the chain check from Coursewerk's release (H.6)", () => 
     const bytes = new Uint8Array(readFileSync(tgz));
     const release = { sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
     dir = await ensureRelease(release, async () => bytes, join(cache, "c"));
+    linkCheckoutDeps(dir, COURSEWERK);
     lines = await buildLogLines(dir, "", [entry(1), entry(2), entry(3), entry(4)]);
   }, 120_000);
   afterAll(() => { if (cache) rmSync(cache, { recursive: true, force: true }); });

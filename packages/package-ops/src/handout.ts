@@ -440,6 +440,10 @@ export type HandBackOutcome =
 
 export type HandBackStage = "checking" | "records" | "saving";
 
+const REVIEW_RECORD = /\/verification\/|verification record|binds review|prompt part|problems with the review records/i;
+export const REVIEW_RECORD_MISSING = "A review record that the course's review history lists is missing from the folder. Bring back the whole course folder, with every review record it was handed out with, and try again.";
+export const REVIEW_RECORD_CHANGED = "A review record was changed or added by hand on the computer. Review records can't be edited: put back the ones the folder was handed out with (or undo the edit), then bring the folder back again.";
+
 /**
  * Coursewerk's problems as a few plain outcomes (audit item 15): the owner never reads a record file's name or a hash.
  * The originals are kept with the return for diagnosis.
@@ -447,7 +451,9 @@ export type HandBackStage = "checking" | "records" | "saving";
 export function plainChainProblems(raw: readonly string[]): string[] {
   const out = new Set<string>();
   for (const p of raw) {
-    if (/lost \d+ record|is missing|holds no records|no decision log|gaps|cannot be read/i.test(p)) out.add("Part of the course's review history is missing from the folder.");
+    // The review records the log binds (Coursewerk's `--records`, FC-16 O5): what's wrong, and what to do.
+    if (REVIEW_RECORD.test(p)) out.add(/is missing\b/i.test(p) ? REVIEW_RECORD_MISSING : REVIEW_RECORD_CHANGED);
+    else if (/lost \d+ record|is missing|holds no records|no decision log|gaps|cannot be read/i.test(p)) out.add("Part of the course's review history is missing from the folder.");
     else if (/differs|rewritten|prefix|link|hash|edited|sequence|reordered|inserted|deleted/i.test(p)) out.add("The course's review history was changed on the computer, not only added to.");
     else out.add("The course's review history doesn't check out.");
   }

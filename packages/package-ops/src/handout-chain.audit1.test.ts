@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { coursewerkCheckout } from "./test-coursewerk";
+import { coursewerkCheckout, linkCheckoutDeps } from "./test-coursewerk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureRelease, runChainCheck } from "./coursewerk-release";
 import { planBundle, runHandBack, type HandBackDeps, type HandoutRow } from "./handout";
@@ -25,6 +25,7 @@ describe.skipIf(!here)("audit1: Coursewerk's chain check on a course that has no
     execFileSync("tar", ["-czf", tgz, "-C", COURSEWERK, "./scripts", "./VERSION"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
     const bytes = new Uint8Array(readFileSync(tgz));
     dir = await ensureRelease({ sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length }, async () => bytes, join(cache, "c"));
+    linkCheckoutDeps(dir, COURSEWERK);
   }, 120_000);
   afterAll(() => { if (cache) rmSync(cache, { recursive: true, force: true }); });
 
