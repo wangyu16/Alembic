@@ -12,6 +12,7 @@ import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
 import { allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
 import { untouchedStarters } from "@/lib/untouched-starters";
+import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 
@@ -137,6 +138,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const siteBuilding = site.kind === "building";
   const pub = course?.public_repo as { owner: string; name: string } | null;
   const canPublish = can(role, "publish.later");
+  // Credited by a GitHub handle (G9 critic 4: Discover showed "By yuwanglouisiana-oss"): the owner is offered their name.
+  const { data: me } = role === "owner" ? await supabase.from("profiles").select("display_name, github_username").eq("id", user!.id).maybeSingle() : { data: null };
+  const handleOnly = role === "owner" && me && creditedByHandle(me as { display_name?: string | null; github_username?: string | null }) ? ((me.github_username as string | null) ?? null) : null;
   const lead = can(role, "edit.course-files");
   const here = `/workspace/${packageId}/publish`;
   const mark = (rows: Row[], status: "completed" | "draft") => setStatusAction.bind(null, packageId, rows.map((r) => r.path).join("|"), status, here);
@@ -190,6 +194,11 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
         Licence: <strong className="text-ink">{licenceLabelOf(manifest.license, def)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
       </p>
+      {handleOnly ? (
+        <p className="mt-1 max-w-3xl text-sm text-muted" data-testid="credit-name">
+          The course credits you as “{handleOnly}”, your GitHub name. <Link prefetch={false} className="link-action" href="/workspace/settings#name">Use your own name</Link>
+        </p>
+      ) : null}
       {message ? <p className="notice mt-3" role="status">{message}</p> : null}
       {site.kind !== "none" ? (
         <div className="mt-3 text-sm">
