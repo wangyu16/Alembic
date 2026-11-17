@@ -249,6 +249,7 @@ function AddFile({ packageId, maxBytes, maxLabel, onDone }: { packageId: string;
           "content-type": file.type || "application/octet-stream",
           "x-alembic-title": encodeURIComponent(title.trim() || file.name),
           "x-alembic-rights-note": encodeURIComponent(rightsNote),
+          "x-alembic-file-name": encodeURIComponent(file.name),
         },
       });
       const out = (await res.json().catch(() => ({ ok: false, message: res.status === 413 ? `That file is larger than ${maxLabel}, the most a source can be.` : "Couldn't add the file. Try again." }))) as { ok: boolean; message?: string };

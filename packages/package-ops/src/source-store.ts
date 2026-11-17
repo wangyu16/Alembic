@@ -19,7 +19,9 @@ export interface SourceStore {
    * A stream needs `sizeBytes`, and must deliver exactly that many bytes: otherwise nothing is kept and
    * `SourceBodyMismatch` is thrown.
    */
-  put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, contentType: string, sizeBytes?: number): Promise<{ sha256: string; sizeBytes: number }>;
+  put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, contentType: string, sizeBytes?: number, opts?: { fileName?: string }): Promise<{ sha256: string; sizeBytes: number }>;
+  /** What is kept with a stored object: its type and the file's own name when it was added (null: not found). */
+  head?(key: string): Promise<{ contentType: string | null; fileName: string | null } | null>;
 }
 
 /** The bytes that arrived weren't the size announced (a cut connection, or more than declared): nothing is kept. */

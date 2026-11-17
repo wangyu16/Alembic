@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { can, sourcePointerPath, SourcePointerSchema, type Role, type SourcePointer } from "@alembic/package-contract";
 import { newSourceId, newStorageKey, SourceBodyMismatch, SqlQueueStore, type SourceStore, type SqlClient } from "@alembic/package-ops";
 import { directDb } from "./db";
-import { r2FromEnv } from "./r2-source-store";
+import { downloadNameOf, r2FromEnv } from "./r2-source-store";
 
 /** The most one source file may be (bytes). Cloudflare's tunnel in front of the app also stops requests at 100 MB. */
 export const SOURCE_MAX_BYTES = 100 * 1024 * 1024;
@@ -140,7 +140,7 @@ export function cleanAddress(s: string): string | null {
  */
 export async function addFileSource(
   deps: SourceDeps,
-  i: { packageId: string; actorId: string; title: string; rightsNote?: string; contentType: string; sizeBytes: number; body: Uint8Array | AsyncIterable<Uint8Array> },
+  i: { packageId: string; actorId: string; title: string; rightsNote?: string; contentType: string; sizeBytes: number; body: Uint8Array | AsyncIterable<Uint8Array>; fileName?: string },
 ): Promise<{ ok: true; id: string } | Refusal> {
   if (!Number.isFinite(i.sizeBytes) || i.sizeBytes < 0) return { ok: false, status: 411, message: "The file's size is missing." };
   if (i.sizeBytes > SOURCE_MAX_BYTES) return { ok: false, status: 413, message: `That file is larger than ${SOURCE_MAX_LABEL}, the most a source can be.` };
@@ -153,7 +153,7 @@ export async function addFileSource(
   const key = newStorageKey(i.packageId);
   let stored: { sha256: string; sizeBytes: number };
   try {
-    stored = await deps.store.put(key, i.body, i.contentType, i.sizeBytes);
+    stored = await deps.store.put(key, i.body, i.contentType, i.sizeBytes, i.fileName ? { fileName: line(i.fileName, 255) } : {});
   } catch (e) {
     await deps.store.delete(key).catch(() => {});
     if (e instanceof SourceBodyMismatch) return { ok: false, status: e.received > e.expected ? 413 : 400, message: "The file didn't arrive whole. Try again." };
@@ -230,7 +230,9 @@ export async function sourceFileLink(deps: SourceDeps, i: { packageId: string; a
   if (!can(role, "source.see-file", { actorId: i.actorId, uploaderId: r.uploader_id, sharedWithCourse: r.shared_with_course })) {
     return { ok: false, status: 403, message: "Only the person who added this file can open it, unless they share it with the course." };
   }
-  return { ok: true, url: await deps.store.presignGet(r.storage_key, 60, { downloadName: r.title }) };
+  // Named with the file's own extension (what was kept with it; a store that can't say: the title alone).
+  const kept = deps.store.head ? await deps.store.head(r.storage_key).catch(() => null) : null;
+  return { ok: true, url: await deps.store.presignGet(r.storage_key, 60, { downloadName: downloadNameOf(r.title, kept) }) };
 }
 
 /** What a member's page shows of a source (never the storage key). */

@@ -35,10 +35,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
   const header = (name: string) => { try { return decodeURIComponent(req.headers.get(name) ?? ""); } catch { return null; } };
   const title = header("x-alembic-title");
   const rightsNote = header("x-alembic-rights-note");
+  const fileName = header("x-alembic-file-name") ?? "";
   if (title === null || rightsNote === null) return json(400, { ok: false, message: "That title can't be used." });
   if (!req.body) return json(400, { ok: false, message: "The file didn't arrive. Try again." });
   const out = await addFileSource(deps, {
-    packageId, actorId: user.id, title, rightsNote,
+    packageId, actorId: user.id, title, rightsNote, fileName,
     contentType: req.headers.get("content-type") ?? "application/octet-stream",
     sizeBytes: length,
     body: req.body as unknown as AsyncIterable<Uint8Array>,

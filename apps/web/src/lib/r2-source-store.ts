@@ -45,6 +45,29 @@ export function storedContentType(t: string | null | undefined): string {
   return /^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+-]{0,126}$/.test(v) ? v : "application/octet-stream";
 }
 
+/** Extensions for stored types, for a file added without its own name (or before names were kept). */
+const EXT_OF_TYPE: Record<string, string> = {
+  "application/pdf": "pdf", "text/plain": "txt", "text/markdown": "md", "text/csv": "csv", "text/html": "html", "application/json": "json",
+  "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg",
+  "application/zip": "zip", "application/msword": "doc", "application/vnd.ms-excel": "xls", "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "audio/mpeg": "mp3", "video/mp4": "mp4", "application/epub+zip": "epub",
+};
+
+/**
+ * A source's download name: its title, ending in the extension of the file as it was added (its own name's, else its
+ * type's), so the computer knows what opens it (G9 blind run: "G9 notes file" had none). A title that already ends
+ * so is kept as it is.
+ */
+export function downloadNameOf(title: string, kept: { contentType: string | null; fileName: string | null } | null): string {
+  const own = kept?.fileName ? /\.([A-Za-z0-9]{1,10})$/.exec(kept.fileName)?.[1] : undefined;
+  const ext = own ?? EXT_OF_TYPE[(kept?.contentType ?? "").split(";")[0]!.trim().toLowerCase()];
+  if (!ext || title.toLowerCase().endsWith(`.${ext.toLowerCase()}`)) return title;
+  return `${title.replace(/[.\s]+$/, "")}.${ext}`;
+}
+
 /** `attachment; filename*=…` for a download link: the source's title, made safe for a file name. */
 export function attachmentDisposition(name: string): string {
   const clean = name.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150) || "source";
@@ -110,14 +133,27 @@ export class R2SourceStore implements SourceStore {
     if (res.statusCode !== 204 && res.statusCode !== 200 && res.statusCode !== 404) throw new R2Error(res.statusCode ?? 0, "removing a file");
   }
 
-  async put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, contentType: string, sizeBytes?: number): Promise<{ sha256: string; sizeBytes: number }> {
+  async head(key: string): Promise<{ contentType: string | null; fileName: string | null } | null> {
+    const { res } = await this.send("HEAD", key);
+    res.resume();
+    if (res.statusCode === 404) return null;
+    if (res.statusCode !== 200) throw new R2Error(res.statusCode ?? 0, "a look at a file");
+    const type = res.headers["content-type"];
+    const name = res.headers["x-amz-meta-file-name"];
+    let fileName: string | null = null;
+    try { fileName = typeof name === "string" && name ? decodeURIComponent(name) : null; } catch { fileName = null; }
+    return { contentType: typeof type === "string" ? type : null, fileName };
+  }
+
+  async put(key: string, body: Uint8Array | AsyncIterable<Uint8Array>, contentType: string, sizeBytes?: number, opts: { fileName?: string } = {}): Promise<{ sha256: string; sizeBytes: number }> {
     const size = body instanceof Uint8Array ? body.length : sizeBytes;
     if (size === undefined) throw new Error("a stream needs its size");
     if (body instanceof Uint8Array && sizeBytes !== undefined && sizeBytes !== body.length) throw new SourceBodyMismatch(sizeBytes, body.length);
     const hash = createHash("sha256");
     let n = 0;
     const { res } = await this.send("PUT", key, {
-      headers: { "content-type": storedContentType(contentType), "content-length": String(size) },
+      // The file's own name rides along (URI-encoded, so plain ASCII) for its download name (G9 blind run).
+      headers: { "content-type": storedContentType(contentType), "content-length": String(size), ...(opts.fileName ? { "x-amz-meta-file-name": encodeURIComponent(opts.fileName.slice(0, 255)) } : {}) },
       body: body instanceof Uint8Array ? [body] : body,
       onChunk: (c) => {
         n += c.length;
