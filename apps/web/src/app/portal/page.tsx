@@ -169,9 +169,6 @@ function Shell({ query, children }: { query: DiscoveryQuery; children: React.Rea
       <link rel="alternate" type="application/ld+json" href="/feed/courses.jsonld" title="Listed courses (LRMI feed)" />
       <header className="flex flex-col gap-3">
         <h1 className="font-serif text-4xl leading-[1.1] tracking-tight text-ink">
-          <span aria-hidden className="mr-3 font-mono text-[0.7em] text-faint select-none">
-            #
-          </span>
           Discover.
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed text-muted text-pretty">

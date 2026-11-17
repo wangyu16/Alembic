@@ -355,9 +355,6 @@ export default function GuidePage() {
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-14 px-6 py-16">
       <header className="flex flex-col gap-4">
         <h1 className="font-serif text-4xl leading-[1.1] tracking-tight text-ink text-balance sm:text-5xl">
-          <span aria-hidden className="mr-3 font-mono text-[0.7em] text-faint select-none">
-            #
-          </span>
           Learn Alembic.
         </h1>
         <div className="flex max-w-2xl flex-col gap-3 text-lg leading-relaxed text-muted text-pretty">

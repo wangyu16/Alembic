@@ -18,6 +18,7 @@ import {
   kindLabel,
   licenseLabelOf,
   plural,
+  publisherOf,
   spaceLabel,
 } from "@/lib/discovery-labels";
 import { ClampedDescription, ReportControl } from "./portal-client";
@@ -193,6 +194,7 @@ export function CourseResult({
   reportOutcome?: ReportCode | null;
 }) {
   const badge = A11Y_LABELS[c.accessibility_status];
+  const author = c.course_context["instructor"] || publisherOf(c.public_repo_url);
   return (
     <li className="py-5">
       <div className="flex items-baseline justify-between gap-3">
@@ -203,10 +205,12 @@ export function CourseResult({
         </h2>
         <span className="chip shrink-0">{licenseLabelOf(c.license)}</span>
       </div>
+      {/* Who made it, as the course page credits it (G9 blind run). */}
+      {author && <p className="mt-0.5 text-sm text-muted">By {author}</p>}
       {c.description && <ClampedDescription text={c.description} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        {c.discipline && <Meta>{capitalize(c.discipline)}</Meta>}
-        {c.level && <Meta>{capitalize(c.level)}</Meta>}
+        {c.discipline && <Meta>Subject: {capitalize(c.discipline)}</Meta>}
+        {c.level && <Meta>Level: {capitalize(c.level)}</Meta>}
         <Meta>{plural(c.chapter_count, "chapter")}</Meta>
         {c.element_count > 0 && <Meta>{plural(c.element_count, "shared file")}</Meta>}
         {c.adaptation_count > 0 && <Meta>Adapted by {plural(c.adaptation_count, "course")}</Meta>}

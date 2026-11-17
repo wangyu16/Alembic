@@ -25,9 +25,6 @@ export function GuidePageShell({
         <article className="mx-auto max-w-[68ch]">
           <header className="flex flex-col gap-4">
             <h1 className="font-serif text-3xl leading-[1.12] tracking-tight text-ink text-balance sm:text-4xl">
-              <span aria-hidden className="mr-3 font-mono text-[0.7em] text-faint select-none">
-                #
-              </span>
               {title}
             </h1>
             <p className="text-lg leading-relaxed text-muted text-pretty">{lede}</p>

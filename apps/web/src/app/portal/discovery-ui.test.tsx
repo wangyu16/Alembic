@@ -5,8 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 vi.mock("server-only", () => ({}));
 vi.mock("./portal-client", () => ({ ClampedDescription: () => null, ReportControl: () => null }));
 vi.mock("./element-adapt", () => ({ ElementAdapt: () => null }));
-const { SearchForm } = await import("./discovery-ui");
-import type { Facets } from "@/lib/discovery-search";
+const { CourseResult, SearchForm } = await import("./discovery-ui");
+import type { CourseHit, Facets } from "@/lib/discovery-search";
 
 const facets = (values: Facets["values"]): Facets => ({ total: 1, values });
 
@@ -29,5 +29,28 @@ describe("Discover's filters", () => {
     );
     expect(html).toContain('name="level"');
     expect(html).not.toContain('name="discipline"');
+  });
+});
+
+const hit = (over: Partial<CourseHit>): CourseHit => ({
+  package_id: "pkg-x", title: "Gases", description: "", keywords: [], chapter_titles: [], topics: [], discipline: null, level: null,
+  course_context: {}, license: "CC-BY-4.0", accessibility_status: "unknown", chapter_count: 3, element_count: 0,
+  adapted_from_package_id: null, adapted_from_title: null, adapted_from_url: null, adapted_from_attribution: null, adaptation_count: 0,
+  public_repo_url: "https://github.com/someone/gases/", site_url: "https://someone.github.io/gases/", listed_at: "2026-11-01", updated_at: "2026-11-01",
+  completeness: 0, score: "1", ...over,
+});
+
+describe("Discover's course card (G9 blind run)", () => {
+  it("credits the author, and names the subject and level when the course has them", () => {
+    const html = renderToStaticMarkup(<CourseResult c={hit({ course_context: { instructor: "Ada Lovelace" }, discipline: "chemistry", level: "intro" })} back="/portal" />);
+    expect(html).toContain("By Ada Lovelace");
+    expect(html).toContain("Subject: Chemistry");
+    expect(html).toContain("Level: Intro");
+  });
+
+  it("falls back to the publisher's account name, and shows no subject or level the course doesn't have", () => {
+    const html = renderToStaticMarkup(<CourseResult c={hit({})} back="/portal" />);
+    expect(html).toContain("By someone");
+    expect(html).not.toContain("Subject:");
   });
 });
