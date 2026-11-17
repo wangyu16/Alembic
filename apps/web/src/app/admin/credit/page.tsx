@@ -2,8 +2,9 @@ import { LocalDate, LocalTime } from "@/lib/local-time";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/admin";
 import { ADMIN_CREDIT_MESSAGES, NEW_WORKSHOP_COOKIE } from "./messages";
+import { TRY_HOLD_CREDITS } from "@/lib/try/notice";
 import { cookies } from "next/headers";
-import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, grantCohortAction, grantUserAction, setPriceAction } from "./actions";
+import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setPriceAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,10 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
     // Month-end returns the ledger couldn't finish (e.g. a course without an owner); a row goes away once it is done.
     service.from("ledger_problems").select("key, reason, at").order("at", { ascending: false }).limit(20),
   ]);
+  // Try mode's budget this month (UTC months, as the ledger's): none or used up means try mode rests (G9 C1).
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const { data: demoAcc } = await service.from("ledger_accounts").select("id").eq("kind", "demo-budget").eq("month", `${thisMonth}-01`).maybeSingle();
+  const demoLeft = demoAcc ? Number((await service.rpc("ledger_balance", { p_account: demoAcc.id as string })).data ?? 0) : null;
   const cohortName = new Map((cohorts ?? []).map((c) => [c.id as string, c.name as string]));
   // Running: not ended and not past its date. Past its date or ended: listed apart, with no End (blind read 2).
   type Grant = { id: string; user_id: string | null; cohort_id: string | null; amount: number; expires_at: string | null; ended_at: string | null; note: string | null };
@@ -82,6 +87,19 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
             ))}
           </div>
         ) : null}
+      </section>
+
+      <section>
+        <h2 className="text-lg font-medium">Try mode’s budget</h2>
+        <p className="mt-1 text-sm" data-testid="demo-budget">
+          {demoLeft === null ? "This month isn’t funded: try mode is resting and visitors get the ready-made sample chapter." : demoLeft < TRY_HOLD_CREDITS ? `${demoLeft.toFixed(2)} credit left this month: below the ${TRY_HOLD_CREDITS} credit a sample chapter holds while it is written, so try mode is resting.` : `${demoLeft.toFixed(2)} credit left this month (a sample chapter holds ${TRY_HOLD_CREDITS} credit while it is written, then is charged its cost).`}
+        </p>
+        <p className="mt-1 text-sm text-gray-600">Each month has its own budget; what is left expires at the month’s end.</p>
+        <form action={fundDemoAction} className="mt-2 flex flex-wrap items-end gap-2 text-sm">
+          <label className="flex flex-col">Month<input name="month" type="month" required defaultValue={thisMonth} min={thisMonth} className={input} /></label>
+          <label className="flex flex-col">Credit<input name="amount" type="number" min="0.01" step="0.01" required className={`${input} w-24`} /></label>
+          <button className={btn}>Fund</button>
+        </form>
       </section>
 
       <section>

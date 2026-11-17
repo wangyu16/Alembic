@@ -16,6 +16,8 @@ export const ADMIN_CREDIT_MESSAGES = {
   "bad-workshop": "Give the workshop a name, credit above 0, and 1–90 days.",
   "workshop-created": "Workshop code created. Copy it now: it is shown here for two minutes only, and never again.",
   "workshop-ended": "Workshop code ended; it no longer works.",
+  "bad-demo": "Give an amount above 0 and this month or a later one.",
+  "demo-funded": "Try mode's budget for that month is funded; visitors get new sample chapters again.",
 } as const;
 
 export type AdminCreditMessage = keyof typeof ADMIN_CREDIT_MESSAGES;

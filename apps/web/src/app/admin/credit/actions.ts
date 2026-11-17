@@ -120,3 +120,18 @@ export async function endWorkshopAction(formData: FormData): Promise<void> {
   revalidatePath("/admin/credit");
   back(error ? failure(error) : "workshop-ended");
 }
+
+/**
+ * Fund try mode's budget for a month (ledger_demo_fund, migration 0051): credit that expires at that month's end. With
+ * no budget for the current month try mode rests and shows the ready-made sample (blind round G9, C1).
+ */
+export async function fundDemoAction(formData: FormData): Promise<void> {
+  const { userId, service } = await requireAdmin();
+  if (!service) back("no-service");
+  const amount = amountOf(formData.get("amount"));
+  const month = String(formData.get("month") ?? "");
+  if (!amount || !/^\d{4}-\d{2}$/.test(month)) back("bad-demo");
+  const { error } = await service!.rpc("ledger_demo_fund", { p_actor: userId, p_month: `${month}-01`, p_amount: amount });
+  revalidatePath("/admin/credit");
+  back(error ? (/month has ended|bad amount/.test(error.message) ? "bad-demo" : failure(error)) : "demo-funded");
+}

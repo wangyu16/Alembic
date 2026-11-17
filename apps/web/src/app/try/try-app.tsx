@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { loadKit, type OrzEditor } from "@/lib/orz-editor/kit";
+import { trySaveStatus } from "@/lib/try/notice";
 
 type Status = "working" | "done" | "example";
 interface Step { part: string; title: string; purpose: string; status: Status }
@@ -154,6 +155,7 @@ function TryEditor({ file }: { file: File }) {
         fileName: file.path.split("/").pop() ?? "sample.md",
         // A demo keeps nothing here: Save gives the visitor their own copy, a file that opens and edits itself.
         hooks: {
+          saveStatus: trySaveStatus,
           save: async (text: string) => {
             const html = await kit.assemble(text, { delivery: "inline" });
             const name = (file.path.split("/").pop() ?? "sample.md").replace(/\.md$/i, "") + (file.kind === "slides" ? ".html" : ".md.html");
@@ -169,7 +171,7 @@ function TryEditor({ file }: { file: File }) {
   }, [file]);
   return (
     <div className="mt-2">
-      <p className="text-xs text-muted">You can edit this. Nothing is kept here when you leave; Save downloads your own copy to your computer.</p>
+      <p className="text-xs text-muted">You can edit this. Nothing is kept here when you leave; the Save button downloads your own copy to your computer.</p>
       {failed ? <p className="text-danger">{failed}</p> : null}
       <div ref={host} className="h-[70vh] rounded border" />
     </div>

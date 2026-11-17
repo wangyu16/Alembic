@@ -7,6 +7,8 @@
  */
 import { PARTS, type PartId } from "./guides";
 
+/** The ready-made sample's topic, said to the visitor whenever it is shown instead of theirs (blind round G9, C1). */
+export const EXAMPLE_TOPIC = "Photosynthesis";
 const EXAMPLE_SLUG = "photosynthesis";
 
 const TEXTS: Readonly<Record<PartId, string>> = {

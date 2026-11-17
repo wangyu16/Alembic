@@ -6,6 +6,7 @@ import { runTry, type TryEvent } from "@/lib/try/pipeline";
 import { tryDeps } from "@/lib/try/server";
 import { callTracker } from "@/lib/try/calls";
 import { EXAMPLES } from "@/lib/try/examples";
+import { TRY_HOLD_CREDITS, tryNotice } from "@/lib/try/notice";
 import { requestOrigin } from "@/lib/request-origin";
 import { PARTS } from "@/lib/try/guides";
 import { normalizeWorkshopCode, workshopCodeHash } from "@/lib/try/workshop";
@@ -13,7 +14,7 @@ import { normalizeWorkshopCode, workshopCodeHash } from "@/lib/try/workshop";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const ESTIMATE_CREDITS = 3; // a sample chapter on Haiku 5.5 costs well under this
+const ESTIMATE_CREDITS = TRY_HOLD_CREDITS; // a sample chapter on Haiku 5.5 costs well under this
 const COOKIE = "alembic_try";
 
 /**
@@ -74,8 +75,10 @@ export async function POST(req: Request) {
             emit({ type: "error", message: "That workshop code isn't valid or has ended. Check it with your workshop leader, or leave it empty." });
             return;
           }
-          // Resting (no budget), daily caps, or the budget used up: ready-made sample instead.
-          emit({ type: "notice", message: /hourly limit/.test(msg) ? "Many people are trying this right now. Here is a ready-made sample chapter; try again in an hour." : /limit/.test(msg) ? "You've reached today's limit for sample chapters. Here is a ready-made one." : "Try mode is resting right now. Here is a ready-made sample chapter." });
+          // Resting (no budget), daily caps, or the budget used up: ready-made sample instead, said plainly (G9 C1).
+          // The reason is logged, so an operator can tell an empty budget from a fault.
+          console.error("try mode: ready-made sample:", msg);
+          emit({ type: "notice", message: tryNotice(msg, topic) });
           for (const p of PARTS) {
             emit({ type: "file", part: p.id, path: EXAMPLES[p.id].path, kind: p.kind, text: EXAMPLES[p.id].text });
             emit({ type: "step", part: p.id, title: p.title, purpose: p.purpose, status: "example" });
