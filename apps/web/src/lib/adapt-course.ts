@@ -20,7 +20,7 @@ export interface AdaptDeps {
    * it can't be adapted (not v3, unpublished, archived…).
    */
   upstream(upstreamId: string, reader: PublicReader | null): Promise<UpstreamRead>;
-  maker(): Promise<{ ok: false; reason: "unconfigured" | "connect" | "failed" } | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps; reader?: PublicReader }>;
+  maker(): Promise<{ ok: false; reason: "unconfigured" | "connect" | "failed" | "gone" } | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps; reader?: PublicReader }>;
   record(i: { packageId: string; title: string; installationId: number; manifest: ImportPlan["manifest"]; repo: { owner: string; name: string }; head: string; ownMessage: string }): Promise<boolean>;
   /** Record the link and each file's lineage (upstream_link_record), and the first versions of the texts (doc_versions). */
   link(i: { packageId: string; upstream: UpstreamSnapshot; ownerId: string | null; lineage: LineageEntry[]; head: string; texts: Array<{ path: string; text: string }> }): Promise<void>;
@@ -28,10 +28,11 @@ export interface AdaptDeps {
 
 export type AdaptResult = { ok: true; packageId: string; title: string; files: number } | { ok: false; message: string; problems?: string[] };
 
-const NOT_READY: Record<"unconfigured" | "connect" | "failed", string> = {
+const NOT_READY: Record<"unconfigured" | "connect" | "failed" | "gone", string> = {
   unconfigured: "Courses can't be created on this server yet.",
   connect: "Connect GitHub first (in the New course box), then adapt the course again.",
   failed: "GitHub couldn't be reached to make the course. Please try again.",
+  gone: "Alembic can no longer reach your GitHub account: the Alembic App was removed from it or paused. Connect GitHub again (in the New course box), then adapt the course again.",
 };
 
 /** `harness`: the pinned release a copy of a course of this type starts up to date with (by the original's type), if any. */

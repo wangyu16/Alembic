@@ -31,6 +31,8 @@ export async function findCourseToAdaptAction(form: FormData): Promise<void> {
   redirect(found ? `/workspace?adapt=${encodeURIComponent(found.id)}#adapt` : `/workspace?adaptm=${encodeURIComponent(await whyNotAdaptable(address, userId))}#adapt`);
 }
 
+const PAUSED = "The Alembic App is paused on your GitHub account, so Alembic can't reach it. Resume it on GitHub (Settings, then Applications), then try again.";
+
 const back = (upstreamId: string, title: string, message: string): never =>
   redirect(`/workspace?adapt=${encodeURIComponent(upstreamId)}&t=${encodeURIComponent(title.slice(0, 200))}&adaptm=${encodeURIComponent(message.slice(0, 600))}#adapt`);
 
@@ -76,6 +78,6 @@ export async function connectAndAdaptAction(upstreamId: string, form: FormData):
   if (c.kind === "install") redirect(c.url);
   if (c.kind !== "connected") back(upstreamId, title, c.kind === "not-yours"
     ? "The Alembic App on that GitHub account belongs to another person. Sign in with the account it's installed on."
-    : "GitHub couldn't be connected just now. Please try again.");
+    : c.kind === "paused" ? PAUSED : "GitHub couldn't be connected just now. Please try again.");
   await runAdapt(user!.id, upstreamId, title);
 }

@@ -22,7 +22,7 @@ export type BringInResult =
 
 export interface BringInDeps {
   /** Where and how the course's repository is made (courseMaker), or why it can't be yet. */
-  maker(): Promise<{ ok: false; reason: "unconfigured" | "connect" | "failed" } | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps }>;
+  maker(): Promise<{ ok: false; reason: "unconfigured" | "connect" | "failed" | "gone" } | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps }>;
   /** Record the new course (recordNewCourse). */
   record(i: { packageId: string; title: string; installationId: number; manifest: ImportPlan["manifest"]; repo: { owner: string; name: string }; head: string; ownMessage: string }): Promise<boolean>;
   /** Offer the pages marked completed on the computer (a Needs-you suggestion; never applied here). */
@@ -40,10 +40,11 @@ const HISTORY_UNCHECKED = "The course's review history can't be checked right no
 /** At most this many problems are listed; the rest are counted. */
 export const MAX_PROBLEMS_SHOWN = 100;
 
-const NOT_READY: Record<"unconfigured" | "connect" | "failed", string> = {
+const NOT_READY: Record<"unconfigured" | "connect" | "failed" | "gone", string> = {
   unconfigured: "Courses can't be created on this server yet.",
   connect: "Connect GitHub first (in the New course box), then bring the course in again.",
   failed: "GitHub couldn't be reached to make the course. Please try again.",
+  gone: "Alembic can no longer reach your GitHub account: the Alembic App was removed from it or paused. Connect GitHub again (in the New course box), then bring the course in again.",
 };
 
 /** "November 4, 2026" in the person's own time zone when it is a real one. */

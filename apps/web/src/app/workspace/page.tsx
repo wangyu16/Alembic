@@ -7,7 +7,7 @@ import { adaptCourseV3Action, connectAndAdaptAction, findCourseToAdaptAction } f
 import { resolveCourseAddress } from "@/lib/upstream";
 import { licenceLabelOf } from "@alembic/package-ops";
 import { cookies } from "next/headers";
-import { pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
+import { githubConnected, pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
 import { NewCourseDraft } from "./new-course-draft";
@@ -59,6 +59,8 @@ const V3_NOTICE: Record<string, string> = {
   failed: "The course couldn't be created. Please try again.",
   "too-many": "That's more than 30 chapters. Create the course with up to 30, then add the rest on the course page.",
   "failed-connect": "GitHub couldn't be connected. Please try again.",
+  gone: "Alembic can no longer reach your GitHub account: the Alembic App was removed from it or paused. Connect GitHub again to go on.",
+  paused: "The Alembic App is paused on your GitHub account, so Alembic can't reach it. Resume it on GitHub (Settings, then Applications), then press Connect GitHub.",
 };
 
 export default async function WorkspacePage({ searchParams }: { searchParams: Promise<{ v3?: string; connected?: string; adapt?: string; adaptm?: string; t?: string; find?: string }> }) {
@@ -94,9 +96,11 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
 
   // Adapting a published course (adapt-suggest-update-v3 §2): the course an address named, shown for confirmation.
   const toAdapt = v3On && sp.adapt ? await resolveCourseAddress(sp.adapt) : null;
-  // Without GitHub connected, the adapt form connects it in the same click (blind round A H1).
-  const { data: me } = toAdapt ? await supabase.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle() : { data: null };
-  const needsGithub = toAdapt !== null && !me?.github_installation_id;
+  // Is GitHub connected? An App installed directly on GitHub (never through Alembic) is found and recorded here, so
+  // only a real need to connect is announced; the New course and adapt forms then connect it in the same click.
+  const { data: me } = v3On ? await supabase.from("profiles").select("github_installation_id").eq("id", user.id).maybeSingle() : { data: null };
+  const connectFirst = v3On && !(await githubConnected(user, me?.github_installation_id as number | null | undefined));
+  const needsGithub = toAdapt !== null && connectFirst;
   // A link naming a course that can't be adapted says so, as the address form does (blind re-check R5); a member of
   // that course is told it isn't published yet (anyone else learns nothing about a private course).
   let adaptRefusal: string | null = null;
@@ -137,7 +141,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
           <h2 className="text-lg font-medium text-ink">New course</h2>
           <p className="mt-1 text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
           {v3 && V3_NOTICE[v3] && v3 !== "connected" ? <p className={`mt-2 text-sm ${v3 === "connected" ? "text-ok" : "text-danger"}`} role={v3 === "connected" ? "status" : "alert"}>{V3_NOTICE[v3]}</p> : null}
-          {v3 === "connect" || v3 === "not-yours" ? (
+          {v3 === "connect" || v3 === "not-yours" || v3 === "gone" || v3 === "paused" ? (
             <form action={connectGithubAction} className="mt-2">
               <SubmitButton className="btn btn-ghost btn-sm" pending="Connecting…">Connect GitHub</SubmitButton>
               <span className="ml-2 text-sm text-muted">Finds the Alembic App on your own GitHub account, or takes you to install it.</span>
@@ -163,7 +167,8 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
               </label>
               {startDocumentsHint() ? <p id="start-hint" className="ml-6 mt-0.5 text-xs text-muted">{startDocumentsHint()}</p> : null}
             </div>
-            <div><SubmitButton className="btn btn-primary" pending="Creating… (about 15 seconds)">Create course</SubmitButton></div>
+            {connectFirst ? <p className="text-sm text-muted">First we connect your GitHub account, where your course is kept (GitHub may ask you to allow it), then the course is created. What you typed is kept.</p> : null}
+            <div><SubmitButton className="btn btn-primary" pending={connectFirst ? "Connecting…" : "Creating… (about 15 seconds)"}>{connectFirst ? "Connect GitHub and create" : "Create course"}</SubmitButton></div>
           </form>
           {/* Door E (design §7.5a): the second way in, a course made on a computer. */}
           <details className="mt-5 border-t border-edge pt-4" data-testid="bring-in">
@@ -182,7 +187,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
                   <span className="text-muted">Your course’s title</span>
                   <input name="title" defaultValue={keptTitle ?? toAdapt.title} maxLength={200} className="input" />
                 </label>
-                {needsGithub ? <p className="text-muted">Your course is kept in your own GitHub account. This first connects Alembic to it (GitHub may ask you to allow it), then makes the course.</p> : null}
+                {needsGithub ? <p className="text-muted">First we connect your GitHub account, where your course is kept (GitHub may ask you to allow it), then the course is made.</p> : null}
                 <div className="flex flex-wrap items-center gap-3">
                   <SubmitButton className="btn btn-primary" pending={needsGithub ? "Connecting…" : "Adapting… (up to a minute)"}>{needsGithub ? "Connect GitHub and adapt" : "Adapt this course"}</SubmitButton>
                   {/* Start over with another address (blind round 4 LOW). */}

@@ -5,7 +5,7 @@ import "server-only";
  * first version is committed, and how the course is then recorded. The repository itself is made by
  * makeCourseRepo / createCourseRepoV3 in package-ops.
  */
-import { INLINE_TEXT_MAX_BYTES, type ChainFile, type GitHubClient } from "@alembic/github-bridge";
+import { INLINE_TEXT_MAX_BYTES, installationState, type ChainFile, type GitHubClient } from "@alembic/github-bridge";
 import type { WorkingManifestV3 } from "@alembic/package-contract";
 import { SqlQueueStore, type CourseRepoDeps, type CourseRepoPlace } from "@alembic/package-ops";
 import { clientForInstallation, githubConfig } from "@/lib/github";
@@ -13,7 +13,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { directDb } from "@/lib/db";
 
 export type CourseMaker =
-  | { ok: false; reason: "unconfigured" | "connect" | "failed" }
+  | { ok: false; reason: "unconfigured" | "connect" | "failed" | "gone" }
   | { ok: true; place: CourseRepoPlace; installationId: number; authorName: string | null; deps: CourseRepoDeps; reader?: GitHubClient };
 
 /** What's needed to make a course for this person, or why it can't be made yet. */
@@ -30,6 +30,14 @@ export async function courseMaker(userId: string): Promise<CourseMaker> {
     client = await clientForInstallation(cfg, installationId);
   } catch (e) {
     console.error("courseMaker:", (e as Error).message);
+    // The recorded installation GitHub no longer has (uninstalled) or has paused: forget it, so the person is offered
+    // Connect GitHub again (a new installation is found and recorded then). A GitHub hiccup is never read as this.
+    let state: Awaited<ReturnType<typeof installationState>> | null = null;
+    try { state = await installationState({ appId: cfg.appId, privateKey: cfg.privateKey, installationId }); } catch { state = null; }
+    if (state === "gone" || state === "suspended") {
+      await admin.from("profiles").update({ github_installation_id: null }).eq("id", userId).eq("github_installation_id", installationId);
+      return { ok: false, reason: "gone" };
+    }
     return { ok: false, reason: "failed" };
   }
   const deps: CourseRepoDeps = {

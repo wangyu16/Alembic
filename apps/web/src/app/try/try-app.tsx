@@ -19,7 +19,7 @@ interface File { part: string; path: string; kind: "md" | "slides"; text: string
 /** One part of the sample, from the course type's definition (passed in by the page). */
 export interface TryPart { id: string; title: string; purpose: string }
 
-export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
+export function TryApp({ parts, unit, signedIn = false }: { parts: TryPart[]; unit: string; signedIn?: boolean }) {
   const [phase, setPhase] = useState<"intro" | "form" | "making" | "made">("intro");
   const [topic, setTopic] = useState("");
   const [code, setCode] = useState("");
@@ -132,7 +132,9 @@ export function TryApp({ parts, unit }: { parts: TryPart[]; unit: string }) {
           <ul className="list-disc pl-6">
             <li><Link className="underline" href="/guide/start">Quick start</Link>: your first hour, step by step. The <Link className="underline" href="/guide">full guide</Link> covers everything else.</li>
             <li>Questions, or interested in a workshop? <Link className="underline" href="/contact?from=/try">Write to us</Link>.</li>
-            <li><Link className="underline" href="/signin">Sign in with GitHub</Link> to make your first course.</li>
+            {signedIn
+              ? <li><Link className="underline" href="/workspace">Make a course</Link> in your workspace.</li>
+              : <li><Link className="underline" href="/signin">Sign in with GitHub</Link> to make your first course.</li>}
           </ul>
         </section>
       ) : null}

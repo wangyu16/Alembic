@@ -44,9 +44,11 @@ export async function createCourseV3Action(formData: FormData): Promise<void> {
   let maker = await courseMaker(user.id);
   // GitHub not connected yet (the first course): connect it in this same press, or go to GitHub to install the App;
   // the form is kept in the browser and the course is created on the way back (G9 blind run).
-  if (!maker.ok && maker.reason === "connect") {
+  // A recorded installation GitHub no longer has ("gone", now forgotten): a new one installed since is found here;
+  // otherwise a plain message with Connect GitHub, never a silent trip to GitHub's page (G9 critic 2).
+  if (!maker.ok && (maker.reason === "connect" || maker.reason === "gone")) {
     const c = await connectGithub(user!);
-    if (c.kind === "install") redirect(c.url);
+    if (c.kind === "install") redirect(maker.reason === "gone" ? "/workspace?v3=gone" : c.url);
     if (c.kind !== "connected") redirect(`/workspace?v3=${c.kind === "failed" ? "failed-connect" : c.kind}`);
     maker = await courseMaker(user.id);
   }

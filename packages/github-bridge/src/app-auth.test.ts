@@ -143,3 +143,76 @@ describe("findUserInstallation", () => {
     expect(await findUserInstallation({ appId: "1", privateKey: pem, login: "../x", fetchImpl: reply(200, {}) })).toBeNull();
   });
 });
+
+describe("findInstallationForAccount (installed directly on GitHub)", () => {
+  type Route = (url: string) => { status: number; body: unknown } | undefined;
+  const fake = (route: Route) => {
+    const calls: string[] = [];
+    const f: FetchLike = async (url) => {
+      calls.push(url);
+      const r = route(url) ?? { status: 404, body: { message: "Not Found" } };
+      return { ok: r.status < 300, status: r.status, json: async () => r.body, text: async () => JSON.stringify(r.body) };
+    };
+    return { f, calls };
+  };
+  const inst = (id: number, login: string, accountId: number, extra: Record<string, unknown> = {}) => ({ id, account: { login, type: "User", id: accountId }, suspended_at: null, ...extra });
+
+  it("finds the person's installation by their login when its account id is theirs", async () => {
+    const { findInstallationForAccount } = await import("./app-auth");
+    const { f, calls } = fake((u) => (u.endsWith("/users/manyu26/installation") ? { status: 200, body: inst(9001, "manyu26", 4242) } : undefined));
+    const r = await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["manyu26"], fetchImpl: f });
+    expect(r).toEqual({ installation: { id: 9001, account: { login: "manyu26", type: "User", id: 4242 }, suspended: false }, refused: 0 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses an installation found under the login when its account id is someone else's, and finds the own one by id", async () => {
+    const { findInstallationForAccount } = await import("./app-auth");
+    const { f } = fake((u) =>
+      u.endsWith("/users/oldname/installation") ? { status: 200, body: inst(1, "oldname", 777) }
+        : u.includes("/app/installations?") && u.endsWith("page=1") ? { status: 200, body: [inst(1, "oldname", 777), inst(2, "newname", 4242)] }
+          : undefined);
+    const r = await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["oldname"], fetchImpl: f });
+    expect(r.installation?.id).toBe(2);
+    expect(r.refused).toBe(1);
+  });
+
+  it("never returns another account's or an organization's installation", async () => {
+    const { findInstallationForAccount } = await import("./app-auth");
+    const { f } = fake((u) =>
+      u.endsWith("/users/manyu26/installation") ? { status: 200, body: inst(1, "manyu26", 777) }
+        : u.includes("/app/installations?") ? { status: 200, body: [inst(1, "manyu26", 777), { id: 3, account: { login: "dept", type: "Organization", id: 4242 }, suspended_at: null }] }
+          : undefined);
+    const r = await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["manyu26"], fetchImpl: f });
+    expect(r).toEqual({ installation: null, refused: 1 });
+  });
+
+  it("not installed: null after the listing; pages stop at a short page; bad logins and ids are never sent", async () => {
+    const { findInstallationForAccount } = await import("./app-auth");
+    const full = Array.from({ length: 100 }, (_, k) => inst(100 + k, `u${k}`, 10 + k));
+    const { f, calls } = fake((u) => (u.endsWith("page=1") ? { status: 200, body: full } : u.endsWith("page=2") ? { status: 200, body: [inst(5, "x", 5)] } : undefined));
+    expect(await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["../x", "manyu26", "MANYU26"], fetchImpl: f })).toEqual({ installation: null, refused: 0 });
+    expect(calls.filter((c) => c.includes("/users/"))).toEqual(["https://api.github.com/users/manyu26/installation"]);
+    expect(calls.filter((c) => c.includes("/app/installations?"))).toHaveLength(2);
+    expect(await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 0, logins: ["manyu26"], fetchImpl: f })).toEqual({ installation: null, refused: 0 });
+  });
+
+  it("marks a suspended installation; a GitHub failure throws rather than reading as not installed", async () => {
+    const { findInstallationForAccount } = await import("./app-auth");
+    const { f } = fake((u) => (u.endsWith("/users/manyu26/installation") ? { status: 200, body: inst(9, "manyu26", 4242, { suspended_at: "2026-11-01T00:00:00Z" }) } : undefined));
+    expect((await findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["manyu26"], fetchImpl: f })).installation?.suspended).toBe(true);
+    const { f: down } = fake(() => ({ status: 502, body: {} }));
+    await expect(findInstallationForAccount({ appId: "1", privateKey: pem, accountId: 4242, logins: ["manyu26"], fetchImpl: down })).rejects.toThrow(/HTTP 502/);
+  });
+});
+
+describe("installationState", () => {
+  const reply = (status: number, body: unknown): FetchLike => async () => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  it("active, suspended, gone (404); other failures throw", async () => {
+    const { installationState } = await import("./app-auth");
+    const acct = { login: "manyu26", type: "User", id: 4242 };
+    expect(await installationState({ appId: "1", privateKey: pem, installationId: 9, fetchImpl: reply(200, { id: 9, account: acct, suspended_at: null }) })).toBe("active");
+    expect(await installationState({ appId: "1", privateKey: pem, installationId: 9, fetchImpl: reply(200, { id: 9, account: acct, suspended_at: "2026-11-01T00:00:00Z" }) })).toBe("suspended");
+    expect(await installationState({ appId: "1", privateKey: pem, installationId: 9, fetchImpl: reply(404, {}) })).toBe("gone");
+    await expect(installationState({ appId: "1", privateKey: pem, installationId: 9, fetchImpl: reply(500, {}) })).rejects.toThrow(/HTTP 500/);
+  });
+});

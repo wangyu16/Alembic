@@ -279,3 +279,93 @@ export async function findUserInstallation(opts: {
   if (typeof d.id !== "number" || typeof d.account?.login !== "string") return null;
   return { id: d.id, account: { login: d.account.login, type: String(d.account.type ?? ""), id: typeof d.account.id === "number" ? d.account.id : null } };
 }
+
+/** An installation of the App as GitHub describes it to the App. */
+export interface AppInstallation {
+  id: number;
+  account: { login: string; type: string; id: number | null };
+  /** Paused on GitHub (by the account or by GitHub): no token can be had until it is resumed. */
+  suspended: boolean;
+}
+
+function asInstallation(d: unknown): AppInstallation | null {
+  const x = d as { id?: unknown; suspended_at?: unknown; account?: { login?: unknown; type?: unknown; id?: unknown } | null } | null;
+  if (!x || typeof x.id !== "number" || typeof x.account?.login !== "string") return null;
+  return {
+    id: x.id,
+    account: { login: x.account.login, type: String(x.account.type ?? ""), id: typeof x.account.id === "number" ? x.account.id : null },
+    suspended: x.suspended_at !== null && x.suspended_at !== undefined,
+  };
+}
+
+const appHeaders = (jwt: string) => ({ Authorization: `Bearer ${jwt}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" });
+
+/**
+ * The App's installation on ONE person's own GitHub account (type User), found by the account's immutable numeric id,
+ * asked as the App: a teacher who installed the App directly on GitHub (never through Alembic's install round-trip)
+ * is found here. Each candidate login is tried first (GET /users/{login}/installation, cheap); an installation found
+ * under a login is accepted only when its account id is `accountId` (a login can be stale, renamed or taken by someone
+ * else: never trusted alone). When no login gives it, the App's installations are listed (bounded by `maxPages` of
+ * 100) and matched by account id. `refused` counts installations found under a candidate login that belong to another
+ * account or an organization (never returned). Suspended installations are returned, marked.
+ */
+export async function findInstallationForAccount(opts: {
+  appId: string;
+  privateKey: string;
+  accountId: number;
+  logins: readonly string[];
+  maxPages?: number;
+  fetchImpl?: FetchLike;
+  nowMs?: number;
+}): Promise<{ installation: AppInstallation | null; refused: number }> {
+  if (!Number.isSafeInteger(opts.accountId) || opts.accountId <= 0) return { installation: null, refused: 0 };
+  const jwt = mintAppJwt(opts.appId, opts.privateKey, opts.nowMs);
+  const f = opts.fetchImpl ?? defaultFetch;
+  const own = (i: AppInstallation | null) => i !== null && i.account.type === "User" && i.account.id === opts.accountId;
+  let refused = 0;
+  const seen = new Set<string>();
+  for (const login of opts.logins) {
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(login) || seen.has(login.toLowerCase())) continue;
+    seen.add(login.toLowerCase());
+    const res = await f(`https://api.github.com/users/${encodeURIComponent(login)}/installation`, { method: "GET", headers: appHeaders(jwt) });
+    if (res.status === 404) continue;
+    if (!res.ok) throw new GitHubError("Could not look up the installation", res.status, await res.text().catch(() => undefined));
+    const i = asInstallation(await res.json());
+    if (own(i)) return { installation: i, refused };
+    if (i) refused++;
+  }
+  for (let page = 1; page <= (opts.maxPages ?? 10); page++) {
+    const res = await f(`https://api.github.com/app/installations?per_page=100&page=${page}`, { method: "GET", headers: appHeaders(jwt) });
+    if (!res.ok) throw new GitHubError("Could not list the installations", res.status, await res.text().catch(() => undefined));
+    const list = (await res.json()) as unknown;
+    if (!Array.isArray(list)) break;
+    for (const d of list) {
+      const i = asInstallation(d);
+      if (own(i)) return { installation: i, refused };
+    }
+    if (list.length < 100) break;
+  }
+  return { installation: null, refused };
+}
+
+/**
+ * Whether a recorded installation can still be used, asked as the App (GET /app/installations/{id}): "gone" when
+ * GitHub no longer has it (the App was uninstalled), "suspended" when it is paused. Other failures throw (a GitHub
+ * hiccup must never be read as an uninstall).
+ */
+export async function installationState(opts: {
+  appId: string;
+  privateKey: string;
+  installationId: number;
+  fetchImpl?: FetchLike;
+  nowMs?: number;
+}): Promise<"active" | "suspended" | "gone"> {
+  const jwt = mintAppJwt(opts.appId, opts.privateKey, opts.nowMs);
+  const f = opts.fetchImpl ?? defaultFetch;
+  const res = await f(`https://api.github.com/app/installations/${encodeURIComponent(String(opts.installationId))}`, { method: "GET", headers: appHeaders(jwt) });
+  if (res.status === 404) return "gone";
+  if (!res.ok) throw new GitHubError("Could not look up the installation", res.status, await res.text().catch(() => undefined));
+  const i = asInstallation(await res.json());
+  if (!i) throw new GitHubError("Could not read the installation", res.status);
+  return i.suspended ? "suspended" : "active";
+}
