@@ -407,7 +407,7 @@ export async function catchUp(ctx: AgentCtx, since: string | null): Promise<Repl
   }
   // This course's digests with any answer (a digest answered in part stays open, §22), each answer with who gave it,
   // their own words and when; and the people's decisions on the assistant's proposed course changes (§12 M3).
-  const digests = await ctx.sql.query<{ id: string; payload: Record<string, unknown>; answer: { answers?: Record<string, { answer: string; words?: string; by?: string; at?: string; via?: string } | string> } | null; answered_at: string | null; answered_by: string | null }>(
+  const digests = await ctx.sql.query<{ id: string; payload: Record<string, unknown>; answer: { answers?: Record<string, { answer: string; words?: string; by?: string; at?: string; via?: string; exceptions?: Record<string, string> } | string> } | null; answered_at: string | null; answered_by: string | null }>(
     `select id::text, payload, answer, answered_at::text, answered_by::text from public.needs_you
       where package_id = $1 and kind = 'question' and origin = 'agent' and payload->>'sessionId' = $2 and answer is not null
       order by answered_at desc limit 50`,
@@ -431,9 +431,11 @@ export async function catchUp(ctx: AgentCtx, since: string | null): Promise<Repl
   }
   const person = (id: string | null | undefined) => (id ? { id, name: names.get(id) ?? "" } : null);
   const answers = digests.rows.flatMap((d) => Object.entries(d.answer?.answers ?? {}).map(([question, a]) => {
-    // Older answers were plain strings, answered by the item's answerer.
-    const v = typeof a === "string" ? { answer: a, by: d.answered_by ?? undefined, at: d.answered_at ?? undefined } : a;
-    return { item: d.id, changesetId: d.payload["changesetId"] ?? null, question, answer: v.answer, ...(v.words ? { words: v.words } : {}), ...(v.via ? { via: v.via } : {}), by: person(v.by), at: v.at ?? d.answered_at };
+    // Older answers were plain strings, answered by the item's answerer. `exceptions`: a grouped question's (family
+    // FC-16 v1 §3), place id → choice, as the person gave them.
+    const v: { answer: string; words?: string; by?: string; at?: string; via?: string; exceptions?: Record<string, string> } = typeof a === "string" ? { answer: a, by: d.answered_by ?? undefined, at: d.answered_at ?? undefined } : a;
+    const exceptions = v.exceptions && typeof v.exceptions === "object" && Object.keys(v.exceptions).length ? v.exceptions : null;
+    return { item: d.id, changesetId: d.payload["changesetId"] ?? null, question, answer: v.answer, ...(v.words ? { words: v.words } : {}), ...(v.via ? { via: v.via } : {}), ...(exceptions ? { exceptions } : {}), by: person(v.by), at: v.at ?? d.answered_at };
   }));
   return {
     status: 200,

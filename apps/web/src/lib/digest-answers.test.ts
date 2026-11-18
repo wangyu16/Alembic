@@ -1,6 +1,6 @@
 /** G9 critic 4: a chosen answer without the words its question needs is named, never dropped silently. */
 import { describe, expect, it } from "vitest";
-import { digestAnswersFrom, needWordsLine } from "./digest-answers";
+import { digestAnswersFrom, needChoiceLine, needWordsLine } from "./digest-answers";
 
 const qs = [
   { id: "a", choices: ["Accept as mine", "Later"], recommended: "Accept as mine", words: "required" as const },
@@ -24,7 +24,7 @@ describe("digest answers from the form", () => {
   });
   it("empty questions stay open without a word said; a choice not offered is ignored", () => {
     const r = digestAnswersFrom(qs, form({ "q:c": "Maybe" }), who);
-    expect(r).toEqual({ answers: {}, needWords: [] });
+    expect(r).toEqual({ answers: {}, needWords: [], needChoice: [] });
     expect(needWordsLine(0, 0)).toBeNull();
   });
   it("accept all takes the suggestions with their suggested words; one needing words without a suggestion is named", () => {
@@ -33,5 +33,30 @@ describe("digest answers from the form", () => {
     expect(r.answers["b"]!.words).toBe("I wrote it.");
     expect(r.needWords).toEqual(["a"]);
     expect(needWordsLine(2, 0)).toBe("2 answers weren't sent: each needs a few words of your own in the box under it.");
+  });
+
+  describe("a grouped question (family FC-16 v1 §3)", () => {
+    const g = { id: "g", choices: ["Apply", "Keep", "Later"], recommended: "Apply", group: { places: [{ id: "p1" }, { id: "p.2" }, { id: "p3" }] } };
+    it("one answer for all; exceptions for listed places only, each a choice other than the answer; \"same as all\" sends none", () => {
+      const r = digestAnswersFrom([g], form({ "q:g": "Apply", "x:g:p1": "Keep", "x:g:p.2": "", "x:g:p3": "Apply", "x:g:p9": "Later", "x:g:p1x": "Keep" }), who);
+      expect(r.answers["g"]).toEqual({ answer: "Apply", by: "u1", at: who.at, exceptions: { p1: "Keep" } });
+      expect(r.needChoice).toEqual([]);
+    });
+    it("a value not among the choices is ignored; with no exception left, none is attached", () => {
+      const r = digestAnswersFrom([g], form({ "q:g": "Keep", "x:g:p1": "Something else", "x:g:p3": "Keep" }), who);
+      expect(r.answers["g"]).toEqual({ answer: "Keep", by: "u1", at: who.at });
+    });
+    it("exceptions without an answer for all aren't taken, and the question is named and said", () => {
+      const r = digestAnswersFrom([g, qs[2]!], form({ "x:g:p1": "Keep", "q:c": "Yes" }), who);
+      expect(Object.keys(r.answers)).toEqual(["c"]);
+      expect(r.needChoice).toEqual(["g"]);
+      expect(needChoiceLine(r.needChoice.length, 1)).toBe("1 answer wasn't sent: choose an answer for all places first; your exceptions go with it. The other answer was sent.");
+      expect(needChoiceLine(0, 1)).toBeNull();
+    });
+    it("accept all takes the suggestion for every place and sends no exceptions", () => {
+      const r = digestAnswersFrom([g], form({ "x:g:p1": "Keep" }), { ...who, acceptAll: true });
+      expect(r.answers["g"]).toEqual({ answer: "Apply", by: "u1", at: who.at, via: "accept-all" });
+      expect(r.needChoice).toEqual([]);
+    });
   });
 });

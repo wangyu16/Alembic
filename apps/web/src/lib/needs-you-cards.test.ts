@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardsOf } from "./needs-you-cards";
+import { cardsOf, needsYouCount } from "./needs-you-cards";
 
 const item = (id: string, kind: string, at: string, path?: string, op?: string) =>
   ({ id, kind, created_at: `2026-11-10T10:${at}:00Z`, payload: path ? { path, ...(op ? { action: { op } } : {}) } : null });
@@ -27,5 +27,17 @@ describe("cardsOf", () => {
       item("e2", "edited-elsewhere", "04", "x.md"),
     ]);
     expect(cards.map((c) => c.lead.id)).toEqual(["r1", "r2", "e1", "e2"]);
+  });
+});
+
+describe("needsYouCount", () => {
+  it("counts each open question of a digest, a grouped question as one, other items as one, only those addressed to me", () => {
+    const places = Array.from({ length: 25 }, (_, k) => ({ id: `p${k}`, text: `Place ${k}` }));
+    const digest = { addressed_to: ["me"], payload: { digest: true, questions: [{ id: "a" }, { id: "g", group: { v: 1, places, more: 40 } }, { id: "c" }] }, answer: { answers: { a: { answer: "Yes" } } } };
+    const other = { addressed_to: [], payload: null, answer: null };
+    const notMine = { addressed_to: ["you"], payload: null, answer: null };
+    expect(needsYouCount([digest, other, notMine], "me")).toBe(3); // g and c, plus the other item
+    // All answered but still open (the assistant hasn't caught up): it counts 1.
+    expect(needsYouCount([{ ...digest, answer: { answers: { a: "x", g: "y", c: "z" } } }], "me")).toBe(1);
   });
 });

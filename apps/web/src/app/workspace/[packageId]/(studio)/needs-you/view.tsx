@@ -32,7 +32,7 @@ const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.le
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed", "edited-elsewhere"]);
 
-interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Array<{ id: string; text: string; detail?: string; ref?: string }>; more: number } }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -154,7 +154,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
           </AnswerForm>
         )
       ) : i.kind === "question" && i.payload?.digest && i.payload.questions ? (
-        <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string } | string> } | null)?.answers ?? {}} />
+        <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string; exceptions?: Record<string, string> } | string> } | null)?.answers ?? {}} />
       ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (
         <ProposalItem packageId={packageId} id={i.id} op={parseCourseOp(i.payload.action)!} mayDecide={decides && (parseCourseOp(i.payload.action)!.op !== "setLicense" || role === "owner")} />
       ) : i.kind === "review" && i.payload?.from === "handback-late" && i.payload.paths?.length ? (

@@ -558,13 +558,25 @@ gate, a badge or a warning in Alembic). Alembic shows; it interprets nothing.
 - `refs`: course pages it concerns (≤ 10 course paths), shown as links;
 - `words`: `"required"` (no answer without the person's own words) or `"optional"`, with `wordsSuggested` prefilled for
   the person to keep or change.
+- `group` (2026-11-17, family FC-16 v1 §3, binding there): one finding in many places as **one** question, on a
+  question with `choices` only: `{ v: 1, places: [{ id, text, detail?, ref? }], more }`. `places`: 1–25 listed places,
+  `id` unique in the group (as a question id), `text` one line ≤ 500, `detail` ≤ 1000, `ref` one course path; `more`:
+  a whole number ≥ 0 of places not listed. The choices (and `recommended`, `words`) apply to every place, the `more`
+  ones included. A `group` whose `v` isn't 1 is dropped (the question is shown without its list); a malformed v1
+  group refuses the hand-in; unknown fields in it are dropped. It is still the `question` kind's digest item
+  (extension-seams-v3 §1 unchanged, "one channel: Question"), and the payload `v` is unchanged: the field is additive
+  and older code drops it. It counts as one question in the 20 and in the Needs-you count.
 
 **Answers.**
 - **The digest:** each question is answered on its own. The digest stays open until every question has an answer, and a question keeps its first answer.
 - **Accept all suggested:** takes each recommendation, with its suggested words where words are required; a question that requires words and has none suggested stays open.
+- **A grouped question:** one answer for all places; the folded list of places offers, per listed place, "Same as all" or
+  another of the choices. The answer carries `exceptions: { <place id>: <choice> }`: listed places only, each a choice
+  other than `answer`, at most 25. Exceptions without an answer for all aren't sent, and the person is told. Accept all
+  suggested sends no exceptions.
 
 **Catch-up** (`alembic changes`) returns:
-- `answers[]`: `{item, changesetId, question, answer, words?, via?, by: {id, name}, at}`, also from a digest still partly open;
+- `answers[]`: `{item, changesetId, question, answer, words?, via?, exceptions?, by: {id, name}, at}`, also from a digest still partly open (`exceptions`: a grouped question's only);
 - `decisions[]` on the assistant's proposed course changes: `{item, changesetId, action, decision, by, at}`.
 
 The type package records them with its own tools (Coursewerk: `answer`, `approve`, `confirm`, `revert`, with the person's name and words). Its checks, bindings and log stay its own.

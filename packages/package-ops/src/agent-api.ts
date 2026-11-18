@@ -8,7 +8,11 @@
  *                                       | { path, movedFrom, baseVersion }],
  *     appends?: [{ path, baseVersion, append }],   // `.jsonl` records only: text added at the end, never combined
  *     courseOps?: [<course operation>],             // proposals for the owner or deputy, never writes
- *     digest?: { questions: [{ id, text, choices?, recommended? }] } }
+ *     digest?: { questions: [{ id, text, choices?, recommended?, detail?, refs?, words?, wordsSuggested?,
+ *                              group?: { v: 1, places: [{ id, text, detail?, ref? }], more } }] } }
+ * A grouped question (family FC-16 v1 §3): one finding in many places, one question; its choices apply to every place
+ * (`more` counts places not listed). A `group` whose `v` isn't 1 is dropped (the question stays); a malformed v1 group
+ * refuses the hand-in. Unknown question, group and place fields are dropped.
  * A figure: { path, encoding: "base64", content, baseBlob? } — the upload checks apply (agent-runtime §11.1).
  */
 import { canWritePath, isRecordsPath, normalizePath, type Role } from "@alembic/package-contract";
@@ -36,6 +40,10 @@ export const HANDIN_LIMITS = {
   questionRefs: 10,
   choices: 6,
   choiceText: 120,
+  /** A grouped question (family FC-16 v1 §3): listed places, and each place's text and detail. */
+  groupPlaces: 25,
+  placeText: 500,
+  placeDetail: 1000,
   /** Open question items per invoker per course (§14.1, §15 M5). */
   openQuestions: 20,
   /** Open proposals (course operations awaiting a lead) per job. */
@@ -55,7 +63,14 @@ export const HANDIN_LIMITS = {
  * it. `detail`: more text (evidence, a short diff); `refs`: course pages it concerns (links); `words`: ask for the
  * person's own words ("required": no answer without them), `wordsSuggested` prefilled for them to keep or change.
  */
-export interface DigestQuestion { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string }
+export interface DigestQuestion { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: DigestGroup }
+
+/**
+ * A grouped question's places (family FC-16 v1 §3): the question's choices apply to every place, the `more` unlisted
+ * ones included; the answer may name exceptions for listed places only.
+ */
+export interface DigestGroup { v: 1; places: DigestPlace[]; more: number }
+export interface DigestPlace { id: string; text: string; detail?: string; ref?: string }
 
 export interface HandIn {
   changesetId: string;
@@ -219,13 +234,47 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
     }
     if (words !== undefined && words !== "required" && words !== "optional") return { ok: false, reason: `digest.questions[${k}].words: "required" or "optional"` };
     if (suggested !== undefined && (typeof suggested !== "string" || !suggested.trim() || suggested.length > HANDIN_LIMITS.questionText || words === undefined)) return { ok: false, reason: `digest.questions[${k}].wordsSuggested: up to ${HANDIN_LIMITS.questionText} characters, with words` };
+    const g = parseGroup(q["group"], cs, `digest.questions[${k}].group`);
+    if (!g.ok) return g;
     out.push({
       id, text: text.trim(), ...(cs ? { choices: cs } : {}), ...(typeof rec === "string" ? { recommended: rec } : {}),
       ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}), ...(rs?.length ? { refs: rs } : {}),
       ...(words ? { words: words as "required" | "optional" } : {}), ...(typeof suggested === "string" ? { wordsSuggested: suggested.trim() } : {}),
+      ...(g.value ? { group: g.value } : {}),
     });
   }
   return { ok: true, value: out };
+}
+
+/**
+ * A question's `group` (family FC-16 v1 §3). Absent, not an object, or `v` other than 1: no group (a newer shape is
+ * shown as an older Alembic shows it). A v1 group must be whole: on a question with choices, 1–25 places with unique
+ * ids, plain one-line text, bounded detail, one course path as ref, and `more` a whole number ≥ 0.
+ */
+function parseGroup(raw: unknown, choices: string[] | undefined, at: string): ParseResult<DigestGroup | undefined> {
+  if (!isObj(raw) || raw["v"] !== 1) return { ok: true, value: undefined };
+  if (!choices) return { ok: false, reason: `${at}: only on a question with choices` };
+  const places = raw["places"], more = raw["more"];
+  if (!Array.isArray(places) || places.length < 1 || places.length > HANDIN_LIMITS.groupPlaces) return { ok: false, reason: `${at}.places: 1–${HANDIN_LIMITS.groupPlaces} places` };
+  if (typeof more !== "number" || !Number.isSafeInteger(more) || more < 0) return { ok: false, reason: `${at}.more: a whole number, 0 or more` };
+  const out: DigestPlace[] = [];
+  const ids = new Set<string>();
+  for (const [j, p] of places.entries()) {
+    const pat = `${at}.places[${j}]`;
+    if (!isObj(p)) return { ok: false, reason: `${pat}: an object` };
+    const id = p["id"], text = p["text"], detail = p["detail"], ref = p["ref"];
+    if (typeof id !== "string" || !QID.test(id) || ids.has(id)) return { ok: false, reason: `${pat}.id: unique, at most 64 letters, digits, . - _` };
+    ids.add(id);
+    if (typeof text !== "string" || !text.trim() || text.length > HANDIN_LIMITS.placeText || !oneLine(text)) return { ok: false, reason: `${pat}.text: 1–${HANDIN_LIMITS.placeText} characters of plain text` };
+    if (detail !== undefined && (typeof detail !== "string" || detail.length > HANDIN_LIMITS.placeDetail)) return { ok: false, reason: `${pat}.detail: at most ${HANDIN_LIMITS.placeDetail} characters` };
+    let r: string | undefined;
+    if (ref !== undefined) {
+      if (typeof ref !== "string") return { ok: false, reason: `${pat}.ref: one course path` };
+      try { r = normalizePath(ref); } catch { return { ok: false, reason: `${pat}.ref: one course path` }; }
+    }
+    out.push({ id, text: text.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}), ...(r ? { ref: r } : {}) });
+  }
+  return { ok: true, value: { v: 1, places: out, more } };
 }
 
 /**

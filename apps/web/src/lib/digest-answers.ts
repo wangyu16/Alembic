@@ -7,7 +7,8 @@
  */
 import type { SqlClient } from "@alembic/package-ops";
 
-export type DigestAnswer = { answer: string; words?: string; by: string; at: string; via?: string };
+/** `exceptions`: for a grouped question (family FC-16 v1 §3), listed place id → a choice other than `answer`. */
+export type DigestAnswer = { answer: string; words?: string; by: string; at: string; via?: string; exceptions?: Record<string, string> };
 
 export async function recordDigestAnswers(sql: SqlClient, i: { id: string; packageId: string; userId: string; answers: Record<string, DigestAnswer> }): Promise<boolean> {
   if (!Object.keys(i.answers).length) return false;
@@ -27,27 +28,53 @@ export async function recordDigestAnswers(sql: SqlClient, i: { id: string; packa
 }
 
 type FormLike = { get(name: string): unknown };
-type Question = { id: string; choices?: string[]; recommended?: string; words?: "required" | "optional"; wordsSuggested?: string };
+type Question = { id: string; choices?: string[]; recommended?: string; words?: "required" | "optional"; wordsSuggested?: string; group?: { places: ReadonlyArray<{ id: string }> } };
+
+/** At most this many exceptions per answer (family FC-16 v1 §3), the most listed places a group has. */
+const MAX_EXCEPTIONS = 25;
 
 /**
  * The answers a digest form carries (G9 critic 4): each question on its own, a chosen answer one of its choices, the
  * person's own words where the question asks for them. A question answered without the words it needs is not taken,
  * and is named in `needWords`, so the person is told instead of the answer vanishing ("Send answers" left all six
- * questions open, with nothing said). Questions left empty are simply open. Pure.
+ * questions open, with nothing said). Questions left empty are simply open.
+ * A grouped question (family FC-16 v1 §3) takes one answer for all its places, plus exceptions from the per-place
+ * fields `x:<question>:<place>` ("" = same as all): listed places only, each one of the choices and not the answer
+ * itself. Exceptions without an answer for all aren't taken, and the question is named in `needChoice`. "Accept all"
+ * sends no exceptions. Pure.
  */
-export function digestAnswersFrom(questions: readonly Question[], form: FormLike, who: { userId: string; at: string; acceptAll?: boolean }): { answers: Record<string, DigestAnswer>; needWords: string[] } {
+export function digestAnswersFrom(questions: readonly Question[], form: FormLike, who: { userId: string; at: string; acceptAll?: boolean }): { answers: Record<string, DigestAnswer>; needWords: string[]; needChoice: string[] } {
   const answers: Record<string, DigestAnswer> = {};
   const needWords: string[] = [];
+  const needChoice: string[] = [];
   for (const q of questions) {
     const v = who.acceptAll ? q.recommended : String(form.get(`q:${q.id}`) ?? "").trim().slice(0, 1000);
-    if (!v) continue;
+    const exceptions: Record<string, string> = {};
+    if (!who.acceptAll && q.group && q.choices) {
+      for (const p of q.group.places) {
+        if (Object.keys(exceptions).length >= MAX_EXCEPTIONS) break;
+        const x = String(form.get(`x:${q.id}:${p.id}`) ?? "").trim();
+        if (x && x !== v && q.choices.includes(x)) exceptions[p.id] = x;
+      }
+    }
+    if (!v) { if (Object.keys(exceptions).length) needChoice.push(q.id); continue; }
     if (q.choices && !q.choices.includes(v)) continue;
     const typed = String(form.get(`w:${q.id}`) ?? "").trim().slice(0, 1000);
     const words = who.acceptAll ? (q.wordsSuggested ?? "") : typed;
     if (q.words === "required" && !words) { needWords.push(q.id); continue; } // no answer without the person's own words
-    answers[q.id] = { answer: v, ...(q.words && words ? { words } : {}), by: who.userId, at: who.at, ...(who.acceptAll ? { via: "accept-all" } : {}) };
+    answers[q.id] = { answer: v, ...(q.words && words ? { words } : {}), by: who.userId, at: who.at, ...(who.acceptAll ? { via: "accept-all" } : {}), ...(Object.keys(exceptions).length ? { exceptions } : {}) };
   }
-  return { answers, needWords };
+  return { answers, needWords, needChoice };
+}
+
+/**
+ * What the person is told when exceptions came without an answer for all their places; null when none did. `sent`
+ * as in needWordsLine (pass 0 when needWordsLine already said it).
+ */
+export function needChoiceLine(needChoice: number, sent: number): string | null {
+  if (!needChoice) return null;
+  const which = needChoice === 1 ? "1 answer wasn't sent" : `${needChoice} answers weren't sent`;
+  return `${which}: choose an answer for all places first; your exceptions go with it.${sent ? ` The other ${sent === 1 ? "answer was" : `${sent} answers were`} sent.` : ""}`;
 }
 
 /** What the person is told when some answers weren't taken for want of their own words; null when all went. */

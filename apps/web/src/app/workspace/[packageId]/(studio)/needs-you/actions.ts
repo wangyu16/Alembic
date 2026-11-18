@@ -9,7 +9,7 @@ import { normalizePath } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { queueCourseOp } from "@/lib/course-op";
 import { directDb } from "@/lib/db";
-import { digestAnswersFrom, needWordsLine, recordDigestAnswers } from "@/lib/digest-answers";
+import { digestAnswersFrom, needChoiceLine, needWordsLine, recordDigestAnswers } from "@/lib/digest-answers";
 
 /** Answer an item through needs_you_answer (the role checks live there). */
 export async function answerItemAction(formData: FormData): Promise<void> {
@@ -96,8 +96,11 @@ export async function answerDigestAction(formData: FormData): Promise<string | u
   const payload = item?.payload as { digest?: boolean; questions?: DigestQuestion[] } | null;
   if (item?.kind !== "question" || item.origin !== "agent" || !payload?.digest || !(item.addressed_to as string[]).includes(user.id)) return;
   const acceptAll = formData.get("acceptAll") === "1";
-  const { answers, needWords } = digestAnswersFrom(payload.questions ?? [], formData, { userId: user.id, at: new Date().toISOString(), acceptAll });
-  const said = needWordsLine(needWords.length, Object.keys(answers).length) ?? undefined;
+  const { answers, needWords, needChoice } = digestAnswersFrom(payload.questions ?? [], formData, { userId: user.id, at: new Date().toISOString(), acceptAll });
+  const sent = Object.keys(answers).length;
+  // Each kind of answer not taken is said, never dropped (needWords: G9 critic 4; needChoice: a grouped question's
+  // exceptions without an answer for all, family FC-16 v1 §3).
+  const said = [needWordsLine(needWords.length, sent), needChoiceLine(needChoice.length, needWords.length ? 0 : sent)].filter(Boolean).join(" ") || undefined;
   if (!Object.keys(answers).length) return said;
   const sql = directDb();
   if (!sql) return said;

@@ -8,6 +8,7 @@ import { raiseUpdateOffer, retireOldOffers } from "@/lib/update-offer";
 import { refreshUpstream } from "@/lib/upstream";
 import { openHandout } from "@/lib/handout";
 import { HandoutBanner } from "./handout-banner";
+import { needsYouCount, type NeedForCount } from "@/lib/needs-you-cards";
 
 /**
  * A v3 course's studio (workspace UI v3): the pages of this route group live inside one full-screen shell (a compact
@@ -43,11 +44,9 @@ export default async function CourseLayout({ children, panel, params }: { childr
     supabase.from("needs_you").select("addressed_to, payload, answer").eq("package_id", packageId).in("state", ["waiting", "shown"]),
     getRenderTheme(),
   ]);
-  // The count is of what waits for an answer: a set of questions counts each question not yet answered.
-  type Need = { addressed_to: string[]; payload: { digest?: boolean; questions?: Array<{ id: string }> } | null; answer: { answers?: Record<string, unknown> } | null };
-  const needsYou = ((needs ?? []) as Need[])
-    .filter((n) => n.addressed_to.length === 0 || n.addressed_to.includes(user.id))
-    .reduce((sum, n) => sum + (n.payload?.digest && n.payload.questions?.length ? Math.max(1, n.payload.questions.filter((q) => !(n.answer?.answers && q.id in n.answer.answers)).length) : 1), 0);
+  // The count is of what waits for an answer: a set of questions counts each question not yet answered (a grouped
+  // question is one).
+  const needsYou = needsYouCount((needs ?? []) as NeedForCount[], user.id);
   const handle = (user.user_metadata?.["user_name"] as string | undefined) ?? (user.user_metadata?.["full_name"] as string | undefined) ?? null;
   return (
     <StudioShell packageId={packageId} userId={user.id} title={(course?.title as string | undefined) ?? "Course"} role={role as string} needsYou={needsYou} outline={outline} handle={handle} theme={theme}>

@@ -152,6 +152,20 @@ describe("the agent endpoints (agent-runtime §2, §4, §14, §15)", () => {
     expect(up.body["decisions"]).toEqual(expect.arrayContaining([expect.objectContaining({ changesetId: "cs-op-54", decision: "declined", by: expect.objectContaining({ id: owner }) })]));
   });
 
+  it("[FC16-G] a grouped question is one question in the digest; its answer comes back with the exceptions given", async () => {
+    const c = await ctx();
+    const group = { v: 1, places: [{ id: "p1", text: "Gases: pages 10-12", ref: "study-guide/gases.md" }, { id: "p2", text: "Liquids: 1-3 atm" }], more: 4 };
+    await handIn(c, { changesetId: "cs-group-01", digest: { questions: [{ id: "dash", text: "En dash in ranges?", choices: ["Apply", "Keep"], recommended: "Apply", group }] } });
+    const row = (await db.query<{ id: string; payload: { questions: Array<Record<string, unknown>> } }>(`select id::text, payload from public.needs_you where dedupe_key = 'digest:cs-group-01' and package_id = $1`, [pkg])).rows[0]!;
+    expect(row.payload.questions).toHaveLength(1);
+    expect(row.payload.questions[0]!["group"]).toEqual(group);
+    expect(await recordDigestAnswers(c.sql, { id: row.id, packageId: pkg, userId: co, answers: { dash: { answer: "Apply", exceptions: { p2: "Keep" }, by: co, at: "2026-11-17T10:00:00Z" } } })).toBe(true);
+    expect((await db.query<{ state: string }>(`select state from public.needs_you where id = $1::uuid`, [row.id])).rows[0]!.state).toBe("answered");
+    const up = await catchUp(c, null);
+    const mine = (up.body["answers"] as Array<Record<string, unknown>>).filter((a) => a["changesetId"] === "cs-group-01");
+    expect(mine).toEqual([expect.objectContaining({ question: "dash", answer: "Apply", exceptions: { p2: "Keep" } })]);
+  });
+
   it("[K1.41] a log append lands on the version read; a stale one refuses the hand-in", async () => {
     const c = await ctx();
     files.set("private/coursewerk/LOG.jsonl", "{\"a\":1}\n");

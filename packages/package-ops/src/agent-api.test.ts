@@ -95,6 +95,53 @@ describe("reading the agent's hand-in (agent-runtime §11, §14, §15)", () => {
     ]) expect(parseDigest({ questions: [{ ...q, ...bad }] }).ok, JSON.stringify(bad).slice(0, 60)).toBe(false);
   });
 
+  it("[FC16-G] a grouped question (family FC-16 v1 §3): one question, its places listed, unknown fields dropped", () => {
+    const q = { id: "dash-01", text: "Use an en dash in number ranges?", choices: ["Apply the suggestion", "Keep it"], recommended: "Apply the suggestion" };
+    const places = [
+      { id: "p1", text: "Gases: \"pages 10-12 show…\"", detail: "pages 10–12", ref: "study-guide/gases.md", colour: "red" },
+      { id: "p.2", text: "Liquids: \"1-3 atm…\"" },
+    ];
+    const r = parseDigest({ questions: [{ ...q, extra: 1, group: { v: 1, places, more: 3, note: "x" } }] });
+    expect(r.ok && r.value[0]).toEqual({ ...q, group: { v: 1, places: [{ id: "p1", text: "Gases: \"pages 10-12 show…\"", detail: "pages 10–12", ref: "study-guide/gases.md" }, { id: "p.2", text: "Liquids: \"1-3 atm…\"" }], more: 3 } });
+    // A newer group shape, or a group that isn't an object, is dropped: the question is shown as an older Alembic shows it.
+    for (const group of [{ v: 2, places: [], more: "x" }, "group", 7, [1], null]) {
+      expect(parseDigest({ questions: [{ ...q, group }] })).toEqual({ ok: true, value: [q] });
+    }
+    // Unknown question fields are still dropped.
+    expect(parseDigest({ questions: [{ ...q, groups: { v: 1 } }] })).toEqual({ ok: true, value: [q] });
+  });
+
+  it("[FC16-G] a malformed v1 group refuses the hand-in, naming the field", () => {
+    const q = { id: "dash-01", text: "Use an en dash?", choices: ["Apply", "Keep"] };
+    const p = (o: object = {}) => ({ id: "p1", text: "Gases", ...o });
+    const g = (o: object) => ({ v: 1, places: [p()], more: 0, ...o });
+    const cases: Array<[object, string]> = [
+      [{ id: "q", text: "No choices?", group: g({}) }, "digest.questions[0].group"],
+      [{ ...q, group: g({ places: [] }) }, "digest.questions[0].group.places"],
+      [{ ...q, group: g({ places: Array.from({ length: HANDIN_LIMITS.groupPlaces + 1 }, (_, k) => p({ id: `p${k}` })) }) }, "digest.questions[0].group.places"],
+      [{ ...q, group: g({ places: "p1" }) }, "digest.questions[0].group.places"],
+      [{ ...q, group: g({ more: -1 }) }, "digest.questions[0].group.more"],
+      [{ ...q, group: g({ more: 1.5 }) }, "digest.questions[0].group.more"],
+      [{ ...q, group: g({ more: undefined }) }, "digest.questions[0].group.more"],
+      [{ ...q, group: g({ places: [p(), p()] }) }, "digest.questions[0].group.places[1].id"],
+      [{ ...q, group: g({ places: [p({ id: "has space" })] }) }, "digest.questions[0].group.places[0].id"],
+      [{ ...q, group: g({ places: [p({ id: "x".repeat(65) })] }) }, "digest.questions[0].group.places[0].id"],
+      [{ ...q, group: g({ places: [p({ text: "" })] }) }, "digest.questions[0].group.places[0].text"],
+      [{ ...q, group: g({ places: [p({ text: "x".repeat(501) })] }) }, "digest.questions[0].group.places[0].text"],
+      [{ ...q, group: g({ places: [p({ text: "bell\u0007" })] }) }, "digest.questions[0].group.places[0].text"],
+      [{ ...q, group: g({ places: [p({ detail: "x".repeat(1001) })] }) }, "digest.questions[0].group.places[0].detail"],
+      [{ ...q, group: g({ places: [p({ ref: "../outside.md" })] }) }, "digest.questions[0].group.places[0].ref"],
+      [{ ...q, group: g({ places: [p({ ref: ["a.md"] })] }) }, "digest.questions[0].group.places[0].ref"],
+      [{ ...q, group: g({ places: ["p1"] }) }, "digest.questions[0].group.places[0]"],
+    ];
+    for (const [question, field] of cases) {
+      const r = parseDigest({ questions: [question] });
+      expect(r.ok, JSON.stringify(question).slice(0, 80)).toBe(false);
+      if (!r.ok) expect(r.reason.startsWith(field + ":") || r.reason.startsWith(field + "."), r.reason).toBe(true);
+    }
+    expect(parseDigest({ questions: [{ ...q, group: g({ places: Array.from({ length: 25 }, (_, k) => p({ id: `p${k}`, text: "x".repeat(500), detail: "y".repeat(1000) })) }) }] }).ok).toBe(true);
+  });
+
   it("[K1.40] events: the database's kinds; a newer kind is kept as progress (never an approval); payloads at most 64 KiB", () => {
     expect(parseEvent({ kind: "progress", payload: { text: "Reading chapter 6" } }).ok).toBe(true);
     // [ES-7] The kinds are the database's (question included); a newer kind is kept as progress with payload.kind,
