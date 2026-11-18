@@ -169,10 +169,11 @@ describe("A5.2 a type that chooses `blocks` combines by orz-markdown's blocks; `
     expect(await decide("concepts/gases.md", "keep-both", sg("a", "b"), sg("A", "b"), sg("a", "B"))).toMatchObject({ outcome: "both-changed", reason: "plan-file" });
   });
 
-  it("[A5.2] the bundled course type is unchanged: slides and README stay `whole` until the type opts into `blocks`", async () => {
+  it("[A5.2] the bundled course type (1.0.0-dev.2) opts slides and the README into `blocks`", async () => {
     const { kindForPath } = await import("./course-committer");
-    expect(kindForPath("slides/gases.slides.md")).toBe("whole");
-    expect(kindForPath("README.md")).toBe("whole");
+    expect(kindForPath("slides/gases.slides.md")).toBe("blocks");
+    expect(kindForPath("slides/chapters/gases/intro.slides.md")).toBe("blocks");
+    expect(kindForPath("README.md")).toBe("blocks");
     expect(kindForPath("study-guide/gases.md")).toBe("sections");
   });
 });

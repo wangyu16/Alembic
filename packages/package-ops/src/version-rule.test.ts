@@ -134,15 +134,16 @@ describe("decideFile", () => {
 });
 
 describe("how a file combines comes from the site type definition (FD-10, contract §5 `edits`)", () => {
-  it("[K1.48] the course's definition decides: plans never combine, study guides and practice by section, anything else whole; figures never", async () => {
+  it("[K1.48] the course's definition decides: plans never combine, study guides and practice by section, slides and the README by block, anything else whole; figures never", async () => {
     const { kindForPath } = await import("./course-committer");
     expect(kindForPath("concepts/gases.md")).toBe("keep-both");
     expect(kindForPath("concepts/course.md")).toBe("keep-both");
     expect(kindForPath("assessment-support/gases.md")).toBe("keep-both");
     expect(kindForPath("study-guide/gases.md")).toBe("sections");
     expect(kindForPath("practice/gases.md")).toBe("sections");
-    expect(kindForPath("slides/gases.slides.md")).toBe("whole");
-    expect(kindForPath("README.md")).toBe("whole");
+    expect(kindForPath("slides/gases.slides.md")).toBe("blocks");
+    expect(kindForPath("README.md")).toBe("blocks");
+    expect(kindForPath("notes/extra.md")).toBe("whole");
     expect(kindForPath("assets/gases/fig.png")).toBe("binary");
     expect(kindForPath("assets/gases/mol.ketcher.svg")).toBe("whole"); // an editor-made SVG is text
   });

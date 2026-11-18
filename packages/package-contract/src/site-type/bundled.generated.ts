@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.1",
+      "version": "1.0.0-dev.2",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -46,7 +46,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "path": "slides/{unit}.slides.md",
           "format": "slides",
           "starter": "starters/slides.slides.md",
-          "group": "material"
+          "group": "material",
+          "edits": "blocks"
         },
         {
           "id": "assessment-guide",
@@ -90,7 +91,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "group": "course",
           "who": "lead",
           "required": true,
-          "starter": "starters/README.md"
+          "starter": "starters/README.md",
+          "edits": "blocks"
         }
       ],
       "unitFolders": [
@@ -101,7 +103,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
         },
         {
           "path": "slides/chapters/{unit}/",
-          "group": "material"
+          "group": "material",
+          "edits": "blocks"
         },
         {
           "path": "practice/chapters/{unit}/",
@@ -313,11 +316,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.6",
-      "commit": "3f82be12cb1296cbc9206dbd3269fc01f35710dd",
-      "version": "1.0.0-dev.1",
-      "copiedAt": "2026-11-17T17:57:55.730Z",
-      "checksum": "dded25bdf15b11a07767867247554c0f02214444b12fb9390e902c865b116ea4"
+      "tag": "v1.0.7",
+      "commit": "5f4ee03afd3ff0dde451f6e4bf12c6314919276f",
+      "version": "1.0.0-dev.2",
+      "copiedAt": "2026-11-18T03:27:37.226Z",
+      "checksum": "b6800a4dd19f36c01470d7d661ec325de43d80e36cb9dbedf5013eedf60cf855"
     }
   }
 };
