@@ -129,6 +129,7 @@ describe("reading the agent's hand-in (agent-runtime §11, §14, §15)", () => {
       [{ ...q, group: g({ places: [p({ text: "" })] }) }, "digest.questions[0].group.places[0].text"],
       [{ ...q, group: g({ places: [p({ text: "x".repeat(501) })] }) }, "digest.questions[0].group.places[0].text"],
       [{ ...q, group: g({ places: [p({ text: "bell\u0007" })] }) }, "digest.questions[0].group.places[0].text"],
+      [{ ...q, group: g({ places: [p({ text: "two\nlines" })] }) }, "digest.questions[0].group.places[0].text"],
       [{ ...q, group: g({ places: [p({ detail: "x".repeat(1001) })] }) }, "digest.questions[0].group.places[0].detail"],
       [{ ...q, group: g({ places: [p({ ref: "../outside.md" })] }) }, "digest.questions[0].group.places[0].ref"],
       [{ ...q, group: g({ places: [p({ ref: ["a.md"] })] }) }, "digest.questions[0].group.places[0].ref"],

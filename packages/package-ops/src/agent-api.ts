@@ -265,7 +265,7 @@ function parseGroup(raw: unknown, choices: string[] | undefined, at: string): Pa
     const id = p["id"], text = p["text"], detail = p["detail"], ref = p["ref"];
     if (typeof id !== "string" || !QID.test(id) || ids.has(id)) return { ok: false, reason: `${pat}.id: unique, at most 64 letters, digits, . - _` };
     ids.add(id);
-    if (typeof text !== "string" || !text.trim() || text.length > HANDIN_LIMITS.placeText || !oneLine(text)) return { ok: false, reason: `${pat}.text: 1–${HANDIN_LIMITS.placeText} characters of plain text` };
+    if (typeof text !== "string" || !text.trim() || text.length > HANDIN_LIMITS.placeText || !oneLine(text) || /[\r\n]/.test(text)) return { ok: false, reason: `${pat}.text: 1–${HANDIN_LIMITS.placeText} characters of plain text` };
     if (detail !== undefined && (typeof detail !== "string" || detail.length > HANDIN_LIMITS.placeDetail)) return { ok: false, reason: `${pat}.detail: at most ${HANDIN_LIMITS.placeDetail} characters` };
     let r: string | undefined;
     if (ref !== undefined) {
