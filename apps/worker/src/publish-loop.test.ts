@@ -24,7 +24,7 @@ describe("publish and site helpers", () => {
   });
 });
 
-import { siteConfig } from "./orz-site-builder";
+import { READER_NOTICE, siteConfig } from "./orz-site-builder";
 
 describe("the website config (review r2 H-A)", () => {
   const defaults = { format: 1, delivery: "cdn", inline: [], includes: { allowedHosts: [], network: true, missing: "error" }, index: { mode: "auto", title: null } };
@@ -36,6 +36,16 @@ describe("the website config (review r2 H-A)", () => {
     const c = siteConfig({ format: 1, delivery: "inline", inline: ["**"], includes: { network: true, allowedHosts: ["example.org"] }, naming: "family" }, "T", defaults);
     expect(c).toMatchObject({ delivery: "cdn", inline: [], includes: { network: false, allowedHosts: ["example.org"] }, naming: "family" });
     expect(c).not.toHaveProperty("index");
+  });
+  it("[K1.55] with an orz-site that knows readerCopy, every page is a reader copy with the student words (also over the course's own setting); with an older orz-site, or readerCopy: false, the key is never sent", () => {
+    const withKey = { ...defaults, readerCopy: false };
+    for (const own of [null, { format: 1 }, { format: 1, readerCopy: false }, { format: 1, readerCopy: { notice: "x" } }]) {
+      expect(siteConfig(own, "T", withKey).readerCopy).toEqual({ notice: READER_NOTICE });
+    }
+    expect(READER_NOTICE).toBe("You’re editing your own copy. Changes can’t be saved to this website — use “Download a copy” to keep them.");
+    expect(siteConfig(null, "T", defaults)).not.toHaveProperty("readerCopy");
+    expect(siteConfig({ format: 1, readerCopy: true }, "T", defaults)).not.toHaveProperty("readerCopy");
+    expect(siteConfig(null, "T", withKey, { readerCopy: false })).not.toHaveProperty("readerCopy");
   });
 });
 

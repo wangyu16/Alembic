@@ -28,12 +28,21 @@ const CHILD_TIMEOUT_MS = 120_000;
 const MAX_BUILD_ROUNDS = 4; // each round is a whole build inside the child's time limit (round 1 audit L2)
 
 /**
+ * What a reader sees when they open a published page's editor (the pencil, "Edit and more"; owner 2026-11-17): the
+ * page's edits stay on their device, and Save reads "Download a copy". Students are the readers: plain words.
+ */
+export const READER_NOTICE = "You’re editing your own copy. Changes can’t be saved to this website — use “Download a copy” to keep them.";
+
+/**
  * The config a course's website is built with: the course's own
  * `orz-site.json` or orz-site's defaults (titled with the course), with what
  * the worker never allows forced: no network includes, pages that load the
- * engine from the CDN (never inlined into every page).
+ * engine from the CDN (never inlined into every page), and — when the
+ * installed orz-site knows it (`readerCopy` in its defaults, orz-site 0.2) —
+ * every page a reader copy (its editor says edits can't be saved to the
+ * website; FC-18 §8.2 `readerCopy`).
  */
-export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean } = {}): Record<string, unknown> {
+export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean } = {}): Record<string, unknown> {
   const base = own && typeof own === "object" && !Array.isArray(own) ? { ...(own as Record<string, unknown>) } : { ...defaults };
   if (!own && title) base["index"] = { ...((defaults["index"] as Record<string, unknown> | undefined) ?? {}), title: title.slice(0, 200) };
   // Alembic wrote the course's own front page (index.md + index.html): orz-site's generated index stays off.
@@ -41,7 +50,11 @@ export function siteConfig(own: unknown, title: string | null, defaults: Record<
   const includes = base["includes"] && typeof base["includes"] === "object" ? (base["includes"] as Record<string, unknown>) : {};
   const links = base["links"] && typeof base["links"] === "object" ? (base["links"] as Record<string, unknown>) : {};
   // A link or include to a page that isn't published never stops the website (family SITE-TYPE-CONTRACT §8).
-  return { ...base, delivery: "cdn", inline: [], links: { ...links, missing: "warn" }, includes: { ...includes, network: false, missing: "warn" } };
+  // A course's own readerCopy is replaced too (a published course page is always a reader's copy); an orz-site that
+  // doesn't know the key never gets it (an unknown key would stop the build).
+  const reader = o.readerCopy !== false && "readerCopy" in defaults;
+  const { readerCopy: _own, ...rest } = base;
+  return { ...rest, delivery: "cdn", inline: [], links: { ...links, missing: "warn" }, includes: { ...includes, network: false, missing: "warn" }, ...(reader ? { readerCopy: { notice: READER_NOTICE } } : {}) };
 }
 
 /**
@@ -144,11 +157,14 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
       const leftOut: string[] = [];
       let own = o.ownConfig;
       let settingsIgnored = false;
+      // The reader notice never stops a website: carriers that can't carry it (before 1.3) build without it.
+      let readerCopy = true;
       const describe = (f: { path?: string; line?: number; message: string }) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${f.message}`;
       for (let round = 0; round < MAX_BUILD_ROUNDS; round++) {
-        const config = siteConfig(own, o.title, defaults, { courseIndex: o.courseIndex === true });
+        const config = siteConfig(own, o.title, defaults, { courseIndex: o.courseIndex === true, readerCopy });
         const r = await site.buildSite(input, config, { carriers, baseUrl: o.baseUrl, offline: true });
         if (r.ok) return { ok: true, files: r.files, errors: [], warnings: r.report.warnings.length, leftOut, settingsIgnored };
+        if (readerCopy && r.report.errors.some((f) => f.code === "reader-copy-unsupported")) { readerCopy = false; round--; continue; }
         const atFault = [...new Set(r.report.errors.map((f) => f.path).filter((p): p is string => !!p && input.has(p)))];
         // The generated front page at fault: fall back to the plain one (without the home page and term), never none.
         if (atFault.includes("index.md") && o.indexFallback && new TextDecoder().decode(input.get("index.md")) !== o.indexFallback) {
