@@ -559,10 +559,11 @@ gate, a badge or a warning in Alembic). Alembic shows; it interprets nothing.
 - `words`: `"required"` (no answer without the person's own words) or `"optional"`, with `wordsSuggested` prefilled for
   the person to keep or change.
 - `group` (2026-11-17, family FC-16 v1 §3, binding there): one finding in many places as **one** question, on a
-  question with `choices` only: `{ v: 1, places: [{ id, text, detail?, ref? }], more }`. `places`: 1–25 listed places,
+  question with `choices` only: `{ v: 1, places: [{ id, text, detail?, ref? }], more, fallback? }`. `places`: 1–25 listed places,
   `id` unique in the group (as a question id), `text` one line ≤ 500, `detail` ≤ 1000, `ref` one course path; `more`:
   a whole number ≥ 0 of places not listed. The choices (and `recommended`, `words`) apply to every place, the `more`
-  ones included. A `group` whose `v` isn't 1 is dropped (the question is shown without its list); a malformed v1
+  ones included. `fallback` (2026-11-19, L-1): one line of the question's `detail`, the places in words for a host that
+  doesn't show the list; Needs you shows the list, so it leaves that line out of the detail. A `group` whose `v` isn't 1 is dropped (the question is shown without its list); a malformed v1
   group refuses the hand-in; unknown fields in it are dropped. It is still the `question` kind's digest item
   (extension-seams-v3 §1 unchanged, "one channel: Question"), and the payload `v` is unchanged: the field is additive
   and older code drops it. It counts as one question in the 20 and in the Needs-you count.
@@ -573,7 +574,8 @@ gate, a badge or a warning in Alembic). Alembic shows; it interprets nothing.
 - **A grouped question:** one answer for all places; the folded list of places offers, per listed place, "Same as all" or
   another of the choices. The answer carries `exceptions: { <place id>: <choice> }`: listed places only, each a choice
   other than `answer`, at most 25. Exceptions without an answer for all aren't sent, and the person is told. Accept all
-  suggested sends no exceptions.
+  suggested sends no exceptions: a grouped question on which the person has set an exception is left open by it, and
+  the person is told (2026-11-19, L-3).
 
 **Catch-up** (`alembic changes`) returns:
 - `answers[]`: `{item, changesetId, question, answer, words?, via?, exceptions?, by: {id, name}, at}`, also from a digest still partly open (`exceptions`: a grouped question's only);

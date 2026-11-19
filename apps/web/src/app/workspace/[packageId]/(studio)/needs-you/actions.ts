@@ -9,7 +9,7 @@ import { normalizePath } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { queueCourseOp } from "@/lib/course-op";
 import { directDb } from "@/lib/db";
-import { digestAnswersFrom, needChoiceLine, needWordsLine, recordDigestAnswers } from "@/lib/digest-answers";
+import { digestAnswersFrom, keptOpenLine, needChoiceLine, needWordsLine, recordDigestAnswers } from "@/lib/digest-answers";
 
 /** Answer an item through needs_you_answer (the role checks live there). */
 export async function answerItemAction(formData: FormData): Promise<void> {
@@ -96,11 +96,14 @@ export async function answerDigestAction(formData: FormData): Promise<string | u
   const payload = item?.payload as { digest?: boolean; questions?: DigestQuestion[] } | null;
   if (item?.kind !== "question" || item.origin !== "agent" || !payload?.digest || !(item.addressed_to as string[]).includes(user.id)) return;
   const acceptAll = formData.get("acceptAll") === "1";
-  const { answers, needWords, needChoice } = digestAnswersFrom(payload.questions ?? [], formData, { userId: user.id, at: new Date().toISOString(), acceptAll });
+  const { answers, needWords, needChoice, keptOpen } = digestAnswersFrom(payload.questions ?? [], formData, { userId: user.id, at: new Date().toISOString(), acceptAll });
   const sent = Object.keys(answers).length;
   // Each kind of answer not taken is said, never dropped (needWords: G9 critic 4; needChoice: a grouped question's
-  // exceptions without an answer for all, family FC-16 v1 §3).
-  const said = [needWordsLine(needWords.length, sent), needChoiceLine(needChoice.length, needWords.length ? 0 : sent)].filter(Boolean).join(" ") || undefined;
+  // exceptions without an answer for all, family FC-16 v1 §3; keptOpen: a grouped question with an exception set,
+  // left open by "Accept all suggested", audit 2026-11-19 L-3). The others sent are said once, by the first line.
+  const lines = [[needWords.length, needWordsLine], [needChoice.length, needChoiceLine], [keptOpen.length, keptOpenLine]] as const;
+  const first = lines.findIndex(([n]) => n > 0);
+  const said = lines.map(([n, f], k) => f(n, k === first ? sent : 0)).filter(Boolean).join(" ") || undefined;
   if (!Object.keys(answers).length) return said;
   const sql = directDb();
   if (!sql) return said;

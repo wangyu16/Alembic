@@ -1,6 +1,6 @@
 /** G9 critic 4: a chosen answer without the words its question needs is named, never dropped silently. */
 import { describe, expect, it } from "vitest";
-import { digestAnswersFrom, needChoiceLine, needWordsLine } from "./digest-answers";
+import { digestAnswersFrom, keptOpenLine, needChoiceLine, shownDetail, needWordsLine } from "./digest-answers";
 
 const qs = [
   { id: "a", choices: ["Accept as mine", "Later"], recommended: "Accept as mine", words: "required" as const },
@@ -24,7 +24,7 @@ describe("digest answers from the form", () => {
   });
   it("empty questions stay open without a word said; a choice not offered is ignored", () => {
     const r = digestAnswersFrom(qs, form({ "q:c": "Maybe" }), who);
-    expect(r).toEqual({ answers: {}, needWords: [], needChoice: [] });
+    expect(r).toEqual({ answers: {}, needWords: [], needChoice: [], keptOpen: [] });
     expect(needWordsLine(0, 0)).toBeNull();
   });
   it("accept all takes the suggestions with their suggested words; one needing words without a suggestion is named", () => {
@@ -54,9 +54,25 @@ describe("digest answers from the form", () => {
       expect(needChoiceLine(0, 1)).toBeNull();
     });
     it("accept all takes the suggestion for every place and sends no exceptions", () => {
-      const r = digestAnswersFrom([g], form({ "x:g:p1": "Keep" }), { ...who, acceptAll: true });
+      const r = digestAnswersFrom([g], form({ "x:g:p1": "" }), { ...who, acceptAll: true });
       expect(r.answers["g"]).toEqual({ answer: "Apply", by: "u1", at: who.at, via: "accept-all" });
       expect(r.needChoice).toEqual([]);
+      expect(r.keptOpen).toEqual([]);
+    });
+    it("audit 2026-11-19 L-1: shown with its list, a grouped question's detail leaves out its fallback line (the list in words)", () => {
+      const detail = "This comes up in 3 places.\nThe first places: a · b · c\nYou chose Later last time.";
+      expect(shownDetail({ detail, group: { places: [{ id: "p1" }], fallback: "The first places: a · b · c" } })).toBe("This comes up in 3 places.\nYou chose Later last time.");
+      expect(shownDetail({ detail, group: { places: [{ id: "p1" }] } })).toBe(detail);
+      expect(shownDetail({ detail })).toBe(detail);
+      expect(shownDetail({})).toBe("");
+    });
+    it("audit 2026-11-19 L-3: accept all leaves a grouped question with an exception set open, and says so", () => {
+      const r = digestAnswersFrom([g, qs[2]!], form({ "x:g:p1": "Keep" }), { ...who, acceptAll: true });
+      expect(r.answers["g"]).toBeUndefined();
+      expect(r.keptOpen).toEqual(["g"]);
+      expect(keptOpenLine(1, Object.keys(r.answers).length)).toBe("1 answer wasn't sent: you chose another answer for some places, so “Accept all suggested” left it for you to send with your choice.");
+      expect(keptOpenLine(2, 0)).toBe("2 answers weren't sent: you chose another answer for some places, so “Accept all suggested” left them for you to send with your choice.");
+      expect(keptOpenLine(0, 1)).toBeNull();
     });
   });
 });

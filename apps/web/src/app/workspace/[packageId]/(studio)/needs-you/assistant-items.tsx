@@ -1,10 +1,11 @@
 import { licenceLabelOf, type CourseOp } from "@alembic/package-ops";
 import { pageName } from "@/lib/page-name";
+import { shownDetail } from "@/lib/digest-answers";
 import { answerDigestAction, decideProposalAction } from "./actions";
 import { AnswerForm } from "./answer-form";
 
 type Place = { id: string; text: string; detail?: string; ref?: string };
-type Q = { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Place[]; more: number } };
+type Q = { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Place[]; more: number; fallback?: string } };
 type A = Record<string, { answer?: string; words?: string; exceptions?: Record<string, string> } | string>;
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -40,7 +41,7 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
       {open.map((q) => (
         <fieldset key={q.id} className="space-y-1" data-testid="digest-question">
           <legend className="whitespace-pre-wrap">{q.text}</legend>
-          {q.detail ? <p className="whitespace-pre-wrap text-sm text-muted">{q.detail}</p> : null}
+          {shownDetail(q) ? <p className="whitespace-pre-wrap text-sm text-muted">{shownDetail(q)}</p> : null}
           {q.refs?.length ? (
             <p className="text-sm">
               {q.refs.map((r, i) => (

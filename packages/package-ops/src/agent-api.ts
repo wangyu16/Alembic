@@ -9,7 +9,7 @@
  *     appends?: [{ path, baseVersion, append }],   // `.jsonl` records only: text added at the end, never combined
  *     courseOps?: [<course operation>],             // proposals for the owner or deputy, never writes
  *     digest?: { questions: [{ id, text, choices?, recommended?, detail?, refs?, words?, wordsSuggested?,
- *                              group?: { v: 1, places: [{ id, text, detail?, ref? }], more } }] } }
+ *                              group?: { v: 1, places: [{ id, text, detail?, ref? }], more, fallback? } }] } }
  * A grouped question (family FC-16 v1 §3): one finding in many places, one question; its choices apply to every place
  * (`more` counts places not listed). A `group` whose `v` isn't 1 is dropped (the question stays); a malformed v1 group
  * refuses the hand-in. Unknown question, group and place fields are dropped.
@@ -69,7 +69,7 @@ export interface DigestQuestion { id: string; text: string; choices?: string[]; 
  * A grouped question's places (family FC-16 v1 §3): the question's choices apply to every place, the `more` unlisted
  * ones included; the answer may name exceptions for listed places only.
  */
-export interface DigestGroup { v: 1; places: DigestPlace[]; more: number }
+export interface DigestGroup { v: 1; places: DigestPlace[]; more: number; fallback?: string }
 export interface DigestPlace { id: string; text: string; detail?: string; ref?: string }
 
 export interface HandIn {
@@ -234,7 +234,7 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
     }
     if (words !== undefined && words !== "required" && words !== "optional") return { ok: false, reason: `digest.questions[${k}].words: "required" or "optional"` };
     if (suggested !== undefined && (typeof suggested !== "string" || !suggested.trim() || suggested.length > HANDIN_LIMITS.questionText || words === undefined)) return { ok: false, reason: `digest.questions[${k}].wordsSuggested: up to ${HANDIN_LIMITS.questionText} characters, with words` };
-    const g = parseGroup(q["group"], cs, `digest.questions[${k}].group`);
+    const g = parseGroup(q["group"], cs, typeof detail === "string" ? detail : undefined, `digest.questions[${k}].group`);
     if (!g.ok) return g;
     out.push({
       id, text: text.trim(), ...(cs ? { choices: cs } : {}), ...(typeof rec === "string" ? { recommended: rec } : {}),
@@ -251,7 +251,7 @@ export function parseDigest(raw: unknown): ParseResult<DigestQuestion[]> {
  * shown as an older Alembic shows it). A v1 group must be whole: on a question with choices, 1–25 places with unique
  * ids, plain one-line text, bounded detail, one course path as ref, and `more` a whole number ≥ 0.
  */
-function parseGroup(raw: unknown, choices: string[] | undefined, at: string): ParseResult<DigestGroup | undefined> {
+function parseGroup(raw: unknown, choices: string[] | undefined, detail: string | undefined, at: string): ParseResult<DigestGroup | undefined> {
   if (!isObj(raw) || raw["v"] !== 1) return { ok: true, value: undefined };
   if (!choices) return { ok: false, reason: `${at}: only on a question with choices` };
   const places = raw["places"], more = raw["more"];
@@ -274,7 +274,13 @@ function parseGroup(raw: unknown, choices: string[] | undefined, at: string): Pa
     }
     out.push({ id, text: text.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}), ...(r ? { ref: r } : {}) });
   }
-  return { ok: true, value: { v: 1, places: out, more } };
+  // The places in words for a host that doesn't show the list (audit 2026-11-19, L-1): one line of the question's detail,
+  // which Needs you leaves out when it shows the list.
+  const fallback = raw["fallback"];
+  if (fallback !== undefined && (typeof fallback !== "string" || !fallback.trim() || fallback.length > HANDIN_LIMITS.questionDetail || /\n/.test(fallback) || !oneLine(fallback) || !(detail ?? "").split("\n").includes(fallback))) {
+    return { ok: false, reason: `${at}.fallback: one line of the question's detail` };
+  }
+  return { ok: true, value: { v: 1, places: out, more, ...(typeof fallback === "string" ? { fallback } : {}) } };
 }
 
 /**

@@ -143,6 +143,18 @@ describe("reading the agent's hand-in (agent-runtime §11, §14, §15)", () => {
     expect(parseDigest({ questions: [{ ...q, group: g({ places: Array.from({ length: 25 }, (_, k) => p({ id: `p${k}`, text: "x".repeat(500), detail: "y".repeat(1000) })) }) }] }).ok).toBe(true);
   });
 
+  it("[FC16-G] audit 2026-11-19 L-1: a group's fallback is kept when it is one line of the question's detail; otherwise the hand-in is refused", () => {
+    const q = { id: "dash-01", text: "Use an en dash?", choices: ["Apply", "Keep"], detail: "Applies to all 3.\nThe first places: Gases · Liquids" };
+    const g = (o: object) => ({ v: 1, places: [{ id: "p1", text: "Gases" }], more: 0, ...o });
+    const r = parseDigest({ questions: [{ ...q, group: g({ fallback: "The first places: Gases · Liquids" }) }] });
+    expect(r.ok && r.value[0]?.group?.fallback).toBe("The first places: Gases · Liquids");
+    for (const fallback of ["Not in the detail", "Applies to all 3.\nThe first places: Gases · Liquids", 7, "x".repeat(2001)]) {
+      const bad = parseDigest({ questions: [{ ...q, group: g({ fallback }) }] });
+      expect(bad.ok, String(fallback).slice(0, 40)).toBe(false);
+      if (!bad.ok) expect(bad.reason.startsWith("digest.questions[0].group.fallback:"), bad.reason).toBe(true);
+    }
+  });
+
   it("[K1.40] events: the database's kinds; a newer kind is kept as progress (never an approval); payloads at most 64 KiB", () => {
     expect(parseEvent({ kind: "progress", payload: { text: "Reading chapter 6" } }).ok).toBe(true);
     // [ES-7] The kinds are the database's (question included); a newer kind is kept as progress with payload.kind,
