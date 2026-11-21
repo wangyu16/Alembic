@@ -7,7 +7,7 @@
 # never gets the full-privilege address.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; . ~/alembic-testing.env; set +a
+. ../../ops/testing/guard.sh   # reads ~/alembic-testing.env; every database address must be testing's, never production's
 [[ "$SUPABASE_URL" == *whbhiqnzknxnaxlulqga* ]] || { echo "not the testing project; refusing"; exit 1; }
 # The proxy's own role only (it may call fetch_begin and fetch_end, nothing else); never fall back to another address.
 [[ -n "${FETCH_PROXY_DATABASE_URL:-}" ]] || { echo "FETCH_PROXY_DATABASE_URL is not set (see migration 0098's OWNER STEP); refusing"; exit 1; }

@@ -23,12 +23,15 @@ export BACKUP_S3_SECRET_ACCESS_KEY="${BACKUP_READ_SECRET_ACCESS_KEY:-${BACKUP_S3
 if is_dry_run; then
   echo "restore drill (dry run): backups bucket $BACKUP_S3_BUCKET"
   plan "download the newest db/<stamp>.dump.age (or ${ARGS[*]:-the newest}), decrypt it with the given age identity into a private temp folder"
+  [[ "$ON_VM" == 1 ]] && plan "check the VM's marker (~/$REMOTE/.production-ref is $PRODUCTION_REF) before anything is sent there"
   plan "start a throwaway postgres container with no network $([[ "$ON_VM" == 1 ]] && echo "on $VM" || echo "on this Mac"), restore, count rows, read the newest migration"
   plan "print the report; remove the container and the temp folder"
   [[ "$ON_VM" == 1 ]] || command -v docker >/dev/null || echo "  note: docker is not installed on this Mac; add --on-vm"
   exit 0
 fi
 if [[ "$ON_VM" == 1 ]]; then
+  # The VM-side guard first: the decrypted dump only ever goes to the machine set up as this production.
+  on_vm "true"
   export DRILL_DOCKER="ssh -i $PROD_SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes $VM sudo docker"
 elif ! command -v docker >/dev/null; then
   refuse "docker is not installed on this Mac; use --on-vm to run the throwaway container on the production VM"

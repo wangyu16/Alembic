@@ -3,7 +3,7 @@
 # other Alembic containers (http://gateway:4100). Reads ~/alembic-testing.env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; . ~/alembic-testing.env; set +a
+. ../../ops/testing/guard.sh   # reads ~/alembic-testing.env; every database address must be testing's, never production's
 [[ "$SUPABASE_URL" == *whbhiqnzknxnaxlulqga* ]] || { echo "not the testing project; refusing"; exit 1; }
 [[ -n "${ANTHROPIC_API_KEY:-}" ]] || { echo "ANTHROPIC_API_KEY missing"; exit 1; }
 SSH=(ssh -i ~/.ssh/alembic_testing_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes)
@@ -30,6 +30,10 @@ Y
 # Older compose files: add the volume for the journal (writable, survives restarts and re-creates).
 grep -q "./gateway-data:/data" compose.yaml || sed -i "s#    volumes: \[\"./gateway:/app:ro\"\]#    volumes: [\"./gateway:/app:ro\", \"./gateway-data:/data\"]#" compose.yaml
 grep -q "./gateway-data:/data" compose.yaml || { echo "compose.yaml: gateway journal volume missing"; exit 1; }
+# Run as the VM user (as on production, where the nightly backup reads the journal); a root-owned journal from
+# earlier runs is handed over first.
+sed -n "/^  gateway:/,/restart:/p" compose.yaml | grep -q "^    user:" || sed -i "/^  gateway:/a\\    user: \"$(id -u):$(id -g)\"" compose.yaml
+sudo chown -R "$(id -u):$(id -g)" gateway-data && chmod 700 gateway-data
 sudo docker compose up -d gateway >/dev/null 2>&1; sudo docker compose restart gateway >/dev/null 2>&1; sleep 3
 sudo docker compose logs --tail 3 gateway
 sudo docker compose exec -T web wget -qO- http://gateway:4100/health || echo "web cannot reach the gateway"'

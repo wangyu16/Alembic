@@ -3,7 +3,7 @@
 # TESTING VM next to the web app. Reads ~/alembic-testing.env; testing project only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; . ~/alembic-testing.env; set +a
+. ../../ops/testing/guard.sh   # reads ~/alembic-testing.env; every database address must be testing's, never production's
 [[ "$SUPABASE_URL" == *whbhiqnzknxnaxlulqga* ]] || { echo "not the testing project; refusing"; exit 1; }
 SSH=(ssh -i ~/.ssh/alembic_testing_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes)
 VM="$VM_USER@$VM_HOST"

@@ -11,7 +11,9 @@
  *
  *   node restore-drill.mjs --identity ~/keys/alembic-backup.agekey [--key db/….dump.age | --file x.dump.age]
  *                          [--max-age-hours 26] [--image postgres:17-alpine]
- * Exit code: 0 passed, 1 failed (or the backup is older than --max-age-hours).
+ * Exit code: 0 passed, 1 failed: the restore didn't run, a required table is missing, auth.users or profiles has no
+ * rows, a public/auth table failed to restore, no migration record, or the backup is older than --max-age-hours (not
+ * checked for a kept copy, keep/…).
  */
 import { spawn } from "node:child_process";
 import { createReadStream, mkdtempSync, rmSync, statSync } from "node:fs";
@@ -30,6 +32,27 @@ export const KEY_TABLES = [
 ] as const;
 /** Without these the restore is not a working copy of Alembic. */
 export const REQUIRED_TABLES = ["auth.users", "public.profiles", "public.packages"] as const;
+/** These must also hold rows: a production backup with no accounts is not a backup of production. */
+export const NONEMPTY_TABLES = ["auth.users", "public.profiles"] as const;
+/** Schemas whose tables must restore without an error (Supabase's own schemas may log errors: expected). */
+export const STRICT_SCHEMAS = ["public", "auth"] as const;
+
+/**
+ * The restore's errors on tables of the strict schemas (their definition or their rows), from pg_restore's stderr:
+ * each error follows a "from TOC entry <n>; <oid> <oid> <TYPE> <schema> <name> <owner>" line. Returns "auth.users
+ * (TABLE DATA): <error>" items.
+ */
+export function strictTableErrors(stderr: string): string[] {
+  const out: string[] = [];
+  let entry: string | null = null;
+  for (const line of stderr.split("\n")) {
+    const toc = /from TOC entry \d+; \d+ \d+ (TABLE DATA|TABLE) (\S+) (\S+)/.exec(line);
+    if (toc) { entry = (STRICT_SCHEMAS as readonly string[]).includes(toc[2]!) ? `${toc[2]}.${toc[3]} (${toc[1]})` : null; continue; }
+    if (/from TOC entry/.test(line)) { entry = null; continue; }
+    if (entry && /error:/i.test(line)) out.push(`${entry}: ${line.replace(/^.*?error:\s*/i, "").slice(0, 160)}`);
+  }
+  return [...new Set(out)];
+}
 
 /** Roles Supabase's schema refers to (policies, grants in function bodies); made first so the restore can resolve them. */
 export const SUPABASE_ROLES = ["anon", "authenticated", "service_role", "authenticator", "supabase_admin", "supabase_auth_admin",
@@ -68,12 +91,24 @@ function docker(args: string[], stdinFile?: string): Promise<Out> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The report's verdict from its facts (pure, tested). */
-export function verdict(f: { restoreRan: boolean; missingRequired: string[]; latestMigration: string | null; ageHours: number | null; maxAgeHours: number }): { pass: boolean; reasons: string[] } {
+export function verdict(f: {
+  restoreRan: boolean; missingRequired: string[]; latestMigration: string | null; ageHours: number | null; maxAgeHours: number;
+  /** Row counts of NONEMPTY_TABLES ("absent", "?" or a number as text). */
+  counts: Record<string, string>;
+  /** strictTableErrors() of the restore. */
+  tableErrors: string[];
+  /** A kept copy (keep/…) has no stamp: its age is not checked. */
+  kept?: boolean;
+}): { pass: boolean; reasons: string[] } {
   const reasons: string[] = [];
   if (!f.restoreRan) reasons.push("the restore did not run");
   if (f.missingRequired.length) reasons.push(`missing tables: ${f.missingRequired.join(", ")}`);
+  const empty = NONEMPTY_TABLES.filter((t) => !/^\d+$/.test(f.counts[t] ?? "") || Number(f.counts[t]) === 0);
+  if (empty.length) reasons.push(`no rows in: ${empty.join(", ")}`);
+  if (f.tableErrors.length) reasons.push(`restore errors on ${f.tableErrors.length} public/auth table item(s)`);
   if (!f.latestMigration) reasons.push("no migration record found");
-  if (f.ageHours === null) reasons.push("the backup's time is unknown");
+  if (f.kept) { /* no age for a kept copy */ }
+  else if (f.ageHours === null) reasons.push("the backup's time is unknown");
   else if (f.ageHours > f.maxAgeHours) reasons.push(`the backup is ${f.ageHours.toFixed(1)} h old (limit ${f.maxAgeHours} h)`);
   return { pass: reasons.length === 0, reasons };
 }
@@ -133,14 +168,18 @@ export async function drill(args: DrillArgs, log = (m: string) => console.log(m)
     }
     const latestMigration = (await q(`select version || ' ' || coalesce(name, '') from supabase_migrations.schema_migrations order by version desc limit 1`)) || null;
     const lastBackup = await q(`select max(finished_at)::text from public.backup_runs where ok`);
-    const v = verdict({ restoreRan, missingRequired, latestMigration, ageHours, maxAgeHours: args.maxAgeHours });
+    const tableErrors = strictTableErrors(restore.stderr);
+    const kept = (key ?? "").startsWith("keep/");
+    const v = verdict({ restoreRan, missingRequired, latestMigration, ageHours, maxAgeHours: args.maxAgeHours, counts: Object.fromEntries(counts), tableErrors, kept });
 
     log("");
     log("Restore drill report");
-    log(`  backup        ${key ?? args.file}${ageHours === null ? "" : `  (${ageHours.toFixed(1)} h old)`}`);
+    log(`  backup        ${key ?? args.file}${ageHours === null ? (kept ? "  (a kept copy: age not checked)" : "") : `  (${ageHours.toFixed(1)} h old)`}`);
     log(`  restored into a throwaway ${args.image} container (no network), removed afterwards`);
     log(`  restore notes ${errors.length} error line(s)${errors.length ? " (Supabase-only objects are expected here):" : ""}`);
     for (const e of [...new Set(errors.map((l) => l.replace(/^.*?error:\s*/i, "").slice(0, 160)))].slice(0, 8)) log(`                - ${e}`);
+    if (tableErrors.length) log(`  errors on public/auth tables (these fail the drill):`);
+    for (const e of tableErrors.slice(0, 12)) log(`                - ${e}`);
     log(`  newest migration  ${latestMigration ?? "none found"}`);
     log(`  last backup recorded in it  ${lastBackup || "none"}`);
     log("  rows:");

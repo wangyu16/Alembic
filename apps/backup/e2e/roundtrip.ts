@@ -17,7 +17,8 @@ import { drill } from "../src/restore-drill";
 import { dbKey, journalKey, selectRetention, stampOf } from "../src/retention";
 import { S3Client } from "../src/s3";
 
-const REF = "abcdefghijklmnopqrst"; // the database's name stands in for the production ref
+const REF = "abcdefghijklmnopqrst"; // the production ref: in the backup's user, postgres.<ref>, as on Supabase's pooler
+const USER = `postgres.${REF}`;
 const WORK = process.env["E2E_WORK"]!;
 const PGPORT = process.env["E2E_PGPORT"]!;
 const S3 = { endpoint: process.env["E2E_S3"]!, bucket: "alembic-backups", accessKeyId: "e2e-access", secretAccessKey: "e2e-secret-key", region: "auto" };
@@ -34,6 +35,7 @@ async function main() {
   // 1. The "production" database: the platform stub (as the PGlite harness lays it down), then every migration.
   const admin = postgres(`postgresql://postgres@127.0.0.1:${PGPORT}/postgres`, { onnotice: () => {} });
   await admin.unsafe(`create database ${REF}`);
+  await admin.unsafe(`create role "${USER}" login superuser`); // the guard reads the ref from the user (L7), as on the pooler
   await admin.end();
   const db = postgres(`postgresql://postgres@127.0.0.1:${PGPORT}/${REF}`, { onnotice: () => {}, max: 1 });
   const stub = /const SUPABASE_STUB = `([\s\S]*?)`;/.exec(pgweb)![1]!.replaceAll("${OWNER_ROLE}", "supa_postgres");
@@ -83,7 +85,7 @@ async function main() {
   writeFileSync(join(WORK, "backup.agekey"), `# throwaway e2e key\n# public key: ${recipient}\n${id}\n`, { mode: 0o600 });
   writeFileSync(join(WORK, "journal.jsonl"), `{"job":"j1","usd":0.01}\n{"job":"j2","usd":0.02}\n`);
   const env = {
-    BACKUP_DATABASE_URL: `postgresql://postgres@127.0.0.1:${PGPORT}/${REF}`,
+    BACKUP_DATABASE_URL: `postgresql://${encodeURIComponent(USER)}@127.0.0.1:${PGPORT}/${REF}`,
     BACKUP_EXPECTED_REF: REF, BACKUP_REFUSED_REFS: "whbhiqnzknxnaxlulqga", BACKUP_AGE_RECIPIENT: recipient,
     BACKUP_S3_ENDPOINT: S3.endpoint, BACKUP_S3_BUCKET: S3.bucket, BACKUP_S3_ACCESS_KEY_ID: S3.accessKeyId, BACKUP_S3_SECRET_ACCESS_KEY: S3.secretAccessKey,
     BACKUP_JOURNAL: join(WORK, "journal.jsonl"), BACKUP_WORKDIR: WORK, PATH: process.env["PATH"],
@@ -101,6 +103,9 @@ async function main() {
   const r = await runBackup(env, now, (m) => console.log(`      [backup] ${m}`));
   check(r.key === dbKey(stampOf(now)) && r.bytes > 1000, `backup stored as ${r.key} (${r.bytes} bytes)`);
   check(r.journal, "the gateway journal stored beside it");
+  check(r.warnings.length === 0 && r.recorded, "no warnings; recorded");
+  const stored = await store.head(r.key);
+  check(stored !== null && stored.sha256.length === 64 && stored.etag.length === 32, "the stored object carries its SHA-256 and an MD5 ETag (checked by the run)");
 
   const keys = [...await store.list("db/"), ...await store.list("journal/"), ...await store.list("keep/")];
   const dbs = keys.filter((k) => k.startsWith("db/"));
@@ -124,6 +129,14 @@ async function main() {
   const jenc = join(WORK, "dl.journal.age");
   await store.getToFile(journalKey(r.stamp), jenc);
   check(execFileSync("age", ["-d", "-i", join(WORK, "backup.agekey"), jenc]).toString().includes('"job":"j2"'), "the journal decrypts whole");
+
+  // 4b. A kept copy (--keep), and a database before migration 0101 (no backup_record): stored, not recorded, no failure.
+  const kept = await runBackup({ ...env, BACKUP_DATABASE_URL: `postgresql://${encodeURIComponent(USER)}@127.0.0.1:${PGPORT}/postgres` }, now, (m) => console.log(`      [keep] ${m}`), {}, { keep: "e2e-pre-v3-final" });
+  check(kept.key === "keep/e2e-pre-v3-final.dump.age" && !kept.recorded && (await store.head(kept.key)) !== null, "a pre-0101 database: the kept copy is stored, the run is just not recorded");
+  let again = "";
+  await runBackup({ ...env, BACKUP_DATABASE_URL: `postgresql://${encodeURIComponent(USER)}@127.0.0.1:${PGPORT}/postgres` }, now, () => undefined, {}, { keep: "e2e-pre-v3-final" }).catch((e: Error) => { again = e.message; });
+  check(/already exists/.test(again), "a kept copy is never overwritten");
+  check((await db`select count(*)::int as n from public.backup_runs`)[0]!.n === 2, "the kept copies left backup_runs alone (another database)");
 
   // 5. The restore drill, into another throwaway cluster through the docker stand-in.
   await db`insert into auth.users (id, email) values (gen_random_uuid(), 'after-backup@example.test')`; // must NOT be in the restore

@@ -87,10 +87,10 @@ Each step verified before the next.
 3. **VM up**: docker, the production tunnel (first on a temporary hostname, e.g. alembic-next.orz.how), web, worker,
    gateway, fetch proxy deployed against **a copy**: dump today's production database, restore it into a throwaway
    Postgres on the VM, run the A1 reset (v3 schema keeping accounts) on the copy to rehearse it. First backup taken,
-   first restore drill passed.
+   first restore drill passed; the rollback rehearsed once (runbook §The switch).
 4. **Gate G9** on testing as planned (full blind round as a new visitor and a new educator); the owner picks the date.
-5. **Cut-over window** (A1): final dump of the old production database (kept in R2 permanently as the record) → stop
-   the old Vercel deployment's writes → reset the production schema keeping accounts, apply the v3 migrations → point
+5. **Cut-over window** (A1): stop the old Vercel deployment and the Fly worker (no more writes) → final dump of the
+   old production database (`keep/old-production-final-<date>.dump.age` in R2, kept permanently as the record) → reset the production schema keeping accounts, apply the v3 migrations → point
    the production deploy at the real project → GitHub App: v3 permissions, webhook URL and secret → move
    `alembic.orz.how` from the Vercel CNAME to the production tunnel (Cloudflare: tunnel public hostname; the hostname
    stays the same, so Supabase's auth URLs and the App's callback stay as they are) → smoke test: sign in, create,

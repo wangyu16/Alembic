@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateIdentity, identityToRecipient } from "age-encryption";
 
 const REPO = resolve(__dirname, "../../..");
@@ -15,7 +15,17 @@ const REF = "abcdefghijklmnopqrst";
 const TESTING_REF = "whbhiqnzknxnaxlulqga";
 const SCRIPTS = ["apps/web/scripts/deploy-production.sh", "apps/worker/scripts/deploy-production.sh", "apps/gateway/scripts/deploy-production.sh",
   "apps/fetch-proxy/scripts/deploy-production.sh", "apps/backup/scripts/deploy-production.sh", "apps/backup/scripts/restore-drill.sh",
-  "ops/production/bootstrap-vm.sh"];
+  "apps/backup/scripts/keep-now.sh", "ops/production/bootstrap-vm.sh"];
+const TESTING_APPS = ["web", "worker", "gateway", "fetch-proxy"];
+/** Extra arguments a script's dry run needs. */
+const DRY_ARGS: Record<string, string[]> = { "apps/backup/scripts/keep-now.sh": ["--name", "old-production-final-2026-12-01"] };
+
+/** An unsigned JWT with these claims (the guard only reads the payload). */
+const jwt = (claims: Record<string, unknown>) =>
+  [{ alg: "HS256", typ: "JWT" }, claims].map((o) => Buffer.from(JSON.stringify(o)).toString("base64url")).join(".") + ".c2ln";
+
+// Each case runs bash (and ssh -G, node) for real: a few of them in one test take more than vitest's 5 s default.
+vi.setConfig({ testTimeout: 30_000 });
 
 let root: string;
 let recipient: string;
@@ -25,7 +35,8 @@ function envText(over: Record<string, string | null> = {}): string {
   const base: Record<string, string> = {
     SUPABASE_URL: `https://${REF}.supabase.co`,
     NEXT_PUBLIC_SUPABASE_URL: `https://${REF}.supabase.co`,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-sekrit-1",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ iss: "supabase", ref: REF, role: "anon" }),
+    NEXT_PUBLIC_VAPID_PUBLIC_KEY: "BPublicVapidKeyForTheBrowser",
     NEXT_PUBLIC_APP_URL: "https://alembic.orz.how",
     APP_URL: "https://alembic.orz.how",
     DATABASE_URL_POOLER: `postgresql://postgres.${REF}:sekrit-2@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
@@ -65,8 +76,9 @@ function run(script: string, env: string, extra: { mode?: number; args?: string[
   writeFileSync(file, env);
   chmodSync(file, extra.mode ?? 0o600);
   try {
-    const out = execFileSync("bash", [join(root, script), ...(extra.args ?? ["--dry-run"])], {
-      env: { PATH: process.env["PATH"] ?? "", HOME: root, ALEMBIC_PRODUCTION_ENV: file, ALEMBIC_TESTING_ENV: join(root, "testing.env"), ...extra.vars },
+    const out = execFileSync("bash", [join(root, script), ...(extra.args ?? ["--dry-run", ...(DRY_ARGS[script] ?? [])])], {
+      env: { PATH: process.env["PATH"] ?? "", HOME: root, ALEMBIC_PRODUCTION_ENV: file, ALEMBIC_TESTING_ENV: join(root, "testing.env"),
+        ALEMBIC_SSH_CONFIG: join(root, "ssh_config"), ...extra.vars },
       encoding: "utf8", stdio: "pipe",
     });
     return { code: 0, out };
@@ -88,14 +100,18 @@ function sourced(guard: string, vars: Record<string, string>): string {
 beforeAll(async () => {
   recipient = await identityToRecipient(await generateIdentity());
   root = mkdtempSync(join(tmpdir(), "alembic-prod-guard-"));
-  for (const s of [...SCRIPTS, "ops/production/guard.sh"]) {
+  for (const s of [...SCRIPTS, "ops/production/guard.sh", "ops/testing/guard.sh", ...TESTING_APPS.map((a) => `apps/${a}/scripts/deploy-testing.sh`)]) {
     mkdirSync(dirname(join(root, s)), { recursive: true });
     copyFileSync(join(REPO, s), join(root, s));
   }
   const guard = readFileSync(join(root, "ops/production/guard.sh"), "utf8");
   writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF=""$/m, `PRODUCTION_REF="${REF}"`));
   writeFileSync(join(root, "alembic-production-app.pem"), "-----BEGIN RSA PRIVATE KEY-----\nsekrit-PEM\n-----END RSA PRIVATE KEY-----\n");
-  writeFileSync(join(root, "testing.env"), `SUPABASE_URL=https://${TESTING_REF}.supabase.co\nVM_HOST="198.51.100.4"\n`);
+  writeFileSync(join(root, "testing.env"), [`SUPABASE_URL=https://${TESTING_REF}.supabase.co`, `VM_HOST="198.51.100.4"`, "R2_BUCKET=alembic-testing",
+    "R2_ACCESS_KEY_ID=testing-r2-key-id", "R2_SECRET_ACCESS_KEY='testing-r2-secret'", "INSTABOX_API_KEY=ib_testing", "INSTABOX_SANDBOX_ID=sbx-testing",
+    "GITHUB_APP_ID=999", "export RESEND_API_KEY=re_testing", 'SUPABASE_SECRET_KEY="sb_secret_testing"', ""].join("\n"));
+  // An ssh config where an innocent-looking alias is the testing machine (ssh -G resolves it).
+  writeFileSync(join(root, "ssh_config"), "Host prod-box\n  HostName 198.51.100.4\nHost real-prod\n  HostName 203.0.113.7\n");
 });
 afterAll(() => { rmSync(root, { recursive: true, force: true }); });
 
@@ -134,6 +150,31 @@ describe("[S6] production guard: what it refuses", () => {
     ["the testing VM's host (from the testing env file's VM_HOST line)", "", { VM_HOST: "198.51.100.4" }, /VM_HOST is the testing VM/],
     ["the testing SSH key", "", { PROD_SSH_KEY: "$HOME/.ssh/alembic_testing_ed25519" }, /PROD_SSH_KEY is the testing key/],
     ["an http app address", "", { NEXT_PUBLIC_APP_URL: "http://alembic.orz.how" }, /NEXT_PUBLIC_APP_URL is not an https/],
+    // M1: the env file may not set the guard's own variables (nor define anything but NAME=value lines).
+    ["an env file that turns a dry run into a real run (DRY_RUN)", "", { DRY_RUN: "0" }, /sets DRY_RUN, which only the guard sets/],
+    ["an env file that moves the testing comparison away (ALEMBIC_TESTING_ENV)", "", { ALEMBIC_TESTING_ENV: "/dev/null", VM_HOST: "198.51.100.4" }, /sets ALEMBIC_TESTING_ENV/],
+    ["an env file that sets TESTING_SSH_KEY", "", { TESTING_SSH_KEY: "/nowhere", PROD_SSH_KEY: "$HOME/.ssh/alembic_testing_ed25519" }, /sets TESTING_SSH_KEY/],
+    ["an env file that sets TESTING_REF", "", { TESTING_REF: "zyxwvutsrqponmlkjihg" }, /sets TESTING_REF/],
+    ["an env file that sets PRODUCTION_REF", "", { "export PRODUCTION_REF": REF }, /sets PRODUCTION_REF/],
+    ["an env file that sets TESTING_HOST_NAME", "", { TESTING_HOST_NAME: "elsewhere.example" }, /sets TESTING_HOST_NAME/],
+    ["an env file that redefines a guard function", "", { "refuse() { :; }\n#": "x" }, /line \d+ is not NAME=value/],
+    // M2: never testing's buckets, keys or machines (compared with those lines of the testing env file).
+    ["testing's sources bucket", "", { R2_BUCKET: "alembic-testing" }, /R2_BUCKET is testing's value/],
+    ["testing's R2 token", "", { R2_ACCESS_KEY_ID: "testing-r2-key-id" }, /R2_ACCESS_KEY_ID is testing's value/],
+    ["testing's R2 secret (quoted there)", "", { R2_SECRET_ACCESS_KEY: "testing-r2-secret" }, /R2_SECRET_ACCESS_KEY is testing's value/],
+    ["testing's instabox key", "", { INSTABOX_API_KEY: "ib_testing" }, /INSTABOX_API_KEY is testing's value/],
+    ["testing's instabox machine", "", { INSTABOX_SANDBOX_ID: "sbx-testing" }, /INSTABOX_SANDBOX_ID is testing's value/],
+    ["testing's GitHub App", "", { GITHUB_APP_ID: "999" }, /GITHUB_APP_ID is testing's value/],
+    ["testing's Resend key (export form there)", "", { RESEND_API_KEY: "re_testing" }, /RESEND_API_KEY is testing's value/],
+    ["testing's Supabase secret key", "", { SUPABASE_SECRET_KEY: "sb_secret_testing" }, /SUPABASE_SECRET_KEY is testing's value/],
+    ["the backups in testing's sources bucket", "", { BACKUP_S3_BUCKET: "alembic-testing" }, /BACKUP_S3_BUCKET is testing's R2_BUCKET/],
+    // L1: an ssh alias that resolves to the testing machine.
+    ["an ssh alias for the testing VM", "", { VM_HOST: "prod-box" }, /VM_HOST is the testing VM/],
+    // L7: the ref must be in the address's user or host, not anywhere.
+    ["the production ref only in the password", "", { DATABASE_URL_POOLER: `postgresql://postgres.zyxwvutsrqponmlkjihg:${REF}@pooler:6543/postgres` }, /DATABASE_URL_POOLER is not the production/],
+    ["the production ref only as the database name", "", { BACKUP_DATABASE_URL: `postgresql://postgres:pw@pooler.example:5432/${REF}` }, /BACKUP_DATABASE_URL is not the production/],
+    ["user and host naming different projects", "", { DATABASE_URL: `postgresql://postgres.${REF}:pw@db.zyxwvutsrqponmlkjihg.supabase.co:5432/postgres` }, /DATABASE_URL is not the production/],
+    ["another postgres address in the file of another project", "", { OLD_DB: "postgresql://postgres.zyxwvutsrqponmlkjihg:pw@pooler:5432/postgres" }, /OLD_DB is not the production/],
   ];
   for (const [what, , over, msg] of refusals) {
     it(`refuses ${what}`, () => {
@@ -143,6 +184,17 @@ describe("[S6] production guard: what it refuses", () => {
       expect(r.out).not.toMatch(/would:/);
     });
   }
+
+  it("accepts the direct host form (db.<ref>.supabase.co) and a production alias in the ssh config", () => {
+    const r = run(gw, envText({ DATABASE_URL: `postgresql://postgres:pw@db.${REF}.supabase.co:5432/postgres`, VM_HOST: "real-prod" }));
+    expect(r.code, r.out).toBe(0);
+  });
+
+  it("the guard's variables and functions are read-only once it is sourced", () => {
+    const out = (() => { try { return execFileSync("bash", ["-c", `. '${join(root, "ops/production/guard.sh")}'; DRY_RUN=0 2>&1; echo "dry=$DRY_RUN"; refuse() { :; } 2>&1; echo after`], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env["PATH"] ?? "", HOME: root, DRY_RUN: "1" } }); } catch (e) { return String((e as { stdout?: string }).stdout) + String((e as { stderr?: string }).stderr); } })();
+    expect(out).toMatch(/readonly/);
+    expect(out).not.toMatch(/dry=0/);
+  });
 
   it("refuses an env file others can read", () => {
     const r = run(gw, envText(), { mode: 0o644 });
@@ -193,6 +245,63 @@ describe("[S6] per-script checks", () => {
     expect(run(s, envText({ BACKUP_S3_ACCESS_KEY_ID: "sources-key-id" })).out).toMatch(/its own token/);
   });
 
+  it("web (L6): the browser's anon key and VAPID key must be there, the anon key the production project's anon key", () => {
+    const s = "apps/web/scripts/deploy-production.sh";
+    expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: null })).out).toMatch(/NEXT_PUBLIC_SUPABASE_ANON_KEY is not set/);
+    expect(run(s, envText({ NEXT_PUBLIC_VAPID_PUBLIC_KEY: null })).out).toMatch(/NEXT_PUBLIC_VAPID_PUBLIC_KEY is not set/);
+    expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ ref: "zyxwvutsrqponmlkjihg", role: "anon" }) })).out).toMatch(/not the production project's \(its ref\)/);
+    expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ ref: REF, role: "service_role" }) })).out).toMatch(/not an anon key/);
+    expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_abc" })).out).toMatch(/is a secret key/);
+    expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_abc" })).code).toBe(0);
+  });
+
+  it("web (L6): builds in an explicit environment, never reading apps/web/.env*, and checks the bundle", () => {
+    const out = run("apps/web/scripts/deploy-production.sh", envText()).out;
+    expect(out).toMatch(/explicit environment \(apps\/web\/\.env\* not read\).*__NEXT_PROCESSED_ENV/);
+    expect(out).toMatch(/explicit environment.*NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+    expect(out).not.toMatch(/explicit environment.*GITHUB_APP_PRIVATE_KEY/);
+    expect(out).toMatch(/never the testing one/);
+    const text = readFileSync(join(REPO, "apps/web/scripts/deploy-production.sh"), "utf8");
+    expect(text).toMatch(/env -i "\$\{BUILD_ENV\[@\]\}" npx next build/);
+  });
+
+  it("restore drill --on-vm (L2): the VM's marker is checked before anything else goes there", () => {
+    const bin = join(root, "fake-bin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(root, "ssh.log");
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\nfor a in "$@"; do case "$a" in -G) exec /usr/bin/ssh "$@" ;; esac; done\nprintf '%s\\n' "$*" >> '${log}'\nexit 1\n`);
+    chmodSync(join(bin, "ssh"), 0o755);
+    mkdirSync(join(root, ".ssh"), { recursive: true });
+    writeFileSync(join(root, ".ssh/alembic_production_ed25519"), "fake");
+    rmSync(log, { force: true });
+    const r = run("apps/backup/scripts/restore-drill.sh", envText(), { args: ["--on-vm", "--identity", join(root, "nokey")], vars: { PATH: `${bin}:${process.env["PATH"] ?? ""}` } });
+    expect(r.code).not.toBe(0);
+    const calls = (() => { try { return readFileSync(log, "utf8"); } catch { return ""; } })();
+    expect(calls.split("\n")[0]).toMatch(/\.production-ref/);
+  });
+
+  it("keep-now (M4): needs a name; runs the installed job with --keep", () => {
+    const s = "apps/backup/scripts/keep-now.sh";
+    expect(run(s, envText(), { args: ["--dry-run"] }).out).toMatch(/--name <name> is required/);
+    expect(run(s, envText(), { args: ["--dry-run", "--name", "../x"] }).out).toMatch(/--name <name> is required/);
+    expect(run(s, envText()).out).toMatch(/keep\/old-production-final-2026-12-01\.dump\.age/);
+  });
+
+  it("gateway (H1): runs as the VM user and hands it the journal folder, so the backup (same user, no capabilities) can read it", () => {
+    const text = readFileSync(join(REPO, "apps/gateway/scripts/deploy-production.sh"), "utf8");
+    expect(text).toMatch(/sed -i .*\/\^  gateway:\/a.*user: .*id -u.*id -g/);
+    expect(text).toMatch(/chown -R .*id -u.*id -g.* gateway-data/);
+    expect(run("apps/gateway/scripts/deploy-production.sh", envText()).out).toMatch(/runs as the VM user's uid:gid/);
+    // The backup service runs as the same user.
+    expect(readFileSync(join(REPO, "apps/backup/scripts/deploy-production.sh"), "utf8")).toMatch(/user: \\"UIDGID\\"[\s\S]*s#UIDGID#\\\$\(id -u\):\\\$\(id -g\)#/);
+  });
+
+  it("bootstrap (L1): looks for a testing setup of any user and a compose project named alembic-testing", () => {
+    const text = readFileSync(join(REPO, "ops/production/bootstrap-vm.sh"), "utf8");
+    expect(text).toContain("/home/*/alembic-testing");
+    expect(text).toMatch(/docker compose ls --all --quiet .*grep -qx alembic-testing/);
+  });
+
   it("bootstrap: refuses without a tunnel token", () => {
     expect(run("ops/production/bootstrap-vm.sh", envText({ CLOUDFLARE_TUNNEL_TOKEN: null })).out).toMatch(/CLOUDFLARE_TUNNEL_TOKEN .* is not set/);
   });
@@ -207,7 +316,7 @@ describe("[S6] per-script checks", () => {
 describe("[S6] dry runs: the plan, names only, no secret ever printed", () => {
   for (const s of SCRIPTS) {
     it(`${s} --dry-run passes the guard, prints its plan and no value`, () => {
-      const r = run(s, envText());
+      const r = run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_sekrit-12" }));
       expect(r.code, r.out).toBe(0);
       expect(r.out).toMatch(/\(dry run\)/);
       expect(r.out).toMatch(/would:/);
@@ -238,12 +347,56 @@ describe("[S6] dry runs: the plan, names only, no secret ever printed", () => {
 });
 
 describe("[S6] the testing scripts keep their own guard, untouched by production", () => {
-  for (const app of ["web", "worker", "gateway", "fetch-proxy"]) {
-    it(`apps/${app}/scripts/deploy-testing.sh still refuses anything but testing and never sources the production guard`, () => {
+  for (const app of TESTING_APPS) {
+    it(`apps/${app}/scripts/deploy-testing.sh refuses anything but testing, reads the env file only through ops/testing/guard.sh, never the production guard`, () => {
       const t = readFileSync(join(REPO, `apps/${app}/scripts/deploy-testing.sh`), "utf8");
       expect(t).toMatch(new RegExp(`\\*${TESTING_REF}\\*.*not the testing project; refusing`));
-      expect(t).toContain("~/alembic-testing.env");
       expect(t).not.toMatch(/ops\/production|alembic-production|production_guard/);
+      // The testing guard comes right after the cd, before anything is built or sent.
+      const lines = t.split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+      expect(lines.slice(0, 4).join("\n")).toMatch(/cd "\$\(dirname "\$0"\)\/\.\."\n\. \.\.\/\.\.\/ops\/testing\/guard\.sh/);
+      expect(t).not.toMatch(/^set -a; \. ~\/alembic-testing\.env/m);
     });
   }
+
+  it("ops/testing/guard.sh reads only the PRODUCTION_REF line of the production guard, never sources it", () => {
+    const g = readFileSync(join(REPO, "ops/testing/guard.sh"), "utf8");
+    expect(g).not.toMatch(/^\s*(\.|source) .*production/m);
+    expect(g).toMatch(/sed -n 's\/\^PRODUCTION_REF=/);
+  });
+
+  // M3: the testing guard run for real (zsh, like the scripts) against fixture testing env files in a fake HOME.
+  const testingEnv = (over: Record<string, string | null> = {}) => {
+    const base: Record<string, string> = {
+      SUPABASE_URL: `https://${TESTING_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_URL: `https://${TESTING_REF}.supabase.co`,
+      DATABASE_URL_POOLER: `postgresql://postgres.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      VM_HOST: "198.51.100.4", VM_USER: "ubuntu",
+    };
+    return Object.entries({ ...base, ...over }).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+  };
+  const testingGuard = (env: string, app = "web") => {
+    const home = mkdtempSync(join(root, "thome-"));
+    writeFileSync(join(home, "alembic-testing.env"), env);
+    try {
+      return execFileSync("zsh", ["-c", `set -euo pipefail; cd '${join(root, "apps", app)}'; . ../../ops/testing/guard.sh; echo "passed $DATABASE_URL_POOLER"`], { encoding: "utf8", stdio: "pipe", env: { PATH: process.env["PATH"] ?? "", HOME: home } });
+    } catch (e) {
+      return `${(e as { stdout?: string }).stdout ?? ""}${(e as { stderr?: string }).stderr ?? ""}`;
+    }
+  };
+  it("passes today's testing env (pooler user postgres.<ref>, the proxy role, the direct host) and exports it", () => {
+    expect(testingGuard(testingEnv())).toMatch(/passed postgresql:\/\/postgres\.whbh/);
+    expect(testingGuard(testingEnv({ DATABASE_URL: `postgresql://postgres:sekrit@db.${TESTING_REF}.supabase.co:5432/postgres` }), "gateway")).toMatch(/^passed/);
+    for (const app of TESTING_APPS) expect(testingGuard(testingEnv(), app), app).toMatch(/^passed/);
+  });
+  it("refuses a database address of another project, even with the testing ref elsewhere in it", () => {
+    expect(testingGuard(testingEnv({ DATABASE_URL_POOLER: "postgresql://postgres.zyxwvutsrqponmlkjihg:sekrit@pooler:6543/postgres" }))).toMatch(/DATABASE_URL_POOLER is not the testing project's database/);
+    expect(testingGuard(testingEnv({ FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.zyxwvutsrqponmlkjihg:${TESTING_REF}@pooler:6543/postgres` }))).toMatch(/FETCH_PROXY_DATABASE_URL is not the testing/);
+    expect(testingGuard(testingEnv({ DATABASE_URL: `postgresql://postgres:pw@pooler.example:5432/${TESTING_REF}` }))).toMatch(/DATABASE_URL is not the testing/);
+    expect(testingGuard(testingEnv({ SOME_OTHER_DB: "postgres://postgres.zyxwvutsrqponmlkjihg:x@h:5432/postgres" }))).toMatch(/SOME_OTHER_DB is not the testing/);
+  });
+  it("refuses a testing env file that mentions the production project once its ref is filled in", () => {
+    expect(testingGuard(testingEnv({ "# copied from": `https://${REF}.supabase.co` }))).toMatch(/mentions the production project/);
+  });
 });

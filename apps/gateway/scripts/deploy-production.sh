@@ -14,7 +14,7 @@ if is_dry_run; then
   echo "gateway (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/gateway/src/index.ts -> gateway/gateway.mjs"
   plan "write gateway.env (mode 600): NODE_ENV PORT=4100 GATEWAY_JOURNAL=/data/unrecorded-usage.jsonl DATABASE_URL(<- DATABASE_URL_POOLER) ANTHROPIC_API_KEY"
-  plan "add the gateway service to compose.yaml if absent (journal volume ./gateway-data:/data, mem 256m, no published port); restart it; check web reaches it"
+  plan "add the gateway service to compose.yaml if absent (runs as the VM user's uid:gid; journal volume ./gateway-data:/data, owned by the VM user so the nightly backup can read it; mem 256m, no published port); restart it; check web reaches it"
   exit 0
 fi
 
@@ -45,6 +45,11 @@ grep -q '^  gateway:' compose.yaml || cat >> compose.yaml <<'Y'
     restart: unless-stopped
 Y
 grep -q './gateway-data:/data' compose.yaml || { echo 'compose.yaml: gateway journal volume missing'; exit 1; }
+# The gateway runs as the VM user, so its journal (mode 600) is the VM user's: the nightly backup (the same user, no
+# capabilities) can read it. A journal left by an earlier root run is handed over first.
+sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q '^    user:' || sed -i \"/^  gateway:/a\\    user: \\\"\$(id -u):\$(id -g)\\\"\" compose.yaml
+sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q \"^    user: \\\"\$(id -u):\$(id -g)\\\"\" || { echo 'compose.yaml: the gateway does not run as the VM user'; exit 1; }
+sudo chown -R \"\$(id -u):\$(id -g)\" gateway-data && chmod 700 gateway-data
 sudo docker compose up -d gateway >/dev/null 2>&1; sudo docker compose restart gateway >/dev/null 2>&1; sleep 3
 sudo docker compose logs --tail 3 gateway
 sudo docker compose exec -T web wget -qO- http://gateway:4100/health || echo 'web cannot reach the gateway (is the web deployed yet?)'"

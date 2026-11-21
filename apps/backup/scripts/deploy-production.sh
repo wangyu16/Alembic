@@ -21,6 +21,11 @@ for v in BACKUP_R2_ACCOUNT_ID BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY_ID BACKUP_S3
 done
 [[ "$BACKUP_S3_BUCKET" != "${R2_BUCKET:-}" ]] || refuse "BACKUP_S3_BUCKET is the sources bucket; backups get their own"
 [[ "$BACKUP_S3_ACCESS_KEY_ID" != "${R2_ACCESS_KEY_ID:-}" ]] || refuse "the backups bucket needs its own token, not the sources one"
+# Optional: copy Supabase storage buckets (content-addressed ones, e.g. assistant-releases) with the backup.
+if [[ -n "${BACKUP_STORAGE_BUCKETS:-}" ]]; then
+  [[ "$BACKUP_STORAGE_BUCKETS" =~ ^[a-z0-9][a-z0-9_-]*(,[a-z0-9][a-z0-9_-]*)*$ ]] || refuse "BACKUP_STORAGE_BUCKETS is not a comma-separated list of bucket names"
+  [[ -n "${SUPABASE_SECRET_KEY:-}" ]] || refuse "BACKUP_STORAGE_BUCKETS needs SUPABASE_SECRET_KEY"
+fi
 PG_MAJOR="${BACKUP_PG_MAJOR:-17}"
 [[ "$PG_MAJOR" =~ ^1[5-9]$ ]] || refuse "BACKUP_PG_MAJOR must be the server's major version or newer (15-19)"
 
@@ -36,6 +41,11 @@ backup_env() {
   env_line BACKUP_JOURNAL /journal/unrecorded-usage.jsonl
   env_line BACKUP_WORKDIR /work
   [[ -z "${BACKUP_PG_DUMP_ARGS:-}" ]] || env_line BACKUP_PG_DUMP_ARGS "$BACKUP_PG_DUMP_ARGS"
+  if [[ -n "${BACKUP_STORAGE_BUCKETS:-}" ]]; then
+    env_line BACKUP_STORAGE_BUCKETS "$BACKUP_STORAGE_BUCKETS"
+    env_line BACKUP_STORAGE_URL "$SUPABASE_URL"
+    env_line BACKUP_STORAGE_KEY "$SUPABASE_SECRET_KEY"
+  fi
   return 0
 }
 
@@ -43,7 +53,7 @@ if is_dry_run; then
   echo "backup (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/backup/src/backup.ts -> backup/backup.mjs; image alembic-backup:pg$PG_MAJOR (node:22-alpine + postgresql$PG_MAJOR-client)"
   plan "write backup.env (mode 600) with: $(backup_env | cut -d= -f1 | tr '\n' ' ')"
-  plan "add the backup service (profile backup; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities) to compose.yaml if absent"
+  plan "add the backup service (profile backup; the VM user, like the gateway; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities) to compose.yaml if absent"
   plan "install /etc/systemd/system/alembic-backup.{service,timer}: every night 03:17 UTC (+ up to 10 min), catch up after downtime"
   [[ "$RUN_NOW" == 1 ]] && plan "run one backup now and show its log"
   exit 0
