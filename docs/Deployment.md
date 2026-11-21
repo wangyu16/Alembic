@@ -1,5 +1,10 @@
 # Production Deployment (v0.1)
 
+> **v3 cut-over (S8):** this page describes production as it runs today (old model: Vercel + Fly worker). The v3
+> production setup and the switch are planned in
+> [specs/v3/production-hosting-plan.md](specs/v3/production-hosting-plan.md) — start on free tiers (a second Oracle
+> VM like testing, Supabase free with our own nightly backups, R2, Resend, instabox), paid plan when usage grows.
+
 Deploy the Alembic web app to **Vercel**, backed by the existing **Supabase**
 project, served at **alembic.orz.how** (DNS at Cloudflare). Site builds and
 publishing run in-process in the web app. The **worker** (`apps/worker`, the Fly
