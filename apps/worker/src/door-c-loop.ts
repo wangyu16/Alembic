@@ -25,7 +25,7 @@
  *   events this same code handles.
  */
 import { createHash } from "node:crypto";
-import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, HeadMovedError, installationTokenSource, removePrivateFiles, treeReader, type RepoCoords } from "@alembic/github-bridge";
+import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, HeadMovedError, installationTokenSource, MoveOverturnedError, removePrivateFiles, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
 import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
 import { fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders, profileFor, siteTypeKeyOf, SITE_TYPES } from "@alembic/package-contract";
@@ -86,15 +86,33 @@ async function done(sql: SqlClient, id: string) {
   await sql.query(`update public.github_events set processed_at = now() where delivery_id = $1`, [id]);
 }
 
+/** First wait after a removal had to wait (O-DC1 audit L6): doubles each time, at most REMOVAL_WAIT_MAX_S. */
+export const REMOVAL_WAIT_FIRST_S = 60;
+export const REMOVAL_WAIT_MAX_S = 3600;
+
+/** A push whose leak removal waits: tried again after min(2^n × 1 min, 1 h) (n = its earlier waits), no try used up. */
+async function removalWait(sql: SqlClient, id: string, msg: string) {
+  await sql.query(
+    `update public.github_events set last_error = $2, removal_waits = removal_waits + 1,
+            not_before = now() + make_interval(secs => least($3::float8 * power(2, least(removal_waits, 20)), $4::float8))
+      where delivery_id = $1`,
+    [id, msg, REMOVAL_WAIT_FIRST_S, REMOVAL_WAIT_MAX_S]);
+}
+
 export async function doorCPass(cfg: DoorCConfig): Promise<number> {
   const { sql } = cfg;
   // Non-push events need nothing yet.
   await sql.query(`update public.github_events set processed_at = now() where processed_at is null and event <> 'push'`);
   const { rows } = await sql.query<Ev>(
     `select delivery_id, repo_full_name, ref, before_sha, after_sha, forced, pusher_login, commit_ids, received_at::text as received_at, source
-       from public.github_events where processed_at is null and event = 'push' order by attempts, received_at limit 20`);
+       from public.github_events where processed_at is null and event = 'push' and (not_before is null or not_before <= now())
+      order by attempts, received_at limit 20`);
   let n = 0;
+  // A repo whose leak removal had to wait this pass (O-DC1 audit L6): its other pushes in the batch wait with it, so one
+  // course can't hold Door C's batch by waiting again and again.
+  const removalWaiting = new Set<string>();
   for (const ev of rows) {
+    if (ev.repo_full_name && removalWaiting.has(ev.repo_full_name)) { await removalWait(sql, ev.delivery_id, "waiting for this course's removal"); continue; }
     try {
       if (await handlePush(cfg, ev)) await recordSeen(sql, ev);
       await done(sql, ev.delivery_id);
@@ -106,7 +124,13 @@ export async function doorCPass(cfg: DoorCConfig): Promise<number> {
       const msg = (e as Error).message.slice(0, 500);
       cfg.log?.(`door C ${ev.delivery_id}: ${msg}`);
       // A change being saved for the course (notWhileRecording) is a wait, not a failure (G5 r1 H1c).
-      const transient = e instanceof RecordingInProgress || e instanceof LineMoved || e instanceof RemovalPending || (e instanceof GitHubError && (e.rateLimited || e.status >= 500)) || (e instanceof TypeError && /fetch|network/i.test(e.message));
+      if (e instanceof RemovalPending) {
+        // Backed off (min(2^n min, 1 h)), not counted against the push.
+        if (ev.repo_full_name) removalWaiting.add(ev.repo_full_name);
+        await removalWait(sql, ev.delivery_id, msg).catch(() => {});
+        continue;
+      }
+      const transient = e instanceof RecordingInProgress || e instanceof LineMoved || (e instanceof GitHubError && (e.rateLimited || e.status >= 500)) || (e instanceof TypeError && /fetch|network/i.test(e.message));
       const { rows: after } = await sql.query<{ attempts: number }>(
         `update public.github_events set attempts = attempts + $4, last_error = $2,
                 processed_at = case when attempts + $4 >= $3 then now() else null end where delivery_id = $1 returning attempts`,
@@ -939,13 +963,18 @@ async function handlePublicPush(cfg: DoorCConfig, packageId: string, client: Doo
     const seenAt = [...new Set([...introduced.values()]), ...(inHead.length ? [after] : [])];
     await keepLeakOpen(sql, packageId, [...(was?.paths ?? []), ...leaked], [...(was?.commits ?? []), ...seenAt]);
     // O-DC1: out of every branch's current version at once (the leak stays open: earlier versions still hold it).
-    const out = await removeFromCurrent(cfg, packageId, client, coords);
+    const out = await removeFromCurrent(cfg, packageId, client, coords, new Set(leaked));
     const by = ours || !ev.pusher_login ? "" : ` (put there by ${who})`;
     const steps = "2. Change anything the files reveal, such as passwords or private links. Alembic notices when they're gone and turns Publish back on.";
+    // The wording follows what Alembic actually removed (audit L1): nothing removed (only a tag holds them, or the push
+    // added and deleted them itself, or a person deleted them meanwhile) never says "Alembic removed them".
+    const tookOut = out.paths.length > 0;
     await raiseLeak(sql, packageId, `leak:${after}`, out.state === "removed" ? {
-      title: `Private files were found in the public copy of this course on GitHub${by}; Alembic removed them from its current version`,
+      title: tookOut
+        ? `Private files were found in the public copy of this course on GitHub${by}; Alembic removed them from its current version`
+        : `Private files were found in earlier versions of the public copy of this course on GitHub${by}`,
       detail: (`Found: ${names(leaked)}. ` +
-        (inHead.length || out.paths.length ? "Alembic took them out of the public copy's current version at once. " : "The public copy's current version doesn't hold them. ") +
+        (tookOut ? "Alembic took them out of the public copy's current version at once. " : "The public copy's current version doesn't hold them. ") +
         "Its earlier versions still hold them, so anyone can still find them there: Publish and website updates stay paused until those are gone too. What to do: " +
         "1. Remove the earlier versions of the public copy that hold these files (Alembic support can help, or replace the public copy with a clean one for you). " + steps).slice(0, 900),
       pusher: who, materials: false, leak: true, removal: out.state,
@@ -989,7 +1018,7 @@ export const REMOVAL_TRIES = 3;
 const REMOVAL_MESSAGE = "Remove private files from the public copy (Alembic)";
 
 /**
- * Owner decision O-DC1 (door-c-v3 §3): every branch of the public copy (one page, main first) whose current version
+ * Owner decision O-DC1 (door-c-v3 §3): every branch of the public copy (one page, main last) whose current version
  * holds private-space files gets ONE new commit, made by the App, deleting exactly those files (`removePrivateFiles`:
  * private-space paths only, guarded move). All branches, not only main (the website's): GitHub shows every branch's
  * files to anyone. Tags are never moved (a tag names one fixed earlier version: changing it would rewrite what it
@@ -997,9 +1026,12 @@ const REMOVAL_MESSAGE = "Remove private files from the public copy (Alembic)";
  * same moment) is re-read and checked again, never written over; still moving after REMOVAL_TRIES, or GitHub busy:
  * `retrying` (the push is handled again). GitHub refusing (a protected branch, no permission) or a listing cut short
  * (not every file seen): `failed` (the owner deletes them). Each removal commit is recorded before the branch moves,
- * so its push is known as Alembic's own.
+ * so its push is known as Alembic's own (main's last, so the newest recorded and the last of them forgotten: at most
+ * LEAK_REMOVALS_KEPT = REFS_PAGE are kept, one per branch looked at). `paths`: what Alembic took out, this time or by
+ * a move whose answer never came (a timeout: the branch's head is then Alembic's recorded removal commit, `leaked`
+ * picks its deleted files) — empty when nothing was removed (audit L1, L5).
  */
-async function removeFromCurrent(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords): Promise<{ state: "removed" | "retrying" | "failed"; paths: string[] }> {
+async function removeFromCurrent(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, leaked: ReadonlySet<string>): Promise<{ state: "removed" | "retrying" | "failed"; paths: string[] }> {
   const paths = new Set<string>();
   const order = { removed: 0, failed: 1, retrying: 2 } as const;
   let state: "removed" | "retrying" | "failed" = "removed";
@@ -1011,13 +1043,13 @@ async function removeFromCurrent(cfg: DoorCConfig, packageId: string, client: Do
     return { state: passing(e) ? "retrying" : "failed", paths: [] };
   }
   if (branches.length >= REFS_PAGE) worse("failed"); // more than are looked at: some may still hold them
-  branches = [...branches].sort((a, b) => Number(b.name === "main") - Number(a.name === "main"));
-  for (const b of branches) worse(await removeFromBranch(cfg, packageId, client, coords, b.name, b.sha, paths));
+  branches = [...branches].sort((a, b) => Number(a.name === "main") - Number(b.name === "main"));
+  for (const b of branches) worse(await removeFromBranch(cfg, packageId, client, coords, b.name, b.sha, paths, leaked));
   return { state, paths: [...paths].sort() };
 }
 
 async function removeFromBranch(cfg: DoorCConfig, packageId: string, client: DoorCClient, coords: RepoCoords, branch: string, listed: string,
-  removed: Set<string>): Promise<"removed" | "retrying" | "failed"> {
+  removed: Set<string>, leaked: ReadonlySet<string>): Promise<"removed" | "retrying" | "failed"> {
   let head: string | null = listed;
   for (let i = 0; i < REMOVAL_TRIES; i++) {
     try {
@@ -1026,7 +1058,13 @@ async function removeFromBranch(cfg: DoorCConfig, packageId: string, client: Doo
       const t = await client.listTreeEntries(coords, head);
       if (t.truncated) return "failed";
       const found = t.entries.filter((e) => e.type !== "tree" && inPrivateSpace(e.path)).map((e) => e.path);
-      if (!found.length) return "removed";
+      if (!found.length) {
+        // Clean at Alembic's own removal commit (an earlier move whose answer timed out, audit L5): it did remove them.
+        if (await isLeakRemoval(cfg.sql, packageId, head)) {
+          for (const f of (await client.getCommitFiles(coords, head)).files) if (f.status === "removed" && leaked.has(f.path)) removed.add(f.path);
+        }
+        return "removed";
+      }
       await removePrivateFiles(client, {
         coords, branch, expectedHead: head, paths: found, message: REMOVAL_MESSAGE,
         beforeMove: (commit) => recordRemoval(cfg.sql, packageId, commit),
@@ -1036,11 +1074,19 @@ async function removeFromBranch(cfg: DoorCConfig, packageId: string, client: Doo
     } catch (e) {
       if (e instanceof HeadMovedError) continue; // a person's change meanwhile: read the new head and check it again
       cfg.log?.(`door C: removing private files from ${coords.owner}/${coords.repo} ${branch}: ${(e as Error).message.slice(0, 300)}`);
-      return passing(e) ? "retrying" : "failed";
+      // Moved, then set back at once (a rewind raced in, audit L4): not claimed; checked again on the next pass.
+      // The move's answer timed out or was cut off (audit L5): it may have landed; the next pass finds out.
+      return passing(e) || e instanceof MoveOverturnedError || moveCutOff(e) ? "retrying" : "failed";
     }
   }
   return "retrying";
 }
+
+/** A ref move whose answer never came (its own time limit, or cancelled): it may or may not have landed. */
+const moveCutOff = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+
+/** Removal commits kept per course (O-DC1): one per branch looked at (REFS_PAGE), as migration 0103's check allows. */
+export const LEAK_REMOVALS_KEPT = REFS_PAGE;
 
 /** A removal commit Door C made for the course (O-DC1), recorded before its branch moved. */
 async function isLeakRemoval(sql: SqlClient, packageId: string, sha: string): Promise<boolean> {
@@ -1052,8 +1098,8 @@ async function isLeakRemoval(sql: SqlClient, packageId: string, sha: string): Pr
 async function recordRemoval(sql: SqlClient, packageId: string, sha: string): Promise<void> {
   await sql.query(
     `insert into public.course_watch (package_id, leak_removals) values ($1, array[$2]::text[])
-     on conflict (package_id) do update set leak_removals = (array[$2]::text[] || array_remove(course_watch.leak_removals, $2))[1:50]`,
-    [packageId, sha]);
+     on conflict (package_id) do update set leak_removals = (array[$2]::text[] || array_remove(course_watch.leak_removals, $2))[1:$3::int]`,
+    [packageId, sha, LEAK_REMOVALS_KEPT]);
 }
 
 /**

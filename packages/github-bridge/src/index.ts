@@ -101,7 +101,8 @@ export class NotPrivateSpaceError extends Error {
  * moves the branch only if its head is still `expectedHead` (`commitChain`'s guarded move: a person's push meanwhile
  * throws `HeadMovedError` and nothing is moved). Every path must be `inPrivateSpace` and every change is a deletion:
  * anything else throws `NotPrivateSpaceError` before any network call, so this can never write or delete anything
- * else. `beforeMove` gets the new commit before the branch moves (the caller records it as its own write).
+ * else. `beforeMove` gets the new commit before the branch moves (the caller records it as its own write). The head is
+ * re-read after the move: neither the new commit nor one built on it throws `MoveOverturnedError` (check again later).
  */
 export async function removePrivateFiles(
   client: Pick<GitHubClient, "commitChain">,
@@ -122,6 +123,8 @@ export async function removePrivateFiles(
     branch: input.branch,
     expectedHead: input.expectedHead,
     steps: [{ message: input.message, files: paths.map((path) => ({ path, content: null })) }],
+    // A rewind racing the move must not be reported as a removal that held (audit L4): MoveOverturnedError.
+    confirm: true,
     ...(input.beforeMove ? { beforeMove: (shas: string[]) => input.beforeMove!(shas[shas.length - 1]!) } : {}),
   });
   return head;

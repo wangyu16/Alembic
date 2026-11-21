@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { CompareIncompleteError, GitHubError, HeadMovedError } from "@alembic/github-bridge";
+import { CompareIncompleteError, GitHubError, HeadMovedError, MoveOverturnedError } from "@alembic/github-bridge";
 import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 import { drainCourse, HeadMoved, SqlQueueStore, type QueueStore, type WorkingRepo } from "@alembic/package-ops";
 import { doorCPass, doorCSweep, LEAK_PUBLISH_REASON, MAX_RESTORE_FILES, openLeak, SWEEP_BATCH, SWEEP_BATCH_MAX, SWEEP_PER_INSTALLATION, sweepBatch, type DoorCClient, type DoorCConfig } from "../../../worker/src/door-c-loop";
@@ -37,6 +37,8 @@ class FakeRepo {
   tagsRefused = false;
   /** Branch moves by Alembic (O-DC1 removals): GitHub fails them with these errors, one each, first to last. */
   chainFails: Error[] = [];
+  /** The next guarded move lands, then its answer fails with this (a time limit reached after GitHub moved it). */
+  landThenFail: Error | null = null;
   /** Runs once before the next guarded move (a person's push at that moment). */
   race: (() => void) | null = null;
   /** Commits made through commitChain (Alembic's own writes). */
@@ -165,6 +167,8 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
       if (repo.headOf(branch) !== input.expectedHead) throw new HeadMovedError(input.expectedHead, repo.headOf(branch));
       repo.setHead(branch, parent);
       repo.written.push(parent);
+      const late = repo.landThenFail; repo.landThenFail = null;
+      if (late) throw late;
       return { commitShas: shas, head: parent };
     },
   };
@@ -447,8 +451,10 @@ describe("the public-repo watcher (door-c-v3 §3)", () => {
 describe("owner decision O-DC1: a leak is removed from the public copy's current version at once (door-c-v3 §3)", () => {
   const live = async (pkg: string) => (await db.query<{ dedupe_key: string; payload: { title: string; detail: string; removal?: string } }>(
     `select dedupe_key, payload from public.needs_you where package_id = $1 and state in ('waiting', 'shown') order by created_at`, [pkg])).rows;
-  const pending = async (id: string) => (await db.query<{ processed_at: string | null; attempts: number }>(
-    `select processed_at, attempts from public.github_events where delivery_id = $1`, [id])).rows[0]!;
+  const pending = async (id: string) => (await db.query<{ processed_at: string | null; attempts: number; removal_waits: number; wait_s: number | null }>(
+    `select processed_at, attempts, removal_waits, extract(epoch from not_before - now())::float8 as wait_s from public.github_events where delivery_id = $1`, [id])).rows[0]!;
+  const waitOver = async (id: string) => { await db.query(`update public.github_events set not_before = now() - interval '1 second' where delivery_id = $1`, [id]); };
+  const removals = async (pkg: string) => (await db.query<{ leak_removals: string[] }>(`select leak_removals from public.course_watch where package_id = $1`, [pkg])).rows[0]!.leak_removals;
 
   it("[DC.40][DC.41] one commit by Alembic deletes exactly the private files; the item says so in plain words; handled again or seen coming back, nothing more happens", async () => {
     const c = await course();
@@ -572,7 +578,8 @@ describe("owner decision O-DC1: a leak is removed from the public copy's current
     expect(its[0]!.payload.title).toBe("Private files are in the public copy of this course on GitHub (put there by mallory)");
     expect(its[0]!.payload.detail).toMatch(/couldn't remove them from the current version yet; it keeps trying/);
     expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
-    // Next pass: removed; the one item now says so.
+    // Next pass, once its wait is over: removed; the one item now says so.
+    await waitOver(ev);
     await doorCPass(cfg);
     expect(c.pub.written).toHaveLength(1);
     expect((await pending(ev)).processed_at).not.toBeNull();
@@ -597,6 +604,128 @@ describe("owner decision O-DC1: a leak is removed from the public copy's current
     expect(its[0]!.payload.detail).toMatch(/Alembic couldn't remove them from the current version\. /);
     expect(its[0]!.payload.detail).toMatch(/Delete these files from the public copy/);
     expect(await openLeak(cfg.sql, d.id)).toBe(true);
+  });
+
+  it("[DC.41] audit L1: nothing removed (only a tag holds them; a push that added and deleted them itself) never says Alembic removed them", async () => {
+    // Only a tag holds the file: no branch is touched.
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const t1 = c.pub.commit(c.p0, { "private/a.md": "x" }, false);
+    c.pub.tags.set("v1", t1);
+    await push(c.pName, { before: "0".repeat(40), after: t1, ref: "refs/tags/v1" });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(0);
+    let its = await live(c.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.payload.removal).toBe("removed");
+    expect(its[0]!.payload.title).toBe("Private files were found in earlier versions of the public copy of this course on GitHub (put there by mallory)");
+    expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(/Alembic removed|took them out/);
+    expect(its[0]!.payload.detail).toMatch(/current version doesn't hold them/);
+    expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+
+    // Added and deleted within one push: the head is clean, nothing to remove.
+    const d = await course();
+    await setWatch(d.id, { public_head: d.p0 });
+    const q1 = d.pub.commit(d.p0, { "private/b.md": "x" });
+    const q2 = d.pub.commit(q1, { "private/b.md": null });
+    await push(d.pName, { before: d.p0, after: q2, commits: [q1, q2] });
+    await doorCPass(cfg);
+    expect(d.pub.written).toHaveLength(0);
+    its = await live(d.id);
+    expect(its[0]!.payload.title).not.toMatch(/Alembic removed/);
+    expect(its[0]!.payload.detail).not.toMatch(/took them out/);
+  });
+
+  it("[DC.41] audit L2: up to 100 removal commits are kept (one per branch looked at), main's recorded last so it's the last forgotten", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const old = Array.from({ length: 100 }, (_, i) => `old${i}`);
+    await db.query(`update public.course_watch set leak_removals = $2::text[] where package_id = $1`, [c.id, old]);
+    await expect(db.query(`update public.course_watch set leak_removals = array_append(leak_removals, 'x') where package_id = $1`, [c.id])).rejects.toThrow(/check/i);
+    c.pub.commit(c.p0, { "private/b.md": "b" });
+    const d1 = c.pub.commit(c.p0, { "private/a.md": "a" }, false);
+    c.pub.branches.set("draft", d1);
+    await push(c.pName, { before: c.p0, after: d1, ref: "refs/heads/draft" });
+    await doorCPass(cfg);
+    const kept = await removals(c.id);
+    expect(kept).toHaveLength(100);
+    expect(kept[0]).toBe(c.pub.main); // newest: main's, recorded last
+    expect(kept[1]).toBe(c.pub.branches.get("draft"));
+    expect(kept.slice(2)).toEqual(old.slice(0, 98));
+  });
+
+  it("[DC.43] audit L4: a rewind right after the move is not taken as removed: the item says it keeps trying, checked again on the next pass", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    c.pub.chainFails = [new MoveOverturnedError("c1", p1)];
+    const ev = await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+    expect(await pending(ev)).toMatchObject({ processed_at: null, attempts: 0 });
+    expect((await live(c.id))[0]!.payload.removal).toBe("retrying");
+    await waitOver(ev);
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await live(c.id))[0]!.payload.removal).toBe("removed");
+  });
+
+  it("[DC.44] audit L5: the move's answer timing out is a wait; the next pass finds the branch clean at Alembic's own commit and says it removed them", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    c.pub.landThenFail = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const ev = await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1); // it did land
+    expect(await pending(ev)).toMatchObject({ processed_at: null, attempts: 0 });
+    expect((await live(c.id))[0]!.payload.removal).toBe("retrying");
+    await waitOver(ev);
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await pending(ev)).processed_at).not.toBeNull();
+    const its = await live(c.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.payload.removal).toBe("removed");
+    expect(its[0]!.payload.title).toMatch(/Alembic removed them from its current version$/);
+    expect(its[0]!.payload.detail).toMatch(/took them out of the public copy's current version at once/);
+  });
+
+  it("[DC.44] audit L6: a removal that waits backs off (1, 2, 4 … min, at most 1 h) and holds back only its own course's pushes", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    c.pub.chainFails = [new GitHubError("Server Error", 502), new GitHubError("Server Error", 502)];
+    const ev = await push(c.pName, { before: c.p0, after: p1 });
+    const ev2 = await push(c.pName, { before: p1, after: p1, ref: "refs/heads/other" }); // same course, same batch
+    const other = await course();
+    await setWatch(other.id, { public_head: other.p0 });
+    const o1 = other.pub.commit(other.p0, { "study-guide/ch2.md": "# Two\n" });
+    const evO = await push(other.pName, { before: other.p0, after: o1 });
+    const before = gh.calls.filter((x) => x === "commitChain").length;
+    await doorCPass(cfg);
+    expect(gh.calls.filter((x) => x === "commitChain").length - before).toBe(1); // ev2 didn't try again in this batch
+    let w = await pending(ev);
+    expect(w).toMatchObject({ processed_at: null, attempts: 0, removal_waits: 1 });
+    expect(w.wait_s!).toBeGreaterThan(50); expect(w.wait_s!).toBeLessThanOrEqual(60);
+    expect(await pending(ev2)).toMatchObject({ processed_at: null, attempts: 0, removal_waits: 1 });
+    expect((await pending(evO)).processed_at).not.toBeNull(); // another course goes on
+
+    // Within the wait: not tried at all.
+    await doorCPass(cfg);
+    expect(gh.calls.filter((x) => x === "commitChain").length - before).toBe(1);
+    // Wait over, busy again: the next wait doubles.
+    await waitOver(ev);
+    await doorCPass(cfg);
+    w = await pending(ev);
+    expect(w.removal_waits).toBe(2);
+    expect(w.wait_s!).toBeGreaterThan(110); expect(w.wait_s!).toBeLessThanOrEqual(120);
+    // Capped at an hour.
+    await db.query(`update public.github_events set removal_waits = 12, not_before = null where delivery_id = $1`, [ev]);
+    c.pub.chainFails = [new GitHubError("Server Error", 502)];
+    await doorCPass(cfg);
+    w = await pending(ev);
+    expect(w.wait_s!).toBeGreaterThan(3500); expect(w.wait_s!).toBeLessThanOrEqual(3600);
   });
 });
 

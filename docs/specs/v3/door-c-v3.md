@@ -1,6 +1,6 @@
 # Door C v3 — the rest (force-push restore, public-repo watcher, catch-up sweep)
 
-**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes; spot-check after round 5, §13). O-DC1 decided and built 2026-11-21 (§3.1, migration 0103). Design source:
+**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes; spot-check after round 5, §13). O-DC1 decided and built 2026-11-21 (§3.1, migration 0103; audit LOW fixes §14). Design source:
 `ALEMBIC-WORKSPACE-DESIGN.md` §7.3 (Door C), §8.4 #21, §9.4 (leak procedure);
 `queue-and-jobs-v3.md` §4 (undo, force-push restore). What was already live:
 webhook receiver (0048), re-fetch, own-write filter, undo of forbidden content,
@@ -23,7 +23,7 @@ does **not** do it.
 | `swept_at` | when the catch-up sweep last looked at the course |
 | `rewrites_paused_at` | when Alembic stopped putting the course back for an hour (the per-course limit, §2, G5 r5) |
 | `leak_paths`, `leak_commits`, `leak_found_at`, `leak_closed_at` | an open leak: private-space files found in the public repo, and the commits where they were seen (the first and the latest, at most 20; none when a check couldn't be finished, G5 r3 L-2) |
-| `leak_removals` (migration 0103) | the removal commits Door C made in the public repo (O-DC1, §3.1), newest first, at most 50; each recorded before its branch moves |
+| `leak_removals` (migration 0103) | the removal commits Door C made in the public repo (O-DC1, §3.1), newest first, at most 100 (one per branch looked at; main's recorded last, so the last forgotten); each recorded before its branch moves |
 
 `write_queue.held_since` (migration 0095): when a save's current wait for Door C
 began (its first hold); monitoring's save-queue age counts a held save from it.
@@ -223,7 +223,7 @@ before, until a later check finds every version clean (the close rule above, unc
   One commit per branch ("Remove private files from the public copy (Alembic)").
 - **Every branch, not only main (choice, recorded).** Main is the website's branch, but GitHub
   shows every branch's files to anyone, so removing from main only would leave the same
-  exposure one click away. Branches are listed one page (100; main first); more than that:
+  exposure one click away. Branches are listed one page (100; main last, so its removal is the newest recorded); more than that:
   the item says the removal couldn't be finished. **Tags are never moved**: a tag names one
   fixed earlier version, and changing it would rewrite what it names; a tag holding the file
   keeps the leak open like any earlier version.
@@ -233,11 +233,20 @@ before, until a later check finds every version clean (the close rule above, unc
   the one the removal was built on (`commitChain`'s guarded move: re-read before, non-forced
   update). Moved meanwhile: the new head is read and checked again (their change kept; nothing
   written when it no longer holds a private file), at most 3 times; still moving: tried again
-  with the push (below).
+  with the push (below). After the move the head is read once more (`confirm`): neither the
+  removal commit nor one built on it (a rewind raced in) → `MoveOverturnedError`, never claimed
+  as removed; tried again with the push. Remaining window: a rewind after that read isn't seen
+  here, but it is itself a push (webhook or sweep), checked again when it arrives.
+- **Ref paths.** A branch name is escaped segment by segment in every ref path (`refPath`:
+  `foo#bar`, `a%b`).
 - **GitHub failing.** The client retries each call as usual. Still busy (rate limit, 5xx,
   network) or still moving: the item says "Alembic couldn't remove them from the current version
   yet; it keeps trying", and the push is handled again shortly as a wait, not a failure (no try
-  used up). GitHub refusing (a protected branch, no permission) or a tree listing cut short (not
+  used up), backing off: next try after min(2^n × 1 min, 1 h) (`github_events.removal_waits`,
+  `not_before`, migration 0103); within one pass, the course's other pushes wait with it, so
+  one course can't hold Door C's batch. The move's answer timing out or cut off counts as busy:
+  it may have landed, and the next pass, finding the branch clean at Alembic's recorded removal
+  commit, says it removed them (the files that commit deleted). GitHub refusing (a protected branch, no permission) or a tree listing cut short (not
   every file seen): the item says Alembic couldn't remove them, and the steps ask the owner to
   delete them. Handled again with another outcome, the one waiting item is replaced by the new
   text (an answered item never comes back).
@@ -250,10 +259,13 @@ before, until a later check finds every version clean (the close rule above, unc
   deletions since the acknowledged head; those are not projectable and never brought into the
   course (the working repo keeps its private files).
 
-The item (no Git words): removed → "Private files were found in the public copy of this course on
+The item (no Git words) follows what Alembic actually took out: removed → "Private files were found in the public copy of this course on
 GitHub (put there by X); Alembic removed them from its current version", detail: Alembic took them
 out of the current version at once; its earlier versions still hold them, so anyone can still find
-them there: Publish and website updates stay paused until those are gone too; steps. Not removed →
+them there: Publish and website updates stay paused until those are gone too; steps. Nothing taken
+out (only a tag holds them, a push added and deleted them itself, a person deleted them meanwhile) →
+"Private files were found in earlier versions of the public copy of this course on GitHub (put there
+by X)", detail: the current version doesn't hold them; same steps. Not removed →
 the earlier title, saying Alembic couldn't remove them (yet), with the delete step.
 
 ## 4. The catch-up sweep
@@ -346,10 +358,10 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 | DC.38 | a push on top of a rewrite keeps only pages the rewrite left as at the line; others are put back and listed | `door-c-watch.sql.test.ts` |
 | DC.39 | a rewrite taken without restore (the pause, can't be put back) is checked against the line's tree; forbidden content undone by a row judged against the current line, never superseded by Door C's own line move | `door-c-watch.sql.test.ts` |
 | DC.40 | (O-DC1) a leak is removed from the current version by one commit of Alembic's App deleting exactly the head's private-space files (nothing else changed); the removal write refuses any path outside the private space before any call; the leak stays open, the item says the files were removed and earlier versions still hold them, no Git words | `door-c-watch.sql.test.ts`, `github-bridge/remove-private.test.ts` |
-| DC.41 | (O-DC1) idempotent and no loop: the same push handled again writes nothing and raises nothing; the removal's own push (webhook, or found by the sweep without a pusher) is recognised, raises nothing, writes nothing | `door-c-watch.sql.test.ts` |
+| DC.41 | (O-DC1) idempotent and no loop: the same push handled again writes nothing and raises nothing; the removal's own push (webhook, or found by the sweep without a pusher) is recognised, raises nothing, writes nothing; nothing taken out (tag only, added and deleted in the push) never says Alembic removed them; up to 100 removal commits kept, main's newest | `door-c-watch.sql.test.ts` |
 | DC.42 | (O-DC1) every branch holding private files is cleaned, not only main; tags are never moved and keep the leak open | `door-c-watch.sql.test.ts` |
-| DC.43 | (O-DC1) a person's push at the same moment is never written over: the moved head is re-read and checked, their change kept; nothing written when it no longer holds a private file | `door-c-watch.sql.test.ts` |
-| DC.44 | (O-DC1) GitHub busy: the item says not removed yet, the push is handled again (no try used up) and the item then says removed; GitHub refusing: the item says it couldn't be removed and asks the owner to delete them | `door-c-watch.sql.test.ts` |
+| DC.43 | (O-DC1) a person's push at the same moment is never written over: the moved head is re-read and checked, their change kept; nothing written when it no longer holds a private file; a rewind right after the move is reported as still trying, checked again; branch names escaped per segment in ref paths | `door-c-watch.sql.test.ts` |
+| DC.44 | (O-DC1) GitHub busy: the item says not removed yet, the push is handled again (no try used up), backing off min(2^n min, 1 h) and holding back only its own course, and the item then says removed; the move timing out is busy, then said removed; GitHub refusing: the item says it couldn't be removed and asks the owner to delete them | `door-c-watch.sql.test.ts` |
 
 ## 6. Decisions taken here
 
@@ -520,3 +532,17 @@ No new GitHub call on ordinary pushes or saves; two tree listings only on the ac
 Consequences: the "can't put back" paths now also raise Edited elsewhere for what the rewrite changed (DC.4, DC.13)
 and record its versions; with the line's version gone from GitHub (DC.26) the line stays on it until the undo lands (a
 push arriving before that is judged as another rewrite and checked by its own commits only; the undo row is claimed first).
+
+## 14. Round entry — O-DC1 audit (LOW only), 2026-11-21
+
+Audit of `b57fc1a8`: six LOW findings, no HIGH or MEDIUM. Each fix has a test that failed before.
+Migration 0103 edited in place (not applied anywhere).
+
+| Finding | Fix | Claim |
+|---|---|---|
+| L1 the item said "Alembic removed them" whenever no branch failed, even when nothing was removed (tag-only leak; a push adding and deleting the file) | wording from `out.paths.length > 0`; neutral title otherwise | DC.41 |
+| L2 `leak_removals` kept 50 though one pass may write up to 100; main recorded first, so first forgotten | cap 100 (`LEAK_REMOVALS_KEPT = REFS_PAGE`, check constraint); main processed last | DC.41 |
+| L3 a branch name went into ref paths unescaped (`#`, `%`) | `refPath`: each segment `encodeURIComponent` (getRefSha, moveRef, the other ref paths) | DC.43 |
+| L4 a rewind right after a successful non-forced move was claimed as removed | `confirm` re-read after the move → `MoveOverturnedError` → retrying; window after the read documented (§3.1) | DC.43 |
+| L5 a move timing out (may have landed) counted as refused | timeout/abort → retrying; next pass credits Alembic's recorded removal commit at the head | DC.44 |
+| L6 `RemovalPending` retried every pass with no back-off; one course could fill Door C's batch | back-off min(2^n × 1 min, 1 h) (`removal_waits`, `not_before`); the course's other pushes in the batch wait with it | DC.44 |

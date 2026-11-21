@@ -210,6 +210,25 @@ export class HeadMovedError extends Error {
   }
 }
 
+/**
+ * The branch moved to the new commit, but re-read right after it is neither that commit nor a later one (a rewind
+ * raced in: O-DC1 audit L4). The caller must not claim the move held; it checks the branch again later.
+ */
+export class MoveOverturnedError extends Error {
+  constructor(
+    readonly wrote: string,
+    readonly actual: string | null,
+  ) {
+    super(`branch moved to ${wrote}, then found at ${actual ?? "nothing"}`);
+    this.name = "MoveOverturnedError";
+  }
+}
+
+/** A ref such as `heads/a#b` as a URL path: each segment escaped (a branch name may hold `#`, `%`, `?`, …). */
+export function refPath(ref: string): string {
+  return ref.split("/").map(encodeURIComponent).join("/");
+}
+
 /** A file in a commit-chain step: new text/bytes, an existing blob, or a deletion. */
 export type ChainFile =
   | { path: string; content: string; encoding?: "utf-8" | "base64" }
@@ -301,7 +320,7 @@ export class GitHubClient {
   ): Promise<{ commitSha: string; treeSha: string }> {
     const ref = await this.request<{ object: { sha: string } }>(
       "GET",
-      `/repos/${coords.owner}/${coords.repo}/git/ref/heads/${branch}`,
+      `/repos/${coords.owner}/${coords.repo}/git/ref/${refPath(`heads/${branch}`)}`,
     );
     const commit = await this.request<{ tree: { sha: string } }>(
       "GET",
@@ -527,7 +546,7 @@ export class GitHubClient {
     );
     await this.request(
       "PATCH",
-      `/repos/${input.coords.owner}/${input.coords.repo}/git/refs/heads/${branch}`,
+      `/repos/${input.coords.owner}/${input.coords.repo}/git/refs/${refPath(`heads/${branch}`)}`,
       { sha: commit.sha },
     );
     return { commitSha: commit.sha, parentSha };
@@ -555,6 +574,8 @@ export class GitHubClient {
     signal?: AbortSignal;
     /** Hard limit for the ref update request (default 20 s), so an abandoned attempt can't move the ref late. */
     moveTimeoutMs?: number;
+    /** Re-read the head after the move (see `moveRef`); not our commit nor built on it: `MoveOverturnedError`. */
+    confirm?: boolean;
   }): Promise<{ commitShas: string[]; head: string }> {
     const branch = input.branch ?? "main";
     if (input.steps.length === 0) return { commitShas: [], head: input.expectedHead };
@@ -567,6 +588,7 @@ export class GitHubClient {
       to: built.head,
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.moveTimeoutMs !== undefined ? { moveTimeoutMs: input.moveTimeoutMs } : {}),
+      ...(input.confirm ? { confirm: true } : {}),
     });
     return { commitShas: built.commitShas, head: built.head };
   }
@@ -636,6 +658,8 @@ export class GitHubClient {
     signal?: AbortSignal;
     /** Hard limit for the ref update request (default 20 s). */
     moveTimeoutMs?: number;
+    /** Re-read the head after the move; not our commit (nor built on it): `MoveOverturnedError`. */
+    confirm?: boolean;
   }): Promise<void> {
     const branch = input.branch ?? "main";
     const { owner, repo } = input.coords;
@@ -645,10 +669,20 @@ export class GitHubClient {
     const timeout = AbortSignal.timeout(input.moveTimeoutMs ?? 20_000);
     const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
     try {
-      await this.request("PATCH", `/repos/${owner}/${repo}/git/refs/heads/${branch}`, { sha: input.to }, signal);
+      await this.request("PATCH", `/repos/${owner}/${repo}/git/refs/${refPath(`heads/${branch}`)}`, { sha: input.to }, signal);
     } catch (e) {
       if (isNotFastForward(e)) throw new HeadMovedError(input.expectedHead, null);
       throw e;
+    }
+    if (input.confirm) {
+      // O-DC1 audit L4: a rewind landing right after the move would undo it unseen. The head is read once more: our
+      // commit, or a later one built on it, holds; anything else throws MoveOverturnedError (checked again later).
+      // Remaining window: a rewind after this read is not seen here; it is itself a push (webhook or sweep), so the
+      // caller (Door C) checks the branch again when it arrives.
+      const after = await this.getRefSha(input.coords, `heads/${branch}`);
+      if (after !== input.to && !(after && (await this.isAncestor(input.coords, input.to, after)))) {
+        throw new MoveOverturnedError(input.to, after);
+      }
     }
   }
 
@@ -744,7 +778,7 @@ export class GitHubClient {
     try {
       const data = await this.request<{ object: { sha: string } }>(
         "GET",
-        `/repos/${coords.owner}/${coords.repo}/git/ref/${ref}`,
+        `/repos/${coords.owner}/${coords.repo}/git/ref/${refPath(ref)}`,
       );
       return data.object.sha;
     } catch (e) {
@@ -793,7 +827,7 @@ export class GitHubClient {
     const forceUpdate = () =>
       this.request(
         "PATCH",
-        `/repos/${coords.owner}/${coords.repo}/git/refs/heads/${branch}`,
+        `/repos/${coords.owner}/${coords.repo}/git/refs/${refPath(`heads/${branch}`)}`,
         { sha: commit.sha, force: true },
       );
     if (existing === null) {
