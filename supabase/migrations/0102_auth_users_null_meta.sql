@@ -18,3 +18,9 @@ update auth.identities set
   created_at = coalesce(created_at, now()),
   updated_at = coalesce(updated_at, now())
 where created_at is null or updated_at is null;
+
+-- The same test accounts' metadata was double-encoded: a JSON *string* holding the object text, which the sign-in
+-- service can't read as an object ("cannot unmarshal string into models.JSONMap", Supabase auth log, 2026-11-21).
+update auth.users set raw_user_meta_data = (raw_user_meta_data #>> '{}')::jsonb where jsonb_typeof(raw_user_meta_data) = 'string';
+update auth.users set raw_app_meta_data = (raw_app_meta_data #>> '{}')::jsonb where jsonb_typeof(raw_app_meta_data) = 'string';
+update auth.identities set identity_data = (identity_data #>> '{}')::jsonb where jsonb_typeof(identity_data) = 'string';
