@@ -27,3 +27,10 @@ export function tryNotice(refusal: string, topic: string): string {
 export function trySaveStatus(): SaveStatus {
   return { text: "Not kept", tone: "pending" };
 }
+
+/**
+ * The demo editor's own words (FC-19 2.9.0 `setWords`, family D-149): its Save button downloads the visitor's copy and
+ * says so, not "Save now" (G9 re-check), and the toast after it never says "Saved." (nothing is kept here). Replaces the
+ * stopgap that renamed the button inside the editor's shadow root.
+ */
+export const TRY_WORDS = { save: "Download a copy", saved: "Download started." } as const;

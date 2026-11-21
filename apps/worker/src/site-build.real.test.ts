@@ -1,10 +1,11 @@
 /**
- * The website build on the real substrate: orz-site 0.1.0 with the installed
+ * The website build on the real substrate: orz-site 0.2.0 with the installed
  * 1.x carriers, exactly as the worker's child runs it (no fakes).
  */
 import { describe, expect, it } from "vitest";
-import { upgradeText } from "orz-slides";
-import { inProcessBuilder, siteInputFiles } from "./orz-site-builder";
+import { extract as extractMd } from "orz-mdhtml";
+import { extract as extractSlides, upgradeText } from "orz-slides";
+import { inProcessBuilder, READER_NOTICE, siteInputFiles } from "./orz-site-builder";
 
 const enc = (t: string) => new TextEncoder().encode(t);
 const legacyDeck = "<!-- deck\ntitle: Chapter 5: Gases\nratio: 16:9\n-->\n\n<!-- slide template=title -->\n# Gases\n\n<!-- slide -->\n## Pressure\n- force per area\n";
@@ -131,3 +132,19 @@ describe("the home page on the front page is cleaned like any page (round 2 H-A)
     }
   }, 60_000);
 });
+
+describe("published pages are reader copies (K1.55, family D-150)", () => {
+  it("[K1.55] with orz-site 0.2 every built page carries the reader notice with the student words, also over the course's own setting", async () => {
+    const site = await inProcessBuilder();
+    const deck = upgradeText(legacyDeck).text;
+    const raw = { "study-guide/gases.md": guide, "slides/gases.slides.md": deck, "alembic.json": JSON.stringify({ title: "General Chemistry" }), "orz-site.json": JSON.stringify({ format: 1, readerCopy: false }) };
+    const input = siteInputFiles(new Map(Object.entries(raw).map(([p, t]) => [p, enc(t)])));
+    const built = await site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: "https://x.github.io/y/" });
+    expect(built.errors).toEqual([]);
+    expect(built.ok).toBe(true);
+    const page = (p: string) => new TextDecoder().decode(built.files.get(p)!);
+    expect(extractMd(page("study-guide/gases.md.html"))?.readerCopy).toEqual({ notice: READER_NOTICE });
+    expect((extractSlides(page("slides/gases.slides.html")) as { readerCopy?: unknown } | null)?.readerCopy).toEqual({ notice: READER_NOTICE });
+  }, 60_000);
+});
+

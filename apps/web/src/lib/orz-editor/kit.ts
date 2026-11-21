@@ -33,7 +33,7 @@ export interface OrzKit {
 export type SaveTone = "saved" | "pending" | "unsaved" | "error";
 export interface SaveStatus { text: string; tone?: SaveTone }
 
-/** FC-19 hooks with the 2.7.0 `saveStatus` (the packages' typings lag; present at run time from 1.2.0). */
+/** FC-19 hooks with the 2.7.0 `saveStatus` (the packages' typings still lag at 1.3.0, family D-143; present at run time from 1.2.0). */
 export interface OrzHooks extends EditorHooks {
   /** The words of the editor's save status. With it, the editor's Save button reads "Save now". */
   saveStatus?(state: { dirty: boolean; saving: boolean }): SaveStatus | string | null | undefined;
@@ -42,7 +42,10 @@ export interface OrzHooks extends EditorHooks {
 /** A place to show: a range of the exact text, a heading's words or "#id", or { heading }. */
 export type RevealTarget = { from: number; to?: number } | string | { heading: string };
 
-/** FC-19 2.4.0 and 2.7.0 additions, present at run time on all three (typings lag); optional for older kits. */
+/**
+ * FC-19 2.4.0 and 2.7.0 additions, present at run time on all three (typings still lag at 1.3.0, family D-143);
+ * optional for older kits. 2.9.0 `setWords` is declared by the packages themselves (`Editor`).
+ */
 export interface OrzEditor extends Editor {
   applyEdits?(edits: ReadonlyArray<{ from: number; to: number; insert: string }>, options?: { label?: string }): boolean;
   flash?(ranges: ReadonlyArray<{ from: number; to: number }>, options?: { ms?: number }): void;

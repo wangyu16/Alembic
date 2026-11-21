@@ -541,8 +541,9 @@ claim = "A published course page is a reader's copy (owner 2026-11-17): with an 
 oracle = "conformance"
 bound_to = [
   "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows readerCopy, every page is a reader copy with the student words (also over the course's own setting); with an older orz-site, or readerCopy: false, the key is never sent",
+  "apps/worker/src/site-build.real.test.ts :: with orz-site 0.2 every built page carries the reader notice with the student words, also over the course's own setting",
 ]
-note = "Family request notes/REQUEST-reader-edit-notice.md; the notice itself is orz-markdown 2.9.0 (FC-18 §8.2 readerCopy), passed by carriers 1.3.0 and orz-site 0.2.0 — none released yet. The retry without readerCopy on reader-copy-unsupported is in inProcessBuilder (not unit-tested: needs orz-site 0.2)."
+note = "Family request notes/REQUEST-reader-edit-notice.md; the notice itself is orz-markdown 2.9.0 (FC-18 §8.2 readerCopy), passed by carriers 1.3.0 and orz-site 0.2.0 (released 2026-11-20/21, pinned 2026-11-21). The retry without readerCopy on reader-copy-unsupported is in inProcessBuilder (not unit-tested: the pinned carriers all carry it)."
 
 # ─── C6 the fetch proxy (agent-runtime-v3 §23, 2026-11-16) ───────────────────────────
 

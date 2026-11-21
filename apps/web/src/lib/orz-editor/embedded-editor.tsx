@@ -18,7 +18,7 @@ import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
 import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arrivalToCheck, claimDraft, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { draftLockName } from "@/lib/offline/flush";
-import { saveWords } from "./device-status";
+import { EDITOR_WORDS, saveWords } from "./device-status";
 import { sectionRange } from "@/lib/headings";
 import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
@@ -511,8 +511,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
               const inCourse = () => landedEdit >= mine;
               if (navigator.onLine) await s.syncNow();
               // Offline (or the connection dropped while sending), Save now finishes when the course has the text, not
-              // before: the editor's "Saved." would otherwise say saved for a change only on this device (family
-              // D-144). Meanwhile its words say "Offline: kept on this device" (no "Could not save", F3); back online
+              // before: the editor's toast ("Saved to the course", EDITOR_WORDS) would otherwise come for a change only
+              // on this device (family D-144). Meanwhile its words say "Offline: kept on this device" (no "Could not save", F3); back online
               // the text goes at once.
               // Online but the sending keeps failing: not for ever (audit 1 LOW-5); after a minute say so (kept here).
               // (The minute counts from being online: offline it waits for the connection, as above.)
@@ -558,6 +558,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           }) as never,
         });
         editor.current = e;
+        e.setWords?.(EDITOR_WORDS); // the toast after Save now in Alembic's words (D-144), not the editor's "Saved."
         if (stranger.current) { try { e.setReadOnly(true); } catch { /* nothing is kept anyway */ } }
         setReady(true);
         e.on("change", ({ text }) => {

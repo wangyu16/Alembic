@@ -45,3 +45,11 @@ export function saveWords(s: SaveWordsState): SaveStatus {
   if (waiting) return { text: KEPT_HERE, tone: "pending" };
   return { text: IN_COURSE, tone: "saved" };
 }
+
+/**
+ * The editor's own words (FC-19 2.9.0 `setWords`, family D-144): the toast after Save now says the course has the text,
+ * in Alembic's words, never the editor's plain "Saved." (offline it read as saved for a change only on this device).
+ * The save hook resolves only once the course has the text, so the toast comes only when that is true.
+ */
+export const EDITOR_WORDS = { saved: IN_COURSE } as const;
+

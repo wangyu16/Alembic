@@ -9,8 +9,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { loadKit, type OrzEditor } from "@/lib/orz-editor/kit";
-import { trySaveStatus } from "@/lib/try/notice";
-import { labelSaveButton } from "@/lib/try/save-label";
+import { trySaveStatus, TRY_WORDS } from "@/lib/try/notice";
 
 type Status = "working" | "done" | "example";
 interface Step { part: string; title: string; purpose: string; status: Status }
@@ -169,8 +168,9 @@ function TryEditor({ file }: { file: File }) {
           },
         },
       });
-      // Its Save button downloads a copy: it says so, not "Save now" (G9 re-check).
-      if (host.current && !labelSaveButton(host.current)) void (ed as { ready?: Promise<unknown> }).ready?.then(() => { if (!gone && host.current) labelSaveButton(host.current); });
+      // Its Save button downloads a copy: it says so, not "Save now" (G9 re-check), and so does the toast after it
+      // (FC-19 2.9.0 host words, family D-149).
+      ed.setWords?.(TRY_WORDS);
     }).catch((e: Error) => setFailed(e.message));
     return () => { gone = true; ed?.destroy(); };
   }, [file]);

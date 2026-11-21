@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, RETRYING, SAVING, saveWords, type SaveWordsState } from "./device-status";
+import { EDITOR_WORDS, IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, RETRYING, SAVING, saveWords, type SaveWordsState } from "./device-status";
 import { makeHooks } from "./hooks";
 
 const at = (over: Partial<SaveWordsState>): SaveWordsState => ({ sync: { kind: "synced", at: null }, offline: false, dirty: false, saving: false, ...over });
@@ -50,5 +52,15 @@ describe("[hands-on re-check 2026-11-12] while sending keeps failing", () => {
   });
   it("offline, Save now shows the offline words, never 'Saving…'", () => {
     expect(saveWords({ sync: { kind: "synced", at: 1 }, offline: true, dirty: false, saving: true })).toEqual({ text: OFFLINE_KEPT, tone: "unsaved" });
+  });
+});
+
+describe("[family D-144] the toast after Save now", () => {
+  it("is Alembic's own words, never the editor's plain \"Saved.\"", () => {
+    expect(EDITOR_WORDS.saved).toBe(IN_COURSE);
+  });
+  it("the workspace editor gives them through the kit's setWords right after mounting", () => {
+    const src = readFileSync(join(__dirname, "embedded-editor.tsx"), "utf8");
+    expect(src).toMatch(/editor\.current = e;\s*\n\s*e\.setWords\?\.\(EDITOR_WORDS\)/);
   });
 });

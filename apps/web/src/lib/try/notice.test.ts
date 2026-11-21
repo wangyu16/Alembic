@@ -2,9 +2,11 @@
  * Blind round G9, C1: when try mode can't write a new chapter, the visitor reads, in plain words, that the sample shown
  * is a ready-made chapter about its actual topic (Photosynthesis), why, and when it is likely back.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXAMPLE_TOPIC } from "./examples";
-import { trySaveStatus, tryNotice } from "./notice";
+import { TRY_WORDS, trySaveStatus, tryNotice } from "./notice";
 
 describe("try mode's notice when it shows the ready-made sample (G9 C1)", () => {
   it("the ready-made sample is about Photosynthesis, as its parts are", () => {
@@ -39,5 +41,18 @@ describe("the demo editor's save words (G9 C1)", () => {
   it("never \"Saved\": nothing is kept", () => {
     expect(trySaveStatus().text).toBe("Not kept");
     expect(trySaveStatus().tone).not.toBe("saved");
+  });
+});
+
+describe("the demo editor's own words (G9 re-check, family D-149)", () => {
+  it("its Save button reads Download a copy and the toast after it never says Saved", () => {
+    expect(TRY_WORDS.save).toBe("Download a copy");
+    expect(TRY_WORDS.saved).not.toMatch(/saved/i);
+  });
+
+  it("the demo gives them to its editor through the kit's setWords, not by reaching into the editor's markup", () => {
+    const src = readFileSync(join(__dirname, "../../app/try/try-app.tsx"), "utf8");
+    expect(src).toMatch(/\.setWords\?\.\(TRY_WORDS\)/);
+    expect(src).not.toMatch(/shadowRoot|orz-editor__save|labelSaveButton/);
   });
 });

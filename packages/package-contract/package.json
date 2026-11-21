@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "orz-markdown": "^2.8.0",
+    "orz-markdown": "^2.9.0",
     "zod": "^4.4.3"
   }
 }

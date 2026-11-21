@@ -19,6 +19,6 @@
     "@alembic/carriers": "workspace:*",
     "@alembic/package-contract": "workspace:*",
     "@alembic/renderer": "workspace:*",
-    "orz-markdown": "^2.8.0"
+    "orz-markdown": "^2.9.0"
   }
 }
