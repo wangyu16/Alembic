@@ -30,10 +30,24 @@ export interface RawSignals {
   /** Open setup problems on Alembic's side, and their kinds (only from 0100's monitor_signals). */
   setup_problems?: number | string | null;
   setup_problem_kinds?: string[] | null;
+  /** The nightly backup (only from 0101's monitor_signals): since the newest good run (null: never), its size, and the
+   *  newest run's error when it failed after it. */
+  backup_age_s?: number | string | null;
+  backup_last_bytes?: number | string | null;
+  backup_last_error?: string | null;
 }
 
+/** What the evaluation needs to know besides the numbers. */
+export interface SignalOptions {
+  /** This server is meant to have nightly backups (production: ALEMBIC_BACKUPS_EXPECTED=1); "never backed up" is red. */
+  backupsExpected?: boolean;
+}
+
+/** ALEMBIC_BACKUPS_EXPECTED=1 in the environment (the web and the worker read it the same way). */
+export const backupsExpectedFromEnv = (env: Record<string, string | undefined>): boolean => env["ALEMBIC_BACKUPS_EXPECTED"] === "1";
+
 export type SignalName = "worker" | "save_queue" | "save_failed" | "github_pushes" | "ai_charges" | "publish" | "assistant_jobs"
-  | "assistant_waiting" | "credit_holds" | "ledger" | "setup";
+  | "assistant_waiting" | "credit_holds" | "ledger" | "setup" | "backup";
 
 export interface SignalReading {
   signal: SignalName;
@@ -69,6 +83,8 @@ export const THRESHOLDS = {
   agentStartingOldestS: { amber: 40 * MIN, red: 2 * HOUR + 15 * MIN },
   /** Any hold the sweep missed is amber; one missed this long is red. */
   orphanHoldOldestS: { red: 6 * HOUR },
+  /** The nightly backup (S6): one missed night is amber (26 h: a day and the job's slack), two are red. */
+  backupAgeS: { amber: 26 * HOUR, red: 50 * HOUR },
 } as const;
 
 export const WORKER_RED_S = THRESHOLDS.workerAgeS.red;
@@ -92,6 +108,12 @@ export function age(seconds: number): string {
   return `${Math.floor(s / (24 * HOUR))} days`;
 }
 
+/** "850 KB", "12.3 MB". */
+function size(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /** What each kind of setup problem (0100's setup_problems) means, for the operator. */
 export const SETUP_PROBLEM_WORDS: Record<string, string> = {
   course_template: "new courses can't be made: the course template repository can't be reached (it must be public and a template)",
@@ -102,7 +124,7 @@ const level = (v: number | null, t: { amber: number; red: number }): SignalState
   v === null ? "green" : v >= t.red ? "red" : v >= t.amber ? "amber" : "green";
 
 /** Evaluate every signal. Pure: same numbers, same colours. */
-export function evaluateSignals(raw: RawSignals): SignalReading[] {
+export function evaluateSignals(raw: RawSignals, opts: SignalOptions = {}): SignalReading[] {
   const worker = num(raw.worker_age_s);
   const qWaiting = num(raw.write_queue_waiting) ?? 0;
   const qOldest = num(raw.write_queue_oldest_s);
@@ -121,6 +143,21 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
   const sp = num(raw.setup_problems) ?? 0;
   const spKinds = Array.isArray(raw.setup_problem_kinds) ? raw.setup_problem_kinds.filter((k): k is string => typeof k === "string") : [];
   const T = THRESHOLDS;
+  const bkAge = num(raw.backup_age_s);
+  const bkBytes = num(raw.backup_last_bytes);
+  const bkError = typeof raw.backup_last_error === "string" && raw.backup_last_error ? raw.backup_last_error.slice(0, 200) : null;
+  const backup: SignalReading = {
+    signal: "backup",
+    label: "Backup age",
+    value: bkAge === null
+      ? (opts.backupsExpected ? "never backed up" : "not set up on this server") + (bkError ? `; last try failed: ${bkError}` : "")
+      : `last good ${age(bkAge)} ago${bkBytes === null ? "" : ` (${size(bkBytes)})`}${bkError ? `; the latest try failed: ${bkError}` : ""}`,
+    // A failed try after a good one is worth watching even while the good one is fresh.
+    state: bkAge === null
+      ? (opts.backupsExpected ? "red" : "green")
+      : worst([level(bkAge, T.backupAgeS), bkError ? "amber" : "green"]),
+    rule: "amber after 26 h without a good nightly backup (or when the latest try failed), red after 50 h",
+  };
   return [
     {
       signal: "worker",
@@ -202,6 +239,7 @@ export function evaluateSignals(raw: RawSignals): SignalReading[] {
       state: sp > 0 ? "red" : "green",
       rule: "red when something Alembic is set up with can't be reached (until it is found fixed)",
     },
+    backup,
   ];
 }
 
@@ -236,6 +274,7 @@ const LABELS: Record<string, string> = {
   credit_holds: "AI credit held for ended requests",
   ledger: "Credit problems to look at",
   setup: "Setup problems",
+  backup: "Backup age",
   database: "Database",
   monitor: "The health check itself",
 };

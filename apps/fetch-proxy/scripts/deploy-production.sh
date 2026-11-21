@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Bundle the fetch proxy (C6) and run it on the PRODUCTION VM, reachable only from the other Alembic containers
+# (http://fetch-proxy:4200); never published to the host. The production twin of deploy-testing.sh: reads
+# ~/alembic-production.env through the production guard (ops/production/guard.sh). Needs migration 0098 applied and
+# the proxy's own role given a login (0098's OWNER STEP), its pooler address stored as FETCH_PROXY_DATABASE_URL: the
+# proxy never gets the full-privilege address.
+#   apps/fetch-proxy/scripts/deploy-production.sh [--dry-run]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=../../../ops/production/guard.sh
+. ../../ops/production/guard.sh
+production_guard
+# The proxy's own role only (it may call fetch_begin and fetch_end, nothing else); never fall back to another address.
+[[ -n "${FETCH_PROXY_DATABASE_URL:-}" ]] || refuse "FETCH_PROXY_DATABASE_URL is not set (see migration 0098's OWNER STEP)"
+[[ "$FETCH_PROXY_DATABASE_URL" == postgres*://alembic_fetch_proxy[.:]* ]] || refuse "FETCH_PROXY_DATABASE_URL is not the alembic_fetch_proxy role"
+[[ "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL_POOLER:-}" && "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL:-}" ]] || refuse "FETCH_PROXY_DATABASE_URL is the full-privilege address"
+
+if is_dry_run; then
+  echo "fetch-proxy (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
+  plan "bundle apps/fetch-proxy/src/index.ts -> fetch-proxy/fetch-proxy.mjs"
+  plan "write fetch-proxy.env (mode 600): NODE_ENV PORT=4200 DATABASE_URL(<- FETCH_PROXY_DATABASE_URL, the alembic_fetch_proxy role) FETCH_PROXY_MEMORY_MB=120 FETCH_PROXY_MAX_READS=4"
+  plan "add the fetch-proxy service to compose.yaml if absent (read-only, no capabilities, mem 256m, no published port); restart it; check web reaches it and the host doesn't"
+  exit 0
+fi
+
+on_vm "true"
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+../../node_modules/.bin/esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 \
+  --outfile="$OUT/fetch-proxy.mjs" --log-level=warning \
+  --banner:js="import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);"
+umask 077
+{
+  env_line NODE_ENV production
+  env_line PORT 4200
+  env_line DATABASE_URL "$FETCH_PROXY_DATABASE_URL"
+  env_line FETCH_PROXY_MEMORY_MB 120
+  env_line FETCH_PROXY_MAX_READS 4
+} > "$OUT/fetch-proxy.env"
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - fetch-proxy.mjs fetch-proxy.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE; mkdir -p \$R/fetch-proxy && tar -xzf - -C \$R/fetch-proxy && mv \$R/fetch-proxy/fetch-proxy.env \$R/fetch-proxy.env && chmod 600 \$R/fetch-proxy.env"
+on_vm "cd ~/$REMOTE
+grep -q '^  fetch-proxy:' compose.yaml || cat >> compose.yaml <<'Y'
+  fetch-proxy:                  # fetch proxy (C6): the assistant reads web pages through it. Not published to the host.
+    image: node:22-alpine
+    command: [\"node\", \"--max-old-space-size=160\", \"/app/fetch-proxy.mjs\"]
+    env_file: [fetch-proxy.env]
+    volumes: [\"./fetch-proxy:/app:ro\"]
+    dns: [1.1.1.1, 8.8.8.8]     # upstream resolvers for outside names; Docker's own DNS still answers the compose service names, refused by the policy (single labels) and the address check (private)
+    mem_limit: 256m             # reads: 120 MB budget (FETCH_PROXY_MEMORY_MB), the rest Node itself; see ProxyMemory
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [\"no-new-privileges:true\"]
+    restart: unless-stopped
+Y
+sudo docker compose up -d fetch-proxy >/dev/null 2>&1; sudo docker compose restart fetch-proxy >/dev/null 2>&1; sleep 3
+sudo docker compose logs --tail 3 fetch-proxy
+sudo docker compose exec -T web wget -qO- http://fetch-proxy:4200/health || echo 'web cannot reach the fetch proxy (is the web deployed yet?)'
+if curl -s -m 3 -o /dev/null http://127.0.0.1:4200/health; then echo 'WARNING: the fetch proxy answers on the host'; fi"

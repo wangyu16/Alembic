@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Install the nightly backup on the PRODUCTION VM (S6; docs/runbooks/production.md §Backups): the bundle
+# (apps/backup/src/backup.ts), a small image (node:22-alpine + the PostgreSQL client), backup.env, a compose service
+# under the "backup" profile (never started by `up`), and a systemd timer that runs it every night at 03:17 UTC.
+# Reads ~/alembic-production.env through the production guard (ops/production/guard.sh).
+#   apps/backup/scripts/deploy-production.sh [--dry-run] [--run-now]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=../../../ops/production/guard.sh
+. ../../ops/production/guard.sh
+production_guard
+RUN_NOW=0
+for a in "$@"; do [[ "$a" == "--run-now" ]] && RUN_NOW=1; done
+# pg_dump needs a session (port 5432) or direct connection as the database owner; the transaction pooler (6543) won't do.
+[[ -n "${BACKUP_DATABASE_URL:-}" ]] || refuse "BACKUP_DATABASE_URL (session pooler, port 5432, postgres role) is not set"
+[[ "$BACKUP_DATABASE_URL" != *:6543/* ]] || refuse "BACKUP_DATABASE_URL is the transaction pooler (6543); use the session pooler (5432)"
+[[ "$BACKUP_DATABASE_URL" != *alembic_fetch_proxy* ]] || refuse "BACKUP_DATABASE_URL is the fetch proxy's role"
+[[ "${BACKUP_AGE_RECIPIENT:-}" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] || refuse "BACKUP_AGE_RECIPIENT is not an age public key (age1…)"
+for v in BACKUP_R2_ACCOUNT_ID BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do
+  [[ -n "${!v:-}" ]] || refuse "$v is not set"
+done
+[[ "$BACKUP_S3_BUCKET" != "${R2_BUCKET:-}" ]] || refuse "BACKUP_S3_BUCKET is the sources bucket; backups get their own"
+[[ "$BACKUP_S3_ACCESS_KEY_ID" != "${R2_ACCESS_KEY_ID:-}" ]] || refuse "the backups bucket needs its own token, not the sources one"
+PG_MAJOR="${BACKUP_PG_MAJOR:-17}"
+[[ "$PG_MAJOR" =~ ^1[5-9]$ ]] || refuse "BACKUP_PG_MAJOR must be the server's major version or newer (15-19)"
+
+backup_env() {
+  env_line BACKUP_DATABASE_URL "$BACKUP_DATABASE_URL"
+  env_line BACKUP_EXPECTED_REF "$PRODUCTION_REF"
+  env_line BACKUP_REFUSED_REFS "$TESTING_REF"
+  env_line BACKUP_AGE_RECIPIENT "$BACKUP_AGE_RECIPIENT"
+  env_line BACKUP_R2_ACCOUNT_ID "$BACKUP_R2_ACCOUNT_ID"
+  env_line BACKUP_S3_BUCKET "$BACKUP_S3_BUCKET"
+  env_line BACKUP_S3_ACCESS_KEY_ID "$BACKUP_S3_ACCESS_KEY_ID"
+  env_line BACKUP_S3_SECRET_ACCESS_KEY "$BACKUP_S3_SECRET_ACCESS_KEY"
+  env_line BACKUP_JOURNAL /journal/unrecorded-usage.jsonl
+  env_line BACKUP_WORKDIR /work
+  [[ -z "${BACKUP_PG_DUMP_ARGS:-}" ]] || env_line BACKUP_PG_DUMP_ARGS "$BACKUP_PG_DUMP_ARGS"
+  return 0
+}
+
+if is_dry_run; then
+  echo "backup (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
+  plan "bundle apps/backup/src/backup.ts -> backup/backup.mjs; image alembic-backup:pg$PG_MAJOR (node:22-alpine + postgresql$PG_MAJOR-client)"
+  plan "write backup.env (mode 600) with: $(backup_env | cut -d= -f1 | tr '\n' ' ')"
+  plan "add the backup service (profile backup; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities) to compose.yaml if absent"
+  plan "install /etc/systemd/system/alembic-backup.{service,timer}: every night 03:17 UTC (+ up to 10 min), catch up after downtime"
+  [[ "$RUN_NOW" == 1 ]] && plan "run one backup now and show its log"
+  exit 0
+fi
+
+on_vm "true"
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+../../node_modules/.bin/esbuild src/backup.ts --bundle --platform=node --format=esm --target=node22 \
+  --outfile="$OUT/backup.mjs" --log-level=warning \
+  --banner:js="import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);"
+printf 'FROM node:22-alpine\nRUN apk add --no-cache postgresql%s-client\n' "$PG_MAJOR" > "$OUT/Dockerfile"
+umask 077
+backup_env > "$OUT/backup.env"
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - backup.mjs Dockerfile backup.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE
+mkdir -p \$R/backup \$R/backup-work \$R/gateway-data && tar -xzf - -C \$R/backup && mv \$R/backup/backup.env \$R/backup.env && chmod 600 \$R/backup.env
+sudo docker build -q -t alembic-backup:pg$PG_MAJOR \$R/backup >/dev/null"
+on_vm "set -e; cd ~/$REMOTE
+grep -q '^  backup:' compose.yaml || cat >> compose.yaml <<'Y'
+  backup:                       # nightly backup (apps/backup): run by the alembic-backup systemd timer, never by 'up'
+    image: alembic-backup:pg$PG_MAJOR
+    profiles: [backup]
+    user: \"UIDGID\"               # the VM user: owns backup-work and can read the journal; the container has no capabilities
+    command: [\"node\", \"/app/backup.mjs\"]
+    env_file: [backup.env]
+    volumes: [\"./backup:/app:ro\", \"./gateway-data:/journal:ro\", \"./backup-work:/work\"]
+    dns: [1.1.1.1, 8.8.8.8]
+    mem_limit: 768m
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [\"no-new-privileges:true\"]
+Y
+sed -i \"s#UIDGID#\$(id -u):\$(id -g)#; s#^    image: alembic-backup:pg[0-9]*#    image: alembic-backup:pg$PG_MAJOR#\" compose.yaml
+sudo tee /etc/systemd/system/alembic-backup.service >/dev/null <<U
+[Unit]
+Description=Alembic nightly backup (pg_dump, age, R2)
+After=docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=\$HOME/$REMOTE
+ExecStart=/usr/bin/docker compose --profile backup run --rm -T backup
+TimeoutStartSec=45min
+U
+sudo tee /etc/systemd/system/alembic-backup.timer >/dev/null <<U
+[Unit]
+Description=Alembic nightly backup
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+[Install]
+WantedBy=timers.target
+U
+sudo systemctl daemon-reload && sudo systemctl enable --now alembic-backup.timer >/dev/null 2>&1
+systemctl list-timers alembic-backup.timer --no-pager | head -3"
+if [[ "$RUN_NOW" == 1 ]]; then
+  on_vm "sudo systemctl start alembic-backup.service; sudo journalctl -u alembic-backup.service -n 12 --no-pager"
+fi

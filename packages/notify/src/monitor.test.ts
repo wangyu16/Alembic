@@ -1,6 +1,6 @@
 /** Monitoring evaluation and operator emails (C9.1; monitoring-v3 §2–3). */
 import { describe, expect, it } from "vitest";
-import { THRESHOLDS, WORKER_RED_S, age, buildAlertEmail, evaluateSignals, worst, type RawSignals, type SignalName } from "./monitor";
+import { THRESHOLDS, WORKER_RED_S, age, backupsExpectedFromEnv, buildAlertEmail, evaluateSignals, worst, type RawSignals, type SignalName } from "./monitor";
 
 const calm: RawSignals = {
   worker_age_s: 20, write_queue_waiting: 0, write_queue_oldest_s: null, github_failed_1h: 0, gateway_pending: 0,
@@ -12,7 +12,7 @@ describe("[C9.1] evaluateSignals", () => {
   it("is all green on a calm system, one reading per signal", () => {
     const r = evaluateSignals(calm);
     expect(r.map((x) => x.signal)).toEqual(["worker", "save_queue", "save_failed", "github_pushes", "ai_charges", "publish", "assistant_jobs",
-      "assistant_waiting", "credit_holds", "ledger", "setup"]);
+      "assistant_waiting", "credit_holds", "ledger", "setup", "backup"]);
     expect(worst(r.map((x) => x.state))).toBe("green");
   });
 
@@ -57,6 +57,30 @@ describe("[C9.1] evaluateSignals", () => {
     expect(stateOf({ setup_problems: "1", setup_problem_kinds: ["course_template"] }, "setup")).toBe("red");
     const r = evaluateSignals({ ...calm, setup_problems: 1, setup_problem_kinds: ["course_template"] }).find((x) => x.signal === "setup")!;
     expect(r.value).toMatch(/new courses can't be made: the course template repository can't be reached/);
+  });
+
+  it("[S6] backup age (0101): amber after 26 h, red after 50 h; a failed try after a good one is amber; never backed up is red only where backups are expected", () => {
+    const H = 3600;
+    expect(THRESHOLDS.backupAgeS).toEqual({ amber: 26 * H, red: 50 * H });
+    const read = (over: Partial<RawSignals>, expected?: boolean) =>
+      evaluateSignals({ ...calm, ...over }, expected === undefined ? {} : { backupsExpected: expected }).find((x) => x.signal === "backup")!;
+    // Testing (no backup job, not expected): quiet, and says so.
+    expect(read({})).toMatchObject({ state: "green", value: "not set up on this server", label: "Backup age" });
+    expect(read({ backup_age_s: null }, false).state).toBe("green");
+    // Production before the first run: red.
+    expect(read({ backup_age_s: null }, true)).toMatchObject({ state: "red", value: "never backed up" });
+    expect(read({ backup_age_s: null, backup_last_error: "pg_dump failed" }, true).value).toBe("never backed up; last try failed: pg_dump failed");
+    for (const [s, state] of [[26 * H - 1, "green"], [26 * H, "amber"], [50 * H - 1, "amber"], [50 * H, "red"]] as const) {
+      expect(read({ backup_age_s: s }, true).state, String(s)).toBe(state);
+      expect(read({ backup_age_s: String(s) }, false).state, `${s} as text, not expected`).toBe(state); // once one ran, it ages anywhere
+    }
+    expect(read({ backup_age_s: 3 * H, backup_last_bytes: 2_200_000 }, true)).toMatchObject({ state: "green", value: "last good 3 h ago (2.1 MB)" });
+    expect(read({ backup_age_s: 3 * H, backup_last_bytes: 900, backup_last_error: "upload refused (403)" }, true))
+      .toMatchObject({ state: "amber", value: "last good 3 h ago (1 KB); the latest try failed: upload refused (403)" });
+    expect(read({ backup_age_s: 60 * H, backup_last_error: "x" }, true).state).toBe("red");
+    expect(backupsExpectedFromEnv({ ALEMBIC_BACKUPS_EXPECTED: "1" })).toBe(true);
+    expect(backupsExpectedFromEnv({ ALEMBIC_BACKUPS_EXPECTED: "true" })).toBe(false);
+    expect(backupsExpectedFromEnv({})).toBe(false);
   });
 
   it("counts a worker never seen as red, reads numbers sent as strings, and agrees with /api/health's line", () => {

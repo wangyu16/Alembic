@@ -31,7 +31,7 @@ new has to be built except production deploy scripts, the backup job and the res
 | Email | **Resend free**, production sender on orz.how (domain already verified) | **100 emails/day, 3,000/month**, one domain. Our mail: operator alerts, invitations, notifications to a handful of people. | Free. |
 | GitHub | Free: the production App (Alembic Publisher) with v3 permissions and webhook; Pages | Public repos: Pages and Actions free. Private repos: 2,000 Actions minutes/month (our site builds run on the worker, not Actions). | Free. |
 | Job sandboxes (the assistant) | **instabox free plan, a separate machine for production** (not the testing one), invited authors only | One shared VM; each course its own Linux user with nftables egress rules (verified 2026-10-27); jobs run one at a time (the sandbox lease); a quiet machine cools down and the next job waits (handled since 2026-11-08: the person is told, time and credit don't run). Weaker than one machine per course: on a shared machine any course user could use another job's placeholder key (O22) — accepted for testing with known testers, and acceptable for production **only while every author is personally invited**. Check instabox's terms allow this use; if the free plan allows only one machine per account, use a second account. | Free, already built. Fly per-job machines (draft 1) cost only cents per job but the Fly provider and its egress design (C3, O15) are not built yet: build them when a trigger below fires, not before. Never run sandboxes on the production VM itself (it holds the keys). |
-| AI | **Anthropic pay-as-you-go**, a production workspace and key with a **monthly spend limit** (e.g. $50) set in the Console | Plus our own limits: per-job budgets and holds in the ledger, try-mode and triage daily caps. | **Paid**, by use. |
+| AI | **The owner's Anthropic credit** (owner, 2026-11-21): a production workspace and key; the Console **spend limit is just under $400/month** | Plus our own limits: per-job budgets and holds in the ledger, try-mode and triage daily caps. | **Paid from existing credit**, by use. |
 | Errors | **Our own `/admin/health` operator emails** (built, C9) + a free **outside uptime checker** (UptimeRobot or Better Stack free: 5-min checks of `/api/health`, alert by email/phone) | The in-VM monitor cannot report its own VM going down: the outside checker covers that. Sentry's free Developer plan (1 user, 5k errors/month) is optional, add when there are users other than the owner's group. | Free. |
 | Domain | orz.how (Cloudflare DNS), already owned | Yearly renewal. | **Paid**, already. |
 
@@ -81,7 +81,9 @@ Each step verified before the next.
 1. **Owner creates the accounts and resources** (checklist below).
 2. **Production deploy scripts** (`apps/*/scripts/deploy-production.sh`): copies of the testing ones reading
    `~/alembic-production.env`, refusing any project ref but production's, SSH to the production VM. Plus the backup
-   script, its cron, the restore-drill script, and the backup-age line on `/admin/health`.
+   script, its cron, the restore-drill script, and the backup-age line on `/admin/health`. **Built 2026-11-21**
+   (`ops/production/`, `apps/backup/`, migration 0101; [runbook](../../runbooks/production.md)); the owner fills in
+   `PRODUCTION_REF` in `ops/production/guard.sh`.
 3. **VM up**: docker, the production tunnel (first on a temporary hostname, e.g. alembic-next.orz.how), web, worker,
    gateway, fetch proxy deployed against **a copy**: dump today's production database, restore it into a throwaway
    Postgres on the VM, run the A1 reset (v3 schema keeping accounts) on the copy to rehearse it. First backup taken,
@@ -107,9 +109,9 @@ Each step verified before the next.
       pooler connection string; later, the fetch-proxy role's login (migration 0098's owner step).
 - [ ] **GitHub:** the production App (Alembic Publisher): v3 permissions, webhook secret (the agent lists the exact set).
 - [ ] **Resend:** a production API key; sender e.g. `alembic@orz.how` (domain already verified).
-- [ ] **Anthropic:** a production workspace and key with a monthly spend limit (suggested $50).
-- [ ] **instabox:** a separate production machine (a second free account if needed) and its API key; check the free
-      plan's terms allow this use.
+- [ ] **Anthropic:** a production workspace and key on the owner's credit; Console spend limit just under $400/month.
+- [ ] **instabox:** a **second free account** for production jobs (owner, 2026-11-21), created at the switch, and its
+      API key; check the free plan's terms allow this use.
 - [ ] **Uptime checker:** a free UptimeRobot or Better Stack account, alerts to your email/phone.
 - [ ] **Backup key:** an `age` key pair; the private key kept offline (password manager), the public key on the VM.
 - [ ] Put everything in `~/alembic-production.env` on this Mac (the agent generates VAPID keys and internal secrets).

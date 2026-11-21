@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { evaluateSignals, signalLabel, worst, type RawSignals, type SignalState } from "@alembic/notify";
+import { backupsExpectedFromEnv, evaluateSignals, signalLabel, worst, type RawSignals, type SignalState } from "@alembic/notify";
 import { requireAdmin } from "@/lib/admin";
 import { checkTemplates } from "@/lib/setup-problems";
 
@@ -25,7 +25,7 @@ export default async function AdminHealthPage() {
     service.from("monitor_alerts").select("signal, opened_at, closed_at, open_value").not("closed_at", "is", null)
       .gt("closed_at", new Date(Date.now() - 7 * 86_400_000).toISOString()).order("opened_at", { ascending: false }).limit(20),
   ]);
-  const readings = raw && !error ? evaluateSignals(raw as RawSignals) : null;
+  const readings = raw && !error ? evaluateSignals(raw as RawSignals, { backupsExpected: backupsExpectedFromEnv(process.env) }) : null;
   const since = new Map(((open as Episode[] | null) ?? []).map((e) => [e.signal, e.opened_at] as const));
   // Open episodes of signals that aren't a reading here (the health check itself, C9.13): shown as problems too.
   const others = ((open as Episode[] | null) ?? []).filter((e) => !readings?.some((r) => r.signal === e.signal));

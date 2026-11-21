@@ -7,7 +7,7 @@
  * once more when it answers again); likewise when it answers but won't record the results (round 2 MEDIUM-1). An outage that also takes the network down can't be told from here: that is the
  * outside uptime checker's job, on /api/health.
  */
-import { buildAlertEmail, evaluateSignals, signalLabel, type EpisodeChange, type Mailer, type RawSignals } from "@alembic/notify";
+import { backupsExpectedFromEnv, buildAlertEmail, evaluateSignals, signalLabel, type EpisodeChange, type Mailer, type RawSignals } from "@alembic/notify";
 import { RpcHttpError, type Rpc, type Schedule } from "./schedules";
 
 export const HEARTBEAT_EVERY_MS = 60_000;
@@ -33,6 +33,8 @@ export interface HealthDeps {
   appUrl?: string | null;
   now?: () => Date;
   log?: (m: string) => void;
+  /** Nightly backups are expected here (default: ALEMBIC_BACKUPS_EXPECTED=1); "never backed up" is then red. */
+  backupsExpected?: boolean;
 }
 
 const idOf = (x: unknown): number => Number(x !== null && typeof x === "object" ? Object.values(x)[0] : x);
@@ -182,7 +184,7 @@ export function createHealthCheck(deps: HealthDeps) {
     }
     await database.recover();
 
-    const states: Array<{ signal: string; state: string; value: string }> = raw ? evaluateSignals(raw).map((r) => ({ signal: r.signal, state: r.state, value: r.value })) : [];
+    const states: Array<{ signal: string; state: string; value: string }> = raw ? evaluateSignals(raw, { backupsExpected: deps.backupsExpected ?? backupsExpectedFromEnv(process.env) }).map((r) => ({ signal: r.signal, state: r.state, value: r.value })) : [];
     states.push(queryError === null
       ? { signal: "monitor", state: "green", value: "working" }
       : { signal: "monitor", state: "red", value: `the health check couldn't read its numbers (${queryError.slice(0, 120)})` });
