@@ -8,7 +8,7 @@
 # Check the testing env file without deploying: zsh -c 'cd apps/web && . ../../ops/testing/guard.sh && echo passes'
 __tg_testing_ref="whbhiqnzknxnaxlulqga"
 __tg_env="$HOME/alembic-testing.env"
-__tg_root="$(cd "$(dirname "$0")/../.." && pwd)"
+__tg_root="$(cd ../.. && pwd)"   # every deploy script has already done `cd apps/<app>`; $0 differs between bash and zsh
 [[ -f "$__tg_env" ]] || { echo "$__tg_env not found; refusing"; exit 1; }
 __tg_prod=$(sed -n 's/^PRODUCTION_REF="\([a-z]*\)"$/\1/p' "$__tg_root/ops/production/guard.sh" 2>/dev/null || true)
 if [[ -n "$__tg_prod" ]] && grep -q "$__tg_prod" "$__tg_env"; then
