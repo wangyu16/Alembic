@@ -11,3 +11,10 @@ update auth.users set
   raw_app_meta_data  = coalesce(raw_app_meta_data,  '{}'::jsonb),
   raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb)
 where raw_app_meta_data is null or raw_user_meta_data is null;
+
+-- The sign-in service also loads each account's identities and reads their created_at / updated_at as required
+-- times; the same 27 test accounts' GitHub identities had both NULL (second read-only count, 2026-11-21).
+update auth.identities set
+  created_at = coalesce(created_at, now()),
+  updated_at = coalesce(updated_at, now())
+where created_at is null or updated_at is null;

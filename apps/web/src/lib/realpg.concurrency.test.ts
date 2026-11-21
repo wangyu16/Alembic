@@ -34,7 +34,7 @@ async function makeUser(tag: string): Promise<string> {
       confirmation_token, recovery_token, email_change_token_new, email_change, phone_change, phone_change_token, email_change_token_current, reauthentication_token)
     values ($1, 'authenticated', 'authenticated', $2, '{"provider":"github","providers":["github"]}', $3, '00000000-0000-0000-0000-000000000000', now(), now(), '', '', '', '', '', '', '', '')`,
     [id, `realpg-${run}-${tag}@test.invalid`, JSON.stringify({ user_name: `realpg-${run}-${tag}` })]);
-  await main.unsafe(`insert into auth.identities (user_id, provider, provider_id, identity_data) values ($1, 'github', $2, $3)`,
+  await main.unsafe(`insert into auth.identities (user_id, provider, provider_id, identity_data, created_at, updated_at) values ($1, 'github', $2, $3, now(), now())`,
     [id, gh, JSON.stringify({ sub: gh, user_name: `realpg-${run}-${tag}` })]);
   return id;
 }
