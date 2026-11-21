@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
-import { courseIndexText } from "./orz-site-builder";
+import { courseIndexText, courseNav } from "./orz-site-builder";
 
 const base = siteType(DEFAULT_SITE_TYPE).definition;
 const m = { title: "Chem", details: { description: "About." }, units: [{ slug: "gases", title: "Gases" }] };
@@ -33,5 +33,23 @@ describe("the website's front page comes from the site type definition (FD-10)",
     expect(text).not.toContain("Study guide");
     expect(text).not.toContain("README.md");
     expect(text).not.toContain("About.");
+  });
+});
+
+describe("the website's navigation bar comes from the site type definition too (K1.56, FD-10)", () => {
+  it("[K1.56] title = the course's; home = the front page; pages = each unit's published documents in unitLinks order, unit by unit, then the site documents the front page links; labels {unit} · {document}; another definition gives another order; nothing published, no bar", () => {
+    const course = { title: "Chem\u0007 101", units: [{ slug: "gases", title: "Gases" }, { slug: "intro", title: "Intro" }] };
+    const p = ["index.md", "study-guide/gases.md", "practice/gases.md", "study-guide/intro.md", "README.md", "concepts/course.md"];
+    const nav = courseNav(course, p)!;
+    expect(nav.title).toBe("Chem 101");
+    expect(nav.home).toBe("index.md");
+    expect(nav.pages).toEqual(["study-guide/gases.md", "practice/gases.md", "study-guide/intro.md", "README.md"]);
+    expect(nav.labels["study-guide/gases.md"]).toBe("Gases · Study guide");
+    expect(nav.labels["practice/gases.md"]).toBe("Gases · Practice questions");
+    expect(nav.labels["README.md"]).toBe("About this course");
+    const def = { ...base, website: { ...base.website, unitLinks: ["practice"], front: [{ show: "title" }, { show: "units" }] } } as typeof base;
+    expect(courseNav(course, p, def)!.pages).toEqual(["practice/gases.md"]);
+    expect(courseNav(course, ["index.md"])).toBeNull();
+    expect(courseNav({ units: [{ slug: "gases" }] }, ["study-guide/gases.md"])).toMatchObject({ title: "Course", home: null, labels: { "study-guide/gases.md": "gases · Study guide" } });
   });
 });

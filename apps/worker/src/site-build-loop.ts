@@ -11,7 +11,7 @@
 import { gitBlobSha, GitHubClient, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { inPrivateSpace } from "@alembic/package-contract";
 import type { SqlClient } from "@alembic/package-ops";
-import { siteInputFiles } from "./orz-site-builder";
+import { siteInputFiles, type SiteNav } from "./orz-site-builder";
 
 export const PAGES_BRANCH = "gh-pages";
 /** A claimed build that hasn't finished in this long is taken again. */
@@ -34,7 +34,7 @@ export interface SiteBuildConfig {
 export interface SiteBuilder {
   build(
     files: Map<string, Uint8Array>,
-    o: { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string },
+    o: { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav },
   ): Promise<{ ok: boolean; files: Map<string, Uint8Array>; errors: string[]; warnings: number; leftOut?: string[]; settingsIgnored?: boolean }>;
 }
 
@@ -141,7 +141,7 @@ async function buildOne(cfg: SiteBuildConfig, run: { id: string; package_id: str
     return "bad JSON";
   }
   const url = pagesUrl(coords);
-  const built = await cfg.site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: url, courseIndex: !input.ownIndex, ...(input.indexFallback ? { indexFallback: input.indexFallback } : {}) });
+  const built = await cfg.site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: url, courseIndex: !input.ownIndex, ...(input.indexFallback ? { indexFallback: input.indexFallback } : {}), ...(input.nav ? { nav: input.nav } : {}) });
   if (!built.ok) {
     await mark(cfg.sql, run.id, "site-failed", { error: "The website build found problems; the previous one stays up.", problems: built.errors.slice(0, 20) });
     return `build failed (${built.errors.length} problems)`;

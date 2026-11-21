@@ -6,7 +6,7 @@
  */
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { inProcessBuilder, SITE_OUT } from "./orz-site-builder";
+import { inProcessBuilder, SITE_OUT, type SiteNav } from "./orz-site-builder";
 
 async function listFiles(root: string, prefix = ""): Promise<string[]> {
   const out: string[] = [];
@@ -19,7 +19,7 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
 }
 
 async function main(dir: string) {
-  const job = JSON.parse(await readFile(join(dir, "job.json"), "utf8")) as { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string };
+  const job = JSON.parse(await readFile(join(dir, "job.json"), "utf8")) as { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav };
   const files = new Map<string, Uint8Array>();
   for (const rel of await listFiles(join(dir, "in"))) files.set(rel, await readFile(join(dir, "in", rel)));
   const r = await (await inProcessBuilder()).build(files, job);

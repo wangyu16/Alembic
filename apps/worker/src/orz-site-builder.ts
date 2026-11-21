@@ -42,7 +42,33 @@ export const READER_NOTICE = "You’re editing your own copy. Changes can’t be
  * every page a reader copy (its editor says edits can't be saved to the
  * website; FC-18 §8.2 `readerCopy`).
  */
-export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean } = {}): Record<string, unknown> {
+/**
+ * The website's navigation bar (orz-site 0.3 `nav`, FC-18 §8.2 `siteNav`; family notes/REQUEST-orz-site-nav.md):
+ * the course title linking the front page, and each page's previous / next page in the course's order. Mechanism
+ * only: the order and the words come from the site type's definition (its units and `unitLinks`, its front page's
+ * site documents) and the course's own titles, never from Alembic.
+ */
+export interface SiteNav { title: string; home: string | null; pages: string[]; labels: Record<string, string> }
+
+/**
+ * The config a course's website is built with: the course's own
+ * `orz-site.json` or orz-site's defaults (titled with the course), with what
+ * the worker never allows forced (see below) and — when the installed
+ * orz-site knows `nav` (orz-site 0.3) and the course's settings set none —
+ * the course's navigation bar.
+ */
+export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean; nav?: SiteNav | null } = {}): Record<string, unknown> {
+  return withNav(forcedConfig(own, title, defaults, o), own, defaults, o.nav ?? null);
+}
+
+/** The course's own `nav` wins; an orz-site that doesn't know the key never gets it (an unknown key would stop the build). */
+function withNav(config: Record<string, unknown>, own: unknown, defaults: Record<string, unknown>, nav: SiteNav | null): Record<string, unknown> {
+  const ownNav = own && typeof own === "object" && !Array.isArray(own) ? (own as Record<string, unknown>)["nav"] : undefined;
+  if (!("nav" in defaults) || ownNav !== undefined && ownNav !== null || !nav) return config;
+  return { ...config, nav };
+}
+
+function forcedConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean } = {}): Record<string, unknown> {
   const base = own && typeof own === "object" && !Array.isArray(own) ? { ...(own as Record<string, unknown>) } : { ...defaults };
   if (!own && title) base["index"] = { ...((defaults["index"] as Record<string, unknown> | undefined) ?? {}), title: title.slice(0, 200) };
   // Alembic wrote the course's own front page (index.md + index.html): orz-site's generated index stays off.
@@ -62,7 +88,7 @@ export function siteConfig(own: unknown, title: string | null, defaults: Record<
  * own files that aren't pages (the public manifest, the site settings), which
  * are read here for the title and the course's own settings.
  */
-export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<string, Uint8Array>; ownConfig: unknown; title: string | null; ownIndex: boolean; indexFallback?: string; settingsIgnored?: true } {
+export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<string, Uint8Array>; ownConfig: unknown; title: string | null; ownIndex: boolean; indexFallback?: string; nav?: SiteNav; settingsIgnored?: true } {
   const decode = (b: Uint8Array | undefined) => (b ? (JSON.parse(new TextDecoder().decode(b)) as unknown) : null);
   // The course's own site settings: invalid ones are ignored and Alembic's defaults used (SITE-TYPE-CONTRACT §5).
   let ownConfig: unknown = null;
@@ -86,7 +112,8 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
   }
   // A plain front page to fall back on if the home page's content can't be built (round 1 audit L1).
   const indexFallback = !ownIndex && manifest ? (cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()], null)) ?? undefined) : undefined;
-  return { files: out, ownConfig, title, ownIndex, ...(indexFallback ? { indexFallback } : {}), ...(settingsIgnored ? { settingsIgnored: true as const } : {}) };
+  const nav = manifest ? courseNav(manifest, [...out.keys()]) : null;
+  return { files: out, ownConfig, title, ownIndex, ...(indexFallback ? { indexFallback } : {}), ...(nav ? { nav } : {}), ...(settingsIgnored ? { settingsIgnored: true as const } : {}) };
 }
 
 /**
@@ -142,6 +169,47 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
   return lines.join("\n") + "\n";
 }
 
+/** A title or label as orz-site's `nav` takes it: one line, no control or format character, at most 200 code units. */
+const navText = (t: string): string | null => {
+  let s = t.replace(/[\p{Cc}\p{Cs}\u2028\u2029]|(?![\u200c\u200d])\p{Cf}/gu, " ").replace(/\s+/g, " ").trim();
+  if (s.length > 200) s = s.slice(0, /[\uD800-\uDBFF]/.test(s.charAt(199)) ? 199 : 200).trim();
+  return /[^\p{Z}\p{C}\p{M}]/u.test(s) ? s : null;
+};
+
+/**
+ * The course's navigation (orz-site 0.3 `nav`): title = the course title; home = the front page (`index.md`);
+ * pages = each unit's published documents in the site type's `unitLinks` order, unit by unit in the course's order,
+ * then the site documents its front page links; labels = "{unit title} · {document label}" (a site document: its
+ * label). Null when nothing is published.
+ */
+export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
+  const has = new Set(paths);
+  const doc = (id: string) => def.documents.find((d) => d.id === id);
+  const unitDocs = (def.website?.unitLinks ?? def.documents.filter((d) => d.scope === "unit").map((d) => d.id))
+    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit");
+  const list = Array.isArray(m.units) ? m.units : m.chapters;
+  const units = Array.isArray(list) ? (list as Array<{ slug?: unknown; title?: unknown }>) : [];
+  const pages: string[] = [];
+  const labels: Record<string, string> = {};
+  const push = (path: string, label: string | null) => {
+    if (!has.has(path) || pages.includes(path)) return;
+    pages.push(path);
+    if (label) labels[path] = label;
+  };
+  for (const u of units) {
+    if (typeof u.slug !== "string") continue;
+    const unitTitle = typeof u.title === "string" && u.title.trim() ? u.title : u.slug;
+    for (const d of unitDocs) push(d.path.split("{unit}").join(u.slug), navText(`${unitTitle} · ${d.label}`));
+  }
+  for (const e of (def.website?.front ?? []) as Array<{ show: string; doc?: string }>) {
+    const d = e.show === "link" && e.doc ? doc(e.doc) : undefined;
+    if (d && d.scope === "site") push(d.path, navText(d.label));
+  }
+  if (pages.length === 0) return null;
+  const title = (typeof m.title === "string" && navText(m.title)) || "Course";
+  return { title, home: has.has("index.md") ? "index.md" : null, pages, labels };
+}
+
 /** The builder as run inside the child: orz-site in this process. */
 export async function inProcessBuilder(): Promise<SiteBuilder> {
   const site = await import("orz-site/node");
@@ -159,12 +227,15 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
       let settingsIgnored = false;
       // The reader notice never stops a website: carriers that can't carry it (before 1.3) build without it.
       let readerCopy = true;
+      // Nor does the navigation bar: an orz-site or carriers that can't draw it (before 0.3 / 1.4) build without it.
+      let nav = o.nav ?? null;
       const describe = (f: { path?: string; line?: number; message: string }) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${f.message}`;
       for (let round = 0; round < MAX_BUILD_ROUNDS; round++) {
-        const config = siteConfig(own, o.title, defaults, { courseIndex: o.courseIndex === true, readerCopy });
+        const config = siteConfig(own, o.title, defaults, { courseIndex: o.courseIndex === true, readerCopy, nav });
         const r = await site.buildSite(input, config, { carriers, baseUrl: o.baseUrl, offline: true });
         if (r.ok) return { ok: true, files: r.files, errors: [], warnings: r.report.warnings.length, leftOut, settingsIgnored };
         if (readerCopy && r.report.errors.some((f) => f.code === "reader-copy-unsupported")) { readerCopy = false; round--; continue; }
+        if (nav && r.report.errors.some((f) => f.code === "nav-unsupported" || (f.target ?? "").startsWith("nav"))) { nav = null; round--; continue; }
         const atFault = [...new Set(r.report.errors.map((f) => f.path).filter((p): p is string => !!p && input.has(p)))];
         // The generated front page at fault: fall back to the plain one (without the home page and term), never none.
         if (atFault.includes("index.md") && o.indexFallback && new TextDecoder().decode(input.get("index.md")) !== o.indexFallback) {
