@@ -1,6 +1,6 @@
 # Door C v3 — the rest (force-push restore, public-repo watcher, catch-up sweep)
 
-**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes; spot-check after round 5, §13). Design source:
+**Status:** built 2026-11-13 (S1; module B1, gate G5 pending; round 3 redesign: one recorded line; round 4 and 5 fixes; spot-check after round 5, §13). O-DC1 decided and built 2026-11-21 (§3.1, migration 0103). Design source:
 `ALEMBIC-WORKSPACE-DESIGN.md` §7.3 (Door C), §8.4 #21, §9.4 (leak procedure);
 `queue-and-jobs-v3.md` §4 (undo, force-push restore). What was already live:
 webhook receiver (0048), re-fetch, own-write filter, undo of forbidden content,
@@ -23,6 +23,7 @@ does **not** do it.
 | `swept_at` | when the catch-up sweep last looked at the course |
 | `rewrites_paused_at` | when Alembic stopped putting the course back for an hour (the per-course limit, §2, G5 r5) |
 | `leak_paths`, `leak_commits`, `leak_found_at`, `leak_closed_at` | an open leak: private-space files found in the public repo, and the commits where they were seen (the first and the latest, at most 20; none when a check couldn't be finished, G5 r3 L-2) |
+| `leak_removals` (migration 0103) | the removal commits Door C made in the public repo (O-DC1, §3.1), newest first, at most 50; each recorded before its branch moves |
 
 `write_queue.held_since` (migration 0095): when a save's current wait for Door C
 began (its first hold); monitoring's save-queue age counts a held save from it.
@@ -178,9 +179,11 @@ recorded commit) is checked for private files only; anyone else's:
   where it was seen, so it closes once a clean version is checked, G5 r3 L-2). A
   sweep event whose listing was cut short (marked incomplete, L-3) is checked the
   same way: any commit under the head that touched a private folder counts. Door C opens a leak on the
-  course and raises one urgent item with the step-by-step procedure (delete the
-  files from the public copy and its earlier versions, with Alembic support's
-  help if wanted; change anything they reveal). While a leak is open,
+  course, **removes the files from the public copy's current version at once** (§3.1, owner decision
+  O-DC1), and raises one urgent item saying what happened, with the step-by-step procedure (the files
+  were removed from the current version, but its earlier versions still hold them: remove those, with
+  Alembic support's help if wanted; change anything they reveal; when the removal couldn't be done:
+  delete the files too). While a leak is open,
   **Publish stops** with that reason and **website builds wait**. The site
   build also never takes a private-space file as input (defence in depth).
 - **Closing a leak:** a later public push holding no private-space file
@@ -201,7 +204,57 @@ recorded commit) is checked for private files only; anyone else's:
   watcher only tells the owner promptly. The alternative (bring in at push
   time) would duplicate that logic and race Publish.
 - Not reverted: the design brings public edits in, it never reverts them (and
-  never rewrites the public history itself; R18, §9.4).
+  never rewrites the public history itself; R18, §9.4). The one exception is §3.1:
+  private-space files are removed from the current version (a new commit, not a rewrite).
+
+### 3.1 Removal from the current version (owner decision O-DC1, 2026-11-21)
+
+The design kept the public repo to Publish (R18). O-DC1 adds **one narrow exception**: when a
+leak is found (private-space files in the head of the pushed branch or tag, or in a commit of
+the push), Door C removes them from the public copy's current version at once, shortening the
+exposure from "until the owner acts" to seconds. History is never rewritten: earlier versions
+still hold the files, so **the leak stays open** and Publish and website builds stay paused as
+before, until a later check finds every version clean (the close rule above, unchanged).
+
+- **Only private-space files, by Alembic's App.** The write is `removePrivateFiles`
+  (github-bridge, the only GitHub code): every path must be `inPrivateSpace` and every change
+  is a deletion, checked before any network call (`NotPrivateSpaceError`, nothing written).
+  The paths are those of the branch head's tree in the private space, never anything else.
+  One commit per branch ("Remove private files from the public copy (Alembic)").
+- **Every branch, not only main (choice, recorded).** Main is the website's branch, but GitHub
+  shows every branch's files to anyone, so removing from main only would leave the same
+  exposure one click away. Branches are listed one page (100; main first); more than that:
+  the item says the removal couldn't be finished. **Tags are never moved**: a tag names one
+  fixed earlier version, and changing it would rewrite what it names; a tag holding the file
+  keeps the leak open like any earlier version.
+- **Idempotent.** A branch whose head holds no private file gets nothing (handling the same push
+  again, or after the removal landed, writes nothing; the item is raised once per head).
+- **Never fights a person editing at that moment.** The branch moves only if its head is still
+  the one the removal was built on (`commitChain`'s guarded move: re-read before, non-forced
+  update). Moved meanwhile: the new head is read and checked again (their change kept; nothing
+  written when it no longer holds a private file), at most 3 times; still moving: tried again
+  with the push (below).
+- **GitHub failing.** The client retries each call as usual. Still busy (rate limit, 5xx,
+  network) or still moving: the item says "Alembic couldn't remove them from the current version
+  yet; it keeps trying", and the push is handled again shortly as a wait, not a failure (no try
+  used up). GitHub refusing (a protected branch, no permission) or a tree listing cut short (not
+  every file seen): the item says Alembic couldn't remove them, and the steps ask the owner to
+  delete them. Handled again with another outcome, the one waiting item is replaced by the new
+  text (an answered item never comes back).
+- **Own-write recognition.** Each removal commit is recorded in `course_watch.leak_removals`
+  **before** its branch moves, so its push, by webhook or found by the sweep (with or without a
+  known pusher), is Alembic's own: checked for private files like any push, never removed
+  again, no new item (the close check runs quietly: it closes the leak only if every version is
+  clean). No loop.
+- **Publish afterwards.** Once the leak is closed, Publish's drift step sees only private-space
+  deletions since the acknowledged head; those are not projectable and never brought into the
+  course (the working repo keeps its private files).
+
+The item (no Git words): removed → "Private files were found in the public copy of this course on
+GitHub (put there by X); Alembic removed them from its current version", detail: Alembic took them
+out of the current version at once; its earlier versions still hold them, so anyone can still find
+them there: Publish and website updates stay paused until those are gone too; steps. Not removed →
+the earlier title, saying Alembic couldn't remove them (yet), with the delete step.
 
 ## 4. The catch-up sweep
 
@@ -292,6 +345,11 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
 | DC.37 | `main` set back from Alembic's lagging own commit to the line keeps and puts back that commit | `door-c-watch.sql.test.ts` |
 | DC.38 | a push on top of a rewrite keeps only pages the rewrite left as at the line; others are put back and listed | `door-c-watch.sql.test.ts` |
 | DC.39 | a rewrite taken without restore (the pause, can't be put back) is checked against the line's tree; forbidden content undone by a row judged against the current line, never superseded by Door C's own line move | `door-c-watch.sql.test.ts` |
+| DC.40 | (O-DC1) a leak is removed from the current version by one commit of Alembic's App deleting exactly the head's private-space files (nothing else changed); the removal write refuses any path outside the private space before any call; the leak stays open, the item says the files were removed and earlier versions still hold them, no Git words | `door-c-watch.sql.test.ts`, `github-bridge/remove-private.test.ts` |
+| DC.41 | (O-DC1) idempotent and no loop: the same push handled again writes nothing and raises nothing; the removal's own push (webhook, or found by the sweep without a pusher) is recognised, raises nothing, writes nothing | `door-c-watch.sql.test.ts` |
+| DC.42 | (O-DC1) every branch holding private files is cleaned, not only main; tags are never moved and keep the leak open | `door-c-watch.sql.test.ts` |
+| DC.43 | (O-DC1) a person's push at the same moment is never written over: the moved head is re-read and checked, their change kept; nothing written when it no longer holds a private file | `door-c-watch.sql.test.ts` |
+| DC.44 | (O-DC1) GitHub busy: the item says not removed yet, the push is handled again (no try used up) and the item then says removed; GitHub refusing: the item says it couldn't be removed and asks the owner to delete them | `door-c-watch.sql.test.ts` |
 
 ## 6. Decisions taken here
 
@@ -312,13 +370,14 @@ id is taken), so a failing course costs at most a few calls per 15 minutes.
   first look.
 - **Leak by place only**; fingerprint matching left to Coursewerk.
 - **Public edits reported, brought in at Publish** (§3).
+- **O-DC1 (owner, 2026-11-21):** leaked private files removed from every branch's current version
+  at once (§3.1); tags and history untouched, the leak stays open until history is clean.
 
 ## 7. Left for the owner / later
 
-- **O-DC1:** should Alembic remove a leaked private file from the public copy's
-  **current** version at once (a forward change, not a history rewrite)? The
-  design leaves the public repo to Publish only (R18) and the procedure to the
-  owner, so Door C doesn't; doing it would shorten the exposure to seconds.
+- ~~**O-DC1:** should Alembic remove a leaked private file from the public copy's
+  current version at once?~~ **Decided 2026-11-21 (owner): yes**, built as §3.1
+  (claims DC.40–DC.44, migration 0103).
 - An operator alert for an open leak (a monitoring sign) is not added; the
   owner's item says to ask Alembic support. An operator **close** action for a
   leak (G5 r3 L-2, "if cheap"): not added (needs an admin action and page); a

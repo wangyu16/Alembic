@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { CompareIncompleteError, GitHubError } from "@alembic/github-bridge";
+import { CompareIncompleteError, GitHubError, HeadMovedError } from "@alembic/github-bridge";
 import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 import { drainCourse, HeadMoved, SqlQueueStore, type QueueStore, type WorkingRepo } from "@alembic/package-ops";
 import { doorCPass, doorCSweep, LEAK_PUBLISH_REASON, MAX_RESTORE_FILES, openLeak, SWEEP_BATCH, SWEEP_BATCH_MAX, SWEEP_PER_INSTALLATION, sweepBatch, type DoorCClient, type DoorCConfig } from "../../../worker/src/door-c-loop";
@@ -35,6 +35,14 @@ class FakeRepo {
   activity: Array<{ before: string; after: string; type: string; login: string | null }> = [];
   /** GitHub refuses new tags (a 403: the App may not make them). */
   tagsRefused = false;
+  /** Branch moves by Alembic (O-DC1 removals): GitHub fails them with these errors, one each, first to last. */
+  chainFails: Error[] = [];
+  /** Runs once before the next guarded move (a person's push at that moment). */
+  race: (() => void) | null = null;
+  /** Commits made through commitChain (Alembic's own writes). */
+  written: string[] = [];
+  headOf(branch: string): string | null { return branch === "main" ? this.main : (this.branches.get(branch) ?? null); }
+  setHead(branch: string, sha: string) { if (branch === "main") this.main = sha; else this.branches.set(branch, sha); }
   /** A commit on `parent` changing `files` (null deletes); moves main unless told not to. */
   commit(parent: string | null, files: Record<string, Content | null>, moveMain = true): string {
     const tree = new Map(parent ? this.commits.get(parent)!.files : []);
@@ -74,7 +82,7 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
     async getRefSha(co, ref) {
       calls.push("getRefSha");
       const repo = r(co.repo);
-      if (ref === "heads/main") return repo.main;
+      if (ref.startsWith("heads/")) return repo.headOf(ref.slice(6));
       return ref.startsWith("tags/") ? (repo.tags.get(ref.slice(5)) ?? null) : null;
     },
     async listCommits(co, opts = {}) {
@@ -137,6 +145,28 @@ function fakeGitHub(repos: Map<string, FakeRepo>) {
       repo.tags.set(tag, sha);
     },
     async listBranchActivity(co) { calls.push("listBranchActivity"); return r(co.repo).activity; },
+    async commitChain(input) {
+      calls.push("commitChain");
+      const repo = r(input.coords.repo);
+      const branch = input.branch ?? "main";
+      const fail = repo.chainFails.shift();
+      if (fail) throw fail;
+      if (repo.headOf(branch) !== input.expectedHead) throw new HeadMovedError(input.expectedHead, repo.headOf(branch));
+      let parent = input.expectedHead;
+      const shas: string[] = [];
+      for (const step of input.steps) {
+        const files: Record<string, Content | null> = {};
+        for (const f of step.files) files[f.path] = "blobSha" in f ? repo.blobs.get(f.blobSha)! : f.content;
+        parent = repo.commit(parent, files, false);
+        shas.push(parent);
+      }
+      await input.beforeMove?.(shas);
+      const race = repo.race; repo.race = null; race?.();
+      if (repo.headOf(branch) !== input.expectedHead) throw new HeadMovedError(input.expectedHead, repo.headOf(branch));
+      repo.setHead(branch, parent);
+      repo.written.push(parent);
+      return { commitShas: shas, head: parent };
+    },
   };
   return { client, calls };
 }
@@ -361,8 +391,8 @@ describe("the public-repo watcher (door-c-v3 §3)", () => {
     let its = await items(c.id);
     expect(its.map((i) => i.dedupe_key)).toEqual([`leak:${p1}`]);
     expect(its[0]!.interrupt).toBe(true);
-    expect(its[0]!.payload.title).toBe("Private files are in the public copy of this course on GitHub (put there by mallory)");
-    expect(its[0]!.payload.detail).toMatch(/Publish and website updates are paused/);
+    expect(its[0]!.payload.title).toBe("Private files were found in the public copy of this course on GitHub (put there by mallory); Alembic removed them from its current version");
+    expect(its[0]!.payload.detail).toMatch(/Publish and website updates stay paused/);
     expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
 
     // Publish stops with the reason; the website build waits.
@@ -411,6 +441,162 @@ describe("the public-repo watcher (door-c-v3 §3)", () => {
     its = await items(c.id);
     expect(its).toHaveLength(1);
     expect((await watch(c.id))!.public_head).toBe(p2);
+  });
+});
+
+describe("owner decision O-DC1: a leak is removed from the public copy's current version at once (door-c-v3 §3)", () => {
+  const live = async (pkg: string) => (await db.query<{ dedupe_key: string; payload: { title: string; detail: string; removal?: string } }>(
+    `select dedupe_key, payload from public.needs_you where package_id = $1 and state in ('waiting', 'shown') order by created_at`, [pkg])).rows;
+  const pending = async (id: string) => (await db.query<{ processed_at: string | null; attempts: number }>(
+    `select processed_at, attempts from public.github_events where delivery_id = $1`, [id])).rows[0]!;
+
+  it("[DC.40][DC.41] one commit by Alembic deletes exactly the private files; the item says so in plain words; handled again or seen coming back, nothing more happens", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/instructor/key.md": "answers", "private/notes.md": "n", "study-guide/ch2.md": "# Two\n" });
+    const ev = await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+
+    // One removal commit on main, made through Alembic's own write, deleting only the private files.
+    expect(c.pub.written).toHaveLength(1);
+    const r = c.pub.written[0]!;
+    expect(c.pub.main).toBe(r);
+    expect(c.pub.commits.get(r)!.parent).toBe(p1);
+    expect(c.pub.diff(r)).toEqual([{ path: "private/instructor/key.md", status: "removed" }, { path: "private/notes.md", status: "removed" }]);
+    expect([...c.pub.commits.get(r)!.files.keys()].sort()).toEqual(["README.md", "study-guide/ch1.md", "study-guide/ch2.md"]);
+    expect((await db.query<{ leak_removals: string[] }>(`select leak_removals from public.course_watch where package_id = $1`, [c.id])).rows[0]!.leak_removals).toEqual([r]);
+
+    // The leak stays open (the earlier version holds them): Publish and the website stay paused.
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    let its = await live(c.id);
+    expect(its.map((i) => i.dedupe_key)).toEqual([`leak:${p1}`]);
+    expect(its[0]!.payload.removal).toBe("removed");
+    expect(its[0]!.payload.title).toBe("Private files were found in the public copy of this course on GitHub (put there by mallory); Alembic removed them from its current version");
+    expect(its[0]!.payload.detail).toMatch(/took them out of the public copy's current version at once/);
+    expect(its[0]!.payload.detail).toMatch(/earlier versions still hold them/);
+    expect(its[0]!.payload.detail).toMatch(/Publish and website updates stay paused/);
+    expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
+
+    // Handled again (a redelivery): no extra commit, no new item.
+    await db.query(`update public.github_events set processed_at = null where delivery_id = $1`, [ev]);
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await live(c.id)).map((i) => i.dedupe_key)).toEqual([`leak:${p1}`]);
+
+    // Its own removal coming back as a push (the App's): recognised, nothing said, nothing written, the leak stays open.
+    await push(c.pName, { before: p1, after: r, pusher: BOT });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await live(c.id)).map((i) => i.dedupe_key)).toEqual([`leak:${p1}`]);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await watch(c.id))!.public_head).toBe(r);
+  });
+
+  it("[DC.41] its own removal found by the sweep (no webhook, no pusher known) is recognised too", async () => {
+    await db.query(`insert into public.course_watch (package_id, swept_at) select id, now() from public.packages
+                    on conflict (package_id) do update set swept_at = now()`);
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+    const r = c.pub.written[0]!;
+    expect(c.pub.main).toBe(r);
+    await db.query(`update public.course_watch set swept_at = now() - interval '1 hour' where package_id = $1`, [c.id]);
+    await doorCSweep(cfg);
+    await doorCPass(cfg);
+    expect((await watch(c.id))!.public_head).toBe(r);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await live(c.id)).map((i) => i.dedupe_key)).toEqual([`leak:${p1}`]);
+  });
+
+  it("[DC.42] every branch is cleaned, not only main; a tag is never moved and keeps the leak open", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const m1 = c.pub.commit(c.p0, { "private/b.md": "b" }); // on main, its push not seen yet
+    const d1 = c.pub.commit(c.p0, { "private/a.md": "a", "study-guide/draft.md": "d" }, false);
+    c.pub.branches.set("draft", d1);
+    c.pub.tags.set("v1", d1);
+    await push(c.pName, { before: c.p0, after: d1, ref: "refs/heads/draft" });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(2);
+    const onMain = c.pub.main!, onDraft = c.pub.branches.get("draft")!;
+    expect(c.pub.commits.get(onMain)!.parent).toBe(m1);
+    expect(c.pub.diff(onMain)).toEqual([{ path: "private/b.md", status: "removed" }]);
+    expect(c.pub.commits.get(onDraft)!.parent).toBe(d1);
+    expect(c.pub.diff(onDraft)).toEqual([{ path: "private/a.md", status: "removed" }]);
+    expect(c.pub.commits.get(onDraft)!.files.has("study-guide/draft.md")).toBe(true);
+    expect(c.pub.tags.get("v1")).toBe(d1);
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+    expect((await live(c.id))[0]!.payload.removal).toBe("removed");
+  });
+
+  it("[DC.43] never written over a person editing at the same moment: the moved head is read again, checked, and their change kept", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    let theirs = "";
+    c.pub.race = () => { theirs = c.pub.commit(p1, { "study-guide/ch1.md": "# One, fixed meanwhile\n" }); };
+    await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    const r = c.pub.written[0]!;
+    expect(c.pub.main).toBe(r);
+    expect(c.pub.commits.get(r)!.parent).toBe(theirs); // built again on the person's head, never over it
+    expect(c.pub.diff(r)).toEqual([{ path: "private/a.md", status: "removed" }]);
+    expect((await live(c.id))[0]!.payload.removal).toBe("removed");
+
+    // The person's head no longer holds a private file: nothing written at all.
+    const d = await course();
+    await setWatch(d.id, { public_head: d.p0 });
+    const q1 = d.pub.commit(d.p0, { "private/a.md": "x" });
+    d.pub.race = () => { d.pub.commit(q1, { "private/a.md": null }); };
+    await push(d.pName, { before: d.p0, after: q1 });
+    await doorCPass(cfg);
+    expect(d.pub.written).toHaveLength(0);
+    expect((await live(d.id))[0]!.payload.removal).toBe("removed");
+  });
+
+  it("[DC.44] GitHub failing: the item says it couldn't be removed; busy → tried again (the item follows), refused → the owner deletes them", async () => {
+    const c = await course();
+    await setWatch(c.id, { public_head: c.p0 });
+    const p1 = c.pub.commit(c.p0, { "private/a.md": "x" });
+    c.pub.chainFails = [new GitHubError("Server Error", 502)];
+    const ev = await push(c.pName, { before: c.p0, after: p1 });
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(0);
+    expect(await pending(ev)).toMatchObject({ processed_at: null, attempts: 0 }); // a wait, not a failure of the push
+    let its = await live(c.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.payload.removal).toBe("retrying");
+    expect(its[0]!.payload.title).toBe("Private files are in the public copy of this course on GitHub (put there by mallory)");
+    expect(its[0]!.payload.detail).toMatch(/couldn't remove them from the current version yet; it keeps trying/);
+    expect(`${its[0]!.payload.title} ${its[0]!.payload.detail}`).not.toMatch(GIT_WORDS);
+    // Next pass: removed; the one item now says so.
+    await doorCPass(cfg);
+    expect(c.pub.written).toHaveLength(1);
+    expect((await pending(ev)).processed_at).not.toBeNull();
+    its = await live(c.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.dedupe_key).toBe(`leak:${p1}`);
+    expect(its[0]!.payload.removal).toBe("removed");
+    expect(await openLeak(cfg.sql, c.id)).toBe(true);
+
+    // Refused (a protected branch): said once, not tried again; the leak stays open.
+    const d = await course();
+    await setWatch(d.id, { public_head: d.p0 });
+    const q1 = d.pub.commit(d.p0, { "private/a.md": "x" });
+    d.pub.chainFails = [new GitHubError("Protected branch update failed", 422)];
+    const ev2 = await push(d.pName, { before: d.p0, after: q1 });
+    await doorCPass(cfg);
+    expect(d.pub.written).toHaveLength(0);
+    expect((await pending(ev2)).processed_at).not.toBeNull();
+    its = await live(d.id);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.payload.removal).toBe("failed");
+    expect(its[0]!.payload.detail).toMatch(/Alembic couldn't remove them from the current version\. /);
+    expect(its[0]!.payload.detail).toMatch(/Delete these files from the public copy/);
+    expect(await openLeak(cfg.sql, d.id)).toBe(true);
   });
 });
 
@@ -606,14 +792,15 @@ describe("gate G5 round 1 (door-c-v3 §8)", () => {
     await notDue();
     const c = await course();
     await db.query(`update public.course_watch set swept_at = null where package_id = $1`, [c.id]);
-    c.pub.commit(c.p0, { "private/instructor/key.md": "answers" });
+    const leaked = c.pub.commit(c.p0, { "private/instructor/key.md": "answers" });
     await doorCSweep(cfg);
     await doorCPass(cfg);
     expect(await openLeak(cfg.sql, c.id)).toBe(true);
     const its = await items(c.id);
     expect(its).toHaveLength(1);
-    expect(its[0]!.payload.title).toBe("Private files are in the public copy of this course on GitHub");
-    expect((await watch(c.id))!.public_head).toBe(c.pub.main);
+    expect(its[0]!.payload.title).toBe("Private files were found in the public copy of this course on GitHub; Alembic removed them from its current version");
+    expect((await watch(c.id))!.public_head).toBe(leaked);
+    expect(c.pub.written).toEqual([c.pub.main]); // removed from the current version (O-DC1)
   });
 
   it("[DC.16] a private file only in an earlier commit of a push is found; one with a name the contract refuses too", async () => {

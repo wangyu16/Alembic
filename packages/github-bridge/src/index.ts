@@ -8,6 +8,7 @@
 
 import {
   assertPathAllowedInEitherContract,
+  inPrivateSpace,
   type RepoKind,
 } from "@alembic/package-contract";
 import { GitHubClient, type RepoCoords } from "./client";
@@ -85,4 +86,45 @@ export async function commitFiles(
     ...(opts.unchangedSince !== undefined ? { unchangedSince: opts.unchangedSince } : {}),
   });
 }
+
+/** A path given to `removePrivateFiles` that isn't in the private space: nothing is written. */
+export class NotPrivateSpaceError extends Error {
+  constructor(readonly path: string) {
+    super(`refusing to remove a file outside the private space: ${path}`);
+    this.name = "NotPrivateSpaceError";
+  }
+}
+
+/**
+ * Owner decision O-DC1 (door-c-v3 §3): the ONE write to a course's public repo besides Publish. Removes private-space
+ * files (a leak) from one branch's current version by a new commit on `expectedHead` (never a history rewrite), and
+ * moves the branch only if its head is still `expectedHead` (`commitChain`'s guarded move: a person's push meanwhile
+ * throws `HeadMovedError` and nothing is moved). Every path must be `inPrivateSpace` and every change is a deletion:
+ * anything else throws `NotPrivateSpaceError` before any network call, so this can never write or delete anything
+ * else. `beforeMove` gets the new commit before the branch moves (the caller records it as its own write).
+ */
+export async function removePrivateFiles(
+  client: Pick<GitHubClient, "commitChain">,
+  input: {
+    coords: RepoCoords;
+    branch: string;
+    expectedHead: string;
+    paths: readonly string[];
+    message: string;
+    beforeMove?: (commit: string) => Promise<void>;
+  },
+): Promise<string | null> {
+  const paths = [...new Set(input.paths)];
+  for (const p of paths) if (!inPrivateSpace(p)) throw new NotPrivateSpaceError(p);
+  if (paths.length === 0) return null;
+  const { head } = await client.commitChain({
+    coords: input.coords,
+    branch: input.branch,
+    expectedHead: input.expectedHead,
+    steps: [{ message: input.message, files: paths.map((path) => ({ path, content: null })) }],
+    ...(input.beforeMove ? { beforeMove: (shas: string[]) => input.beforeMove!(shas[shas.length - 1]!) } : {}),
+  });
+  return head;
+}
+
 export * from "./working-repo";

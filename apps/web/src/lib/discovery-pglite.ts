@@ -45,7 +45,7 @@ export const MIGRATIONS_DIR = resolve(
 export const OWNER_ROLE = "supa_postgres";
 
 /** Bump when the harness's replay semantics change (invalidates the disk cache). */
-const HARNESS_VERSION = "r2-nsu-1";
+const HARNESS_VERSION = "r2-nsu-2";
 const PGLITE_VERSION = "0.5.11";
 
 // Laid down by the superuser: only what the Supabase platform itself provides.
@@ -65,6 +65,7 @@ create table auth.users (
   id uuid primary key,
   email text,
   raw_user_meta_data jsonb default '{}',
+  raw_app_meta_data jsonb default '{}', -- migration 0102 repairs NULLs in both
   banned_until timestamptz,
   -- The sign-in service's token columns and times (migration 0097 repairs NULLs in them).
   confirmation_token text, recovery_token text, email_change_token_new text, email_change text, phone_change text,
@@ -78,6 +79,7 @@ create table auth.identities (
   provider text not null,
   provider_id text not null,
   identity_data jsonb default '{}',
+  created_at timestamptz default now(), updated_at timestamptz default now(), -- migration 0102 repairs NULLs
   unique (provider, provider_id)
 );
 grant all on auth.identities to ${OWNER_ROLE};

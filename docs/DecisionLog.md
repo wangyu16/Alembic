@@ -6,7 +6,20 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-11-21 — O-DC1: a leaked private file is removed from the public copy's current version at once
 
+Owner decision. When Door C's public-repo watcher finds private-space files in a course's public repo, Alembic's App
+removes them from the current version at once (door-c-v3 §3.1): one new commit per branch, deleting only paths
+`inPrivateSpace` names (enforced in github-bridge's `removePrivateFiles`, before any call), never a history rewrite.
+This is the one write to the public repo besides Publish (R18 otherwise stands). Choices:
+
+- **Every branch, not only main**: GitHub shows every branch's files to anyone. Tags are never moved (a tag names a
+  fixed version; moving it would rewrite what it names).
+- The leak **stays open** (earlier versions still hold the files): Publish and website builds stay paused until a
+  check finds every version clean, as before. The urgent item says the files were removed from the current version
+  and that earlier versions still hold them; when removal failed it says so and asks the owner to delete them.
+- Guarded move (a person's push at the same moment is re-read and checked, never written over); GitHub busy → tried
+  again with the push; removal commits recorded before the move (migration 0103) so their own push raises nothing.
 
 ## 2026-11-17 — "Not started" is a mechanical test against the starter (G9 critic 4)
 
@@ -74,7 +87,7 @@ Spec: [specs/v3/door-c-v3.md](specs/v3/door-c-v3.md) (S1 / B1).
 | 1 | A force-push restore first keeps the lost version as a snapshot tag (`snapshot/before-github-<7 hex>`, named "Before changes made on GitHub (date)"), then writes it forward as one forced `system` row. | "History is never lost" (design §7.3) without merge commits or a new write path; the owner gets a plain name in History. |
 | 2 | The restore target is the newest of Alembic's last commit and the last head accepted from GitHub, never a head whose push was undone. | Accepted GitHub edits are kept versions too; an undone push must never come back. |
 | 3 | A leak is a private-space file in the public repo, by place only. The design's fingerprint match is not done in Alembic. | Owner ruling 2026-10-30 (public or private by place); content comparison is Coursewerk's (FD-09/FD-10, B5). |
-| 4 | The public-repo watcher reports a person's edits; Publish's existing drift step brings them in. Alembic never writes or rewrites the public repo outside Publish. | One place knows the acknowledged public head and Alembic's crashed runs (R18). Open for the owner: O-DC1, removing a leaked file from the current version at once. |
+| 4 | The public-repo watcher reports a person's edits; Publish's existing drift step brings them in. Alembic never writes or rewrites the public repo outside Publish. | One place knows the acknowledged public head and Alembic's crashed runs (R18). O-DC1 (2026-11-21, below) adds one exception: removing leaked private files from the current version. |
 | 5 | The sweep's pusher comes from GitHub's repository activity record, never Alembic's App; its first look at a course is a baseline. | The build plan's recommended option; a replay after deploy would duplicate items. |
 
 ## 2026-10-31 — Agent harness: Claude Code first, then `coursewerk-agent` on pi; Alembic harness-neutral
