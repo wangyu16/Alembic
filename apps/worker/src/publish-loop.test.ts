@@ -47,12 +47,13 @@ describe("the website config (review r2 H-A)", () => {
     expect(siteConfig({ format: 1, readerCopy: true }, "T", defaults)).not.toHaveProperty("readerCopy");
     expect(siteConfig(null, "T", withKey, { readerCopy: false })).not.toHaveProperty("readerCopy");
   });
-  it("[K1.56] with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one; with an older orz-site, or no navigation, the key is never sent", () => {
+  it("[K1.56] with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one (or opt out with nav: null); with an older orz-site, or no navigation, the key is never sent", () => {
     const nav = { title: "Chem", home: "index.md", pages: ["study-guide/gases.md"], labels: { "study-guide/gases.md": "Gases · Study guide" } };
     const withNav = { ...defaults, nav: null };
     expect(siteConfig(null, "T", withNav, { nav }).nav).toEqual(nav);
     expect(siteConfig({ format: 1 }, "T", withNav, { nav }).nav).toEqual(nav);
-    expect(siteConfig({ format: 1, nav: null }, "T", withNav, { nav }).nav).toEqual(nav);
+    // A course's own `"nav": null` is its opt-out: Alembic's navigation is not added.
+    expect(siteConfig({ format: 1, nav: null }, "T", withNav, { nav }).nav).toBeNull();
     const own = { title: "Own", pages: [] };
     expect(siteConfig({ format: 1, nav: own }, "T", withNav, { nav }).nav).toEqual(own);
     expect(siteConfig(null, "T", defaults, { nav })).not.toHaveProperty("nav");

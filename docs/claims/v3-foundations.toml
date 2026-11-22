@@ -547,11 +547,11 @@ note = "Family request notes/REQUEST-reader-edit-notice.md; the notice itself is
 
 [[claim]]
 id = "K1.56"
-claim = "A published course website has a navigation bar (owner 2026-11-21): with an orz-site that knows `nav` (0.3), the website config sends the course's navigation — title = the course title, home = the front page, pages = each unit's published documents in the site type's `unitLinks` order unit by unit, then the site documents its front page links, labels \"{unit} · {document}\" — unless the course's own settings set one; the order and words come from the site type definition and the course (FD-10), never from Alembic; with an older orz-site the key is never sent, and an orz-site or carriers that can't draw it build the site without it (never a failed website)."
+claim = "A published course website has a navigation bar (owner 2026-11-21): with an orz-site that knows `nav` (0.3), the website config sends the course's navigation — title = the course title, home = the front page, pages = each unit's published documents in the site type's `unitLinks` order unit by unit, then the site documents its front page links, labels \"{unit} · {document}\" — unless the course's own settings set one (its own `\"nav\": null` opts out); the order and words come from the site type definition and the course (FD-10), never from Alembic; with an older orz-site the key is never sent, and an orz-site or carriers that can't draw it build the site without it (never a failed website)."
 oracle = "conformance"
 bound_to = [
   "apps/worker/src/front-page.test.ts :: title = the course's; home = the front page; pages = each unit's published documents in unitLinks order, unit by unit, then the site documents the front page links; labels {unit} · {document}; another definition gives another order; nothing published, no bar",
-  "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one; with an older orz-site, or no navigation, the key is never sent",
+  "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one (or opt out with nav: null); with an older orz-site, or no navigation, the key is never sent",
 ]
 note = "Family request notes/REQUEST-orz-site-nav.md; the bar is orz-markdown 2.10.0 (FC-18 §8.2 siteNav), passed by carriers 1.4.0 and orz-site 0.3.0 (prepared on branches course-nav, not released). The retry without nav on nav-unsupported (or a nav config finding) is in inProcessBuilder; the real-substrate test waits for orz-site 0.3 in the worker's lockfile."
 

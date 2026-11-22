@@ -61,10 +61,13 @@ export function siteConfig(own: unknown, title: string | null, defaults: Record<
   return withNav(forcedConfig(own, title, defaults, o), own, defaults, o.nav ?? null);
 }
 
-/** The course's own `nav` wins; an orz-site that doesn't know the key never gets it (an unknown key would stop the build). */
+/**
+ * The course's own `nav` wins, including `"nav": null` (the course opts out of navigation); an orz-site that doesn't
+ * know the key never gets it (an unknown key would stop the build).
+ */
 function withNav(config: Record<string, unknown>, own: unknown, defaults: Record<string, unknown>, nav: SiteNav | null): Record<string, unknown> {
-  const ownNav = own && typeof own === "object" && !Array.isArray(own) ? (own as Record<string, unknown>)["nav"] : undefined;
-  if (!("nav" in defaults) || ownNav !== undefined && ownNav !== null || !nav) return config;
+  const ownSetsNav = !!own && typeof own === "object" && !Array.isArray(own) && "nav" in own;
+  if (!("nav" in defaults) || ownSetsNav || !nav) return config;
   return { ...config, nav };
 }
 
