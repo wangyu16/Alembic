@@ -19,7 +19,7 @@ const META_URL = "/__alembic-offline-meta";
  * editor is the same offline. push-sw.test.ts checks these against the installed editor packages.
  */
 const EDITOR_SCRIPTS = [
-  { url: "https://cdn.jsdelivr.net/npm/orz-markdown@2.9.0/vendor/codemirror6.js", integrity: "sha384-eDuFlngbiYwsCj2Z5MIds+967YVG/Ktti5gKYGlNS7Zvgo1FPAt2mLL5f9UQ1W1x" },
+  { url: "https://cdn.jsdelivr.net/npm/orz-markdown@2.10.0/vendor/codemirror6.js", integrity: "sha384-eDuFlngbiYwsCj2Z5MIds+967YVG/Ktti5gKYGlNS7Zvgo1FPAt2mLL5f9UQ1W1x" },
 ];
 const EDITOR_URLS = new Set(EDITOR_SCRIPTS.map((s) => s.url));
 

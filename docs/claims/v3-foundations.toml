@@ -552,8 +552,10 @@ oracle = "conformance"
 bound_to = [
   "apps/worker/src/front-page.test.ts :: title = the course's; home = the front page; pages = each unit's published documents in unitLinks order, unit by unit, then the site documents the front page links; labels {unit} · {document}; another definition gives another order; nothing published, no bar",
   "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one (or opt out with nav: null); with an older orz-site, or no navigation, the key is never sent",
+  "apps/worker/src/site-build.real.test.ts :: with the real orz-site 0.3 and 1.4 carriers, every page of a course with Alembic's course nav carries siteNav in #orz-shell: title → home, Previous / Next in the course's order",
+  "apps/worker/src/site-build.real.test.ts :: a course whose own settings opt out with nav: null builds pages with no siteNav at all",
 ]
-note = "Family request notes/REQUEST-orz-site-nav.md; the bar is orz-markdown 2.10.0 (FC-18 §8.2 siteNav), passed by carriers 1.4.0 and orz-site 0.3.0 (prepared on branches course-nav, not released). The retry without nav on nav-unsupported (or a nav config finding) is in inProcessBuilder; the real-substrate test waits for orz-site 0.3 in the worker's lockfile."
+note = "Family request notes/REQUEST-orz-site-nav.md; the bar is orz-markdown 2.10.0 (FC-18 §8.2 siteNav), passed by carriers 1.4.0 and orz-site 0.3.0 (released 2026-11-22, pinned 2026-11-22, not yet deployed). The retry without nav on nav-unsupported (or a nav config finding) is in inProcessBuilder (not unit-tested: the pinned carriers all draw it)."
 
 # ─── C6 the fetch proxy (agent-runtime-v3 §23, 2026-11-16) ───────────────────────────
 

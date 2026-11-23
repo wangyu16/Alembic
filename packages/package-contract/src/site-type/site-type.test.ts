@@ -19,7 +19,7 @@ describe("the vendored site types", () => {
   it("[K1.21] the bundle and the JSON Schema are up to date with the vendored folders", () => {
     const root = join(__dirname, "../../../..");
     expect(() => execFileSync("npx", ["tsx", "scripts/type-packages.ts", "check"], { cwd: root, stdio: "pipe" })).not.toThrow();
-  });
+  }, 60_000); // a child npx tsx: ~4 s idle, more under a full suite run (the 5 s default timed out)
 });
 
 describe("the definition's cross-field rules (contract §5 Validation)", () => {

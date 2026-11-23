@@ -1,6 +1,6 @@
 /**
- * The website build on the real substrate: orz-site 0.2.0 with the installed
- * 1.x carriers, exactly as the worker's child runs it (no fakes).
+ * The website build on the real substrate: orz-site 0.3.0 with the installed
+ * 1.x carriers (1.4.0), exactly as the worker's child runs it (no fakes).
  */
 import { describe, expect, it } from "vitest";
 import { extract as extractMd } from "orz-mdhtml";
@@ -148,3 +148,61 @@ describe("published pages are reader copies (K1.55, family D-150)", () => {
   }, 60_000);
 });
 
+describe("published pages carry the course's navigation bar (K1.56, orz-site 0.3 nav, FC-18 §8.2 siteNav)", () => {
+  /** The page's own `#orz-shell` JSON, as the file's read view reads it. */
+  const shellOf = (html: string): Record<string, unknown> | null => {
+    const m = html.match(/<script[^>]*\bid="orz-shell"[^>]*>([\s\S]*?)<\/script>/);
+    return m ? (JSON.parse(m[1]!) as Record<string, unknown>) : null;
+  };
+  const doc = (t: string) => `{{nyml\nkind: document\nformat: 1\ntitle: ${t}\n}}\n\n# ${t}\n`;
+  const course = (settings?: unknown) => {
+    const raw: Record<string, string> = {
+      "alembic.json": JSON.stringify({ title: "General Chemistry", units: [{ slug: "gases", title: "Gases" }, { slug: "intro", title: "Intro" }] }),
+      "study-guide/gases.md": doc("Gases"), "slides/gases.slides.md": upgradeText(legacyDeck).text,
+      "practice/gases.md": doc("Practice: Gases"), "study-guide/intro.md": doc("Intro"),
+      ...(settings === undefined ? {} : { "orz-site.json": JSON.stringify(settings) }),
+    };
+    return siteInputFiles(new Map(Object.entries(raw).map(([p, t]) => [p, enc(t)])));
+  };
+  const build = async (input: ReturnType<typeof siteInputFiles>) => {
+    const site = await inProcessBuilder();
+    const built = await site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: "https://x.github.io/y/", courseIndex: !input.ownIndex, ...(input.nav ? { nav: input.nav } : {}) });
+    expect(built.errors).toEqual([]);
+    expect(built.ok).toBe(true);
+    expect(built.leftOut).toEqual([]);
+    const pages = [...built.files.keys()].filter((p) => /\.(md|slides)\.html$/.test(p)).sort();
+    expect(pages).toEqual(expect.arrayContaining(["practice/gases.md.html", "slides/gases.slides.html", "study-guide/gases.md.html", "study-guide/intro.md.html"]));
+    const html = (p: string) => new TextDecoder().decode(built.files.get(p)!);
+    return { pages, html, shell: (p: string) => shellOf(html(p)) };
+  };
+
+  it("[K1.56] with the real orz-site 0.3 and 1.4 carriers, every page of a course with Alembic's course nav carries siteNav in #orz-shell: title → home, Previous / Next in the course's order", async () => {
+    const input = course();
+    expect(input.nav?.pages).toEqual(["study-guide/gases.md", "slides/gases.slides.md", "practice/gases.md", "study-guide/intro.md"]);
+    const { pages, html, shell } = await build(input);
+    expect(pages).toContain("index.md.html");
+    for (const p of pages) expect(shell(p)?.siteNav, p).toMatchObject({ title: "General Chemistry" });
+    expect(shell("index.md.html")?.siteNav).toEqual({ title: "General Chemistry", home: "index.md.html" });
+    expect(shell("study-guide/gases.md.html")?.siteNav).toEqual({ title: "General Chemistry", home: "../index.md.html", next: { href: "../slides/gases.slides.html", label: "Gases · Slides" } });
+    expect(shell("slides/gases.slides.html")?.siteNav).toEqual({
+      title: "General Chemistry", home: "../index.md.html",
+      previous: { href: "../study-guide/gases.md.html", label: "Gases · Study guide" },
+      next: { href: "../practice/gases.md.html", label: "Gases · Practice questions" },
+    });
+    expect(shell("study-guide/intro.md.html")?.siteNav).toEqual({ title: "General Chemistry", home: "../index.md.html", previous: { href: "../practice/gases.md.html", label: "Gases · Practice questions" } });
+    // The carriers' own extract reads it back too (the 1.4 FC-18 §8.2 surface).
+    expect((extractMd(html("practice/gases.md.html")) as { siteNav?: unknown } | null)?.siteNav).toEqual(shell("practice/gases.md.html")?.siteNav);
+    expect((extractSlides(html("slides/gases.slides.html")) as { siteNav?: unknown } | null)?.siteNav).toEqual(shell("slides/gases.slides.html")?.siteNav);
+  }, 60_000);
+
+  it("[K1.56] a course whose own settings opt out with nav: null builds pages with no siteNav at all", async () => {
+    const input = course({ format: 1, nav: null });
+    expect(input.nav).toBeDefined(); // Alembic still computes it; the course's own null wins
+    const { pages, shell } = await build(input);
+    for (const p of pages) {
+      const s = shell(p);
+      expect(s, p).not.toBeNull();
+      expect(s, p).not.toHaveProperty("siteNav");
+    }
+  }, 60_000);
+});

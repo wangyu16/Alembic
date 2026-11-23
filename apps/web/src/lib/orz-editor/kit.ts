@@ -5,6 +5,9 @@
  */
 import type { Editor, EditorHooks, EditorMode } from "orz-mdhtml-browser";
 
+/** FC-19 §3/§4 types, declared by the packages themselves from 1.4.0 (family D-143 fixed). */
+export type { RevealTarget, SaveStatus, SaveTone } from "orz-mdhtml-browser";
+
 export type OrzKind = "md" | "slides" | "paged";
 
 /** What Alembic uses from any of the three packages. */
@@ -29,31 +32,11 @@ export interface OrzKit {
   version: string;
 }
 
-/** The save words' colour (FC-19 2.7.0): saved green, pending neutral, unsaved amber, error red. */
-export type SaveTone = "saved" | "pending" | "unsaved" | "error";
-export interface SaveStatus { text: string; tone?: SaveTone }
+/** FC-19 hooks (with the 2.7.0 `saveStatus`), as the packages declare them. */
+export type OrzHooks = EditorHooks;
 
-/** FC-19 hooks with the 2.7.0 `saveStatus` (the packages' typings still lag at 1.3.0, family D-143; present at run time from 1.2.0). */
-export interface OrzHooks extends EditorHooks {
-  /** The words of the editor's save status. With it, the editor's Save button reads "Save now". */
-  saveStatus?(state: { dirty: boolean; saving: boolean }): SaveStatus | string | null | undefined;
-}
-
-/** A place to show: a range of the exact text, a heading's words or "#id", or { heading }. */
-export type RevealTarget = { from: number; to?: number } | string | { heading: string };
-
-/**
- * FC-19 2.4.0 and 2.7.0 additions, present at run time on all three (typings still lag at 1.3.0, family D-143);
- * optional for older kits. 2.9.0 `setWords` is declared by the packages themselves (`Editor`).
- */
-export interface OrzEditor extends Editor {
-  applyEdits?(edits: ReadonlyArray<{ from: number; to: number; insert: string }>, options?: { label?: string }): boolean;
-  flash?(ranges: ReadonlyArray<{ from: number; to: number }>, options?: { ms?: number }): void;
-  /** 2.7.0 (D-134): scroll the source to a place, put the caret there, move the preview along; null if not found. */
-  reveal?(target: RevealTarget, options?: { select?: boolean }): { from: number; to: number } | null;
-  /** 2.7.0 (D-131): ask `hooks.saveStatus` again (the host's own save state changed). */
-  refreshSaveStatus?(): void;
-}
+/** The FC-19 §4 editor (2.4.0 applyEdits/flash, 2.7.0 reveal/refreshSaveStatus, 2.9.0/2.10.0 setWords), as declared. */
+export type OrzEditor = Editor;
 
 export async function loadKit(kind: OrzKind): Promise<OrzKit> {
   switch (kind) {

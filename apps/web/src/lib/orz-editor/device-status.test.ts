@@ -61,6 +61,6 @@ describe("[family D-144] the toast after Save now", () => {
   });
   it("the workspace editor gives them through the kit's setWords right after mounting", () => {
     const src = readFileSync(join(__dirname, "embedded-editor.tsx"), "utf8");
-    expect(src).toMatch(/editor\.current = e;\s*\n\s*e\.setWords\?\.\(EDITOR_WORDS\)/);
+    expect(src).toMatch(/editor\.current = e;\s*\n\s*e\.setWords\(EDITOR_WORDS\)/);
   });
 });

@@ -52,7 +52,7 @@ describe("the demo editor's own words (G9 re-check, family D-149)", () => {
 
   it("the demo gives them to its editor through the kit's setWords, not by reaching into the editor's markup", () => {
     const src = readFileSync(join(__dirname, "../../app/try/try-app.tsx"), "utf8");
-    expect(src).toMatch(/\.setWords\?\.\(TRY_WORDS\)/);
+    expect(src).toMatch(/\.setWords\(TRY_WORDS\)/);
     expect(src).not.toMatch(/shadowRoot|orz-editor__save|labelSaveButton/);
   });
 });

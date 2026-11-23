@@ -96,14 +96,14 @@ importers:
         specifier: 16.2.9
         version: 16.2.9(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       orz-mdhtml-browser:
-        specifier: ^1.3.0
-        version: 1.3.0
+        specifier: ^1.4.0
+        version: 1.4.0
       orz-paged-browser:
-        specifier: ^1.3.0
-        version: 1.3.0
+        specifier: ^1.4.0
+        version: 1.4.0
       orz-slides-browser:
-        specifier: ^1.3.0
-        version: 1.3.0
+        specifier: ^1.4.0
+        version: 1.4.0
       react:
         specifier: 19.2.4
         version: 19.2.4
@@ -133,8 +133,8 @@ importers:
         specifier: 16.2.9
         version: 16.2.9(@typescript-eslint/parser@8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
       orz-slides:
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
@@ -169,20 +169,20 @@ importers:
         specifier: workspace:*
         version: link:../../packages/renderer
       orz-markdown:
-        specifier: 2.9.0
-        version: 2.9.0
+        specifier: 2.10.0
+        version: 2.10.0
       orz-mdhtml:
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       orz-paged:
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       orz-site:
-        specifier: 0.2.0
-        version: 0.2.0(orz-markdown@2.9.0)(orz-mdhtml@1.3.0)(orz-paged@1.3.0)(orz-slides@1.3.0)
+        specifier: 0.3.0
+        version: 0.3.0(orz-markdown@2.10.0)(orz-mdhtml@1.4.0)(orz-paged@1.4.0)(orz-slides@1.4.0)
       orz-slides:
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
@@ -264,8 +264,8 @@ importers:
   packages/package-contract:
     dependencies:
       orz-markdown:
-        specifier: ^2.9.0
-        version: 2.9.0
+        specifier: ^2.10.0
+        version: 2.10.0
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -285,8 +285,8 @@ importers:
         specifier: workspace:*
         version: link:../renderer
       orz-markdown:
-        specifier: ^2.9.0
-        version: 2.9.0
+        specifier: ^2.10.0
+        version: 2.10.0
 
   packages/renderer:
     dependencies:
@@ -297,8 +297,8 @@ importers:
         specifier: workspace:*
         version: link:../package-contract
       orz-markdown:
-        specifier: ^2.9.0
-        version: 2.9.0
+        specifier: ^2.10.0
+        version: 2.10.0
     devDependencies:
       '@types/markdown-it':
         specifier: ^14.1.2
@@ -2813,8 +2813,8 @@ packages:
   orz-markdown@1.6.0:
     resolution: {integrity: sha512-1IlbpgEm4OOljA1EFTzCF0sb0v6yKlP3JXuqB0w5jiusTroVAynNO8hGd1niaq4q0DEoFk0Q0rEmNXPrfpkB4A==}
 
-  orz-markdown@2.9.0:
-    resolution: {integrity: sha512-Ic+JXaTOB0cXuaU69oDMkqQ/db5joE88Q/oaKVjlk9ulK2nreGCbjrd+roxvloa3ZrcmEJAOlLO6coZxclFWIw==}
+  orz-markdown@2.10.0:
+    resolution: {integrity: sha512-+CNwQBk7tcuy3noNPrvfAMvZCvxQZ89uzvECB690PBmT+lKtZ5HMTJNjsWokKyACXLtRPMjtd6R2LchGfMz/fw==}
     engines: {node: '>=20.16'}
     peerDependencies:
       playwright-core: '>=1.40.0'
@@ -2822,39 +2822,39 @@ packages:
       playwright-core:
         optional: true
 
-  orz-mdhtml-browser@1.3.0:
-    resolution: {integrity: sha512-yIcfyScXkp9iKG0innFgY4vAHqN0YtzIqcHdMDKcBVpuGEV6y+WaX26Ot1PqH2dk+Y1ppDE3iPiTyrB2hnkB0w==}
+  orz-mdhtml-browser@1.4.0:
+    resolution: {integrity: sha512-9ck4fESpXPaCSLHqwR4578SDHd3WacPTr1d+PWQSy8UNB9gOy58FbG3LJpcF2TGQXzZvNKjpxBzfRMN8F4MMJg==}
 
   orz-mdhtml@0.9.0:
     resolution: {integrity: sha512-nD7sUJ5Jq+B2giecS7Ix3J36fSprHptl3gzkIOfO6TYRllyq9khU5BDNH28KES+XJLx+NW2aMcR43R08FQRpYA==}
     hasBin: true
 
-  orz-mdhtml@1.3.0:
-    resolution: {integrity: sha512-JxB4S0ss62BITSVjPl83sfrDjBioIpYQCx1oy3eRoLx/C1a3m4aA06UdS9PIDnAzj/VJjfIbHYri/2V7GlEZUA==}
+  orz-mdhtml@1.4.0:
+    resolution: {integrity: sha512-o4hDynfIn77YMGw5U0N5bXHaKIMuENS+x7zstZMqXZhQydZSLzUZlFa0YEjLt01qoeZWhKYTVv4tEQfuTjSPOA==}
     engines: {node: '>=20.16'}
     hasBin: true
 
-  orz-paged-browser@1.3.0:
-    resolution: {integrity: sha512-VoP3l8ELnmHqkgh7HHiqoqy3jLwu1jzQXN8UvYMIO0czFwU17QeFBhh5fZp8kDRuJ6sdHBbo/Rji/gE1gS9lPw==}
+  orz-paged-browser@1.4.0:
+    resolution: {integrity: sha512-47fOHXB+PijONprwOQB3VVh9j9VK+oJNUKjXRveka3FGK4OyKRLvb2raatKX1RdQK6MLPOp9ll2eEfYtB6XaaA==}
 
   orz-paged@0.7.0:
     resolution: {integrity: sha512-NGBGCv0EBpAD4z74FnnNCu82ehIMEUJmjVjNlG6alfRbwPk4TyKZkQ+PnEv/V1zWu0LgDPFzLU6In6BbHEf8dA==}
     hasBin: true
 
-  orz-paged@1.3.0:
-    resolution: {integrity: sha512-zcCQMLtiqnkFJKiylzaYMErEFabmFmiPZZZ45Mve+rFPjEbXOeCG7oiFsT7d8xpl1FVWN5ZZfJrgj3rKzu7+yA==}
+  orz-paged@1.4.0:
+    resolution: {integrity: sha512-QTXLVFhqZmdTKE6RI2Mhn1pri0/zlVMKYQ27ydscy5KT5vAJ8rC1Wwu+Bkv1SZLOhPuGgM23gGC2KHrEbwybPg==}
     engines: {node: '>=20.16'}
     hasBin: true
 
-  orz-site@0.2.0:
-    resolution: {integrity: sha512-Ut6jG2SQU2yP1fmHnM6Te11aoVNq2pv0a8OQk+L+ZsWRiwr+V7AVYt8wEC10uoAkUVRd1YrrjZtEXLAQDpKqLA==}
+  orz-site@0.3.0:
+    resolution: {integrity: sha512-+QpmLG6CNGEYbnKrIPhhHKblEiOBlsJciF7H5H3qW2fGs6h2XKgL9wdwMVYExHFC5p3UV9XD/NKUXkCe1J2hHA==}
     engines: {node: '>=20.16'}
     hasBin: true
     peerDependencies:
-      orz-markdown: ^2.9.0
-      orz-mdhtml: ^1.3.0
-      orz-paged: ^1.3.0
-      orz-slides: ^1.3.0
+      orz-markdown: ^2.10.0
+      orz-mdhtml: ^1.4.0
+      orz-paged: ^1.4.0
+      orz-slides: ^1.4.0
     peerDependenciesMeta:
       orz-mdhtml:
         optional: true
@@ -2863,15 +2863,15 @@ packages:
       orz-slides:
         optional: true
 
-  orz-slides-browser@1.3.0:
-    resolution: {integrity: sha512-k9utKr0OPVMds8petRqyuPEiw8vjrgOSXdhqlHuKe60k8jIS854PqblR7K/Xyduakd/0w+o81VNQdfX6pYzIEw==}
+  orz-slides-browser@1.4.0:
+    resolution: {integrity: sha512-FBLIpe04Jh4zxSo4EMrrXue+jJjvhnB5do3sF7ecVgF2/iOAe3oDJrkXimYdCe50mZDTKxDkPPOOZWxY5vKkbw==}
 
   orz-slides@0.8.2:
     resolution: {integrity: sha512-zG4pFlbNnxemZLDm50n6+Jq4zr5GpoU9Nb7nQTdIcp7NbLCvve47l6ycvZLB9zAqW4y96AwIi/CiSPGZJWf3Uw==}
     hasBin: true
 
-  orz-slides@1.3.0:
-    resolution: {integrity: sha512-dxAilyTuBzloo6HYLMg7xxM9dN4dt9sL8xWRQY4CPaBCUpjTPP86lD7P0WMQbqrB40Uzf3GYv+zIPnHLGDy8Lw==}
+  orz-slides@1.4.0:
+    resolution: {integrity: sha512-Hn15EfPDhPRzhmBf/b283pX0n2/AxR7efACcbLKfvz7J/JM7aIi9aE3rBULRBGY8PPzt/e9u/dYPfOqmCLsgVw==}
     engines: {node: '>=20.16'}
     hasBin: true
 
@@ -5991,7 +5991,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/markdown-it'
 
-  orz-markdown@2.9.0:
+  orz-markdown@2.10.0:
     dependencies:
       '@traptitech/markdown-it-katex': 3.6.0
       '@types/markdown-it': 14.1.2
@@ -6009,7 +6009,7 @@ snapshots:
       node-emoji: 2.2.0
       qrcode-svg: 1.1.0
 
-  orz-mdhtml-browser@1.3.0: {}
+  orz-mdhtml-browser@1.4.0: {}
 
   orz-mdhtml@0.9.0(@types/markdown-it@14.1.2):
     dependencies:
@@ -6017,13 +6017,13 @@ snapshots:
     transitivePeerDependencies:
       - '@types/markdown-it'
 
-  orz-mdhtml@1.3.0:
+  orz-mdhtml@1.4.0:
     dependencies:
-      orz-markdown: 2.9.0
+      orz-markdown: 2.10.0
     transitivePeerDependencies:
       - playwright-core
 
-  orz-paged-browser@1.3.0: {}
+  orz-paged-browser@1.4.0: {}
 
   orz-paged@0.7.0(@types/markdown-it@14.1.2):
     dependencies:
@@ -6032,21 +6032,21 @@ snapshots:
     transitivePeerDependencies:
       - '@types/markdown-it'
 
-  orz-paged@1.3.0:
+  orz-paged@1.4.0:
     dependencies:
-      orz-markdown: 2.9.0
+      orz-markdown: 2.10.0
     transitivePeerDependencies:
       - playwright-core
 
-  orz-site@0.2.0(orz-markdown@2.9.0)(orz-mdhtml@1.3.0)(orz-paged@1.3.0)(orz-slides@1.3.0):
+  orz-site@0.3.0(orz-markdown@2.10.0)(orz-mdhtml@1.4.0)(orz-paged@1.4.0)(orz-slides@1.4.0):
     dependencies:
-      orz-markdown: 2.9.0
+      orz-markdown: 2.10.0
     optionalDependencies:
-      orz-mdhtml: 1.3.0
-      orz-paged: 1.3.0
-      orz-slides: 1.3.0
+      orz-mdhtml: 1.4.0
+      orz-paged: 1.4.0
+      orz-slides: 1.4.0
 
-  orz-slides-browser@1.3.0: {}
+  orz-slides-browser@1.4.0: {}
 
   orz-slides@0.8.2(@types/markdown-it@14.1.2):
     dependencies:
@@ -6055,9 +6055,9 @@ snapshots:
     transitivePeerDependencies:
       - '@types/markdown-it'
 
-  orz-slides@1.3.0:
+  orz-slides@1.4.0:
     dependencies:
-      orz-markdown: 2.9.0
+      orz-markdown: 2.10.0
       reveal.js: 5.2.1
     transitivePeerDependencies:
       - playwright-core

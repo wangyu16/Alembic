@@ -170,7 +170,7 @@ function TryEditor({ file }: { file: File }) {
       });
       // Its Save button downloads a copy: it says so, not "Save now" (G9 re-check), and so does the toast after it
       // (FC-19 2.9.0 host words, family D-149).
-      ed.setWords?.(TRY_WORDS);
+      ed.setWords(TRY_WORDS);
     }).catch((e: Error) => setFailed(e.message));
     return () => { gone = true; ed?.destroy(); };
   }, [file]);

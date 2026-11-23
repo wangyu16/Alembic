@@ -274,7 +274,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   useEffect(() => {
     const on = () => {
       setOffline(!navigator.onLine);
-      editor.current?.refreshSaveStatus?.(); // offline / back online: the editor's save words follow at once
+      editor.current?.refreshSaveStatus(); // offline / back online: the editor's save words follow at once
       // Back online: send what waits at once, not at the next retry (round 2: the warning stayed up ~20 s).
       if (navigator.onLine && statusRef.current !== "synced") void scheduler.current?.syncNow();
     };
@@ -313,8 +313,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       const edit = diffEdit(local, m.text);
       if (!edit) return;
       quiet.current = !scheduler.current?.hasUnsynced;
-      if (e.applyEdits?.([edit], { label: "update from a co-author" })) {
-        e.flash?.([{ from: edit.from, to: edit.from + edit.insert.length }]);
+      if (e.applyEdits([edit], { label: "update from a co-author" })) {
+        e.flash([{ from: edit.from, to: edit.from + edit.insert.length }]);
       } else {
         e.setText(m.text);
       }
@@ -385,7 +385,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         else if (x.kind === "synced") failingRef.current = false;
         if (!disposed) setFailing(failingRef.current);
         if (!disposed) setStatus(x);
-        editor.current?.refreshSaveStatus?.(); // the editor's save words follow Alembic's saving (D-131)
+        editor.current?.refreshSaveStatus(); // the editor's save words follow Alembic's saving (D-131)
       },
       onSynced: (d) => {
         landedEdit = Math.max(landedEdit, editOf.get(d) ?? 0);
@@ -558,7 +558,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           }) as never,
         });
         editor.current = e;
-        e.setWords?.(EDITOR_WORDS); // the toast after Save now in Alembic's words (D-144), not the editor's "Saved."
+        e.setWords(EDITOR_WORDS); // the toast after Save now in Alembic's words (D-144), not the editor's "Saved."
         if (stranger.current) { try { e.setReadOnly(true); } catch { /* nothing is kept anyway */ } }
         setReady(true);
         e.on("change", ({ text }) => {
