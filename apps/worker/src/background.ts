@@ -10,6 +10,7 @@ import { ResendMailer } from "@alembic/notify";
 import { SCHEDULES, postgrestRpc, startSchedules, type Schedule } from "./schedules";
 import { runDigests } from "./digest-job";
 import { pushSchedule } from "./push-job";
+import { queueCompactSchedule } from "./queue-compact-job";
 import { providerFromEnv } from "@alembic/ai-assist";
 import { TRIAGE_EVERY_MS, dailyCapFromEnv, runContactTriage } from "./contact-triage-job";
 import { committerPass } from "./committer-loop";
@@ -29,6 +30,8 @@ const dbUrl = process.env["SUPABASE_URL"]?.trim();
 const dbKey = process.env["SUPABASE_SECRET_KEY"]?.trim();
 if (dbUrl && dbKey) {
   const schedules: Schedule[] = [...SCHEDULES];
+  // Finished saves keep a small stub of what they carried after a few days (write queue retention, migration 0104).
+  schedules.push(queueCompactSchedule(log));
   const resendKey = process.env["RESEND_API_KEY"]?.trim();
   const from = process.env["EMAIL_FROM"]?.trim();
   const appUrl = process.env["APP_URL"]?.trim();
