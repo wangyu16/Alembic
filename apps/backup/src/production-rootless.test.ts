@@ -135,7 +135,7 @@ beforeAll(async () => {
     copyFileSync(join(REPO, s), join(root, s));
   }
   const guard = readFileSync(join(root, "ops/production/guard.sh"), "utf8");
-  writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF=""$/m, `PRODUCTION_REF="${REF}"`));
+  writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF="[a-z]*"$/m, `PRODUCTION_REF="${REF}"`));
   // The real sources and tools for the scripts' local build step (esbuild).
   symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
   for (const a of ["gateway", "backup", "fetch-proxy"]) symlinkSync(join(REPO, "apps", a, "src"), join(root, "apps", a, "src"));

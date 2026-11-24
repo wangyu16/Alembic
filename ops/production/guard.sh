@@ -6,7 +6,7 @@
 #
 # OWNER FILLS IN: the production Supabase project's ref (the 20 letters in https://<ref>.supabase.co). It is not a
 # secret. Until it is filled in, every production script refuses.
-PRODUCTION_REF=""
+PRODUCTION_REF="jmvflrhboiflqaiolloh"
 TESTING_REF="whbhiqnzknxnaxlulqga"
 TESTING_HOST_NAME="alembic-test.orz.how"
 TESTING_SSH_KEY="$HOME/.ssh/alembic_testing_ed25519"
@@ -45,6 +45,8 @@ check_env_shape() {
   local file="$1" bad
   bad=$(grep -nvE '^[[:space:]]*(#.*)?$|^(export +)?[A-Za-z_][A-Za-z0-9_]*=' "$file" | head -1 | cut -d: -f1 || true)
   [[ -z "$bad" ]] || refuse "the env file's line $bad is not NAME=value (only settings, one per line)"
+  # A value with spaces or < > must be quoted: a shell syntax error here would stop the script with a bare parse error.
+  bash -n "$file" 2>/dev/null || refuse "the env file is not valid shell (quote values with spaces or < >, e.g. EMAIL_FROM=\"Alembic <alembic@orz.how>\")"
   bad=$(grep -oE "^(export +)?(${GUARD_VARS// /|})=" "$file" | head -1 || true)
   bad="${bad#export}"; bad="${bad// /}"
   [[ -z "$bad" ]] || refuse "the env file sets ${bad%=}, which only the guard sets"

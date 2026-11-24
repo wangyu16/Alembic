@@ -105,7 +105,7 @@ beforeAll(async () => {
     copyFileSync(join(REPO, s), join(root, s));
   }
   const guard = readFileSync(join(root, "ops/production/guard.sh"), "utf8");
-  writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF=""$/m, `PRODUCTION_REF="${REF}"`));
+  writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF="[a-z]*"$/m, `PRODUCTION_REF="${REF}"`));
   writeFileSync(join(root, "alembic-production-app.pem"), "-----BEGIN RSA PRIVATE KEY-----\nsekrit-PEM\n-----END RSA PRIVATE KEY-----\n");
   writeFileSync(join(root, "testing.env"), [`SUPABASE_URL=https://${TESTING_REF}.supabase.co`, `VM_HOST="198.51.100.4"`, "R2_BUCKET=alembic-testing",
     "R2_ACCESS_KEY_ID=testing-r2-key-id", "R2_SECRET_ACCESS_KEY='testing-r2-secret'", "INSTABOX_API_KEY=ib_testing", "INSTABOX_SANDBOX_ID=sbx-testing",
@@ -118,9 +118,14 @@ afterAll(() => { rmSync(root, { recursive: true, force: true }); });
 describe("[S6] production guard: what it refuses", () => {
   const gw = "apps/gateway/scripts/deploy-production.sh";
 
-  it("the guard in the repo is unfilled, so every production script refuses until the owner fills in PRODUCTION_REF", () => {
-    expect(readFileSync(join(REPO, "ops/production/guard.sh"), "utf8")).toMatch(/^PRODUCTION_REF=""$/m);
-    expect(sourced(join(REPO, "ops/production/guard.sh"), {})).toMatch(/refusing: PRODUCTION_REF is not filled in/);
+  it("the guard in the repo names one production project (20 letters, never testing's); an unfilled guard refuses every production script", () => {
+    const ref = /^PRODUCTION_REF="([a-z]*)"$/m.exec(readFileSync(join(REPO, "ops/production/guard.sh"), "utf8"))?.[1];
+    expect(ref).toMatch(/^[a-z]{20}$/);
+    expect(ref).not.toBe("whbhiqnzknxnaxlulqga");
+    const root = mkdtempSync(join(tmpdir(), "guard-unfilled-"));
+    mkdirSync(join(root, "ops/production"), { recursive: true });
+    writeFileSync(join(root, "ops/production/guard.sh"), readFileSync(join(REPO, "ops/production/guard.sh"), "utf8").replace(/^PRODUCTION_REF="[a-z]*"$/m, 'PRODUCTION_REF=""'));
+    expect(sourced(join(root, "ops/production/guard.sh"), {})).toMatch(/refusing: PRODUCTION_REF is not filled in/);
   });
 
   it("refuses PRODUCTION_REF set to the testing project", () => {
@@ -158,6 +163,7 @@ describe("[S6] production guard: what it refuses", () => {
     ["an env file that sets PRODUCTION_REF", "", { "export PRODUCTION_REF": REF }, /sets PRODUCTION_REF/],
     ["an env file that sets TESTING_HOST_NAME", "", { TESTING_HOST_NAME: "elsewhere.example" }, /sets TESTING_HOST_NAME/],
     ["an env file that redefines a guard function", "", { "refuse() { :; }\n#": "x" }, /line \d+ is not NAME=value/],
+    ["an unquoted value with < > (a shell syntax error)", "", { EMAIL_FROM: "Alembic <alembic@orz.how>" }, /not valid shell/],
     // M2: never testing's buckets, keys or machines (compared with those lines of the testing env file).
     ["testing's sources bucket", "", { R2_BUCKET: "alembic-testing" }, /R2_BUCKET is testing's value/],
     ["testing's R2 token", "", { R2_ACCESS_KEY_ID: "testing-r2-key-id" }, /R2_ACCESS_KEY_ID is testing's value/],
