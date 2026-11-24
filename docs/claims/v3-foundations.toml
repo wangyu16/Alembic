@@ -668,3 +668,47 @@ bound_to = [
   "apps/web/src/lib/fetch-proxy.sql.test.ts :: a starting job gets a fetch key sealed for the server, its policy assembled from data; the sandbox never sees the key; the assistant is told about `alembic fetch`",
 ]
 note = "agent-runtime-v3 §23 (C6)."
+
+# ─── Write queue retention (migration 0104; queue-and-jobs-v3 §10) ─────────
+
+[[claim]]
+id = "QR.1"
+claim = "Only finished rows past their days lose their whole payload (done after 3 days, refused and bounced after 14; failed rows only when days are given for them, which the worker doesn't); open rows, recent rows and rows an open row depends on stay whole; each call is bounded by rows and bytes (always at least one row), twice is once, and a worker run makes at most 4 calls and logs what it cleared."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: only finished rows past their days: done after 3 days, refused/bounced after 14, failed kept whole unless days are given; open, recent and depended-on rows stay whole",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a call stops at its byte budget (always at least one row), oldest first",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: bounded per call and idempotent: twice is once, and `more` says rows are still due",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: the worker's run makes at most maxCalls calls and stops when nothing more is due",
+  "packages/package-ops/src/queue-retention.test.ts :: a run makes at most maxCalls calls with the retention days, stops when nothing more is due, and logs only what it cleared",
+  "apps/worker/src/queue-compact-job.test.ts :: runs every 10 minutes, calls write_queue_compact, and logs the sizes only when it cleared something",
+]
+note = "Rows locked by another transaction are skipped (for update skip locked): PGlite has one connection, not shown there."
+
+[[claim]]
+id = "QR.2"
+claim = "The stub keeps everything readers of finished rows use: a save's file paths and the sha256 of each text (the editor's own landed version and the page's saved-at lookup answer as before), Door C's line/over/snapshot, a course operation's op (a large one its name and slug); a payload of 2 KB or less is kept whole and marked."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a save keeps each file's path and the sha256 of its text: the open editor's own-version answer and the page's saved-at lookup are unchanged",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: Door C's line, over and snapshot, and a course operation's op stay; a large op keeps its name and slug; texts of other kinds go",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a small payload is kept whole and only marked",
+  "packages/package-ops/src/queue-retention.test.ts :: the editor's own landed version comes from a stub's kept sha256, exactly as from the whole text",
+]
+
+[[claim]]
+id = "QR.3"
+claim = "A compacted row is never replayed: it can't be made queued, processing or retry again (CHECK), and the committer refuses a compacted payload without touching the store or the repo and never batches it."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a compacted row can't be made open again (CHECK), so no claim ever returns it",
+  "packages/package-ops/src/queue-retention.test.ts :: a compacted row handed to the committer is refused without touching the store or the repo, and never batched",
+]
+
+[[claim]]
+id = "QR.4"
+claim = "Only the service role can run the retention functions."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: members and anon can't call the retention functions",
+]

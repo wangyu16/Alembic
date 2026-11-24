@@ -42,6 +42,7 @@ export * from "./fetch-keys";
 export * from "./publisher";
 export * from "./sql-queue-store";
 export * from "./sync-entry";
+export * from "./queue-retention";
 export * from "./source-store";
 export * from "./publish-job";
 export * from "./publish-sql-store";

@@ -291,3 +291,53 @@ regenerated. An Edited elsewhere item names the pusher.
 **Stop rule:** round 3 found only targeted HIGHs in one new spec, each with a
 mechanical fix. These fixes are verified by the G2 closed loop (claims Q.1–Q.12
 bound to tests) rather than a fourth spec round.
+
+## 10. Retention of finished rows (2026-11-24, migration 0104)
+
+**Why.** Every row kept its whole `payload` (the texts it carried) for ever. On testing (2026-11-24) `write_queue`
+was 591 MB of a 641 MB database on the 500 MB free plan, almost all TOAST of finished rows (done change sets:
+236 rows, 550 MB). Production runs on the same plan.
+
+**What a finished row still needs** (reader inventory, every reader of `payload` and `result`):
+
+| Reader | Reads | On finished rows? | Kept by the stub |
+|---|---|---|---|
+| `committer_next` (0037/0087), `SqlQueueStore.next/nextInBatch/nextOver`, `assets/page.tsx`, `pending-status-map.ts`, `door-c-loop.ts` `pendingRestoreUnder` / `heldWithoutDoorC` | payload | no: open statuses only | — |
+| `agent-pending.ts` `someoneTyping` | `payload.files[].path` | rows created in the last 2 minutes only | paths (sync) |
+| `queue_insert` (idempotency) | `(package_id, kind, idem_key)` | yes | key untouched |
+| a dependent row (`committer_next`) | the dependency's `status` | yes | untouched; and no row an open row depends on is compacted |
+| `ownLandedVersionAction` → `ownLandedVersion` (the open editor's own landed version) | `payload.files[].text` of the person's own done sync | yes, seconds after landing (also the offline app later) | `files[].path` + `version` = sha256 of the text sent: the same answer |
+| doc page "saved at" fallback (`doc/[...path]/page.tsx`) | `payload->'files' @> [{path}]` on done syncs | yes | paths (sync) |
+| `door-c-loop.ts` `doorCKey` | `payload.line` of `system:undo:*` rows, any status | yes | `line` (small top-level values) |
+| `door-c-loop.ts` `rewriteLimit` | `payload.snapshot`, rows of the last hour | no (but kept) | `snapshot`, `over` |
+| `committer-loop.ts` `raiseBothChanged` | `payload.op` (removeChapter, slug) of done course operations | yes, any age | `op` (a large one: its `op` and `slug`) |
+| History (`history-v3.ts`), Door C own commits (`lastOwnCommits`, `door-c-loop.ts`), `course-v3.ts`, upstream (0079/0081/0082), hand-backs (0084/0086, `handout.ts`), suggestions (`sharing/page.tsx`), assistant report (`agent-endpoint.ts`), monitoring (0090–0101), `update-course-package.ts` | `status`, `result`, `last_error`, `planned_shas`, `idem_key`, `finished_at` | yes | untouched |
+
+A finished row (`done`, `refused`, `bounced`, `failed`) never becomes open again: `committer_finish`, `release` and
+`hold` change only `processing` rows; the hand-out functions only bounce `queued`/`retry` rows. So no finished payload
+is ever replayed. No admin page reads the queue's payload. **Failed rows are kept whole**: §2.4/§2.6 promise their
+text back to its author (not built yet), they are rare, and the operator is alerted about each; the function can
+compact them after `p_failed_days` days, which the worker does not pass (an owner decision once that download exists).
+
+**How.** `write_queue_compact(p_limit 25, p_done_days 3, p_ended_days 14, p_failed_days null, p_max_bytes 32 MB)`
+(service role) replaces, in one transaction, the payload of at most `p_limit` (≤ 200) rows and about `p_max_bytes` of
+stored payload (always at least one row) finished more than 3 days (done) or 14 days (refused, bounced) ago, oldest
+first, skipping rows locked elsewhere and rows an open row depends on (candidates are chosen without a lock; only the
+rows taken are locked, `for update skip locked`), with `write_queue_stub(kind, payload, at)`:
+
+- a payload of 2 KB or less: kept whole, marked `compacted: { v: 1, at, bytes, whole: true, files }`;
+- larger: every top-level value of 512 bytes or less (Door C's `line`, `over`, `snapshot`, `summary`, `harness`, …),
+  `op` (or `{ op, slug }` when larger), `files` (sync and restore rows: `[{ path, version? }]`, version = sha256 of the
+  text, none for a deletion; other kinds: `[]`), and `compacted: { v: 1, at, bytes, whole: false, files }`. A new
+  payload field that something reads on finished rows must be added to the stub (and to the table above).
+
+`write_queue.compacted_at` records it; a CHECK keeps a compacted row finished for ever (it can't be claimed, retried
+or replayed); the committer also refuses a compacted payload it were ever handed (`processRow`), and never batches
+one. Twice = once (the stub of a stub is the stub; compacted rows aren't candidates). The worker's `queue-compact`
+schedule (`apps/worker/src/queue-compact-job.ts`, every 10 minutes) calls it at most 4 times per run (while `more`;
+a failed call is tried again with half the rows), and logs rows and MB before/after. `result` is kept whole: every key of it is still read (`commits` for ever).
+
+**Space.** Postgres reuses the freed TOAST space for new rows, so the table stays near a few days' volume; giving the
+already-used space back to the plan needs one `vacuum full public.write_queue` (owner, runbook §Database size).
+
+Claims QR.1–QR.4 (`docs/claims/v3-foundations.toml`).

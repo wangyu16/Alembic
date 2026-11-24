@@ -415,6 +415,47 @@ once on a scratch project before you need it. A new project means a new ref: upd
 the auth/App URLs, then redeploy everything. Course content is on GitHub regardless; the loss window is up to 24 h of
 database-only state.
 
+## Database size (free plan: 500 MB)
+
+The database must stay well under the free plan's 500 MB. What grows: `write_queue` (every save's texts). Since
+migration 0104 the worker's `queue-compact` schedule keeps only a small stub of a finished row's payload: after 3 days
+for done rows, 14 for refused and bounced; failed rows are kept whole (queue-and-jobs-v3 §10); the log says
+`queue-compact: N finished row(s) cleared, X MB -> Y MB`. Postgres reuses the freed space for new rows, but it gives
+space already used back to the plan only with a `vacuum full`. Check the size in Supabase → Database → Database size
+(or `select pg_size_pretty(pg_database_size(current_database()));`) and per table with
+`select relname, pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by pg_total_relation_size(oid) desc limit 10;`.
+
+**Once per project, after 0104 is applied and the worker has cleared the backlog** (testing: written 2026-11-24, the
+table was 591 MB; production: at the switch, after the reset, nothing to clear but harmless):
+
+1. Apply `supabase/migrations/0104_v3_write_queue_retention.sql` (SQL editor, as every migration), then deploy the
+   worker. Its log shows `queue-compact: …` lines every 10 minutes while rows are cleared (100 rows per run at most;
+   testing's ~950 finished rows clear within about two hours). Done when this says 0:
+   ```sql
+   select count(*) from public.write_queue
+    where compacted_at is null and status in ('done', 'refused', 'bounced', 'failed')
+      and status <> 'failed' and finished_at < now() - (case status when 'done' then interval '3 days' else interval '14 days' end);
+   ```
+2. Give the space back, each statement run **on its own** (VACUUM can't run inside a transaction block), at a quiet
+   time:
+   ```sql
+   vacuum full public.write_queue;
+   ```
+   ```sql
+   analyze public.write_queue;
+   ```
+   `vacuum full` rewrites the table and holds an exclusive lock on it while it runs: saves wait (the editor keeps the
+   text and retries), nothing is lost. With the payloads cleared it copies only a few MB: seconds for ~1,000 rows.
+   It needs free space for that copy only (the live rows), not for the old 591 MB.
+3. Check the size again (above): `write_queue` should be a few MB plus the last 3 days' saves.
+
+**If the project went read-only** for being over the limit (`show default_transaction_read_only;` says `on`), the
+worker can't write and the migration can't be applied. Do the clearing yourself in the SQL editor, starting each run
+with `set session characteristics as transaction read write;` (the editor may open a new session per run): apply 0104,
+then run `select public.write_queue_compact(100, 3, 14);` again until its `more` is `false` (each call clears at most
+~32 MB; about 20 times on testing), then step 2 (with the same first line; if `vacuum full` is still refused there, follow Supabase's guide
+"Disabling read-only mode" or ask its support). Supabase lifts read-only mode once the size is under the limit.
+
 ## Tests behind this
 
 - `apps/backup/src/production-rootless.test.ts`: rootless mode. The setting (values, only from the env file,

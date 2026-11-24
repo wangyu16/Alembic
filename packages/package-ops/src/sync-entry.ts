@@ -9,6 +9,7 @@
 import { can, editActionForPath, normalizePath, sha256Hex, type Role } from "@alembic/package-contract";
 import type { RowFile } from "./course-committer";
 import type { SqlClient } from "./sql-queue-store";
+import { isCompactedStub } from "./queue-retention";
 
 export const MAX_SYNC_FILES = 50;
 export const MAX_SYNC_BYTES = 2_000_000;
@@ -74,16 +75,19 @@ export async function enqueueSync(sql: SqlClient, i: SyncInput): Promise<{ write
  * text sent is the one on top. `commit`: the commit that holds it.
  */
 export async function ownLandedVersion(
-  row: { status: string; payload: { files?: Array<{ path: string; text: string | null }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null },
+  row: { status: string; payload: { files?: Array<{ path: string; text?: string | null; version?: string }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null },
   path: string,
   onTop?: (version: string, commit: string) => Promise<boolean>,
 ): Promise<{ version: string; commit: string | null } | null> {
   if (row.status !== "done") return null;
   const sent = row.payload?.files?.find((f) => f.path === path);
-  if (!sent || typeof sent.text !== "string") return null;
+  if (!sent) return null;
+  // A row compacted after it finished (migration 0104) keeps the sha256 of each text sent instead of the text.
+  const kept = isCompactedStub(row.payload) && typeof sent.version === "string" && /^[0-9a-f]{64}$/.test(sent.version) ? sent.version : null;
+  if (typeof sent.text !== "string" && kept === null) return null;
   const outcome = row.result?.files?.find((f) => f.path === path)?.outcome;
   const commit = row.result?.at ?? row.result?.head ?? null;
-  const version = await sha256Hex(sent.text);
+  const version = typeof sent.text === "string" ? await sha256Hex(sent.text) : kept!;
   if (outcome === "landed") return { version, commit };
   if (outcome === "both-changed" && commit && onTop && (await onTop(version, commit))) return { version, commit };
   return null;

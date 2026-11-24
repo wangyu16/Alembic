@@ -12,6 +12,7 @@ import { profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, typ
 import { applyCourseOp, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
+import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -51,6 +52,11 @@ export interface RowFile {
   movedFrom?: string;
 }
 
+/**
+ * A queue row's payload. After the row finishes, write_queue_compact (migration 0104, queue-and-jobs-v3 §10) keeps only
+ * a stub: small top-level values, `op`, sync/restore file paths with each text's sha256. A new field that something
+ * reads on finished rows must be kept there too.
+ */
 export interface RowPayload {
   files: RowFile[];
   /** System rows only (Door C undo): write each file exactly as given, without the version rule. */
@@ -483,6 +489,8 @@ const UNSURE: RowResult = { status: "retry", error: "GitHub's answer was unclear
 export const MAX_ABANDONS = 8;
 
 export async function processRow(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts: ProcessOptions = {}): Promise<RowResult> {
+  // A payload compacted after its row finished (0104) is never replayed; its CHECK keeps such a row finished anyway.
+  if (isCompactedStub(row.payload)) return { status: "refused", reason: COMPACTED_REFUSAL };
   if (row.kind === "courseop") return processCourseOp(row, store, repo, opts);
   try {
     // 0. Every path must be a clean contract path (no dot segments etc.) and appear once (G2 r1 #8, r2 LOW).
@@ -1110,7 +1118,7 @@ function markAlone(ids: string[]) {
  * id) and moves keep going one at a time, as the spec's other rows do.
  */
 export function batchable(row: Pick<QueueRow, "kind" | "payload">): boolean {
-  return row.kind === "sync" && !row.payload.files.some((f) => f.blob || f.movedFrom);
+  return row.kind === "sync" && !isCompactedStub(row.payload) && !row.payload.files.some((f) => f.blob || f.movedFrom);
 }
 
 export async function drainCourse(packageId: string, holder: string, store: QueueStore, repo: WorkingRepo, limit = 50, opts: DrainOptions = {}): Promise<number> {
