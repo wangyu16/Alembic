@@ -35,7 +35,7 @@ umask 077
   env_line ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"
 } > "$OUT/gateway.env"
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - gateway.mjs gateway.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE; mkdir -p \$R/gateway \$R/gateway-data && tar -xzf - -C \$R/gateway && mv \$R/gateway/gateway.env \$R/gateway.env && chmod 600 \$R/gateway.env"
-on_vm "cd ~/$REMOTE
+on_vm "set -e; cd ~/$REMOTE
 grep -q '^  gateway:' compose.yaml || cat >> compose.yaml <<'Y'
   gateway:                      # AI gateway (C2): per-job keys, metering; holds the Anthropic key. Not published to the host.
     image: node:22-alpine
@@ -60,7 +60,8 @@ grep -q './gateway-data:/data' compose.yaml || { echo 'compose.yaml: gateway jou
 # an earlier run left there under another owner is handed over first (own).
 sed -i \"s#^    user: \\\"UIDGID\\\"#    user: \\\"\$CUSER\\\"#\" compose.yaml
 sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q \"^    user: \\\"\$CUSER\\\"\" || { echo \"compose.yaml: the gateway does not run as \$CUSER, the owner of gateway-data\"; exit 1; }
-own gateway-data && chmod 700 gateway-data
-dk compose up -d gateway >/dev/null 2>&1; dk compose restart gateway >/dev/null 2>&1; sleep 3
+own gateway-data
+chmod 700 gateway-data
+quiet dk compose up -d gateway; quiet dk compose restart gateway; sleep 3
 dk compose logs --tail 3 gateway
 dk compose exec -T web wget -qO- http://gateway:4100/health || echo 'web cannot reach the gateway (is the web deployed yet?)'"

@@ -76,14 +76,27 @@ export function checkDatabaseTarget(env: NodeJS.ProcessEnv): BackupEnv {
   return { databaseUrl, expectedRef, recipient: env["BACKUP_AGE_RECIPIENT"] ?? "" };
 }
 
-function run(cmd: string, args: string[]): Promise<void> {
+function run(cmd: string, args: string[], extraEnv: Record<string, string> = {}): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"] });
+    const p = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...extraEnv } });
     let err = "";
     p.stderr.on("data", (d: Buffer) => { err = (err + d.toString()).slice(-2000); });
     p.on("error", reject);
     p.on("close", (code) => code === 0 ? resolve() : reject(new Error(`${cmd} exited ${code}: ${err.trim().split("\n").slice(-3).join(" | ")}`)));
   });
+}
+
+/**
+ * The database address for pg_dump's command line, without its password, and the password for its environment
+ * (PGPASSWORD). A command line is readable by every user of the machine (/proc/<pid>/cmdline; production shares its
+ * machine with other services), a process's environment only by its own user and root.
+ */
+export function pgConnection(databaseUrl: string): { dbname: string; env: Record<string, string> } {
+  const u = new URL(databaseUrl);
+  let password = u.password;
+  try { password = decodeURIComponent(password); } catch { /* keep it as written */ }
+  u.password = "";
+  return { dbname: u.toString(), env: password ? { PGPASSWORD: password } : {} };
 }
 
 /** Redact passwords from a message (pg_dump repeats the address in some errors). */
@@ -148,7 +161,8 @@ export async function runBackup(env: NodeJS.ProcessEnv = process.env, now: Date 
       if (opts.keep && await store.head(key)) throw new Error(`${key} already exists; a kept copy is never overwritten (pick another name)`);
       const dump = join(work, "db.dump");
       const extra = (env["BACKUP_PG_DUMP_ARGS"] ?? "").split(/\s+/).filter(Boolean);
-      await run(env["BACKUP_PG_DUMP"] || "pg_dump", ["--format=custom", "--no-password", `--file=${dump}`, ...extra, `--dbname=${target.databaseUrl}`]);
+      const conn = pgConnection(target.databaseUrl);
+      await run(env["BACKUP_PG_DUMP"] || "pg_dump", ["--format=custom", "--no-password", `--file=${dump}`, ...extra, `--dbname=${conn.dbname}`], conn.env);
       if (statSync(dump).size === 0) throw new Error("pg_dump wrote nothing");
       await run(env["BACKUP_PG_RESTORE"] || "pg_restore", ["--list", dump]); // the dump reads back
       log(`dumped ${statSync(dump).size} bytes`);

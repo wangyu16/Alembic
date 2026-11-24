@@ -70,7 +70,7 @@ mkdir -p \$R/worker && tar -xzf - -C \$R/worker && mv \$R/worker/worker.env \$R/
 { [ ! -f \$R/agent.env ] || cat \$R/agent.env >> \$R/worker.env; }
 cd \$R/worker && if ! cmp -s package-lock.json .installed.json; then
   dk run --rm --network host --memory=512m -v \"\$PWD:/app\" -w /app node:22-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error && own node_modules && cp package-lock.json .installed.json; fi"
-on_vm "cd ~/$REMOTE
+on_vm "set -e; cd ~/$REMOTE
 grep -q '^  worker:' compose.yaml || cat >> compose.yaml <<'Y'
   worker:                       # committer + schedules, bundled off-box (apps/worker/src/background.ts)
     image: node:22-alpine
@@ -84,4 +84,4 @@ grep -q '^  worker:' compose.yaml || cat >> compose.yaml <<'Y'
     logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
     restart: unless-stopped
 Y
-dk compose up -d worker >/dev/null 2>&1; dk compose restart worker >/dev/null 2>&1; sleep 4; dk compose logs --tail 6 worker"
+quiet dk compose up -d worker; quiet dk compose restart worker; sleep 4; dk compose logs --tail 6 worker"

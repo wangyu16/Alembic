@@ -184,11 +184,13 @@ production_guard() {
 # for this very project (so a deploy can't land on a machine that wasn't set up as this production), and the Docker
 # mode the VM was set up with (~/alembic-production/.docker-mode; none = system) must be VM_DOCKER's. Then it defines
 # what the scripts use on the VM: dk (docker), sctl (systemctl), jctl (journalctl), own DIR… (hand a folder the
-# containers write to the VM user), DMODE (system|rootless) and CUSER (the user the gateway and the backup run as
+# containers write to the VM user), quiet CMD… (runs CMD silently; on failure shows its last lines and fails), DMODE (system|rootless) and CUSER (the user the gateway and the backup run as
 # inside their containers).
-#   system:   dk = sudo docker, sctl = sudo systemctl (system units), own = sudo chown, CUSER = the VM user's uid:gid.
+#   system:   dk = sudo docker, sctl = sudo systemctl (system units), own = sudo chown, CUSER = the VM user's uid:gid;
+#             refused when the user has a rootless Docker of its own (a rootless VM whose marker went missing).
 #   rootless: never sudo. DOCKER_HOST is production's own daemon (/run/user/<uid>/docker.sock), set here and nowhere
-#             else; the VM user must not be in the docker, sudo, admin, wheel or lxd group nor able to write the
+#             else; the VM user must not be in a group that is root on the machine (docker, sudo, admin, wheel, lxd,
+#             incus-admin, libvirt, disk) nor able to write the
 #             machine's Docker socket; the daemon must answer and say it is rootless. dk = docker, sctl/jctl =
 #             --user, CUSER = 0:0 (root in the user namespace, which is the VM user on the host: the bind-mounted
 #             folders are the VM user's, so container and host agree on who owns them); own chowns to 0:0 from inside
@@ -204,15 +206,18 @@ remote_guard() {
   if [[ "$mode" == rootless ]]; then
     # shellcheck disable=SC2016
     printf '%s' '[ "$(id -u)" != 0 ] || { echo "refusing: rootless production never runs as root"; exit 1; }; ' \
-      'case " $(id -nG) " in *" docker "*|*" sudo "*|*" admin "*|*" wheel "*|*" lxd "*) echo "refusing: the production user is in a group that is root on this machine ($(id -nG)); on a shared machine it must not be (ops/production/bootstrap-vm.sh)"; exit 1;; esac; ' \
+      'case " $(id -nG) " in *" docker "*|*" sudo "*|*" admin "*|*" wheel "*|*" lxd "*|*" incus-admin "*|*" libvirt "*|*" disk "*) echo "refusing: the production user is in a group that is root on this machine ($(id -nG)); on a shared machine it must not be (ops/production/bootstrap-vm.sh)"; exit 1;; esac; ' \
       '[ ! -w /var/run/docker.sock ] || { echo "refusing: the production user can use the machine'"'"'s Docker (root on the host); remove it from the docker group"; exit 1; }; ' \
       'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"; unset DOCKER_CONTEXT; ' \
+      'quiet() { __o="$("$@" 2>&1)" || { printf "%s\n" "$__o" | tail -5; return 1; }; }; ' \
       'DMODE=rootless; CUSER=0:0; dk() { command docker "$@"; }; sctl() { command systemctl --user "$@"; }; jctl() { command journalctl --user "$@"; }; ' \
       'own() { for __d in "$@"; do [ -z "$(find "$__d" ! -user "$(id -u)" -print -quit 2>&1)" ] || dk run --rm --network none --memory=128m -v "$(cd "$__d" && pwd):/d" node:22-alpine chown -R 0:0 /d || return 1; done; }; ' \
       'dk info --format "{{json .SecurityOptions}}" </dev/null 2>/dev/null | grep -q "name=rootless" || { echo "refusing: production'"'"'s rootless Docker does not answer at $DOCKER_HOST (systemctl --user status docker; ops/production/bootstrap-vm.sh)"; exit 1; }; '
   else
     # shellcheck disable=SC2016
-    printf '%s' 'DMODE=system; CUSER="$(id -u):$(id -g)"; dk() { sudo docker "$@"; }; sctl() { sudo systemctl "$@"; }; jctl() { sudo journalctl "$@"; }; ' \
+    printf '%s' '[ ! -e ~/.config/systemd/user/docker.service ] || { echo "refusing: this user runs its own rootless Docker; set VM_DOCKER=rootless in the env file"; exit 1; }; ' \
+      'quiet() { __o="$("$@" 2>&1)" || { printf "%s\n" "$__o" | tail -5; return 1; }; }; ' \
+      'DMODE=system; CUSER="$(id -u):$(id -g)"; dk() { sudo docker "$@"; }; sctl() { sudo systemctl "$@"; }; jctl() { sudo journalctl "$@"; }; ' \
       'own() { sudo chown -R "$(id -u):$(id -g)" "$@"; }; '
   fi
 }

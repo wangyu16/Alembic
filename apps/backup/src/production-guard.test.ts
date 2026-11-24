@@ -290,7 +290,7 @@ describe("[S6] per-script checks", () => {
   it("gateway (H1): runs as the owner of gateway-data on the host and hands it the folder, so the backup (same user, no capabilities) can read it", () => {
     const text = readFileSync(join(REPO, "apps/gateway/scripts/deploy-production.sh"), "utf8");
     expect(text).toMatch(/user: \\"UIDGID\\"[\s\S]*sed -i .*s#\^    user: .*UIDGID.*\\\$CUSER/);
-    expect(text).toMatch(/\nown gateway-data && chmod 700 gateway-data/);
+    expect(text).toMatch(/\nown gateway-data\nchmod 700 gateway-data\n/);
     expect(run("apps/gateway/scripts/deploy-production.sh", envText()).out).toMatch(/runs as the VM user's uid:gid/);
     // The backup service runs as the same user (CUSER, set by the VM-side guard for the Docker mode).
     expect(readFileSync(join(REPO, "apps/backup/scripts/deploy-production.sh"), "utf8")).toMatch(/user: \\"UIDGID\\"[\s\S]*s#UIDGID#\\\$CUSER#/);

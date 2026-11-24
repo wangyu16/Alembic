@@ -21,11 +21,11 @@ ALLOW="${ALLOW_SHARED_WITH_TESTING:-0}"
 if is_dry_run; then
   echo "bootstrap-vm (dry run): production $PRODUCTION_REF on $VM, Docker $VM_DOCKER"
   plan_docker_mode
-  plan "check ~/$REMOTE/.production-ref is absent or $PRODUCTION_REF, and ~/$REMOTE/.docker-mode absent or $VM_DOCKER; refuse a VM that holds a testing setup (any /home/*/alembic-testing or /root/alembic-testing, or a docker compose project named alembic-testing) unless ALLOW_SHARED_WITH_TESTING=1"
+  plan "check ~/$REMOTE/.production-ref is absent or $PRODUCTION_REF, and ~/$REMOTE/.docker-mode absent or $VM_DOCKER; refuse a VM that holds a testing setup (a /home/*/alembic-testing it can see, /root/alembic-testing with sudo, or a docker compose project named alembic-testing in the Docker it uses) unless ALLOW_SHARED_WITH_TESTING=1"
   if [[ "$VM_DOCKER" == rootless ]]; then
-    plan "check (read-only) what the owner set up as root, refuse with the missing step: $VM_USER not root and in none of the groups docker/sudo/admin/wheel/lxd, can't write /var/run/docker.sock; linger on; 65536 ids in /etc/subuid and /etc/subgid; cgroup v2 with cpu, memory, pids delegated to $VM_USER's services; an AppArmor profile allowing userns for /usr/bin/rootlesskit (when AppArmor restricts them); rootlesskit, slirp4netns, newuidmap/newgidmap, dockerd-rootless-setuptool.sh, docker compose; the user's D-Bus"
+    plan "check (read-only) what the owner set up as root, refuse with the missing step: $VM_USER not root and in none of the groups docker/sudo/admin/wheel/lxd/incus-admin/libvirt/disk, can't write /var/run/docker.sock; linger on; 65536 ids in /etc/subuid and /etc/subgid, from 100000 up, shared with no other user or account; cgroup v2 with cpu, memory, pids delegated to $VM_USER's services; an AppArmor profile allowing userns for /usr/bin/rootlesskit (when AppArmor restricts them); rootlesskit, slirp4netns, newuidmap/newgidmap, dockerd-rootless-setuptool.sh, docker compose; the user's D-Bus"
     plan "write ~/.config/docker/daemon.json if absent (json-file logs, 10m x 3) and a docker.service drop-in that keeps containers off the host's 127.0.0.1"
-    plan "dockerd-rootless-setuptool.sh install when ~/.config/systemd/user/docker.service is absent; systemctl --user enable --now docker; check the daemon is rootless and can cap memory and CPU"
+    plan "dockerd-rootless-setuptool.sh install when ~/.config/systemd/user/docker.service is absent; systemctl --user enable --now docker; check the daemon is rootless and can cap memory and CPU, and that a container can't reach the host's 127.0.0.1"
     plan "add DOCKER_HOST for interactive logins to ~/.bashrc (production's daemon for docker ps / logs)"
   else
     plan "check $VM_USER can use sudo without a password (otherwise: VM_DOCKER=rootless)"
@@ -65,15 +65,23 @@ else
   U="$(id -un)"; ID="$(id -u)"
   [ "$ID" != 0 ] || no "VM_DOCKER=rootless never runs as root (VM_USER)"
   for g in $(id -nG); do
-    case "$g" in docker|sudo|admin|wheel|lxd) no "$U is in the $g group, which is root on this machine; on a shared machine production must not be (as root: gpasswd -d $U $g)" ;; esac
+    case "$g" in docker|sudo|admin|wheel|lxd|incus-admin|libvirt|disk) no "$U is in the $g group, which is root on this machine; on a shared machine production must not be (as root: gpasswd -d $U $g)" ;; esac
   done
   [ ! -w /var/run/docker.sock ] || no "$U can use the machine's Docker (/var/run/docker.sock), which is root on this machine"
   if [ -n "$T" ] && [ "$ALLOW" != 1 ]; then no "this machine holds the testing setup:$T; production gets its own (ALLOW_SHARED_WITH_TESTING=1 for the fallback)"; fi
   [ -e "/var/lib/systemd/linger/$U" ] || no "linger is off for $U: its Docker and the backup timer would stop when it logs out (as root: loginctl enable-linger $U)"
+  # The subordinate ids: 65536 of them, above every account's uid, shared with no other user (else a container's user
+  # would be a real account, or another user's container, on the host).
   for f in /etc/subuid /etc/subgid; do
-    awk -F: -v u="$U" -v i="$ID" '($1 == u || $1 == i) && $3 + 0 >= 65536 { ok = 1 } END { exit !ok }' "$f" 2>/dev/null \
-      || no "$f gives $U no range of 65536 ids (as root: usermod --add-subuids 231072-296607 --add-subgids 231072-296607 $U, with a range no other user has)"
+    SR="$(awk -F: -v u="$U" -v i="$ID" '($1 == u || $1 == i) && $3 + 0 >= 65536 { print $2 + 0, $2 + $3; exit }' "$f" 2>/dev/null || true)"
+    [ -n "$SR" ] || no "$f gives $U no range of 65536 ids (as root: usermod --add-subuids 231072-296607 --add-subgids 231072-296607 $U, with a range no other user has)"
+    S="${SR% *}"; E="${SR#* }"
+    [ "$S" -ge 100000 ] || no "$f: $U's range starts at $S, among the accounts' ids (as root: give it one from 100000 up that no other user has)"
+    awk -F: -v u="$U" -v i="$ID" -v s="$S" -v e="$E" '$1 != u && $1 != i && $2 + 0 < e && $2 + $3 > s { bad = 1 } END { exit bad }' "$f" \
+      || no "$f: $U's range overlaps another user's (their containers and production's would share ids; as root: give $U a range of its own)"
   done
+  getent passwd | awk -F: -v s="$S" -v e="$E" '$3 >= s && $3 < e { bad = 1 } END { exit bad }' \
+    || no "/etc/subuid: $U's range covers an account's uid (as root: give it a range above every account)"
   [ -f /sys/fs/cgroup/cgroup.controllers ] || no "this machine is not on cgroup v2: the containers' memory caps would not hold"
   C="/sys/fs/cgroup/user.slice/user-$ID.slice/user@$ID.service/cgroup.controllers"
   for c in cpu memory pids; do
@@ -116,6 +124,11 @@ else
   dk info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless' || no "the Docker at $DOCKER_HOST is not rootless"
   [ "$(dk info --format '{{.MemoryLimit}} {{.CPUShares}}')" = "true true" ] || no "production's Docker can't cap memory or CPU (delegation; journalctl --user -u docker)"
   [ "$(dk info --format '{{.SwapLimit}}')" = true ] || echo "note: this Docker can't limit swap; memswap_limit is ignored, mem_limit still holds"
+  # The host's 127.0.0.1 (the other services' local ports) must be closed to the containers: a container that reaches
+  # the host's sshd through slirp4netns's 10.0.2.2 means the drop-in isn't in force.
+  if dk run --rm --memory=64m node:22-alpine node -e "const s=require('net').connect(22,'10.0.2.2');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)" >/dev/null 2>&1; then
+    no "containers reach the host's 127.0.0.1 (10.0.2.2); the docker.service drop-in $DROPIN is not in force (systemctl --user restart docker)"
+  fi
   if dk compose ls --all --quiet 2>/dev/null | grep -qx alembic-testing && [ "$ALLOW" != 1 ]; then no "this Docker holds the compose project alembic-testing"; fi
   # shellcheck disable=SC2016  # the line is for later interactive logins; $(id -u) expands there
   grep -q '# alembic: production' "$HOME/.bashrc" 2>/dev/null \
@@ -158,7 +171,8 @@ services:
     restart: unless-stopped
 Y
 touch web.env; chmod 600 web.env
-dk compose up -d tunnel >/dev/null 2>&1; sleep 3; dk compose logs --tail 3 tunnel
+dk compose up -d tunnel >/dev/null 2>&1 || no "the tunnel did not start (docker compose logs tunnel)"
+sleep 3; dk compose logs --tail 3 tunnel
 echo "production VM ready: $R (marker $REF, Docker $MODE)"
 SH
 VM_SCRIPT="${VM_SCRIPT//@REMOTE@/$REMOTE}"

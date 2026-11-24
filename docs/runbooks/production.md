@@ -147,13 +147,20 @@ subordinate ids (231072…296607).
 
 What this does and doesn't separate:
 
-- `alembic` is not in the `docker` or `sudo` group (checked before every remote command): production can't see or touch
-  the other services' containers, and its own daemon's socket is in `/run/user/1002` (mode 700): ordinary users can't
+- `alembic` is in no group that is root on the machine (`docker`, `sudo`, `admin`, `wheel`, `lxd`, `incus-admin`,
+  `libvirt`, `disk`; checked before every remote command; a sudoers rule naming `alembic` directly can't be seen from
+  there: don't make one): production can't see or touch the other services' containers, and its own daemon's socket is in `/run/user/1002` (mode 700): ordinary users can't
   reach production's containers.
 - The containers can't reach the host's `127.0.0.1` (rootlesskit's `--disable-host-loopback`, pinned by a drop-in the
   bootstrap writes): the other services' local ports (Caddy's admin API, a local Postgres) are closed to them. They can
   reach what any process of `alembic` can over the network (the internet through slirp4netns; addresses on the
-  machine's other interfaces), as before; the fetch proxy still refuses private addresses.
+  machine's other interfaces), as before; the fetch proxy still refuses private addresses. That includes Oracle's
+  instance metadata at `169.254.169.254` (any local user can read it too; it matters only for a request forgery in
+  the web or the worker, which have no address policy of their own). Optional root step to close it to production:
+  `sudo iptables -I OUTPUT -m owner --uid-owner alembic -d 169.254.169.254 -j REJECT` (slirp4netns sends as
+  `alembic`), made persistent with the machine's `iptables-persistent`.
+- The database owner's password is never on a command line there (`pg_dump` gets it in its environment), nor any
+  other secret: every env file goes over ssh's stdin, the tunnel token too.
 - **Not** separated: anyone who is root on the machine, which includes every member of the machine's `docker` group
   (`ubuntu`): they can read `/home/alembic` and production's env files. That is the owner, by design; keep the `docker`
   group to the owner's own account.
@@ -166,7 +173,7 @@ The bootstrap checks each of these (read-only) and refuses, naming the step, if 
 
 ```bash
 sudo adduser --disabled-password --gecos '' alembic          # uid 1002; not in docker or sudo; home mode 700
-sudo usermod --add-subuids 231072-296607 --add-subgids 231072-296607 alembic   # if adduser didn't add a range
+sudo usermod --add-subuids 231072-296607 --add-subgids 231072-296607 alembic   # if adduser didn't add a range (from 100000 up, no other user's, above every uid)
 sudo loginctl enable-linger alembic                           # its systemd (Docker, the backup timer) runs without a login
 sudo mkdir -p /etc/systemd/system/user@.service.d
 printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
@@ -192,11 +199,14 @@ production, and production gets a little less CPU than an equal share when the m
 
 ### What the bootstrap does as `alembic`
 
-`ops/production/bootstrap-vm.sh` (with `VM_DOCKER=rootless`): the checks above (and refuses on a machine with a testing
-setup, as before); `~/.config/docker/daemon.json` with rotated json-file logs (10 MB × 3) when there is none; the
+`ops/production/bootstrap-vm.sh` (with `VM_DOCKER=rootless`): the checks above, the subordinate id range also from
+100000 up and shared with no other user or account (and refuses on a machine with a testing setup it can see, as
+before; other users' homes are closed to `alembic`, so the Mac-side check that `VM_HOST` isn't the testing VM is what
+counts there); `~/.config/docker/daemon.json` with rotated json-file logs (10 MB × 3) when there is none; the
 drop-in `~/.config/systemd/user/docker.service.d/alembic.conf` (no host loopback); `dockerd-rootless-setuptool.sh
 install` when `~/.config/systemd/user/docker.service` isn't there yet; `systemctl --user enable --now docker`; checks
-the daemon says it is rootless and can cap memory and CPU (swap limits: a note if not); a `DOCKER_HOST` line in
+the daemon says it is rootless and can cap memory and CPU (swap limits: a note if not) and that a container can't
+reach the host's sshd through `10.0.2.2` (the host loopback is really closed); a `DOCKER_HOST` line in
 `~/.bashrc` for interactive logins; then the folder, markers, compose file and tunnel as in system mode.
 
 ### Memory and CPU
@@ -210,7 +220,7 @@ one-shot run, never restarted):
 | web | 512 MB | 256 MB | 1024 | Next.js standalone server, ~150–250 MB at rest; peaks are a course archive built or read in memory (the assistant's pull, the hand-out bundle): fits a course of roughly 100 MB of files; a bigger one slows down in swap rather than being killed. The `.next/cache` tmpfs counts against it, so it is capped at 64 MB. |
 | worker | 640 MB | 256 MB | 512 | committer, schedules, site builds (a child process, in the same cap) and up to two commits' archives at once; background work yields CPU to the web and the tunnel. |
 | gateway | 160 MB | none | 512 | a streaming relay: Node itself plus a few calls in flight. |
-| fetch proxy | 160 MB | none | 256 | Node's heap at 96 MB, reads budgeted at 64 MB (`FETCH_PROXY_MEMORY_MB=64`, `FETCH_PROXY_MAX_READS=2`): two 5 MB pages at once, or one up to ~10 MB (larger pages are cut there; testing allows 20 MB with 120 MB in 256 MB). |
+| fetch proxy | 160 MB | none | 256 | runs as `nobody`. Node's heap at 96 MB, reads budgeted at 64 MB (`FETCH_PROXY_MEMORY_MB=64`, `FETCH_PROXY_MAX_READS=2`): two 5 MB pages at once, or one up to ~10 MB (larger pages are cut there; testing allows 20 MB with 120 MB in 256 MB). |
 | tunnel | 96 MB | none | 1024 | cloudflared uses ~30–50 MB; every request passes through it. |
 | backup (nightly) | 384 MB | none | 128 | pg_dump streams to `backup-work/`, encryption and upload stream; a storage-copy object is held whole (Supabase free caps a file at 50 MB). |
 | restore drill (`--on-vm`, by hand) | 768 MB | none | — | the throwaway Postgres for the restore. |
@@ -229,8 +239,12 @@ services get none, so a leak there is killed and restarted at once instead of sp
 
 Container root (0) is `alembic` (1002) on the host; container uid *n* ≥ 1 is 231072 + *n* − 1 on the host. So:
 
-- web, worker, fetch proxy run as the image's root (node:22-alpine has no `USER`), i.e. as `alembic`: they read their
-  bind-mounted bundles, owned by `alembic`, as owner.
+- web and worker run as the image's root (node:22-alpine has no `USER`), i.e. as `alembic`: they read their
+  bind-mounted bundles, owned by `alembic`, as owner. The cost: a container escape from them lands as `alembic`, which
+  holds the env files. Running them as a non-root user (a subordinate id on the host) needs their write paths checked
+  (the web's cache tmpfs, the worker's site builds) on testing first: a follow-up, not done here.
+- the fetch proxy, which reads untrusted pages, runs as `nobody` (65534: a subordinate id on the host, not `alembic`);
+  it is read-only and writes nothing; its bundle is made world-readable inside `~/alembic-production` (mode 700).
 - the gateway and the backup run as `user: "0:0"` (rootless) instead of the VM user's uid:gid (system mode): uid 1002
   *inside* the namespace would be subordinate id 232073 on the host and couldn't write `gateway-data/` (mode 700,
   `alembic`'s). As 0:0 the gateway writes the journal (mode 600) as `alembic` on the host, and the backup (0:0, no
@@ -414,7 +428,8 @@ database-only state.
   guard variables, testing's values, an ssh alias for the testing VM, a ref only in a password), each script's dry run
   (names only, no value ever printed), the web's anon key and explicit build environment, the drill's VM guard,
   keep-now; the testing guard run for real (zsh) on fixture env files.
-- `apps/backup/src/retention.test.ts`, `backup.test.ts`: retention, the container's guard, age round trip, the
+- `apps/backup/src/retention.test.ts`, `backup.test.ts`: retention, the container's guard, age round trip, the database
+  password never on pg_dump's command line (PGPASSWORD), the
   nightly run with stand-ins (journal unreadable, stale work folders, cleanup/record failures after a good upload, no
   `backup_record`, checksum mismatch, `--keep`), the storage copy, the drill's verdict and its public/auth errors. `packages/notify/src/monitor.test.ts`, `apps/web/src/lib/backup-runs.sql.test.ts`: the signal.
 - `apps/backup/e2e/run-local.sh`: the whole pipeline on throwaway local services (Postgres with every migration,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateIdentity, identityToRecipient } from "age-encryption";
-import { checkDatabaseTarget, copyStorage, parseCli, redact, refOfDatabaseUrl, runBackup, type Recorder } from "./backup";
+import { checkDatabaseTarget, copyStorage, parseCli, pgConnection, redact, refOfDatabaseUrl, runBackup, type Recorder } from "./backup";
 import { checkRecipient, decryptFile, encryptFile, identityFromFile } from "./crypt";
 import { parseArgs, strictTableErrors, verdict } from "./restore-drill";
 import { S3Client, s3FromEnv, type BackupStore, type HeadResult, type PutResult } from "./s3";
@@ -120,7 +120,7 @@ describe("[S6] the nightly run (runBackup with a stand-in pg_dump, store and rec
   beforeAll(async () => {
     recipient = await identityToRecipient(await generateIdentity());
     dir = mkdtempSync(join(tmpdir(), "alembic-run-"));
-    writeFileSync(join(dir, "pg_dump"), `#!/bin/sh\nfor a in "$@"; do case "$a" in --file=*) printf 'PGDMP-fake-dump' > "\${a#--file=}" ;; esac; done\n`);
+    writeFileSync(join(dir, "pg_dump"), `#!/bin/sh\nprintf '%s\\n' "$*" > '${dir}/pg_dump.args'; printf '%s' "\${PGPASSWORD:-}" > '${dir}/pg_dump.pw'\nfor a in "$@"; do case "$a" in --file=*) printf 'PGDMP-fake-dump' > "\${a#--file=}" ;; esac; done\n`);
     chmodSync(join(dir, "pg_dump"), 0o755);
     env = {
       BACKUP_DATABASE_URL: url(REF), BACKUP_EXPECTED_REF: REF, BACKUP_REFUSED_REFS: TESTING, BACKUP_AGE_RECIPIENT: recipient,
@@ -144,6 +144,21 @@ describe("[S6] the nightly run (runBackup with a stand-in pg_dump, store and rec
     expect(r).toMatchObject({ key: "db/20261121T031700Z.dump.age", journal: true, warnings: [], recorded: true });
     expect(m.objects.has("journal/20261121T031700Z.jsonl.age")).toBe(true);
     expect(records).toEqual([[true, r.key, r.bytes, null]]);
+  });
+
+  it("the database password is never on pg_dump's command line (readable by every user of a shared machine): it goes in PGPASSWORD", async () => {
+    const { record, e } = fresh();
+    await runBackup(e, NOW, quiet, { store: memStore().store, record });
+    const args = readFileSync(join(dir, "pg_dump.args"), "utf8");
+    expect(args).toContain(`--dbname=postgresql://postgres.${REF}@aws-0.pooler.supabase.com:5432/postgres`);
+    expect(args).not.toMatch(/:pw@/);
+    expect(readFileSync(join(dir, "pg_dump.pw"), "utf8")).toBe("pw");
+  });
+
+  it("pgConnection: an encoded password is decoded for PGPASSWORD; parameters stay; no password, no PGPASSWORD", () => {
+    expect(pgConnection(`postgresql://postgres.${REF}:p%40ss%3Aw@h:5432/postgres?sslmode=require`))
+      .toEqual({ dbname: `postgresql://postgres.${REF}@h:5432/postgres?sslmode=require`, env: { PGPASSWORD: "p@ss:w" } });
+    expect(pgConnection("postgresql://postgres@h:5432/postgres")).toEqual({ dbname: "postgresql://postgres@h:5432/postgres", env: {} });
   });
 
   it("H1: a journal the job can't read is a warning in a good run, not a failed run", async () => {

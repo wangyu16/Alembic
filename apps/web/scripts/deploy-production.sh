@@ -100,7 +100,7 @@ web_env > "$OUT/web.env"
 on_vm "set -e; cd ~/$REMOTE
   [ \"\$(cat web.new/apps/web/.next/BUILD_ID)\" = \"$BUILD\" ] || { echo 'copy incomplete; keeping the running version'; exit 1; }
   rm -rf web.old; [ -d web ] && mv web web.old; mv web.new web
-  dk compose up -d web >/dev/null && dk compose restart web >/dev/null
+  quiet dk compose up -d web; quiet dk compose restart web
   ok=no; for i in \$(seq 1 30); do if dk compose exec -T web wget -q -O /dev/null http://127.0.0.1:3000/ 2>/dev/null; then ok=yes; break; fi; sleep 1; done
   echo \"web on VM answers: \$ok (build \$(cat web/apps/web/.next/BUILD_ID))\""
 echo "deployed $(git rev-parse --short HEAD)$(git diff --quiet || echo '+local changes') to $NEXT_PUBLIC_APP_URL"

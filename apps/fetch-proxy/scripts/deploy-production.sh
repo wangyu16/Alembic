@@ -20,7 +20,7 @@ if is_dry_run; then
   plan "bundle apps/fetch-proxy/src/index.ts -> fetch-proxy/fetch-proxy.mjs"
   plan_docker_mode
   plan "write fetch-proxy.env (mode 600): NODE_ENV PORT=4200 DATABASE_URL(<- FETCH_PROXY_DATABASE_URL, the alembic_fetch_proxy role) FETCH_PROXY_MEMORY_MB=64 FETCH_PROXY_MAX_READS=2"
-  plan "add the fetch-proxy service to compose.yaml if absent (read-only, no capabilities, mem 160m with Node's heap at 96 MB, no swap, cpu share 256, logs rotated, no published port); restart it; check web reaches it and the host doesn't"
+  plan "add the fetch-proxy service to compose.yaml if absent (user nobody, read-only, no capabilities, mem 160m with Node's heap at 96 MB, no swap, cpu share 256, logs rotated, no published port); restart it; check web reaches it and the host doesn't"
   exit 0
 fi
 
@@ -40,11 +40,12 @@ umask 077
   env_line FETCH_PROXY_MEMORY_MB 64
   env_line FETCH_PROXY_MAX_READS 2
 } > "$OUT/fetch-proxy.env"
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - fetch-proxy.mjs fetch-proxy.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE; mkdir -p \$R/fetch-proxy && tar -xzf - -C \$R/fetch-proxy && mv \$R/fetch-proxy/fetch-proxy.env \$R/fetch-proxy.env && chmod 600 \$R/fetch-proxy.env"
-on_vm "cd ~/$REMOTE
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - fetch-proxy.mjs fetch-proxy.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE; mkdir -p \$R/fetch-proxy && tar -xzf - -C \$R/fetch-proxy && mv \$R/fetch-proxy/fetch-proxy.env \$R/fetch-proxy.env && chmod 600 \$R/fetch-proxy.env && chmod 755 \$R/fetch-proxy && chmod 644 \$R/fetch-proxy/fetch-proxy.mjs"
+on_vm "set -e; cd ~/$REMOTE
 grep -q '^  fetch-proxy:' compose.yaml || cat >> compose.yaml <<'Y'
   fetch-proxy:                  # fetch proxy (C6): the assistant reads web pages through it. Not published to the host.
     image: node:22-alpine
+    user: \"65534:65534\"          # nobody: it reads untrusted pages and writes nothing (rootless: a subordinate id on the host, not the VM user)
     command: [\"node\", \"--max-old-space-size=96\", \"/app/fetch-proxy.mjs\"]
     env_file: [fetch-proxy.env]
     volumes: [\"./fetch-proxy:/app:ro\"]
@@ -58,7 +59,7 @@ grep -q '^  fetch-proxy:' compose.yaml || cat >> compose.yaml <<'Y'
     logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
     restart: unless-stopped
 Y
-dk compose up -d fetch-proxy >/dev/null 2>&1; dk compose restart fetch-proxy >/dev/null 2>&1; sleep 3
+quiet dk compose up -d fetch-proxy; quiet dk compose restart fetch-proxy; sleep 3
 dk compose logs --tail 3 fetch-proxy
 dk compose exec -T web wget -qO- http://fetch-proxy:4200/health || echo 'web cannot reach the fetch proxy (is the web deployed yet?)'
 if curl -s -m 3 -o /dev/null http://127.0.0.1:4200/health; then echo 'WARNING: the fetch proxy answers on the host'; fi"

@@ -206,7 +206,7 @@ describe("[S6 rootless] dry runs", () => {
 
   it("bootstrap lists the owner's root steps it checks", () => {
     const out = run("ops/production/bootstrap-vm.sh", envText()).out;
-    for (const w of ["docker/sudo/admin/wheel/lxd", "linger", "/etc/subuid", "delegated", "AppArmor", "rootlesskit", "dockerd-rootless-setuptool.sh install"]) expect(out).toContain(w);
+    for (const w of ["docker/sudo/admin/wheel/lxd/incus-admin/libvirt/disk", "from 100000 up, shared with no other user", "can't reach the host's 127.0.0.1", "linger", "/etc/subuid", "delegated", "AppArmor", "rootlesskit", "dockerd-rootless-setuptool.sh install"]) expect(out).toContain(w);
     expect(out).not.toMatch(/apt/);
   });
 });
@@ -234,8 +234,8 @@ describe("[S6 rootless] the VM-side guard (fake VM)", () => {
     expect(vm.sudo()).toBe("");
   });
 
-  it("rootless: refuses a user in the docker or sudo group before any docker call", () => {
-    for (const g of ["alembic docker", "alembic sudo users"]) {
+  it("rootless: refuses a user in a group that is root on the machine, before any docker call", () => {
+    for (const g of ["alembic docker", "alembic sudo users", "alembic lxd", "alembic incus-admin", "alembic libvirt", "disk alembic"]) {
       const vm = fakeVm({ mode: "rootless", groups: g });
       expect(onVm(vm, "rootless", "dk ps; echo ran")).toMatch(/refusing: the production user is in a group that is root on this machine/);
       expect(vm.docker()).toBe("");
@@ -259,6 +259,19 @@ describe("[S6 rootless] the VM-side guard (fake VM)", () => {
     expect(b.docker()).toBe("");
   });
 
+  it("system mode refuses a user that runs its own rootless Docker (a rootless VM whose marker went missing)", () => {
+    const vm = fakeVm({ mode: null });
+    mkdirSync(join(vm.home, ".config/systemd/user"), { recursive: true });
+    writeFileSync(join(vm.home, ".config/systemd/user/docker.service"), "[Service]\n");
+    expect(onVm(vm, "system", "dk ps; echo ran")).toMatch(/refusing: this user runs its own rootless Docker; set VM_DOCKER=rootless/);
+    expect(vm.sudo()).toBe("");
+  });
+
+  it("quiet: silent on success; on failure shows the command's last lines and fails (set -e stops the deploy)", () => {
+    const vm = fakeVm({ mode: "rootless" });
+    expect(onVm(vm, "rootless", "set -e; quiet echo hidden; quiet sh -c 'echo why >&2; exit 3'; echo after")).toMatch(/^why\n?$/);
+  });
+
   it("system: unchanged for a VM of its own (sudo docker, system units, the VM user's uid:gid)", () => {
     const vm = fakeVm({ mode: "system" });
     expect(onVm(vm, "system", "dk ps; echo \"cuser=$CUSER\"")).toContain(`cuser=${ME.uid}:${ME.gid}`);
@@ -267,6 +280,15 @@ describe("[S6 rootless] the VM-side guard (fake VM)", () => {
 });
 
 describe("[S6 rootless] deploys against a fake VM", () => {
+  it("the remote steps stop at the first failure (set -e) and say why (quiet), never report a half deploy as done", () => {
+    for (const a of ["gateway", "fetch-proxy", "worker"]) {
+      const t = readFileSync(join(REPO, `apps/${a}/scripts/deploy-production.sh`), "utf8");
+      expect(t, a).toMatch(new RegExp(`on_vm "set -e; cd ~/\\$REMOTE\\ngrep -q '\\^  ${a}:'`));
+      expect(t, a).toMatch(new RegExp(`quiet dk compose up -d ${a}; quiet dk compose restart ${a}`));
+    }
+    expect(readFileSync(join(REPO, "apps/gateway/scripts/deploy-production.sh"), "utf8")).toMatch(/\nown gateway-data\nchmod 700 gateway-data\n/);
+  });
+
   it("gateway: runs as 0:0 (the VM user on the host), capped and logged, through production's own Docker; no sudo, no secret on a command line", () => {
     const vm = fakeVm({ mode: "rootless" });
     const r = run("apps/gateway/scripts/deploy-production.sh", envText(), { args: [], vars: vm.vars });
@@ -289,7 +311,7 @@ describe("[S6 rootless] deploys against a fake VM", () => {
     const r = run("apps/fetch-proxy/scripts/deploy-production.sh", envText(), { args: [], vars: vm.vars });
     expect(r.code, r.out).toBe(0);
     const f = service(vm.compose(), "fetch-proxy");
-    for (const k of [/mem_limit: 160m/, /memswap_limit: 160m/, /--max-old-space-size=96/, /read_only: true/, /logging:/, /restart: unless-stopped/]) expect(f).toMatch(k);
+    for (const k of [/^    user: "65534:65534"/m, /mem_limit: 160m/, /memswap_limit: 160m/, /--max-old-space-size=96/, /read_only: true/, /cap_drop: \[ALL\]/, /logging:/, /restart: unless-stopped/]) expect(f).toMatch(k);
     const env = readFileSync(join(vm.home, "alembic-production/fetch-proxy.env"), "utf8");
     expect(env).toContain("FETCH_PROXY_MEMORY_MB=64\n");
     expect(env).toContain("FETCH_PROXY_MAX_READS=2\n");
@@ -353,7 +375,9 @@ describe("[S6 rootless] deploys against a fake VM", () => {
       for (const l of lines) expect(l, s).toMatch(/UNITS_WHERE='\[ "\$DMODE" = system \] \|\| exit 1; put\(\) \{ sudo tee|\$VM sudo docker"$/);
     }
     const g = readFileSync(join(REPO, "ops/production/guard.sh"), "utf8");
-    const rootlessPrelude = g.slice(g.indexOf('if [[ "$mode" == rootless ]]'), g.indexOf("  else\n    # shellcheck disable=SC2016\n    printf '%s' 'DMODE=system"));
+    const rootlessPrelude = g.slice(g.indexOf('if [[ "$mode" == rootless ]]'), g.indexOf("  else\n    # shellcheck disable=SC2016\n    printf '%s' '[ ! -e ~/.config/systemd/user/docker.service ]"));
+    expect(rootlessPrelude).toMatch(/DMODE=rootless/);
+    expect(rootlessPrelude).not.toMatch(/DMODE=system/);
     expect(rootlessPrelude).not.toMatch(SUDO);
     const b = readFileSync(join(REPO, "ops/production/bootstrap-vm.sh"), "utf8");
     const rootlessBoot = b.slice(b.indexOf("  # Rootless: production's own Docker daemon"), b.indexOf("umask 077; mkdir -p \"$R/web\""));
