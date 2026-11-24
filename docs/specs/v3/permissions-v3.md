@@ -190,6 +190,12 @@ the co-author also removes that collaborator through the App.
 Accounts carry over; the cut-over inserts an owner row for each remaining
 package. Built and tested on PGlite and the testing project first.
 
+> **Amended 2026-11-24 (A1, DecisionLog "A1 keeps accounts"):** no package
+> remains at the cut-over: the A1 reset keeps the accounts (`auth.*`,
+> `profiles`, the admin tables) and leaves every course row behind (in the
+> final kept dump); courses move in from their repos (A14), which creates
+> the v3 courses and their owner rows.
+
 ## 8. Review resolutions (G0 round 1)
 
 | Finding | Resolution |

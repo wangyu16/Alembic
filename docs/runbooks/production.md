@@ -319,8 +319,9 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
    `ops/production/guard.sh`, writes `~/alembic-production.env`.
 2. Scripts: built (this runbook).
 3. VM up (above), first on a temporary hostname (e.g. `alembic-next.orz.how` as the tunnel's public hostname), against
-   **a copy**: dump today's production database, restore it into a throwaway Postgres on the VM, run the A1 reset (v3
-   schema keeping accounts) on the copy to rehearse it. First backup taken, first restore drill passed (below).
+   **a copy**: restore a production backup into a throwaway Postgres on the VM and rehearse the A1 reset on it
+   (§The A1 reset → Rehearsal: `restore-drill.sh … --on-vm --then a1-reset`). First backup taken, first restore drill
+   passed (below).
    The first backup runs against the real project's **pre-v3 schema**, which has no `backup_record` yet (migration
    0101 comes with the reset): the job detects that, takes and stores the backup all the same, and only skips the
    record (the log says "not recorded: backup_record is not in this database"); the run is not failed. "Backup age"
@@ -336,7 +337,8 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
    2. **Final dump**, now that nothing changes it: `apps/backup/scripts/keep-now.sh --name old-production-final-<YYYY-MM-DD>`
       runs the installed backup job once with `--keep`: `keep/old-production-final-<date>.dump.age` in the backups
       bucket (size and checksums checked; an existing name is never overwritten; retention never touches `keep/`).
-   3. Reset the production schema keeping accounts, apply the v3 migrations (0101 included).
+   3. **The A1 reset** (§The A1 reset → At the switch): `--dry-run`, `--trial`, then the reset itself; it keeps the
+      accounts and applies every migration (0101 included) in one transaction.
    4. Deploy against the real project → GitHub App: v3 permissions, webhook URL and secret → Cloudflare:
       `alembic.orz.how` from the Vercel CNAME to the production tunnel's public hostname → smoke test: sign in, create,
       save, publish, open the site, run one assistant job (production instabox).
@@ -347,6 +349,98 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
 7. After: uptime checker on `/api/health`; the first nightly backup in R2 and "Backup age" green; monitoring emails
    reach the owner; Vercel and the Fly worker stopped (two weeks' rollback = restore the final dump + point DNS back),
    then deleted.
+
+### The A1 reset (keeping accounts)
+
+What it does (DecisionLog 2026-11-24 "A1 keeps accounts"; code `apps/backup/src/a1-reset.ts`, runner
+`ops/production/a1-reset.ts`): in **one transaction**, it checks the target, saves the kept rows (every
+`public.profiles` row, `admin_bootstrap_logins`, `admin_audit`) into temporary tables, drops every object in `public`
+(the schema itself, its grants and Supabase's default privileges stay), applies migrations 0001…0035, puts the kept rows
+back, applies 0036…the newest (each recorded in `supabase_migrations.schema_migrations` as testing's script records
+them), gives any account without a profile one, and verifies: the kept rows identical, one profile per account, every
+account readable by the sign-in service (0097/0102's repairs ran on production's old rows), every migration recorded,
+the schema's fingerprint. Any failure raises and **nothing commits**: no change to the schema, data, roles or jobs. `auth.*` is
+never dropped (sign-ins and sessions carry over); courses, documents, discovery rows, research events, AI logs and
+reports stay behind, in the final kept dump (step 5.2), and courses come back from their repos (A14).
+
+It refuses: a production run without `--confirm <PRODUCTION_REF>`, an address that isn't the production project's
+pooler user or `db.<ref>` host, the testing ref anywhere in the address; a database that already has v3 tables or v3
+migration records (a second run), an old schema whose fingerprint differs from the 0001-0035 build (unless that exact
+fingerprint is passed with `--accept-old-schema`), an extension living in `public`, objects in `public` owned by another
+role, and anything outside `public` that depends on it except the four kinds the migrations make again (the sign-up
+trigger on `auth.users`, the staging bucket's storage policies, the presence policies, the realtime publication). It
+prints names and counts, never a row's values; the address comes only from `A1_DATABASE_URL` (never argv) and is shown
+without its password.
+
+**Rehearsal** (step 3; the owner's age key on the Mac for a few minutes; nothing touches the real project): restore a
+production backup into the throwaway container on the VM and run the reset on that copy, exactly as at the switch (psql,
+one transaction). The hook marks the copy (`a1_rehearsal.marker`), prints the A1 dry run, runs the reset, prints its
+verification and checks that a second run is refused; the container is removed afterwards as always.
+
+```bash
+apps/backup/scripts/restore-drill.sh --dry-run --on-vm --then a1-reset                     # the plan; nothing sent
+apps/backup/scripts/restore-drill.sh --identity /path/to/alembic-backup.agekey --on-vm \
+  --key db/20261124T200924Z.dump.age --then a1-reset                                       # today's backup
+rm /path/to/alembic-backup.agekey
+```
+
+Read in its output: `A1 rehearsal: PASSED`; the kept counts against the live numbers; "accounts without a profile";
+the sign-in repairs (rows affected); the "left behind" tables; and the **old schema** line. If it says the old schema
+differs from the 0001-0035 build, the `+`/`-` lines list how (names only: e.g. an optional migration never applied, or a
+table made by hand; the rehearsal goes on with the copy's fingerprint): when each difference is understood, the switch
+needs `--accept-old-schema <fp>` with the fingerprint production's own `--dry-run` prints (read-only, any time). The drill part may say FAILED for "no migration record found" if production
+never recorded its migrations (applied in the SQL editor): that is expected before A1 (the reset makes the records), and
+the rehearsal's own PASSED is what counts here. On a Mac with Docker, drop `--on-vm`.
+
+**What the rehearsal does not prove:** in the container `postgres` is a superuser and the restore drops owners and
+grants, so it proves the data path (checks, kept rows, migrations, repairs, verification), not the project's
+permissions (the sign-up trigger on `auth.users`, the storage and realtime policies, a new role). The tests run the
+reset as Supabase's non-superuser owner on stand-ins; the first run against Supabase's real permissions is a `--trial`
+on the production project. Recommended, the owner's call: one **pre-window trial** at a quiet time on the live project
+(`--dry-run`, then `--trial --confirm …`): it rolls back, but while it runs (seconds) it holds locks on every table,
+`auth.users` and `storage.objects`, so requests and sign-ins of the old site wait; if the old site holds a lock longer
+than 15 s it simply fails (safe). Take the value for `--accept-old-schema`, if one is needed, from production's own
+`--dry-run` (a restore can skip objects whose extension the container lacks), not from the rehearsal.
+
+**Testing's fingerprint (read-only, any time before the window):**
+`A1_DATABASE_URL='<testing session pooler address>' npx tsx ops/production/a1-reset.ts --fingerprint` prints the v3
+schema's fingerprint of testing (definitions and grants, written with the owner as OWNER; no data); `--lines` lists
+them. Production should end up with exactly that schema: the trial below is run with `--expect-schema <testing's>`.
+
+**At the switch** (step 5.3; on the Mac in the repo's root, after the old writers are stopped and the final dump is
+kept; the production project's session pooler address, port 5432, typed into the shell's environment, never on the
+command line):
+
+```bash
+read -rs A1_DATABASE_URL && export A1_DATABASE_URL        # paste the production session pooler address, Enter
+npx tsx ops/production/a1-reset.ts --dry-run               # every check [ok]; counts as in the rehearsal; "other sessions": no old worker; pg_cron jobs
+#   if pg_cron lists alembic-discovery-drain: pause it for the window (0030/0031 schedule it again during the reset):
+#   select cron.unschedule('alembic-discovery-drain');   (SQL editor)
+npx tsx ops/production/a1-reset.ts --trial --confirm jmvflrhboiflqaiolloh --expect-schema <testing's> [--accept-old-schema <fp>]
+#   runs everything, verifies, rolls back: "A1 TRIAL PASSED", "schema fingerprint <S> = the expected one"
+npx tsx ops/production/a1-reset.ts --confirm jmvflrhboiflqaiolloh --expect-schema <S> [--accept-old-schema <fp>]
+#   the reset: "A1 DONE: committed", then a second run is refused
+unset A1_DATABASE_URL
+```
+
+If the trial's fingerprint is not testing's, nothing is committed by it anyway: run the trial again with `--lines`
+(it prints production's would-be fingerprint lines, `fp …`) and diff them with testing's `--fingerprint --lines`. A
+difference in `grant …` lines means the two projects' default privileges differ (Supabase changed its defaults between
+the projects' creation); in function bodies or columns, testing carries a migration edited in place after it ran there.
+Decide with the owner, then pass the trial's own fingerprint as `--expect-schema` for the real run (it pins the real
+run to exactly what the trial built). While the reset runs (seconds), sign-ins and token refreshes wait (the sign-up
+trigger on `auth.users` is being made again); nothing is lost.
+
+After it, as for every new project: the fetch proxy role's password (0098's OWNER STEP), a row in `credit_prices` (no
+price → every AI ask is refused, ledger-v3 §11), and pg_cron's `alembic-discovery-drain` if pg_cron is enabled
+(0030/0031 schedule it themselves when it is: check `select jobname, active from cron.job;`). The first nightly backup
+after A1 is recorded (`backup_record`, 0101).
+
+If it fails, the runner looks at the database again on a new connection and says which it is: "the old schema is
+still there, nothing was committed" (no change to the schema, data, roles or jobs; fix the cause the message names and
+run again), "the v3 schema IS there: the reset committed" (e.g. the connection broke during COMMIT: compare the counts
+of `--dry-run` with the trial's before anything else), or "UNKNOWN" (it could not connect: run `--dry-run` first). A
+rollback after a committed reset is this runbook's rollback (restore `keep/old-production-final-<date>`).
 
 ## Backups
 
@@ -391,6 +485,8 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
   `BACKUP_PG_DUMP_ARGS=--exclude-schema=<name>` and redeploy; check the first dump of the real project in step 3.
 
 ## Restore drill (before the cut-over, then monthly)
+
+(`--then a1-reset` adds the A1 rehearsal on the restored copy: §The A1 reset.)
 
 On the Mac, with the age private key in a temporary file:
 
@@ -478,6 +574,18 @@ then run `select public.write_queue_compact(100, 3, 14);` again until its `more`
 - `apps/backup/e2e/run-local.sh`: the whole pipeline on throwaway local services (Postgres with every migration,
   MinIO for R2, a throwaway age key): backup → checksums → retention → record → a kept copy of a database without
   `backup_record` → `age -d` → restore drill → PASSED.
+- `apps/backup/src/a1-reset.sql.test.ts` (PGlite, Supabase's non-superuser owner): the A1 reset on an old production
+  built from 0001..0035 with accounts (a banned one, one without a profile, the odd auth rows 0097/0102 repair) and course
+  data: the dry run (counts, names, no value), the schema afterwards equal to a fresh build of every migration (full
+  fingerprint), kept rows identical, the repairs, a new sign-up's profile, a second run refused; refusals (production
+  mode off Supabase, no marker, an old schema that differs until its fingerprint is accepted, v3 migration records, an
+  unknown object depending on `public`), atomicity (a failing v3 migration, a wrong expected fingerprint, a migration
+  that changes the session: the old database unchanged), a trial rolled back; the runner's address guard and CLI; the
+  expected old schema regenerated with `A1_WRITE_EXPECTED=1`.
+- `apps/backup/e2e/a1-local.sh` (Postgres 17, `E2E_BIN=…`): the old production dumped, encrypted and put through the
+  real restore drill with `--then a1-reset` (psql through the docker stand-in), then `ops/production/a1-reset.ts`
+  itself (`--dry-run`, `--trial`, the reset, a second run refused) as the non-superuser owner, the result equal to a
+  fresh build and the accounts kept.
 - Lint: `shellcheck -x -P SCRIPTDIR -e SC2218 ops/production/*.sh ops/testing/guard.sh apps/*/scripts/deploy-production.sh apps/backup/scripts/*.sh`
   (SC2218 is a false positive of shellcheck 0.11 here); the bootstrap's VM script (the `SH` heredoc) separately with
   `shellcheck -s bash`.

@@ -12,16 +12,21 @@
  * Docker.
  *
  *   node restore-drill.mjs --identity ~/keys/alembic-backup.agekey [--key db/….dump.age | --file x.dump.age]
- *                          [--max-age-hours 26] [--image postgres:17-alpine]
+ *                          [--max-age-hours 26] [--image postgres:17-alpine] [--then a1-reset]
+ * --then a1-reset: the A1 rehearsal (runbook §The switch) on the restored copy before the container is removed: the
+ * copy is marked (a1_rehearsal.marker), the A1 dry run printed, the reset run through psql in one transaction exactly
+ * as it will run at the switch, its verification printed, and a second run must be refused. Needs A1_MIGRATIONS_DIR
+ * (restore-drill.sh sets it). Passes only when the drill and the rehearsal both pass.
  * Exit code: 0 passed, 1 failed: the restore didn't run, a required table is missing, auth.users or profiles has no
  * rows, a public/auth table failed to restore, no migration record, or the backup is older than --max-age-hours (not
  * checked for a kept copy, keep/…).
  */
 import { spawn } from "node:child_process";
-import { createReadStream, mkdtempSync, rmSync, statSync } from "node:fs";
+import { createReadStream, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { EXPECTED_OLD_HASH, plan as a1Plan, readMigrations, reset as a1Reset, type A1Db } from "./a1-reset";
 import { decryptFile, identityFromFile } from "./crypt";
 import { dateOfStamp, newestDbKey, stampOfKey } from "./retention";
 import { S3Client, s3FromEnv } from "./s3";
@@ -61,7 +66,11 @@ export const SUPABASE_ROLES = ["anon", "authenticated", "service_role", "authent
   "supabase_storage_admin", "supabase_realtime_admin", "supabase_replication_admin", "supabase_read_only_user", "dashboard_user",
   "pgbouncer", "alembic_fetch_proxy"] as const;
 
-export interface DrillArgs { identity: string; key?: string; file?: string; maxAgeHours: number; image: string }
+export interface DrillArgs {
+  identity: string; key?: string; file?: string; maxAgeHours: number; image: string;
+  /** "a1-reset": rehearse the A1 reset on the restored copy (migrations from migrationsDir). */
+  then?: "a1-reset"; migrationsDir?: string;
+}
 
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): DrillArgs {
   const get = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -69,7 +78,12 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   if (!identity) throw new Error("--identity <age key file> (or BACKUP_AGE_IDENTITY_FILE) is required");
   const maxAgeHours = Number(get("--max-age-hours") ?? 26);
   if (!Number.isFinite(maxAgeHours) || maxAgeHours <= 0) throw new Error("--max-age-hours must be a positive number");
-  return { identity, key: get("--key"), file: get("--file"), maxAgeHours, image: get("--image") ?? env["DRILL_PG_IMAGE"] ?? "postgres:17-alpine" };
+  const then = get("--then");
+  if (then !== undefined && then !== "a1-reset") throw new Error("--then takes only a1-reset");
+  const migrationsDir = env["A1_MIGRATIONS_DIR"];
+  if (then && !migrationsDir) throw new Error("--then a1-reset needs A1_MIGRATIONS_DIR (restore-drill.sh sets it)");
+  return { identity, key: get("--key"), file: get("--file"), maxAgeHours, image: get("--image") ?? env["DRILL_PG_IMAGE"] ?? "postgres:17-alpine",
+    ...(then ? { then, migrationsDir } : {}) };
 }
 
 interface Out { code: number; stdout: string; stderr: string }
@@ -113,6 +127,72 @@ export function verdict(f: {
   else if (f.ageHours === null) reasons.push("the backup's time is unknown");
   else if (f.ageHours > f.maxAgeHours) reasons.push(`the backup is ${f.ageHours.toFixed(1)} h old (limit ${f.maxAgeHours} h)`);
   return { pass: reasons.length === 0, reasons };
+}
+
+/** The first ERROR line(s) of psql's stderr (no data: the statement's text is not repeated). */
+function psqlError(stderr: string): string {
+  const errs = stderr.split("\n").filter((l) => /(ERROR|FATAL):/.test(l)).map((l) => l.replace(/^.*?(ERROR|FATAL):\s*/, "").slice(0, 300));
+  return errs.length ? errs.slice(0, 3).join(" | ") : "psql failed (no ERROR line; its other lines are not shown: they can hold row values)";
+}
+
+/** A1Db through psql in the throwaway container (every text over stdin, from a file in the drill's private folder). */
+export function psqlDb(name: string, dir: string): A1Db {
+  let k = 0;
+  const run = async (text: string) => {
+    const f = join(dir, `a1-${++k}.sql`);
+    writeFileSync(f, text, { mode: 0o600 });
+    try {
+      const r = await docker(["exec", "-i", name, "psql", "-U", "postgres", "--dbname=postgres", "-qAt", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "-"], f);
+      if (r.code !== 0) throw new Error(psqlError(r.stderr));
+      return r.stdout;
+    } finally {
+      rmSync(f, { force: true });
+    }
+  };
+  return {
+    async rows(q) {
+      const out = await run(`set transaction read only;\nset local search_path = '';\nselect coalesce(pg_catalog.json_agg(a1_rows), '[]'::json) from (\n${q}\n) a1_rows;\n`);
+      return JSON.parse(out.trim() || "[]") as Record<string, unknown>[];
+    },
+    async runProgram(program, commit, inspect) {
+      const tail = inspect ? `\nset local search_path = '';\nselect 'A1-INSPECT|' || line from (\n${inspect}\n) a1_inspect;\n` : "";
+      const out = await run(`${program}${tail}${commit ? "" : "\nrollback;\n"}`);
+      return out.split("\n").map((l) => l.trim()).filter(Boolean);
+    },
+  };
+}
+
+/** The A1 rehearsal on the restored copy (--then a1-reset). Names and counts only, as everywhere in A1. */
+async function a1Rehearsal(name: string, dir: string, migrationsDir: string, workingCopy: boolean,
+  q: (sql: string) => Promise<string | null>, log: (m: string) => void): Promise<boolean> {
+  log("");
+  log("A1 rehearsal on this restored copy (the container is removed afterwards)");
+  if (!workingCopy) { log("  skipped: the restore did not give a working copy (above)"); log("  A1 rehearsal: FAILED"); return false; }
+  const marked = await q("create schema a1_rehearsal; create table a1_rehearsal.marker (made_at timestamptz not null default now()); insert into a1_rehearsal.marker default values;");
+  if (marked === null) { log("  could not mark the copy as a rehearsal"); log("  A1 rehearsal: FAILED"); return false; }
+  const db = psqlDb(name, dir);
+  const migrations = readMigrations(migrationsDir);
+  try {
+    const p1 = await a1Plan(db, { mode: "rehearsal", migrations });
+    for (const l of p1.lines) log(`  ${l}`);
+    const refused = p1.checks.filter((c) => !c.ok && c.name !== "old schema");
+    if (refused.length) { log("  A1 rehearsal: REFUSED (above); the switch would refuse the same way"); return false; }
+    const accept = p1.oldHash !== EXPECTED_OLD_HASH ? p1.oldHash : undefined;
+    if (accept) log(`  the old schema differs from the 0001-0035 build (listed above); this rehearsal accepts the copy's fingerprint ${accept.slice(0, 12)}… to go on. The value to accept at the switch comes from production's own --dry-run (a restore can skip objects), not from here.`);
+    const t0 = Date.now();
+    const r = await a1Reset(db, { mode: "rehearsal", migrations, acceptOldSchema: accept, commit: true });
+    for (const l of r.report.filter((x) => !x.startsWith("applied "))) log(`  ${l}`);
+    log(`  the reset took ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const p2 = await a1Plan(db, { mode: "rehearsal", migrations });
+    const again = p2.checks.find((c) => c.name === "not v3 yet");
+    const ok = again !== undefined && !again.ok;
+    log(`  a second run: ${ok ? `refused (${again!.detail})` : "NOT refused"}`);
+    log(`  A1 rehearsal: ${ok ? "PASSED" : "FAILED"}`);
+    return ok;
+  } catch (e) {
+    log(`  A1 rehearsal FAILED: ${(e as Error).message}`);
+    return false;
+  }
 }
 
 export async function drill(args: DrillArgs, log = (m: string) => console.log(m)): Promise<boolean> {
@@ -189,7 +269,9 @@ export async function drill(args: DrillArgs, log = (m: string) => console.log(m)
     log("  rows:");
     for (const [t, n] of counts) log(`    ${t.padEnd(24)} ${n}`);
     log(`  RESULT: ${v.pass ? "PASSED" : `FAILED (${v.reasons.join("; ")})`}`);
-    return v.pass;
+    if (args.then !== "a1-reset") return v.pass;
+    const a1ok = await a1Rehearsal(name, dir, args.migrationsDir!, restoreRan && missingRequired.length === 0, q, log);
+    return v.pass && a1ok;
   } finally {
     if (started) await docker(["rm", "-f", name]).catch(() => undefined);
     rmSync(dir, { recursive: true, force: true });

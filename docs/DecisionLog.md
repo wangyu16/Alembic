@@ -6,6 +6,66 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-11-24 — A1 keeps accounts: what the cut-over reset carries into the v3 schema
+
+The switch (runbook §The switch, step 5.3) resets the existing production Supabase project to the v3 schema "keeping
+accounts" (production-hosting-plan.md:28, :93, :141). Built as `apps/backup/src/a1-reset.ts` +
+`ops/production/a1-reset.ts`; rehearsed on a restored backup with `restore-drill.sh --then a1-reset`.
+
+**Kept, and why:**
+
+- **`auth.*` untouched** (users, GitHub identities, sessions, refresh tokens, bans in `auth.users.banned_until`): the
+  reset never drops anything outside `public` but what depends on `public` and the migrations make again in the same
+  transaction: the sign-up trigger on `auth.users` (0001), the staging bucket's storage policies (0020), and, only on a
+  database that already had them, the presence policies (0058) and the realtime publication entries (0056). Only
+  migrations 0097/0102 change `auth` rows (null tokens, times, metadata, double-encoded JSON → as the sign-in service
+  writes them), the same repairs testing got.
+- **`public.profiles`, every column** (`github_username`, `display_name`, `created_at`, `github_installation_id`,
+  `is_admin`, `ai_status` + its dates and decider): the account's own record. `is_admin` gates `/admin`
+  (`apps/web/src/lib/admin.ts:25-28`); the installation id is still how v3 finds the person's App installation
+  (`apps/web/src/lib/github.ts:129-133`, `github-connect.ts:97-109`, which also clears a stale one), and the App stays the
+  same App (only its permissions and webhook change at the switch), so the ids stay valid; `ai_status` is still read
+  and written (`app/workspace/ai-access-actions.ts`, `app/admin/users/`). The 0035 and v3 shapes of `profiles` are
+  identical (no migration after 0035 alters it; a test checks).
+- **`public.admin_bootstrap_logins` and `public.admin_audit`**: account governance, not course data (0017: who may
+  administer, who disabled or approved whom and why); tiny; the audit explains the bans that `auth` keeps. Restored
+  exactly: a bootstrap login production had removed stays removed (0017 seeds the owner's login again).
+- **A profile for every account**: an account without one gets it as the sign-up trigger would have made it.
+
+**Not kept** (left in the final kept dump `keep/old-production-final-<date>.dump.age`, kept permanently, plan :93):
+packages, documents, sandbox files, changes, suggestions, portal registrations and reports, discovery rows, listing
+history, retired ids, rate-limit counters, AI invocation logs and **research events**. Courses move in separately (A14)
+from their repos, the source of truth (CLAUDE.md rule 4); everything else is a projection of course content or
+operational history of the old model. So **permissions-v3.md:190** ("the cut-over inserts an owner row for each
+remaining package") does not apply: no package remains; A14 creates the v3 courses and their owner rows. Credit:
+production never had the ledger (ledger-v3.md:342-347), so there are no balances to carry; opening grants, if any, are an
+owner decision after the switch (open question).
+
+**How (choices):**
+
+- **Rebuild from the files, not upgrade in place:** drop every object in `public` (the schema, its grants and
+  Supabase's default privileges stay), apply 0001…0035, restore the kept rows, apply 0036…the newest. The result is
+  exactly what a fresh build of every migration gives (tested: full fingerprint of definitions and grants equal, PGlite
+  and Postgres 17), whatever drift the old production had; v3's migrations meet existing accounts as they met
+  testing's.
+- **One transaction** for all of it, so a failure anywhere (a check, a migration, the verification) changes nothing in
+  the schema, data, roles or jobs (only non-transactional counters such as OIDs move); a `--trial` runs everything and
+  rolls back, so the real run at the switch has already been seen passing on the same database minutes before; the
+  trial is pinned to testing's schema fingerprint and the real run to the trial's (`--expect-schema`). After a failure
+  the runner checks the state on a new connection instead of guessing from the error text.
+- **The rehearsal proves the data path, not Supabase's permissions** (superuser in the container): the tests run the
+  reset as Supabase's non-superuser owner on stand-ins, and the first run against the real permissions is a `--trial`
+  (a pre-window trial on the live project is recommended, the owner's call).
+- **Migration records as testing's script writes them** (`version` = the number, `name` = the rest, the first file of a
+  shared number wins).
+- **Refuse rather than guess:** an old schema that differs from the 0001-0035 build is refused until its exact
+  fingerprint is accepted (`--accept-old-schema`, after the rehearsal lists the difference by name); anything outside
+  `public` depending on it beyond the four known kinds is refused (it would be lost); a v3 database is refused (a second
+  run, or testing).
+- **Rehearsal marker** instead of a hostname rule alone: a rehearsal needs a local address *and* the table
+  `a1_rehearsal.marker` *and* a database that isn't Supabase's; production mode needs the production ref in the pooler
+  user or host, `--confirm <ref>`, a Supabase database and no marker.
+
 ## 2026-11-24 — Production on a shared machine: its own rootless Docker, capped
 
 Owner decision: production runs on `yu-oracle1`, which also runs the owner's other services under the machine's
