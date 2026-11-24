@@ -18,8 +18,9 @@ production_guard
 if is_dry_run; then
   echo "fetch-proxy (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/fetch-proxy/src/index.ts -> fetch-proxy/fetch-proxy.mjs"
-  plan "write fetch-proxy.env (mode 600): NODE_ENV PORT=4200 DATABASE_URL(<- FETCH_PROXY_DATABASE_URL, the alembic_fetch_proxy role) FETCH_PROXY_MEMORY_MB=120 FETCH_PROXY_MAX_READS=4"
-  plan "add the fetch-proxy service to compose.yaml if absent (read-only, no capabilities, mem 256m, no published port); restart it; check web reaches it and the host doesn't"
+  plan_docker_mode
+  plan "write fetch-proxy.env (mode 600): NODE_ENV PORT=4200 DATABASE_URL(<- FETCH_PROXY_DATABASE_URL, the alembic_fetch_proxy role) FETCH_PROXY_MEMORY_MB=64 FETCH_PROXY_MAX_READS=2"
+  plan "add the fetch-proxy service to compose.yaml if absent (read-only, no capabilities, mem 160m with Node's heap at 96 MB, no swap, cpu share 256, logs rotated, no published port); restart it; check web reaches it and the host doesn't"
   exit 0
 fi
 
@@ -34,25 +35,30 @@ umask 077
   env_line NODE_ENV production
   env_line PORT 4200
   env_line DATABASE_URL "$FETCH_PROXY_DATABASE_URL"
-  env_line FETCH_PROXY_MEMORY_MB 120
-  env_line FETCH_PROXY_MAX_READS 4
+  # Sized for a 160 MB container on a shared machine (testing: 120 and 4 in 256 MB): 64 MB for reads at the proxy's
+  # factor of 6 is two 5 MB pages at once, or one page up to ~10 MB (a larger page is cut there); see ProxyMemory.
+  env_line FETCH_PROXY_MEMORY_MB 64
+  env_line FETCH_PROXY_MAX_READS 2
 } > "$OUT/fetch-proxy.env"
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - fetch-proxy.mjs fetch-proxy.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE; mkdir -p \$R/fetch-proxy && tar -xzf - -C \$R/fetch-proxy && mv \$R/fetch-proxy/fetch-proxy.env \$R/fetch-proxy.env && chmod 600 \$R/fetch-proxy.env"
 on_vm "cd ~/$REMOTE
 grep -q '^  fetch-proxy:' compose.yaml || cat >> compose.yaml <<'Y'
   fetch-proxy:                  # fetch proxy (C6): the assistant reads web pages through it. Not published to the host.
     image: node:22-alpine
-    command: [\"node\", \"--max-old-space-size=160\", \"/app/fetch-proxy.mjs\"]
+    command: [\"node\", \"--max-old-space-size=96\", \"/app/fetch-proxy.mjs\"]
     env_file: [fetch-proxy.env]
     volumes: [\"./fetch-proxy:/app:ro\"]
     dns: [1.1.1.1, 8.8.8.8]     # upstream resolvers for outside names; Docker's own DNS still answers the compose service names, refused by the policy (single labels) and the address check (private)
-    mem_limit: 256m             # reads: 120 MB budget (FETCH_PROXY_MEMORY_MB), the rest Node itself; see ProxyMemory
+    mem_limit: 160m             # reads: 64 MB budget (FETCH_PROXY_MEMORY_MB), the rest Node itself; see ProxyMemory
+    memswap_limit: 160m
+    cpu_shares: 256
     read_only: true
     cap_drop: [ALL]
     security_opt: [\"no-new-privileges:true\"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
     restart: unless-stopped
 Y
-sudo docker compose up -d fetch-proxy >/dev/null 2>&1; sudo docker compose restart fetch-proxy >/dev/null 2>&1; sleep 3
-sudo docker compose logs --tail 3 fetch-proxy
-sudo docker compose exec -T web wget -qO- http://fetch-proxy:4200/health || echo 'web cannot reach the fetch proxy (is the web deployed yet?)'
+dk compose up -d fetch-proxy >/dev/null 2>&1; dk compose restart fetch-proxy >/dev/null 2>&1; sleep 3
+dk compose logs --tail 3 fetch-proxy
+dk compose exec -T web wget -qO- http://fetch-proxy:4200/health || echo 'web cannot reach the fetch proxy (is the web deployed yet?)'
 if curl -s -m 3 -o /dev/null http://127.0.0.1:4200/health; then echo 'WARNING: the fetch proxy answers on the host'; fi"

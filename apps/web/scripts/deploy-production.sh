@@ -33,7 +33,7 @@ esac
 # Names in the env file that are for the deploy, other services or the backup, never the web.
 web_skips() {
   case "$1" in
-    VM_HOST|VM_USER|PROD_SSH_KEY|DATABASE_URL|DATABASE_URL_POOLER|FETCH_PROXY_DATABASE_URL|CLOUDFLARE_TUNNEL_TOKEN) return 0 ;;
+    VM_HOST|VM_USER|VM_DOCKER|PROD_SSH_KEY|DATABASE_URL|DATABASE_URL_POOLER|FETCH_PROXY_DATABASE_URL|CLOUDFLARE_TUNNEL_TOKEN) return 0 ;;
     ANTHROPIC_API_KEY|GITHUB_APP_PRIVATE_KEY|GITHUB_APP_PRIVATE_KEY_FILE|BACKUP_*|INSTABOX_*|WORKER_AI_*|ALEMBIC_*_ENV) return 0 ;;
   esac
   return 1
@@ -67,6 +67,7 @@ build_env() {
 
 if is_dry_run; then
   echo "web (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE, for $NEXT_PUBLIC_APP_URL"
+  plan_docker_mode
   plan "next build (standalone) with NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL, in an explicit environment (apps/web/.env* not read): $(build_env | cut -d= -f1 | tr '\n' ' ')"
   plan "check the browser bundle names the production project and never the testing one"
   plan "copy to ~/$REMOTE/web.new, check the build id, swap it in (the previous one kept as web.old)"
@@ -99,7 +100,7 @@ web_env > "$OUT/web.env"
 on_vm "set -e; cd ~/$REMOTE
   [ \"\$(cat web.new/apps/web/.next/BUILD_ID)\" = \"$BUILD\" ] || { echo 'copy incomplete; keeping the running version'; exit 1; }
   rm -rf web.old; [ -d web ] && mv web web.old; mv web.new web
-  sudo docker compose up -d web >/dev/null && sudo docker compose restart web >/dev/null
-  ok=no; for i in \$(seq 1 30); do if sudo docker compose exec -T web wget -q -O /dev/null http://127.0.0.1:3000/ 2>/dev/null; then ok=yes; break; fi; sleep 1; done
+  dk compose up -d web >/dev/null && dk compose restart web >/dev/null
+  ok=no; for i in \$(seq 1 30); do if dk compose exec -T web wget -q -O /dev/null http://127.0.0.1:3000/ 2>/dev/null; then ok=yes; break; fi; sleep 1; done
   echo \"web on VM answers: \$ok (build \$(cat web/apps/web/.next/BUILD_ID))\""
 echo "deployed $(git rev-parse --short HEAD)$(git diff --quiet || echo '+local changes') to $NEXT_PUBLIC_APP_URL"

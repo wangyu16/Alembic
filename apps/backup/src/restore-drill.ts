@@ -6,8 +6,10 @@
  *   3. start a throwaway Postgres container (no network), restore into it (--no-owner --no-acl, Supabase's roles made
  *      first), run sanity queries: row counts of the main tables, the newest migration, the newest recorded backup;
  *   4. print a report; the container and the decrypted file are always removed.
- * Docker is run through $DRILL_DOCKER (default "docker"); "ssh -i key user@host sudo docker" runs the throwaway
- * container on another machine (every file goes over stdin), e.g. the production VM when the Mac has no Docker.
+ * Docker is run through $DRILL_DOCKER (default "docker"); "ssh -i key user@host sudo docker" (or, on a VM with
+ * production's own rootless Docker, "ssh -i key user@host DOCKER_HOST=unix:///run/user/<uid>/docker.sock docker") runs
+ * the throwaway container on another machine (every file goes over stdin), e.g. the production VM when the Mac has no
+ * Docker.
  *
  *   node restore-drill.mjs --identity ~/keys/alembic-backup.agekey [--key db/….dump.age | --file x.dump.age]
  *                          [--max-age-hours 26] [--image postgres:17-alpine]
@@ -136,8 +138,10 @@ export async function drill(args: DrillArgs, log = (m: string) => console.log(m)
     await decryptFile(enc, dump, identityFromFile(args.identity));
     log(`decrypted: ${statSync(dump).size} bytes`);
 
-    const password = randomBytes(12).toString("hex");
-    const up = await docker(["run", "-d", "--rm", "--name", name, "--network", "none", "-e", `POSTGRES_PASSWORD=${password}`, args.image]);
+    // No network, so no password: nothing can reach it but `docker exec` (a password here would only show up in the
+    // process list of a shared machine). Capped, as production's own containers are (the drill may run on the VM).
+    const up = await docker(["run", "-d", "--rm", "--name", name, "--network", "none", "--memory=768m", "--memory-swap=768m",
+      "-e", "POSTGRES_HOST_AUTH_METHOD=trust", args.image]);
     if (up.code !== 0) throw new Error(`could not start the scratch Postgres: ${up.stderr.trim()}`);
     started = true;
     let ready = false;

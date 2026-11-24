@@ -53,10 +53,30 @@ if is_dry_run; then
   echo "backup (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/backup/src/backup.ts -> backup/backup.mjs; image alembic-backup:pg$PG_MAJOR (node:22-alpine + postgresql$PG_MAJOR-client)"
   plan "write backup.env (mode 600) with: $(backup_env | cut -d= -f1 | tr '\n' ' ')"
-  plan "add the backup service (profile backup; the VM user, like the gateway; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities) to compose.yaml if absent"
-  plan "install /etc/systemd/system/alembic-backup.{service,timer}: every night 03:17 UTC (+ up to 10 min), catch up after downtime"
-  [[ "$RUN_NOW" == 1 ]] && plan "run one backup now and show its log"
+  plan_docker_mode
+  if [[ "$VM_DOCKER" == rootless ]]; then
+    plan "add the backup service (profile backup; root in the user namespace = $VM_USER on the host, like the gateway; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities; mem 384m, no swap, cpu share 128, logs rotated) to compose.yaml if absent"
+    plan "install the user units ~/.config/systemd/user/alembic-backup.{service,timer} (systemctl --user; linger keeps them running): every night 03:17 UTC (+ up to 10 min), catch up after downtime"
+    [[ "$RUN_NOW" == 1 ]] && plan "run one backup now (systemctl --user start) and show its log (journalctl --user)"
+  else
+    plan "add the backup service (profile backup; the VM user, like the gateway; journal ./gateway-data read-only; ./backup-work scratch; read-only, no capabilities; mem 384m, no swap, cpu share 128, logs rotated) to compose.yaml if absent"
+    plan "install /etc/systemd/system/alembic-backup.{service,timer}: every night 03:17 UTC (+ up to 10 min), catch up after downtime"
+    [[ "$RUN_NOW" == 1 ]] && plan "run one backup now and show its log"
+  fi
   exit 0
+fi
+
+# The nightly units, chosen here so a rootless run never sends a sudo line: system units through sudo (the machine's
+# Docker), or user units of the VM user (production's own rootless Docker, DOCKER_HOST set in the unit; linger keeps
+# the user's systemd running without a login). sctl/jctl (the VM-side guard) are systemctl/journalctl to match.
+if [[ "$VM_DOCKER" == rootless ]]; then
+  # shellcheck disable=SC2016  # expanded on the VM
+  UNITS_WHERE='[ "$DMODE" = rootless ] || exit 1; UD=$HOME/.config/systemd/user; mkdir -p "$UD"; put() { cat > "$UD/$1"; }
+AFTER=docker.service; ENVL="Environment=DOCKER_HOST=unix://%t/docker.sock"; WD="%h/'"$REMOTE"'"'
+else
+  # shellcheck disable=SC2016
+  UNITS_WHERE='[ "$DMODE" = system ] || exit 1; put() { sudo tee "/etc/systemd/system/$1" >/dev/null; }
+AFTER="docker.service network-online.target"; ENVL=""; WD="$HOME/'"$REMOTE"'"'
 fi
 
 on_vm "true"
@@ -70,36 +90,43 @@ umask 077
 backup_env > "$OUT/backup.env"
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - backup.mjs Dockerfile backup.env | "${SSH[@]}" "$VM" "$(remote_guard) set -e; R=~/$REMOTE
 mkdir -p \$R/backup \$R/backup-work \$R/gateway-data && tar -xzf - -C \$R/backup && mv \$R/backup/backup.env \$R/backup.env && chmod 600 \$R/backup.env
-sudo docker build -q -t alembic-backup:pg$PG_MAJOR \$R/backup >/dev/null"
+dk build -q -t alembic-backup:pg$PG_MAJOR \$R/backup >/dev/null"
 on_vm "set -e; cd ~/$REMOTE
 grep -q '^  backup:' compose.yaml || cat >> compose.yaml <<'Y'
   backup:                       # nightly backup (apps/backup): run by the alembic-backup systemd timer, never by 'up'
     image: alembic-backup:pg$PG_MAJOR
     profiles: [backup]
-    user: \"UIDGID\"               # the VM user: owns backup-work and can read the journal; the container has no capabilities
+    user: \"UIDGID\"               # CUSER: the owner of backup-work and the journal on the host (the VM user's uid:gid, or 0:0 under rootless Docker); no capabilities
     command: [\"node\", \"/app/backup.mjs\"]
     env_file: [backup.env]
     volumes: [\"./backup:/app:ro\", \"./gateway-data:/journal:ro\", \"./backup-work:/work\"]
     dns: [1.1.1.1, 8.8.8.8]
-    mem_limit: 768m
+    mem_limit: 384m             # pg_dump streams to /work, age and the upload stream: Node plus pg_dump's own buffers
+    memswap_limit: 384m
+    cpu_shares: 128             # nightly batch: yields to everything else
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [\"/tmp:size=64m\"]
     cap_drop: [ALL]
     security_opt: [\"no-new-privileges:true\"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
 Y
-sed -i \"s#UIDGID#\$(id -u):\$(id -g)#; s#^    image: alembic-backup:pg[0-9]*#    image: alembic-backup:pg$PG_MAJOR#\" compose.yaml
-sudo tee /etc/systemd/system/alembic-backup.service >/dev/null <<U
+sed -i \"s#UIDGID#\$CUSER#; s#^    image: alembic-backup:pg[0-9]*#    image: alembic-backup:pg$PG_MAJOR#\" compose.yaml
+sed -n '/^  backup:/,/^    logging:/p' compose.yaml | grep -q \"^    user: \\\"\$CUSER\\\"\" || { echo \"compose.yaml: the backup does not run as \$CUSER, the owner of backup-work and the journal\"; exit 1; }
+own backup-work
+$UNITS_WHERE
+put alembic-backup.service <<U
 [Unit]
 Description=Alembic nightly backup (pg_dump, age, R2)
-After=docker.service network-online.target
-Wants=network-online.target
+After=\$AFTER
+Wants=\$AFTER
 [Service]
 Type=oneshot
-WorkingDirectory=\$HOME/$REMOTE
+WorkingDirectory=\$WD
+\$ENVL
 ExecStart=/usr/bin/docker compose --profile backup run --rm -T backup
 TimeoutStartSec=45min
 U
-sudo tee /etc/systemd/system/alembic-backup.timer >/dev/null <<U
+put alembic-backup.timer <<U
 [Unit]
 Description=Alembic nightly backup
 [Timer]
@@ -109,8 +136,8 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 U
-sudo systemctl daemon-reload && sudo systemctl enable --now alembic-backup.timer >/dev/null 2>&1
-systemctl list-timers alembic-backup.timer --no-pager | head -3"
+sctl daemon-reload && sctl enable --now alembic-backup.timer >/dev/null 2>&1
+sctl list-timers alembic-backup.timer --no-pager | head -3"
 if [[ "$RUN_NOW" == 1 ]]; then
-  on_vm "sudo systemctl start alembic-backup.service; sudo journalctl -u alembic-backup.service -n 12 --no-pager"
+  on_vm "sctl start alembic-backup.service; jctl -u alembic-backup.service -n 12 --no-pager"
 fi

@@ -6,6 +6,22 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-11-24 — Production on a shared machine: its own rootless Docker, capped
+
+Owner decision: production runs on `yu-oracle1`, which also runs the owner's other services under the machine's
+Docker. Production runs as the unprivileged user `alembic` with its own rootless Docker daemon (systemd `--user`), never
+sudo, every container capped (memory, CPU share, rotated logs). Choices:
+
+- **Two modes, chosen in the env file** (`VM_DOCKER=rootless|system`, default `system`): the sudo mode stays for a VM of
+  production's own (it was built and tested; a dedicated VM may come back when usage grows). The VM records its mode
+  (`.docker-mode`) and every remote command refuses a mismatch, so a rootless machine never receives a sudo command.
+- **Root in the user namespace** for the gateway and the backup (`user: "0:0"`), not the VM user's uid: under rootless
+  Docker that is `alembic` on the host, the owner of the bind-mounted folders; any other uid would be a subordinate id.
+- **What it does not protect against:** root on the machine, which includes the machine's `docker` group (the owner's
+  `ubuntu`). Accepted: that is the owner.
+- Caps are estimates from the apps' design (not measured on testing): to check with `docker stats` after the first
+  deploy. The fetch proxy's read budget is halved (64 MB, 2 reads) to fit 160 MB.
+
 ## 2026-11-21 — O-DC1: a leaked private file is removed from the public copy's current version at once
 
 Owner decision. When Door C's public-repo watcher finds private-space files in a course's public repo, Alembic's App

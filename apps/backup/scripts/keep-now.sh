@@ -19,10 +19,11 @@ done
 
 if is_dry_run; then
   echo "keep-now (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
+  plan_docker_mode
   plan "run the backup job once with --keep $NAME: pg_dump, age, upload keep/$NAME.dump.age (refused if it exists), size and checksums checked"
   plan "show the job's log"
   exit 0
 fi
 
 on_vm "set -e; cd ~/$REMOTE; grep -q '^  backup:' compose.yaml || { echo 'the backup is not installed (apps/backup/scripts/deploy-production.sh)'; exit 1; }
-sudo docker compose --profile backup run --rm -T backup node /app/backup.mjs --keep '$NAME'"
+dk compose --profile backup run --rm -T backup node /app/backup.mjs --keep '$NAME'"

@@ -23,7 +23,10 @@ export BACKUP_S3_SECRET_ACCESS_KEY="${BACKUP_READ_SECRET_ACCESS_KEY:-${BACKUP_S3
 if is_dry_run; then
   echo "restore drill (dry run): backups bucket $BACKUP_S3_BUCKET"
   plan "download the newest db/<stamp>.dump.age (or ${ARGS[*]:-the newest}), decrypt it with the given age identity into a private temp folder"
-  [[ "$ON_VM" == 1 ]] && plan "check the VM's marker (~/$REMOTE/.production-ref is $PRODUCTION_REF) before anything is sent there"
+  if [[ "$ON_VM" == 1 ]]; then
+    plan "check the VM's marker (~/$REMOTE/.production-ref is $PRODUCTION_REF) before anything is sent there"
+    plan_docker_mode
+  fi
   plan "start a throwaway postgres container with no network $([[ "$ON_VM" == 1 ]] && echo "on $VM" || echo "on this Mac"), restore, count rows, read the newest migration"
   plan "print the report; remove the container and the temp folder"
   [[ "$ON_VM" == 1 ]] || command -v docker >/dev/null || echo "  note: docker is not installed on this Mac; add --on-vm"
@@ -31,8 +34,16 @@ if is_dry_run; then
 fi
 if [[ "$ON_VM" == 1 ]]; then
   # The VM-side guard first: the decrypted dump only ever goes to the machine set up as this production.
-  on_vm "true"
-  export DRILL_DOCKER="ssh -i $PROD_SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes $VM sudo docker"
+  if [[ "$VM_DOCKER" == rootless ]]; then
+    # Production's own rootless daemon, named explicitly (never the machine's Docker, never sudo); the guard above has
+    # just checked the user and that this daemon answers and is rootless.
+    VM_UID=$(on_vm "id -u") || { echo "$VM_UID" >&2; refuse "the VM did not pass its guard (above)"; }
+    [[ "$VM_UID" =~ ^[1-9][0-9]*$ ]] || refuse "the VM answered no user id"
+    export DRILL_DOCKER="ssh ${SSH_CONFIG_FILE:+-F $SSH_CONFIG_FILE} -i $PROD_SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes $VM DOCKER_HOST=unix:///run/user/$VM_UID/docker.sock docker"
+  else
+    on_vm "true"
+    export DRILL_DOCKER="ssh ${SSH_CONFIG_FILE:+-F $SSH_CONFIG_FILE} -i $PROD_SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes $VM sudo docker"
+  fi
 elif ! command -v docker >/dev/null; then
   refuse "docker is not installed on this Mac; use --on-vm to run the throwaway container on the production VM"
 fi

@@ -14,7 +14,9 @@ if is_dry_run; then
   echo "gateway (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/gateway/src/index.ts -> gateway/gateway.mjs"
   plan "write gateway.env (mode 600): NODE_ENV PORT=4100 GATEWAY_JOURNAL=/data/unrecorded-usage.jsonl DATABASE_URL(<- DATABASE_URL_POOLER) ANTHROPIC_API_KEY"
-  plan "add the gateway service to compose.yaml if absent (runs as the VM user's uid:gid; journal volume ./gateway-data:/data, owned by the VM user so the nightly backup can read it; mem 256m, no published port); restart it; check web reaches it"
+  plan_docker_mode
+  if [[ "$VM_DOCKER" == rootless ]]; then who="root in the user namespace (0:0), which is $VM_USER on the host"; else who="the VM user's uid:gid"; fi
+  plan "add the gateway service to compose.yaml if absent (runs as $who; journal volume ./gateway-data:/data, owned by $VM_USER on the host so the nightly backup can read it; no capabilities; mem 160m, no swap, cpu share 512, logs rotated, no published port); restart it; check web reaches it"
   exit 0
 fi
 
@@ -37,19 +39,28 @@ on_vm "cd ~/$REMOTE
 grep -q '^  gateway:' compose.yaml || cat >> compose.yaml <<'Y'
   gateway:                      # AI gateway (C2): per-job keys, metering; holds the Anthropic key. Not published to the host.
     image: node:22-alpine
+    user: \"UIDGID\"               # CUSER (below): the owner of gateway-data on the host
     command: [\"node\", \"/app/gateway.mjs\"]
     env_file: [gateway.env]
     volumes: [\"./gateway:/app:ro\", \"./gateway-data:/data\"]   # /data: the unrecorded-usage journal (copied to R2 by the nightly backup)
     dns: [1.1.1.1, 8.8.8.8]
-    mem_limit: 256m
+    mem_limit: 160m             # a streaming relay: Node itself plus a few calls in flight
+    memswap_limit: 160m
+    cpu_shares: 512
+    cap_drop: [ALL]
+    security_opt: [\"no-new-privileges:true\"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
     restart: unless-stopped
 Y
 grep -q './gateway-data:/data' compose.yaml || { echo 'compose.yaml: gateway journal volume missing'; exit 1; }
-# The gateway runs as the VM user, so its journal (mode 600) is the VM user's: the nightly backup (the same user, no
-# capabilities) can read it. A journal left by an earlier root run is handed over first.
-sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q '^    user:' || sed -i \"/^  gateway:/a\\    user: \\\"\$(id -u):\$(id -g)\\\"\" compose.yaml
-sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q \"^    user: \\\"\$(id -u):\$(id -g)\\\"\" || { echo 'compose.yaml: the gateway does not run as the VM user'; exit 1; }
-sudo chown -R \"\$(id -u):\$(id -g)\" gateway-data && chmod 700 gateway-data
-sudo docker compose up -d gateway >/dev/null 2>&1; sudo docker compose restart gateway >/dev/null 2>&1; sleep 3
-sudo docker compose logs --tail 3 gateway
-sudo docker compose exec -T web wget -qO- http://gateway:4100/health || echo 'web cannot reach the gateway (is the web deployed yet?)'"
+# The gateway runs as the user that owns gateway-data on the host (CUSER, from the VM-side guard): with the machine's
+# Docker the VM user's uid:gid; with production's rootless Docker 0:0, root in the user namespace, which is the VM user
+# on the host (any other uid in there would be one of its subordinate ids, which can't write the folder). So the
+# journal (mode 600) is the VM user's, and the nightly backup (the same user, no capabilities) can read it. Anything
+# an earlier run left there under another owner is handed over first (own).
+sed -i \"s#^    user: \\\"UIDGID\\\"#    user: \\\"\$CUSER\\\"#\" compose.yaml
+sed -n '/^  gateway:/,/restart:/p' compose.yaml | grep -q \"^    user: \\\"\$CUSER\\\"\" || { echo \"compose.yaml: the gateway does not run as \$CUSER, the owner of gateway-data\"; exit 1; }
+own gateway-data && chmod 700 gateway-data
+dk compose up -d gateway >/dev/null 2>&1; dk compose restart gateway >/dev/null 2>&1; sleep 3
+dk compose logs --tail 3 gateway
+dk compose exec -T web wget -qO- http://gateway:4100/health || echo 'web cannot reach the gateway (is the web deployed yet?)'"

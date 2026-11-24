@@ -287,19 +287,19 @@ describe("[S6] per-script checks", () => {
     expect(run(s, envText()).out).toMatch(/keep\/old-production-final-2026-12-01\.dump\.age/);
   });
 
-  it("gateway (H1): runs as the VM user and hands it the journal folder, so the backup (same user, no capabilities) can read it", () => {
+  it("gateway (H1): runs as the owner of gateway-data on the host and hands it the folder, so the backup (same user, no capabilities) can read it", () => {
     const text = readFileSync(join(REPO, "apps/gateway/scripts/deploy-production.sh"), "utf8");
-    expect(text).toMatch(/sed -i .*\/\^  gateway:\/a.*user: .*id -u.*id -g/);
-    expect(text).toMatch(/chown -R .*id -u.*id -g.* gateway-data/);
+    expect(text).toMatch(/user: \\"UIDGID\\"[\s\S]*sed -i .*s#\^    user: .*UIDGID.*\\\$CUSER/);
+    expect(text).toMatch(/\nown gateway-data && chmod 700 gateway-data/);
     expect(run("apps/gateway/scripts/deploy-production.sh", envText()).out).toMatch(/runs as the VM user's uid:gid/);
-    // The backup service runs as the same user.
-    expect(readFileSync(join(REPO, "apps/backup/scripts/deploy-production.sh"), "utf8")).toMatch(/user: \\"UIDGID\\"[\s\S]*s#UIDGID#\\\$\(id -u\):\\\$\(id -g\)#/);
+    // The backup service runs as the same user (CUSER, set by the VM-side guard for the Docker mode).
+    expect(readFileSync(join(REPO, "apps/backup/scripts/deploy-production.sh"), "utf8")).toMatch(/user: \\"UIDGID\\"[\s\S]*s#UIDGID#\\\$CUSER#/);
   });
 
   it("bootstrap (L1): looks for a testing setup of any user and a compose project named alembic-testing", () => {
     const text = readFileSync(join(REPO, "ops/production/bootstrap-vm.sh"), "utf8");
     expect(text).toContain("/home/*/alembic-testing");
-    expect(text).toMatch(/docker compose ls --all --quiet .*grep -qx alembic-testing/);
+    expect(text.match(/dk compose ls --all --quiet .*grep -qx alembic-testing/g)).toHaveLength(2); // both Docker modes
   });
 
   it("bootstrap: refuses without a tunnel token", () => {

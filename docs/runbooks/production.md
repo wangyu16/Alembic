@@ -9,12 +9,16 @@ assistant jobs run on a **second free instabox account** made for production at 
 
 Nothing here has been run against production yet: the owner creates the resources first (plan §Owner checklist).
 
+**Owner decision 2026-11-24:** production runs on `yu-oracle1`, a machine **shared** with the owner's other services,
+as the user `alembic` with **its own rootless Docker** (`VM_DOCKER=rootless`, §Shared machine). The scripts keep the
+older mode (`VM_DOCKER=system`, the default: the machine's Docker through sudo) for a VM of production's own.
+
 ## What's where
 
 | Place | Holds |
 |---|---|
 | **The Mac** | `~/alembic-production.env` (mode 600; every setting and secret, the only copy besides the services themselves), `~/alembic-production-app.pem` (the GitHub App's private key), `~/.ssh/alembic_production_ed25519` (SSH to the VM), this repo with the deploy scripts. The **age private key** for backups is in the password manager, copied to a file only for a restore drill. |
-| **The production VM** | `~/alembic-production/`: `.production-ref` (marker), `compose.yaml`, `web/ worker/ gateway/ fetch-proxy/ backup/` (bundles), `*.env` (written by the deploy scripts, mode 600), `gateway-data/` (the gateway's unrecorded-usage journal, the only file made on the VM; the gateway runs as the VM user, so the journal is that user's and the nightly backup, the same user, copies it to R2), `backup-work/` (scratch, empty between runs). systemd: `alembic-backup.timer`. Nothing on it is unique: everything can be rebuilt from the Mac. |
+| **The production VM** | `~/alembic-production/`: `.production-ref` (marker), `.docker-mode` (`rootless` or `system`), `compose.yaml`, `web/ worker/ gateway/ fetch-proxy/ backup/` (bundles), `*.env` (written by the deploy scripts, mode 600), `gateway-data/` (the gateway's unrecorded-usage journal, the only file made on the VM; the gateway runs as the VM user, so the journal is that user's and the nightly backup, the same user, copies it to R2), `backup-work/` (scratch, empty between runs). systemd: `alembic-backup.timer` (rootless: a **user** timer in `~/.config/systemd/user/`, next to the user's `docker.service`; images and containers in `~/.local/share/docker`). Nothing on it is unique: everything can be rebuilt from the Mac. |
 | **Supabase** | the database (incl. `auth`), sign-in. No backups on the free plan: ours are below. |
 | **R2** | `alembic-sources` (course sources), `alembic-backups` (`db/<stamp>.dump.age`, `journal/<stamp>.jsonl.age`, `keep/` for permanent records, `storage/` when the optional storage copy is on). |
 | **GitHub** | the courses (the permanent store), the App. |
@@ -38,7 +42,15 @@ Nothing here has been run against production yet: the owner creates the resource
   those lines and `VM_HOST` from `~/alembic-testing.env`, at run time, and prints no value); the SSH key is not the
   testing key.
 - On the VM, every remote command first checks `~/alembic-production/.production-ref` equals `PRODUCTION_REF` (written
-  by `bootstrap-vm.sh`), so a deploy can't land on a machine not set up as this production.
+  by `bootstrap-vm.sh`), so a deploy can't land on a machine not set up as this production, and that
+  `~/alembic-production/.docker-mode` (none = `system`) is the env file's `VM_DOCKER`, so a machine set up rootless never
+  gets a sudo command and the other way round. In rootless mode it then checks, every time, that the user is not root
+  and in none of the groups `docker`, `sudo`, `admin`, `wheel`, `lxd`, can't write `/var/run/docker.sock`, and that
+  the daemon at `DOCKER_HOST=unix:///run/user/<uid>/docker.sock` (set there, never taken from anywhere else) answers
+  and says it is rootless; otherwise it refuses before any docker command.
+- `VM_DOCKER` comes only from the env file (a `VM_DOCKER` in the caller's shell is ignored), must be `system` or
+  `rootless`, and is read-only once read; rootless refuses `VM_USER=root`. The env file may not set `DOCKER_HOST`,
+  `DOCKER_CONTEXT`, `DOCKER_CONFIG` or `XDG_RUNTIME_DIR` (refused like the guard's own settings).
 - The backup container checks again: its database address must name `BACKUP_EXPECTED_REF` in its user or host and
   never the testing ref anywhere.
 - The testing scripts keep their own guard, `ops/testing/guard.sh` (never the production one): every database address
@@ -64,8 +76,9 @@ FETCH_PROXY_DATABASE_URL=postgresql://alembic_fetch_proxy.<PRODUCTION_REF>:<pass
 BACKUP_DATABASE_URL=postgresql://postgres.<PRODUCTION_REF>:<password>@<pooler host>:5432/postgres
 NEXT_PUBLIC_APP_URL=https://alembic.orz.how
 APP_URL=https://alembic.orz.how
-VM_HOST=
-VM_USER=ubuntu
+VM_HOST=yu-oracle1
+VM_USER=alembic
+VM_DOCKER=rootless
 CLOUDFLARE_TUNNEL_TOKEN=
 ANTHROPIC_API_KEY=
 R2_ACCOUNT_ID=
@@ -107,6 +120,7 @@ What each holds:
 | `BACKUP_DATABASE_URL` | **session** pooler (port **5432**), `postgres.<ref>` user: pg_dump needs a session; the free plan's direct host is IPv6-only |
 | `NEXT_PUBLIC_APP_URL`, `APP_URL` | `https://alembic.orz.how` (or the temporary hostname before the switch) |
 | `VM_HOST`, `VM_USER` | the production VM; `PROD_SSH_KEY` if not `~/.ssh/alembic_production_ed25519` |
+| `VM_DOCKER` | `rootless` (production's own rootless Docker as `VM_USER`, never sudo: a shared machine) or `system` (default: the machine's Docker through sudo, a VM of production's own); never passed to any service |
 | `CLOUDFLARE_TUNNEL_TOKEN` | the production tunnel's token |
 | `ANTHROPIC_API_KEY` | the production key (gateway; the worker's own AI calls) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET=alembic-sources` | sources |
@@ -122,6 +136,136 @@ What each holds:
 Check the names before the first deploy: `apps/web/scripts/deploy-production.sh --dry-run` lists what web.env and the
 build get (names only); compare with the names (only) the app reads in the repo's `.env.example`.
 
+## Shared machine (rootless mode, `VM_DOCKER=rootless`)
+
+Production on `yu-oracle1` shares the machine (1 core, ~5.9 GB RAM, 2 GB swap, ~20 GB free disk, cgroup v2) with the
+owner's other services (Caddy, a Postgres container, …) under the machine's own Docker, whose `docker` group holds
+`ubuntu`. Production runs entirely as the user `alembic` with **its own rootless Docker daemon** (a systemd `--user`
+service; socket `/run/user/1002/docker.sock`), so nothing in the production path uses sudo and production's containers
+never have root on the host: a container's root is `alembic` on the host, any other container user one of `alembic`'s
+subordinate ids (231072…296607).
+
+What this does and doesn't separate:
+
+- `alembic` is not in the `docker` or `sudo` group (checked before every remote command): production can't see or touch
+  the other services' containers, and its own daemon's socket is in `/run/user/1002` (mode 700): ordinary users can't
+  reach production's containers.
+- The containers can't reach the host's `127.0.0.1` (rootlesskit's `--disable-host-loopback`, pinned by a drop-in the
+  bootstrap writes): the other services' local ports (Caddy's admin API, a local Postgres) are closed to them. They can
+  reach what any process of `alembic` can over the network (the internet through slirp4netns; addresses on the
+  machine's other interfaces), as before; the fetch proxy still refuses private addresses.
+- **Not** separated: anyone who is root on the machine, which includes every member of the machine's `docker` group
+  (`ubuntu`): they can read `/home/alembic` and production's env files. That is the owner, by design; keep the `docker`
+  group to the owner's own account.
+- No service publishes a port (the tunnel dials out; the services talk on the compose network as on testing), so
+  rootless port forwarding isn't used.
+
+### The owner's one-time root steps (done 2026-11-24)
+
+The bootstrap checks each of these (read-only) and refuses, naming the step, if one is missing:
+
+```bash
+sudo adduser --disabled-password --gecos '' alembic          # uid 1002; not in docker or sudo; home mode 700
+sudo usermod --add-subuids 231072-296607 --add-subgids 231072-296607 alembic   # if adduser didn't add a range
+sudo loginctl enable-linger alembic                           # its systemd (Docker, the backup timer) runs without a login
+sudo mkdir -p /etc/systemd/system/user@.service.d
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+sudo systemctl daemon-reload                                  # then reboot (or restart user@1002.service)
+sudo apt-get install -y uidmap slirp4netns dbus-user-session docker-ce-rootless-extras
+# Ubuntu 24.04 restricts unprivileged user namespaces: an AppArmor profile that allows them for rootlesskit
+sudo tee /etc/apparmor.d/usr.bin.rootlesskit <<'P'
+abi <abi/4.0>,
+include <tunables/global>
+"/usr/bin/rootlesskit" flags=(unconfined) {
+  userns,
+  include if exists <local/usr.bin.rootlesskit>
+}
+P
+sudo apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
+# then: ~alembic/.ssh/authorized_keys gets ~/.ssh/alembic_production_ed25519.pub (mode 600)
+```
+
+Optional, recommended: a hard ceiling on everything `alembic` runs (containers, plus its Docker daemon, rootlesskit and
+slirp4netns, about 100–150 MB on top of the caps below): `sudo systemctl set-property user-1002.slice MemoryMax=2300M
+CPUWeight=80` (the caps add up to 1.95 GB while the backup runs; the other services then never lose memory to
+production, and production gets a little less CPU than an equal share when the machine is busy).
+
+### What the bootstrap does as `alembic`
+
+`ops/production/bootstrap-vm.sh` (with `VM_DOCKER=rootless`): the checks above (and refuses on a machine with a testing
+setup, as before); `~/.config/docker/daemon.json` with rotated json-file logs (10 MB × 3) when there is none; the
+drop-in `~/.config/systemd/user/docker.service.d/alembic.conf` (no host loopback); `dockerd-rootless-setuptool.sh
+install` when `~/.config/systemd/user/docker.service` isn't there yet; `systemctl --user enable --now docker`; checks
+the daemon says it is rootless and can cap memory and CPU (swap limits: a note if not); a `DOCKER_HOST` line in
+`~/.bashrc` for interactive logins; then the folder, markers, compose file and tunnel as in system mode.
+
+### Memory and CPU
+
+Every service is capped in `compose.yaml` (written by the bootstrap and the deploy scripts when the service is added),
+with rotated logs (json-file, 10 MB × 3: at most ~180 MB of logs) and `restart: unless-stopped` (the backup is a
+one-shot run, never restarted):
+
+| Service | Memory | Swap on top | CPU share | Why this size |
+|---|---|---|---|---|
+| web | 512 MB | 256 MB | 1024 | Next.js standalone server, ~150–250 MB at rest; peaks are a course archive built or read in memory (the assistant's pull, the hand-out bundle): fits a course of roughly 100 MB of files; a bigger one slows down in swap rather than being killed. The `.next/cache` tmpfs counts against it, so it is capped at 64 MB. |
+| worker | 640 MB | 256 MB | 512 | committer, schedules, site builds (a child process, in the same cap) and up to two commits' archives at once; background work yields CPU to the web and the tunnel. |
+| gateway | 160 MB | none | 512 | a streaming relay: Node itself plus a few calls in flight. |
+| fetch proxy | 160 MB | none | 256 | Node's heap at 96 MB, reads budgeted at 64 MB (`FETCH_PROXY_MEMORY_MB=64`, `FETCH_PROXY_MAX_READS=2`): two 5 MB pages at once, or one up to ~10 MB (larger pages are cut there; testing allows 20 MB with 120 MB in 256 MB). |
+| tunnel | 96 MB | none | 1024 | cloudflared uses ~30–50 MB; every request passes through it. |
+| backup (nightly) | 384 MB | none | 128 | pg_dump streams to `backup-work/`, encryption and upload stream; a storage-copy object is held whole (Supabase free caps a file at 50 MB). |
+| restore drill (`--on-vm`, by hand) | 768 MB | none | — | the throwaway Postgres for the restore. |
+
+Total: 1.57 GB of caps for the always-on services, 1.95 GB while the backup runs; expected use at rest about
+0.5–0.8 GB plus the daemon's ~0.1–0.15 GB. These are estimates from the apps' design (not measured on testing): after
+the first deploy check `docker stats --no-stream` as `alembic` and adjust. To change a cap: edit it in the deploy script
+(so a rebuild keeps it) and in `~/alembic-production/compose.yaml` on the VM, then `docker compose up -d <service>`.
+CPU shares only order production's own containers among themselves (they sit in `alembic`'s user slice); production's
+share against the other services is the slice's (the optional `CPUWeight` above).
+
+Swap only where a rare peak should slow down rather than be killed (web, worker: a big archive); the always-small
+services get none, so a leak there is killed and restarted at once instead of spreading into the machine's shared swap.
+
+### Who owns what (uid mapping)
+
+Container root (0) is `alembic` (1002) on the host; container uid *n* ≥ 1 is 231072 + *n* − 1 on the host. So:
+
+- web, worker, fetch proxy run as the image's root (node:22-alpine has no `USER`), i.e. as `alembic`: they read their
+  bind-mounted bundles, owned by `alembic`, as owner.
+- the gateway and the backup run as `user: "0:0"` (rootless) instead of the VM user's uid:gid (system mode): uid 1002
+  *inside* the namespace would be subordinate id 232073 on the host and couldn't write `gateway-data/` (mode 700,
+  `alembic`'s). As 0:0 the gateway writes the journal (mode 600) as `alembic` on the host, and the backup (0:0, no
+  capabilities, read-only) reads it as its owner. Anything a container left there under another id is handed back by
+  the deploy (`own`: `chown -R 0:0` from inside a throwaway container, only when needed).
+- the worker's `npm ci` container writes `node_modules` as `alembic`; no chown needed.
+- the tunnel (cloudflared runs as uid 65532 in its image) maps to a subordinate id; it has no bind mount.
+
+### Logs and everyday commands, as `alembic`
+
+```bash
+ssh -i ~/.ssh/alembic_production_ed25519 alembic@yu-oracle1
+cd ~/alembic-production                      # DOCKER_HOST is set for interactive logins (~/.bashrc)
+docker compose ps                            # production's own containers only
+docker compose logs --tail 50 web            # also worker, gateway, fetch-proxy, tunnel
+docker stats --no-stream                     # memory and CPU against the caps
+journalctl --user -u alembic-backup -n 30    # the nightly backup
+systemctl --user list-timers alembic-backup.timer
+journalctl --user -u docker -n 30            # production's Docker daemon
+```
+
+### Recovery
+
+- **The daemon is down** (containers gone, `docker ps` can't connect): `systemctl --user restart docker`; the services
+  come back by themselves (`restart: unless-stopped`). After a reboot it starts on its own (linger).
+- **The daemon won't start:** `journalctl --user -u docker -n 50`. Usual causes: a root step undone (delegation,
+  AppArmor profile, subuid range, linger), or `XDG_RUNTIME_DIR` missing (log in again over ssh, not with `su`).
+  Run `ops/production/bootstrap-vm.sh --dry-run` then without: it names the missing root step.
+- **Start the rootless Docker afresh** (rebuilds images and containers; the VM holds nothing unique):
+  `docker compose down; systemctl --user stop docker; dockerd-rootless-setuptool.sh uninstall -f;
+  rootlesskit rm -rf ~/.local/share/docker; rm ~/.config/systemd/user/docker.service`, then the bootstrap and the deploys
+  (gateway first; its journal folder stays).
+- **A container is killed for memory** (`docker inspect -f '{{.State.OOMKilled}}' <container>` is true, or the
+  restart count climbs): raise its cap (above).
+
 ## Backup key (once)
 
 age, because it is one small key pair, no keyring, and a standard file format: `age-keygen -o alembic-backup.agekey`
@@ -131,13 +275,16 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
 
 ## Rebuild the VM from scratch (target: under an hour)
 
-1. Oracle: create an Always Free A1 VM (Ubuntu 24.04, ~2 OCPU / 12 GB), add `~/.ssh/alembic_production_ed25519.pub`,
-   note its address → `VM_HOST`, `VM_USER=ubuntu` in the env file. (The VM needs no open inbound port: the tunnel
-   dials out.)
-2. `ops/production/bootstrap-vm.sh --dry-run`, then without `--dry-run`: installs Docker, writes the marker, the base
-   `compose.yaml` (web + tunnel) and `tunnel.env`, starts the tunnel.
-3. **If the old VM still runs, stop it now**, before anything starts on the new one: `sudo docker compose down` in its
-   `~/alembic-production` (two workers must never run at once: both would commit and run the schedules). Copy its
+1. A machine: either a shared one set up as in §Shared machine (the owner's root steps, `VM_USER=alembic`,
+   `VM_DOCKER=rootless`), or an Always Free A1 VM of its own (Ubuntu 24.04, ~2 OCPU / 12 GB; `VM_USER=ubuntu`,
+   `VM_DOCKER=system`). Add `~/.ssh/alembic_production_ed25519.pub` to `VM_USER`'s `authorized_keys`, note the address
+   → `VM_HOST`. (No open inbound port is needed: the tunnel dials out.)
+2. `ops/production/bootstrap-vm.sh --dry-run`, then without `--dry-run`: rootless: checks the root steps and installs
+   production's own Docker; system: installs Docker. Both write the markers, the base `compose.yaml` (web + tunnel) and
+   `tunnel.env`, and start the tunnel.
+3. **If the old VM still runs, stop it now**, before anything starts on the new one: `docker compose down` in its
+   `~/alembic-production` (as its `VM_USER`; `sudo docker compose down` on a system-mode VM) (two workers must never
+   run at once: both would commit and run the schedules). Copy its
    `gateway-data/unrecorded-usage.jsonl` to the new VM's `~/alembic-production/gateway-data/` if it is reachable;
    otherwise decrypt the newest `journal/<stamp>.jsonl.age` from R2 to that place (lines still unrecorded are replayed,
    idempotently, when the gateway starts).
@@ -189,7 +336,7 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
 
 - **What:** every night at 03:17 UTC (+ up to 10 min; a missed night runs at boot) the `alembic-backup` systemd timer
   runs the `backup` compose service (image `alembic-backup:pg<major>`: node 22 + the PostgreSQL client; read-only, no
-  capabilities, the VM user): first it removes work folders a killed run left behind, then `pg_dump --format=custom`
+  capabilities, the VM user on the host, 384 MB): first it removes work folders a killed run left behind, then `pg_dump --format=custom`
   of the whole database (auth included), read back with `pg_restore --list`, encrypted with the age public key,
   uploaded as `db/<stamp>.dump.age` with `Content-MD5` (the store refuses a corrupted body) and its SHA-256 as metadata;
   the stored size, ETag (MD5) and SHA-256 are read back and must match. Then the gateway journal as
@@ -216,12 +363,15 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
 - **Seen on `/admin/health`:** "Backup age": amber after 26 h without a good backup (or when the latest try failed),
   red after 50 h (red emails the operators). Production's web and worker get `ALEMBIC_BACKUPS_EXPECTED=1`, so "never
   backed up" is red there; on testing (no backup job) the line says "not set up on this server".
-- **By hand:** `ssh … 'sudo systemctl start alembic-backup.service; sudo journalctl -u alembic-backup -n 20'`.
+- **By hand:** rootless: `ssh alembic@yu-oracle1 'systemctl --user start alembic-backup.service; journalctl --user -u alembic-backup -n 20'`;
+  system mode: `ssh … 'sudo systemctl start alembic-backup.service; sudo journalctl -u alembic-backup -n 20'`.
 - **A kept copy** (never deleted): `apps/backup/scripts/keep-now.sh --name <name>` → `keep/<name>.dump.age`.
-- **Failure:** the run is recorded with its error (shown on `/admin/health`); the log is in `journalctl -u alembic-backup`.
+- **Failure:** the run is recorded with its error (shown on `/admin/health`); the log is in `journalctl --user -u alembic-backup`
+  (system mode: `sudo journalctl -u alembic-backup`).
   Usual causes: the session pooler address (must be port 5432), the R2 token, a Postgres major newer than the image's
   client (raise `BACKUP_PG_MAJOR` and redeploy the backup). "journal not copied: EACCES" means the journal isn't the
-  VM user's: redeploy the gateway (it runs as the VM user and hands it `gateway-data/`). Schemas the `postgres` role can't read: add
+  VM user's on the host: redeploy the gateway (it runs as that user, 0:0 in the user namespace under rootless Docker,
+  and hands it `gateway-data/`). Schemas the `postgres` role can't read: add
   `BACKUP_PG_DUMP_ARGS=--exclude-schema=<name>` and redeploy; check the first dump of the real project in step 3.
 
 ## Restore drill (before the cut-over, then monthly)
@@ -253,6 +403,13 @@ database-only state.
 
 ## Tests behind this
 
+- `apps/backup/src/production-rootless.test.ts`: rootless mode. The setting (values, only from the env file,
+  read-only, no `DOCKER_HOST` & co. in the env file, never in web.env); every dry run rootless and without a sudo
+  command; the VM-side guard on a fake VM (production's `DOCKER_HOST`, `--user` units, `CUSER=0:0`; refusals for the
+  docker/sudo group, a daemon that isn't rootless, a mode mismatch either way, with no docker or sudo call made); the
+  gateway, fetch proxy, backup (`--run-now`) and keep-now deploys run for real against the fake VM (caps, log
+  rotation, `user: "0:0"`, user units with `DOCKER_HOST=unix://%t/docker.sock`, nothing in `/etc`, no sudo, no secret
+  on a command line), the backup in system mode unchanged.
 - `apps/backup/src/production-guard.test.ts`: every refusal of the guard and the VM marker (incl. an env file setting
   guard variables, testing's values, an ssh alias for the testing VM, a ref only in a password), each script's dry run
   (names only, no value ever printed), the web's anon key and explicit build environment, the drill's VM guard,
@@ -264,4 +421,5 @@ database-only state.
   MinIO for R2, a throwaway age key): backup → checksums → retention → record → a kept copy of a database without
   `backup_record` → `age -d` → restore drill → PASSED.
 - Lint: `shellcheck -x -P SCRIPTDIR -e SC2218 ops/production/*.sh ops/testing/guard.sh apps/*/scripts/deploy-production.sh apps/backup/scripts/*.sh`
-  (SC2218 is a false positive of shellcheck 0.11 here).
+  (SC2218 is a false positive of shellcheck 0.11 here); the bootstrap's VM script (the `SH` heredoc) separately with
+  `shellcheck -s bash`.

@@ -39,7 +39,8 @@ if is_dry_run; then
   echo "worker (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"
   plan "bundle apps/worker/src/background.ts + site-child.ts (orz-site and the carriers installed beside them, npm ci in node:22-alpine when the lock changes)"
   plan "write worker.env (mode 600) with: $(worker_env | cut -d= -f1 | tr '\n' ' ')"
-  plan "add the worker service to compose.yaml if absent (mem 512m); restart it; show its log"
+  plan_docker_mode
+  plan "add the worker service to compose.yaml if absent (mem 640m + 256m swap, cpu share 512, logs rotated); restart it; show its log"
   exit 0
 fi
 
@@ -68,7 +69,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUT" -czf - worker.mjs site-child.mjs wo
 mkdir -p \$R/worker && tar -xzf - -C \$R/worker && mv \$R/worker/worker.env \$R/worker.env && chmod 600 \$R/worker.env
 { [ ! -f \$R/agent.env ] || cat \$R/agent.env >> \$R/worker.env; }
 cd \$R/worker && if ! cmp -s package-lock.json .installed.json; then
-  sudo docker run --rm --network host -v \"\$PWD:/app\" -w /app node:22-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error && sudo chown -R \$(id -u):\$(id -g) node_modules && cp package-lock.json .installed.json; fi"
+  dk run --rm --network host --memory=512m -v \"\$PWD:/app\" -w /app node:22-alpine npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error && own node_modules && cp package-lock.json .installed.json; fi"
 on_vm "cd ~/$REMOTE
 grep -q '^  worker:' compose.yaml || cat >> compose.yaml <<'Y'
   worker:                       # committer + schedules, bundled off-box (apps/worker/src/background.ts)
@@ -77,7 +78,10 @@ grep -q '^  worker:' compose.yaml || cat >> compose.yaml <<'Y'
     env_file: [worker.env]
     volumes: [\"./worker:/app:ro\"]
     dns: [1.1.1.1, 8.8.8.8]
-    mem_limit: 512m
+    mem_limit: 640m             # committer, schedules, site builds (a child process, in the same cap) and up to two commits' archives
+    memswap_limit: 896m         # a big course's archive slows down in swap instead of being killed
+    cpu_shares: 512             # background work yields to the web and the tunnel
+    logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}
     restart: unless-stopped
 Y
-sudo docker compose up -d worker >/dev/null 2>&1; sudo docker compose restart worker >/dev/null 2>&1; sleep 4; sudo docker compose logs --tail 6 worker"
+dk compose up -d worker >/dev/null 2>&1; dk compose restart worker >/dev/null 2>&1; sleep 4; dk compose logs --tail 6 worker"

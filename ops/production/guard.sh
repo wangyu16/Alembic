@@ -27,12 +27,13 @@ TESTING_ENV_FILE="${ALEMBIC_TESTING_ENV:-$HOME/alembic-testing.env}"
 SSH_CONFIG_FILE="${ALEMBIC_SSH_CONFIG:-}"
 # The guard's own variables: set here, read-only from now on, and an env file that sets any of them (or a shell
 # variable the checks rely on) is refused before it is read.
-GUARD_VARS="PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT TESTING_COMPARED TESTING_LINES TV DBREF ENV_NAMES ALEMBIC_PRODUCTION_ENV ALEMBIC_TESTING_ENV ALEMBIC_SSH_CONFIG SSH VM REMOTE PATH HOME IFS BASH_ENV ENV SHELLOPTS BASHOPTS"
+GUARD_VARS="PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT TESTING_COMPARED TESTING_LINES TV DBREF ENV_NAMES ALEMBIC_PRODUCTION_ENV ALEMBIC_TESTING_ENV ALEMBIC_SSH_CONFIG SSH VM REMOTE PATH HOME IFS BASH_ENV ENV SHELLOPTS BASHOPTS DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR"
 GUARD_SNAPSHOT="$PRODUCTION_REF|$TESTING_REF|$TESTING_HOST_NAME|$TESTING_SSH_KEY|$DRY_RUN|$PRODUCTION_ENV_FILE|$TESTING_ENV_FILE|$SSH_CONFIG_FILE"
 readonly PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT
 
-# Export every variable the env file sets.
+# Export every variable the env file sets. VM_DOCKER comes from the env file only (never from the caller's shell).
 load_env_file() {
+  unset VM_DOCKER
   set -a
   # shellcheck disable=SC1090
   . "$1"
@@ -113,6 +114,12 @@ production_guard() {
 
   load_env_file "$env_file"
   recheck_guard
+  # How Docker runs on the VM (VM_DOCKER, docs/runbooks/production.md §Shared machine): "system" (default: the
+  # machine's Docker through sudo, for a VM of its own) or "rootless" (production's own rootless Docker daemon as
+  # VM_USER, never sudo, for a machine shared with other services). Fixed from here on.
+  VM_DOCKER="${VM_DOCKER:-system}"
+  [[ "$VM_DOCKER" == system || "$VM_DOCKER" == rootless ]] || refuse "VM_DOCKER must be system or rootless"
+  readonly VM_DOCKER
 
   local want="https://$PRODUCTION_REF.supabase.co"
   [[ "${SUPABASE_URL:-}" == "$want" ]] || refuse "SUPABASE_URL is not $want"
@@ -149,6 +156,7 @@ production_guard() {
 
   [[ -n "${VM_HOST:-}" && -n "${VM_USER:-}" ]] || refuse "VM_HOST and VM_USER (the production VM) must be set"
   [[ "$VM_HOST" =~ ^[A-Za-z0-9.-]+$ && "$VM_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || refuse "VM_HOST or VM_USER has odd characters"
+  [[ "$VM_DOCKER" != rootless || "$VM_USER" != root ]] || refuse "VM_DOCKER=rootless runs as an ordinary user, never root (VM_USER)"
   # Never the testing VM: compare with the testing env file's VM_HOST line (only that line is read), as written and as
   # ssh resolves both (an alias in ~/.ssh/config that points at the testing machine counts as the testing VM).
   local testing_host a b
@@ -173,11 +181,49 @@ production_guard() {
 }
 
 # The VM side of the guard, put first in every remote command: the folder must carry the marker bootstrap-vm.sh wrote
-# for this very project (so a deploy can't land on a machine that wasn't set up as this production).
+# for this very project (so a deploy can't land on a machine that wasn't set up as this production), and the Docker
+# mode the VM was set up with (~/alembic-production/.docker-mode; none = system) must be VM_DOCKER's. Then it defines
+# what the scripts use on the VM: dk (docker), sctl (systemctl), jctl (journalctl), own DIR… (hand a folder the
+# containers write to the VM user), DMODE (system|rootless) and CUSER (the user the gateway and the backup run as
+# inside their containers).
+#   system:   dk = sudo docker, sctl = sudo systemctl (system units), own = sudo chown, CUSER = the VM user's uid:gid.
+#   rootless: never sudo. DOCKER_HOST is production's own daemon (/run/user/<uid>/docker.sock), set here and nowhere
+#             else; the VM user must not be in the docker, sudo, admin, wheel or lxd group nor able to write the
+#             machine's Docker socket; the daemon must answer and say it is rootless. dk = docker, sctl/jctl =
+#             --user, CUSER = 0:0 (root in the user namespace, which is the VM user on the host: the bind-mounted
+#             folders are the VM user's, so container and host agree on who owns them); own chowns to 0:0 from inside
+#             a throwaway container, only when something there belongs to a subordinate id.
 remote_guard() {
+  local mode="${VM_DOCKER:-system}"
   # shellcheck disable=SC2016  # the $(...) runs on the VM
   printf '[ "$(cat ~/%s/.production-ref 2>/dev/null)" = "%s" ] || { echo "refusing: this VM is not set up as production %s (ops/production/bootstrap-vm.sh)"; exit 1; }; ' \
     "$REMOTE" "$PRODUCTION_REF" "$PRODUCTION_REF"
+  # shellcheck disable=SC2016
+  printf '__m="$(cat ~/%s/.docker-mode 2>/dev/null || echo system)"; [ "$__m" = "%s" ] || { echo "refusing: this VM runs Docker as $__m but VM_DOCKER is %s (set VM_DOCKER=$__m in the env file)"; exit 1; }; ' \
+    "$REMOTE" "$mode" "$mode"
+  if [[ "$mode" == rootless ]]; then
+    # shellcheck disable=SC2016
+    printf '%s' '[ "$(id -u)" != 0 ] || { echo "refusing: rootless production never runs as root"; exit 1; }; ' \
+      'case " $(id -nG) " in *" docker "*|*" sudo "*|*" admin "*|*" wheel "*|*" lxd "*) echo "refusing: the production user is in a group that is root on this machine ($(id -nG)); on a shared machine it must not be (ops/production/bootstrap-vm.sh)"; exit 1;; esac; ' \
+      '[ ! -w /var/run/docker.sock ] || { echo "refusing: the production user can use the machine'"'"'s Docker (root on the host); remove it from the docker group"; exit 1; }; ' \
+      'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"; unset DOCKER_CONTEXT; ' \
+      'DMODE=rootless; CUSER=0:0; dk() { command docker "$@"; }; sctl() { command systemctl --user "$@"; }; jctl() { command journalctl --user "$@"; }; ' \
+      'own() { for __d in "$@"; do [ -z "$(find "$__d" ! -user "$(id -u)" -print -quit 2>&1)" ] || dk run --rm --network none --memory=128m -v "$(cd "$__d" && pwd):/d" node:22-alpine chown -R 0:0 /d || return 1; done; }; ' \
+      'dk info --format "{{json .SecurityOptions}}" </dev/null 2>/dev/null | grep -q "name=rootless" || { echo "refusing: production'"'"'s rootless Docker does not answer at $DOCKER_HOST (systemctl --user status docker; ops/production/bootstrap-vm.sh)"; exit 1; }; '
+  else
+    # shellcheck disable=SC2016
+    printf '%s' 'DMODE=system; CUSER="$(id -u):$(id -g)"; dk() { sudo docker "$@"; }; sctl() { sudo systemctl "$@"; }; jctl() { sudo journalctl "$@"; }; ' \
+      'own() { sudo chown -R "$(id -u):$(id -g)" "$@"; }; '
+  fi
+}
+
+# The dry run's line on how Docker runs on the VM.
+plan_docker_mode() {
+  if [[ "$VM_DOCKER" == rootless ]]; then
+    plan "use production's own rootless Docker as $VM_USER (DOCKER_HOST=unix:///run/user/<uid>/docker.sock), never sudo; refuse if $VM_USER is in the docker/sudo group or the daemon is not rootless"
+  else
+    plan "use the VM's Docker through sudo (VM_DOCKER=system, a VM of its own)"
+  fi
 }
 
 # Run a command on the production VM after the VM-side guard.
@@ -203,4 +249,4 @@ app_key_line() {
 }
 
 # The guard's functions can't be replaced either (by an env file or a script).
-readonly -f refuse is_dry_run plan load_env_file check_env_shape db_ref db_ref_to_var read_testing_lines testing_value ssh_hostname recheck_guard production_guard remote_guard on_vm env_names env_line app_key_line
+readonly -f refuse is_dry_run plan load_env_file check_env_shape db_ref db_ref_to_var read_testing_lines testing_value ssh_hostname recheck_guard production_guard remote_guard plan_docker_mode on_vm env_names env_line app_key_line
