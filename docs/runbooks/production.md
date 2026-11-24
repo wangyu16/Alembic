@@ -157,8 +157,10 @@ What this does and doesn't separate:
   machine's other interfaces), as before; the fetch proxy still refuses private addresses. That includes Oracle's
   instance metadata at `169.254.169.254` (any local user can read it too; it matters only for a request forgery in
   the web or the worker, which have no address policy of their own). Optional root step to close it to production:
-  `sudo iptables -I OUTPUT -m owner --uid-owner alembic -d 169.254.169.254 -j REJECT` (slirp4netns sends as
-  `alembic`), made persistent with the machine's `iptables-persistent`.
+  `sudo iptables -I OUTPUT -m owner --uid-owner alembic -d 169.254.169.254 -p tcp --dport 80 -j REJECT` (slirp4netns
+  sends as `alembic`), made persistent by a root oneshot unit (yu-oracle1: `alembic-no-metadata.service`). **Only port
+  80:** on Oracle, 169.254.169.254 is also the VCN's DNS resolver (port 53) and NTP; blocking the whole address breaks
+  every name lookup in production's containers (found 2026-11-24: the backup image's `apk add` failed).
 - The database owner's password is never on a command line there (`pg_dump` gets it in its environment), nor any
   other secret: every env file goes over ssh's stdin, the tunnel token too.
 - **Not** separated: anyone who is root on the machine, which includes every member of the machine's `docker` group
