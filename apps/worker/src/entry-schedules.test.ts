@@ -20,3 +20,35 @@ describe("worker entry points", () => {
     }
   });
 });
+
+import { startSchedules } from "./schedules";
+
+describe("a tick that never returns is logged, not silent", () => {
+  it("logs 'still running' once it passes 2 minutes, and runs again once it ends", async () => {
+    let now = 0;
+    const realNow = Date.now;
+    Date.now = () => now;
+    const fns: Array<() => void> = [];
+    const lines: string[] = [];
+    let release!: () => void;
+    let runs = 0;
+    const s = startSchedules(async () => null, {
+      schedules: [{ name: "agent", everyMs: 15_000, run: () => { runs++; return new Promise<null>((r) => { release = () => r(null); }); } }],
+      timers: { setInterval: (fn) => { fns.push(fn); return fns.length; }, clearInterval: () => {} },
+      log: (m) => lines.push(m),
+    });
+    try {
+      void s.tick("agent");
+      for (now = 15_000; now <= 180_000; now += 15_000) await s.tick("agent");
+      expect(runs).toBe(1);
+      expect(lines.filter((l) => /agent: still running after \d+ s/.test(l)).length).toBeGreaterThanOrEqual(1);
+      expect(lines.filter((l) => /still running/.test(l)).length).toBeLessThanOrEqual(2);
+      release();
+      await new Promise((r) => setTimeout(r, 0));
+      void s.tick("agent");
+      expect(runs).toBe(2);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});

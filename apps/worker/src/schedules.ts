@@ -72,11 +72,22 @@ export function startSchedules(
   };
   const log = opts.log ?? ((m: string) => console.log(`[alembic-worker] ${m}`));
   const running = new Set<string>();
+  // When each running tick began: a tick that never returns is logged (once a minute) instead of silently stopping its
+  // schedule (2026-11-25: production's agent pass waited an hour on a call that never came back, with no line logged).
+  const since = new Map<string, number>();
 
   const tick = async (name: string) => {
     const s = schedules.find((x) => x.name === name);
-    if (!s || running.has(name)) return;
+    if (!s) return;
+    if (running.has(name)) {
+      const t = since.get(name) ?? Date.now();
+      const secs = Math.round((Date.now() - t) / 1000);
+      const every = Math.max(60_000, s.everyMs);
+      if (secs >= 120 && Math.floor((Date.now() - t) / every) !== Math.floor((Date.now() - t - s.everyMs) / every)) log(`${name}: still running after ${secs} s`);
+      return;
+    }
     running.add(name);
+    since.set(name, Date.now());
     try {
       const out = s.run ? await s.run(rpc) : s.rpc ? await rpc(s.rpc) : null;
       if (typeof out === "number" && out > 0) log(`${name}: ${out}`);
@@ -84,6 +95,7 @@ export function startSchedules(
       log(`${name} failed: ${(e as Error).message}`);
     } finally {
       running.delete(name);
+      since.delete(name);
     }
   };
   const handles = schedules.map((s) => timers.setInterval(() => void tick(s.name), s.everyMs));

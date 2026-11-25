@@ -62,14 +62,25 @@ const appId = process.env["GITHUB_APP_ID"]?.trim();
 const appKey = process.env["GITHUB_APP_PRIVATE_KEY"]?.replace(/\\n/g, "\n");
 if (databaseUrl && appId && appKey) {
   const pg = postgres(databaseUrl, { ssl: "require", max: 3, idle_timeout: 30, prepare: false, onnotice: () => {} });
-  const sql = { query: async <T,>(text: string, params?: unknown[]) => ({ rows: (await pg.unsafe(text, (params ?? []) as never[])) as unknown as T[] }) };
+  // A statement slower than 15 s is logged by its first words (never its values): a pass that stops is then traceable.
+  const sql = { query: async <T,>(text: string, params?: unknown[]) => {
+    const t = Date.now();
+    try { return { rows: (await pg.unsafe(text, (params ?? []) as never[])) as unknown as T[] }; }
+    finally { const ms = Date.now() - t; if (ms > 15_000) log(`slow query (${Math.round(ms / 1000)} s): ${text.replace(/\s+/g, " ").trim().slice(0, 80)}`); }
+  } };
   const templateOwner = process.env["GITHUB_TEMPLATE_OWNER"]?.trim();
   const publicTemplate = process.env["GITHUB_PUBLIC_TEMPLATE"]?.trim();
   const site = childProcessBuilder(fileURLToPath(new URL("./site-child.mjs", import.meta.url)));
   const holder = `worker-${hostname()}-${process.pid}`;
   const ibKey = process.env["INSTABOX_API_KEY"]?.trim();
   const ibMachine = process.env["INSTABOX_SANDBOX_ID"]?.trim();
-  const agentSandbox = ibKey && ibMachine ? instaboxSandbox(ibKey, ibMachine) : null;
+  const rawSandbox = ibKey && ibMachine ? instaboxSandbox(ibKey, ibMachine) : null;
+  // A sandbox call slower than 15 s is logged by the command's first words (the same reason as the slow queries).
+  const agentSandbox = rawSandbox ? { ...rawSandbox, async exec(i: Parameters<typeof rawSandbox.exec>[0]) {
+    const t = Date.now();
+    try { return await rawSandbox.exec(i); }
+    finally { const ms = Date.now() - t; if (ms > 15_000) log(`slow sandbox call (${Math.round(ms / 1000)} s): ${i.cmd.replace(/\s+/g, " ").trim().slice(0, 60)}`); }
+  } } : null;
   const agentKeys = agentKeysFromEnv(process.env["ALEMBIC_AGENT_KEYS"]);
   const agentHost = process.env["ALEMBIC_AGENT_HOST"]?.trim();
   startSchedules(async () => null, {
