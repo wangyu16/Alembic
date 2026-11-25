@@ -12,6 +12,11 @@ cd "$(dirname "$0")/.."
 . ../../ops/production/guard.sh
 production_guard
 [[ "${NEXT_PUBLIC_APP_URL:-}" == https://* ]] || refuse "NEXT_PUBLIC_APP_URL (the production address) is not set"
+# The new workspace and its neighbours (testing had these set by hand on its server, so production first came up with
+# the previous model's pages: 2026-11-25). The web never runs without them.
+[[ "${ALEMBIC_V3_COURSES:-}" == 1 ]] || refuse "ALEMBIC_V3_COURSES=1 is not set (without it the web shows the previous model's pages)"
+[[ "${ALEMBIC_CSP:-}" == enforce ]] || refuse "ALEMBIC_CSP=enforce is not set (the content security policy would only report)"
+[[ "${TRY_GATEWAY_URL:-}" == http://gateway:4100 ]] || refuse "TRY_GATEWAY_URL=http://gateway:4100 is not set (the web's AI asks go through the gateway)"
 [[ -f "$APP_KEY_FILE" ]] || refuse "the GitHub App key $APP_KEY_FILE not found (GITHUB_APP_PRIVATE_KEY_FILE)"
 # The browser bundle is built with these (NEXT_PUBLIC_* are fixed at build time): they must be in the env file.
 for v in NEXT_PUBLIC_SUPABASE_ANON_KEY NEXT_PUBLIC_VAPID_PUBLIC_KEY; do

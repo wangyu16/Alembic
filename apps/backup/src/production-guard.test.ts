@@ -38,6 +38,9 @@ function envText(over: Record<string, string | null> = {}): string {
     NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ iss: "supabase", ref: REF, role: "anon" }),
     NEXT_PUBLIC_VAPID_PUBLIC_KEY: "BPublicVapidKeyForTheBrowser",
     NEXT_PUBLIC_APP_URL: "https://alembic.orz.how",
+    ALEMBIC_V3_COURSES: "1",
+    ALEMBIC_CSP: "enforce",
+    TRY_GATEWAY_URL: "http://gateway:4100",
     APP_URL: "https://alembic.orz.how",
     DATABASE_URL_POOLER: `postgresql://postgres.${REF}:sekrit-2@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
     FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${REF}:sekrit-3@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
@@ -259,6 +262,14 @@ describe("[S6] per-script checks", () => {
     expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: jwt({ ref: REF, role: "service_role" }) })).out).toMatch(/not an anon key/);
     expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_abc" })).out).toMatch(/is a secret key/);
     expect(run(s, envText({ NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_abc" })).code).toBe(0);
+  });
+
+  it("web: refuses without the new workspace switch, the enforced CSP and the gateway address (2026-11-25: production first came up with the previous model's pages)", () => {
+    const s = "apps/web/scripts/deploy-production.sh";
+    expect(run(s, envText({ ALEMBIC_V3_COURSES: null })).out).toMatch(/ALEMBIC_V3_COURSES=1 is not set/);
+    expect(run(s, envText({ ALEMBIC_V3_COURSES: "0" })).out).toMatch(/ALEMBIC_V3_COURSES=1 is not set/);
+    expect(run(s, envText({ ALEMBIC_CSP: "report" })).out).toMatch(/ALEMBIC_CSP=enforce is not set/);
+    expect(run(s, envText({ TRY_GATEWAY_URL: null })).out).toMatch(/TRY_GATEWAY_URL=http:\/\/gateway:4100 is not set/);
   });
 
   it("web (L6): builds in an explicit environment, never reading apps/web/.env*, and checks the bundle", () => {
