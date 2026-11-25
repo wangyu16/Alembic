@@ -129,6 +129,15 @@ export function verdict(f: {
   return { pass: reasons.length === 0, reasons };
 }
 
+/**
+ * Whether pg_restore accepted the archive. Only pg_restore's own fatal lines about the file count: a missing extension's
+ * "Could not open extension control file" (pg_cron, supabase_vault on a plain Postgres) is an object error, not a refused
+ * archive (2026-11-25: that line once marked a good restore as not run).
+ */
+export function restoreArchiveAccepted(stderr: string): boolean {
+  return !/^pg_restore: (error|fatal): (could not open input file|input file (appears|is too short|does not appear)|did not find magic string|unsupported version|could not read input file|could not read from input file)/im.test(stderr);
+}
+
 /** The first ERROR line(s) of psql's stderr (no data: the statement's text is not repeated). */
 function psqlError(stderr: string): string {
   const errs = stderr.split("\n").filter((l) => /(ERROR|FATAL):/.test(l)).map((l) => l.replace(/^.*?(ERROR|FATAL):\s*/, "").slice(0, 300));
@@ -238,7 +247,7 @@ export async function drill(args: DrillArgs, log = (m: string) => console.log(m)
     const restore = await docker(["exec", "-i", name, "pg_restore", "-U", "postgres", "--dbname=postgres", "--no-owner", "--no-acl"], dump);
     const errors = restore.stderr.split("\n").filter((l) => /error:/i.test(l));
     // Errors on single objects (Supabase-only extensions, event triggers) are expected; a refused archive is not.
-    const restoreRan = !/input file|did not find magic|could not open|unsupported version|could not read/i.test(restore.stderr);
+    const restoreRan = restoreArchiveAccepted(restore.stderr);
     const q = async (sql: string) => {
       const r = await docker(["exec", name, "psql", "-U", "postgres", "-At", "-F", "|", "-c", sql]);
       return r.code === 0 ? r.stdout.trim() : null;

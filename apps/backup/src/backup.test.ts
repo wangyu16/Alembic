@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateIdentity, identityToRecipient } from "age-encryption";
 import { checkDatabaseTarget, copyStorage, parseCli, pgConnection, redact, refOfDatabaseUrl, runBackup, type Recorder } from "./backup";
 import { checkRecipient, decryptFile, encryptFile, identityFromFile } from "./crypt";
-import { parseArgs, strictTableErrors, verdict } from "./restore-drill";
+import { parseArgs, restoreArchiveAccepted, strictTableErrors, verdict } from "./restore-drill";
 import { S3Client, s3FromEnv, type BackupStore, type HeadResult, type PutResult } from "./s3";
 
 const REF = "abcdefghijklmnopqrst";
@@ -329,5 +329,26 @@ describe("[S6] restore drill", () => {
     expect(verdict({ ...good, latestMigration: null }).pass).toBe(false);
     expect(verdict({ ...good, ageHours: 27 }).reasons[0]).toMatch(/27\.0 h old \(limit 26 h\)/);
     expect(verdict({ ...good, ageHours: null }).pass).toBe(false);
+  });
+});
+
+describe("restoreArchiveAccepted: only pg_restore's own archive errors mean the restore did not run", () => {
+  it("a missing Supabase extension (its 'Could not open extension control file' detail) is an object error, not a refused archive", () => {
+    const stderr = [
+      'pg_restore: error: could not execute query: ERROR:  extension "pg_cron" is not available',
+      'DETAIL:  Could not open extension control file "/usr/local/share/postgresql/extension/pg_cron.control": No such file or directory.',
+      'pg_restore: error: could not execute query: ERROR:  relation "vault.secrets" does not exist',
+      "pg_restore: warning: errors ignored on restore: 9",
+    ].join("\n");
+    expect(restoreArchiveAccepted(stderr)).toBe(true);
+  });
+  it.each([
+    "pg_restore: error: could not open input file \"/x\": No such file or directory",
+    "pg_restore: error: input file appears to be a text format dump. Please use psql.",
+    "pg_restore: error: did not find magic string in file header",
+    "pg_restore: error: unsupported version (1.99) in file header",
+    "pg_restore: error: could not read from input file: end of file",
+  ])("a refused archive: %s", (line) => {
+    expect(restoreArchiveAccepted(`something\n${line}\n`)).toBe(false);
   });
 });
