@@ -42,8 +42,8 @@ function envText(over: Record<string, string | null> = {}): string {
     ALEMBIC_CSP: "enforce",
     TRY_GATEWAY_URL: "http://gateway:4100",
     APP_URL: "https://alembic.orz.how",
-    DATABASE_URL_POOLER: `postgresql://postgres.${REF}:sekrit-2@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
-    FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${REF}:sekrit-3@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+    DATABASE_URL_POOLER: `postgresql://postgres.${REF}:sekrit-2@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
+    FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${REF}:sekrit-3@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
     BACKUP_DATABASE_URL: `postgresql://postgres.${REF}:sekrit-2@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
     BACKUP_AGE_RECIPIENT: recipient,
     BACKUP_R2_ACCOUNT_ID: "acct123",
@@ -152,7 +152,7 @@ describe("[S6] production guard: what it refuses", () => {
     ["NEXT_PUBLIC_SUPABASE_URL of another project", "", { NEXT_PUBLIC_SUPABASE_URL: "https://zyxwvutsrqponmlkjihg.supabase.co" }, /NEXT_PUBLIC_SUPABASE_URL is not/],
     ["no SUPABASE_URL", "", { SUPABASE_URL: null }, /SUPABASE_URL is not/],
     ["no DATABASE_URL_POOLER", "", { DATABASE_URL_POOLER: null }, /DATABASE_URL_POOLER is not set/],
-    ["a database address of another project", "", { DATABASE_URL_POOLER: "postgresql://postgres.zyxwvutsrqponmlkjihg:pw@pooler:6543/postgres" }, /DATABASE_URL_POOLER is not the production/],
+    ["a database address of another project", "", { DATABASE_URL_POOLER: "postgresql://postgres.zyxwvutsrqponmlkjihg:pw@pooler:5432/postgres" }, /DATABASE_URL_POOLER is not the production/],
     ["a backup address of another project", "", { BACKUP_DATABASE_URL: "postgresql://postgres.zyxwvutsrqponmlkjihg:pw@pooler:5432/postgres" }, /BACKUP_DATABASE_URL is not the production/],
     ["no VM_HOST", "", { VM_HOST: null }, /VM_HOST and VM_USER/],
     ["the testing VM's host (from the testing env file's VM_HOST line)", "", { VM_HOST: "198.51.100.4" }, /VM_HOST is the testing VM/],
@@ -167,6 +167,7 @@ describe("[S6] production guard: what it refuses", () => {
     ["an env file that sets TESTING_HOST_NAME", "", { TESTING_HOST_NAME: "elsewhere.example" }, /sets TESTING_HOST_NAME/],
     ["an env file that redefines a guard function", "", { "refuse() { :; }\n#": "x" }, /line \d+ is not NAME=value/],
     ["an unquoted value with < > (a shell syntax error)", "", { EMAIL_FROM: "Alembic <alembic@orz.how>" }, /not valid shell/],
+    ["the transaction pooler (6543) for the services", "", { DATABASE_URL_POOLER: `postgresql://postgres.${REF}:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres` }, /DATABASE_URL_POOLER uses the transaction pooler/],
     // M2: never testing's buckets, keys or machines (compared with those lines of the testing env file).
     ["testing's sources bucket", "", { R2_BUCKET: "alembic-testing" }, /R2_BUCKET is testing's value/],
     ["testing's R2 token", "", { R2_ACCESS_KEY_ID: "testing-r2-key-id" }, /R2_ACCESS_KEY_ID is testing's value/],
@@ -180,7 +181,7 @@ describe("[S6] production guard: what it refuses", () => {
     // L1: an ssh alias that resolves to the testing machine.
     ["an ssh alias for the testing VM", "", { VM_HOST: "prod-box" }, /VM_HOST is the testing VM/],
     // L7: the ref must be in the address's user or host, not anywhere.
-    ["the production ref only in the password", "", { DATABASE_URL_POOLER: `postgresql://postgres.zyxwvutsrqponmlkjihg:${REF}@pooler:6543/postgres` }, /DATABASE_URL_POOLER is not the production/],
+    ["the production ref only in the password", "", { DATABASE_URL_POOLER: `postgresql://postgres.zyxwvutsrqponmlkjihg:${REF}@pooler:5432/postgres` }, /DATABASE_URL_POOLER is not the production/],
     ["the production ref only as the database name", "", { BACKUP_DATABASE_URL: `postgresql://postgres:pw@pooler.example:5432/${REF}` }, /BACKUP_DATABASE_URL is not the production/],
     ["user and host naming different projects", "", { DATABASE_URL: `postgresql://postgres.${REF}:pw@db.zyxwvutsrqponmlkjihg.supabase.co:5432/postgres` }, /DATABASE_URL is not the production/],
     ["another postgres address in the file of another project", "", { OLD_DB: "postgresql://postgres.zyxwvutsrqponmlkjihg:pw@pooler:5432/postgres" }, /OLD_DB is not the production/],
@@ -188,7 +189,7 @@ describe("[S6] production guard: what it refuses", () => {
   for (const [what, , over, msg] of refusals) {
     it(`refuses ${what}`, () => {
       const r = run(gw, envText(over));
-      expect(r.code).not.toBe(0);
+      expect(r.code, r.out).not.toBe(0);
       expect(r.out).toMatch(msg);
       expect(r.out).not.toMatch(/would:/);
     });
@@ -236,8 +237,8 @@ describe("[S6] per-script checks", () => {
   it("fetch proxy: only the alembic_fetch_proxy role's address, never the full-privilege one", () => {
     const s = "apps/fetch-proxy/scripts/deploy-production.sh";
     expect(run(s, envText({ FETCH_PROXY_DATABASE_URL: null })).out).toMatch(/FETCH_PROXY_DATABASE_URL is not set/);
-    expect(run(s, envText({ FETCH_PROXY_DATABASE_URL: `postgresql://postgres.${REF}:x@pooler:6543/postgres` })).out).toMatch(/not the alembic_fetch_proxy role/);
-    const full = `postgresql://alembic_fetch_proxy.${REF}:x@pooler:6543/postgres`;
+    expect(run(s, envText({ FETCH_PROXY_DATABASE_URL: `postgresql://postgres.${REF}:x@pooler:5432/postgres` })).out).toMatch(/not the alembic_fetch_proxy role/);
+    const full = `postgresql://alembic_fetch_proxy.${REF}:x@pooler:5432/postgres`;
     expect(run(s, envText({ FETCH_PROXY_DATABASE_URL: full, DATABASE_URL_POOLER: full })).out).toMatch(/full-privilege address/);
   });
 
@@ -387,8 +388,8 @@ describe("[S6] the testing scripts keep their own guard, untouched by production
     const base: Record<string, string> = {
       SUPABASE_URL: `https://${TESTING_REF}.supabase.co`,
       NEXT_PUBLIC_SUPABASE_URL: `https://${TESTING_REF}.supabase.co`,
-      DATABASE_URL_POOLER: `postgresql://postgres.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
-      FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:6543/postgres`,
+      DATABASE_URL_POOLER: `postgresql://postgres.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
+      FETCH_PROXY_DATABASE_URL: `postgresql://alembic_fetch_proxy.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
       VM_HOST: "198.51.100.4", VM_USER: "ubuntu",
     };
     return Object.entries({ ...base, ...over }).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";

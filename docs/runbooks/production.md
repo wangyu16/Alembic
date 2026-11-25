@@ -71,8 +71,8 @@ SUPABASE_URL=https://<PRODUCTION_REF>.supabase.co
 NEXT_PUBLIC_SUPABASE_URL=https://<PRODUCTION_REF>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SECRET_KEY=
-DATABASE_URL_POOLER=postgresql://postgres.<PRODUCTION_REF>:<password>@<pooler host>:6543/postgres
-FETCH_PROXY_DATABASE_URL=postgresql://alembic_fetch_proxy.<PRODUCTION_REF>:<password>@<pooler host>:6543/postgres
+DATABASE_URL_POOLER=postgresql://postgres.<PRODUCTION_REF>:<password>@<pooler host>:5432/postgres
+FETCH_PROXY_DATABASE_URL=postgresql://alembic_fetch_proxy.<PRODUCTION_REF>:<password>@<pooler host>:5432/postgres
 BACKUP_DATABASE_URL=postgresql://postgres.<PRODUCTION_REF>:<password>@<pooler host>:5432/postgres
 NEXT_PUBLIC_APP_URL=https://alembic.orz.how
 APP_URL=https://alembic.orz.how
@@ -118,7 +118,7 @@ What each holds:
 |---|---|
 | `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL` | `https://<PRODUCTION_REF>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SECRET_KEY` | the production project's keys (the web deploy refuses an anon JWT whose `ref` isn't production's or whose role isn't `anon`, and a secret key there) |
-| `DATABASE_URL_POOLER` | transaction pooler (6543), `postgres.<ref>` user: web, worker, gateway |
+| `DATABASE_URL_POOLER` | **session** pooler (5432), `postgres.<ref>` user: web, worker, gateway. Never the transaction pooler (6543): from the VM's rootless Docker its connections wedged after a larger result and the worker's passes waited for ever (2026-11-25; the guard refuses 6543) |
 | `FETCH_PROXY_DATABASE_URL` | the `alembic_fetch_proxy` role's pooler address (migration 0098's OWNER STEP) |
 | `BACKUP_DATABASE_URL` | **session** pooler (port **5432**), `postgres.<ref>` user: pg_dump needs a session; the free plan's direct host is IPv6-only |
 | `NEXT_PUBLIC_APP_URL`, `APP_URL` | `https://alembic.orz.how` (or the temporary hostname before the switch) |
@@ -213,6 +213,12 @@ install` when `~/.config/systemd/user/docker.service` isn't there yet; `systemct
 the daemon says it is rootless and can cap memory and CPU (swap limits: a note if not) and that a container can't
 reach the host's sshd through `10.0.2.2` (the host loopback is really closed); a `DOCKER_HOST` line in
 `~/.bashrc` for interactive logins; then the folder, markers, compose file and tunnel as in system mode.
+
+### Network notes (found 2026-11-25)
+
+- **Session pooler only** (port 5432) for every database address: see the env table. Through the transaction pooler (6543) a connection from rootless Docker wedged after its first larger result (a test reproduced it outside Alembic's code; the same test through 5432 never failed).
+- Rootless Docker's MTU is set to 1500 (`DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1500` in `~/.config/systemd/user/docker.service.d/alembic.conf`; the VM's NIC uses Oracle's 9000). It was tried for the wedge above and did not cause or fix it; kept as the conservative value.
+- The worker fails a statement after 60 s with no answer, logs it by its first words and rebuilds its pool; a scheduled pass still running after 2 minutes is logged once a minute.
 
 ### Memory and CPU
 

@@ -127,6 +127,11 @@ production_guard() {
   [[ "${SUPABASE_URL:-}" == "$want" ]] || refuse "SUPABASE_URL is not $want"
   [[ "${NEXT_PUBLIC_SUPABASE_URL:-}" == "$want" ]] || refuse "NEXT_PUBLIC_SUPABASE_URL is not $want"
   [[ -n "${DATABASE_URL_POOLER:-}" ]] || refuse "DATABASE_URL_POOLER is not set"
+  # The session pooler (port 5432), never the transaction pooler (6543): from the production VM's rootless Docker, a
+  # 6543 connection wedged after its first larger result and every worker pass then waited for ever (2026-11-25).
+  for v in DATABASE_URL_POOLER FETCH_PROXY_DATABASE_URL BACKUP_DATABASE_URL; do
+    [[ "${!v:-}" != *:6543/* ]] || refuse "$v uses the transaction pooler (port 6543); use the session pooler (port 5432)"
+  done
   local v t
   # Every database address in the file (any name whose value is a postgres address, and the known names).
   ENV_NAMES=$(env_names)
