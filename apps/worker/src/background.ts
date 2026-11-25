@@ -61,12 +61,34 @@ const databaseUrl = process.env["DATABASE_URL"]?.trim();
 const appId = process.env["GITHUB_APP_ID"]?.trim();
 const appKey = process.env["GITHUB_APP_PRIVATE_KEY"]?.replace(/\\n/g, "\n");
 if (databaseUrl && appId && appKey) {
-  const pg = postgres(databaseUrl, { ssl: "require", max: 3, idle_timeout: 30, prepare: false, onnotice: () => {} });
-  // A statement slower than 15 s is logged by its first words (never its values): a pass that stops is then traceable.
+  // The pool, rebuilt when a statement stops answering: a statement that gets no answer within 60 s fails, is logged by its
+  // first words (never its values), and the whole pool is thrown away so the next pass connects afresh (2026-11-25:
+  // on production every pass waited for ever on connections that no longer answered, with nothing logged).
+  const openPool = () => postgres(databaseUrl, { ssl: "require", max: 3, idle_timeout: 30, connect_timeout: 15, prepare: false, onnotice: () => {} });
+  let pg = openPool();
+  const QUERY_LIMIT_MS = 60_000;
   const sql = { query: async <T,>(text: string, params?: unknown[]) => {
     const t = Date.now();
-    try { return { rows: (await pg.unsafe(text, (params ?? []) as never[])) as unknown as T[] }; }
-    finally { const ms = Date.now() - t; if (ms > 15_000) log(`slow query (${Math.round(ms / 1000)} s): ${text.replace(/\s+/g, " ").trim().slice(0, 80)}`); }
+    const words = text.replace(/\s+/g, " ").trim().slice(0, 80);
+    const pool = pg;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const rows = await Promise.race([
+        pool.unsafe(text, (params ?? []) as never[]),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${QUERY_LIMIT_MS / 1000} s`)), QUERY_LIMIT_MS); }),
+      ]);
+      return { rows: rows as unknown as T[] };
+    } catch (e) {
+      if ((e as Error).message.startsWith("no answer within") && pg === pool) {
+        log(`query got no answer within ${QUERY_LIMIT_MS / 1000} s, the pool is rebuilt: ${words}`);
+        pg = openPool();
+        void pool.end({ timeout: 0 }).catch(() => {});
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+      const ms = Date.now() - t; if (ms > 15_000) log(`slow query (${Math.round(ms / 1000)} s): ${words}`);
+    }
   } };
   const templateOwner = process.env["GITHUB_TEMPLATE_OWNER"]?.trim();
   const publicTemplate = process.env["GITHUB_PUBLIC_TEMPLATE"]?.trim();
