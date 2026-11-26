@@ -31,7 +31,7 @@ if is_dry_run; then
     plan "check $VM_USER can use sudo without a password (otherwise: VM_DOCKER=rootless)"
     plan "install docker.io + docker-compose-v2 (apt) when docker is missing"
   fi
-  plan "create ~/$REMOTE (mode 700), its markers, compose.yaml (web 512m, tunnel 96m; logs rotated; restart unless-stopped) if absent, tunnel.env (TUNNEL_TOKEN, mode 600)"
+  plan "create ~/$REMOTE (mode 700), its markers, compose.yaml (web 1024m, tunnel 96m; logs rotated; restart unless-stopped) if absent, tunnel.env (TUNNEL_TOKEN, mode 600)"
   plan "start the tunnel container"
   exit 0
 fi
@@ -151,12 +151,14 @@ services:
     working_dir: /app
     command: ["node", "apps/web/server.js"]
     env_file: [web.env]
-    environment: ["HOSTNAME=0.0.0.0", "PORT=3000"]
+    environment: ["HOSTNAME=0.0.0.0", "PORT=3000", "NODE_OPTIONS=--max-old-space-size=768"]
     volumes: ["./web:/app:ro"]
     tmpfs: ["/app/apps/web/.next/cache:size=64m"]   # counts against mem_limit: bounded
     dns: [1.1.1.1, 8.8.8.8]
-    mem_limit: 512m
-    memswap_limit: 768m         # a big course's archive (pull, hand-out bundle) slows down in swap instead of being killed
+    # 1 GB, heap 768 MB: bringing in a whole course (General Chemistry, ~360 files) ran out of a 512m cap's ~250 MB heap
+    # (2026-11-26); testing's web has 1 GB.
+    mem_limit: 1024m
+    memswap_limit: 1280m        # a big course's archive (pull, hand-out bundle) slows down in swap instead of being killed
     cpu_shares: 1024
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     restart: unless-stopped

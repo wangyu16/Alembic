@@ -228,7 +228,7 @@ one-shot run, never restarted):
 
 | Service | Memory | Swap on top | CPU share | Why this size |
 |---|---|---|---|---|
-| web | 512 MB | 256 MB | 1024 | Next.js standalone server, ~150–250 MB at rest; peaks are a course archive built or read in memory (the assistant's pull, the hand-out bundle): fits a course of roughly 100 MB of files; a bigger one slows down in swap rather than being killed. The `.next/cache` tmpfs counts against it, so it is capped at 64 MB. |
+| web | 1024 MB (heap 768 MB; was 512 MB until a course bring-in ran out of heap, 2026-11-26) | 256 MB | 1024 | Next.js standalone server, ~150–250 MB at rest; peaks are a course archive built or read in memory (the assistant's pull, the hand-out bundle): fits a course of roughly 100 MB of files; a bigger one slows down in swap rather than being killed. The `.next/cache` tmpfs counts against it, so it is capped at 64 MB. |
 | worker | 640 MB | 256 MB | 512 | committer, schedules, site builds (a child process, in the same cap) and up to two commits' archives at once; background work yields CPU to the web and the tunnel. |
 | gateway | 160 MB | none | 512 | a streaming relay: Node itself plus a few calls in flight. |
 | fetch proxy | 160 MB | none | 256 | runs as `nobody`. Node's heap at 96 MB, reads budgeted at 64 MB (`FETCH_PROXY_MEMORY_MB=64`, `FETCH_PROXY_MAX_READS=2`): two 5 MB pages at once, or one up to ~10 MB (larger pages are cut there; testing allows 20 MB with 120 MB in 256 MB). |
