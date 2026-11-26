@@ -8,12 +8,12 @@ import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
-import { addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
+import { applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
@@ -25,6 +25,9 @@ import { lastHandout, openHandout } from "@/lib/handout";
 import { HANDOUT_LIMITS } from "@alembic/package-ops";
 import { HandoutPanel } from "./handout-panel";
 import { takeBackAction } from "./handout-actions";
+import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
+import { carrierThemes } from "@/lib/carrier-themes";
+import { themeOutcomeLine } from "@/lib/theme-outcome";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +67,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   let status: StatusMap | undefined;
   let editReturnsToDraft = false;
   let site: { on: boolean; terms: Array<{ slug: string; title: string }>; current: string | null } = { on: false, terms: [], current: null };
-  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string } = {};
+  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; options?: { themes?: Record<string, string> } } = {};
   try {
     const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { units?: typeof chapters; chapters?: typeof chapters; status?: StatusMap };
     chapters = m.units ?? m.chapters ?? []; // `chapters` in settings written before 2026-11-02
@@ -114,6 +117,25 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     ? await untouchedStarters(cr.client, { owner: cr.owner, repo: cr.name }, settings, await blobsAt(cr.client, { owner: cr.owner, repo: cr.name }, head), draftPages).catch((e) => { if (githubBusy(e)) throw e; return new Set<string>(); })
     : new Set<string>();
   const missingStarters = (addonDef(COURSE_WEBSITE)?.starters ?? []).filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
+  // The course's theme per kind of page (owner 2026-11-26): the kinds are its type's, the themes the installed editors'.
+  const themeKinds: ThemeKind[] = mayAddChapters && def ? await (async () => {
+    const themes = await carrierThemes().catch(() => null);
+    if (!themes) return [];
+    return def.documents.filter((d) => d.who !== "fixed").map((d) => {
+      const pages = pagesOfKind(def, d.id, docs);
+      return {
+        id: d.id, label: d.label, pages: pages.length, completed: pages.filter((p) => statusOf(status, p) === "completed").length,
+        current: settings.options?.themes?.[d.id] ?? null, themes: themes[d.format].themes, fallback: themes[d.format].fallback,
+        apply: applyThemeAction.bind(null, packageId, d.id),
+      };
+    });
+  })() : [];
+  // What the person's last theme change did (its line in words), for ten minutes after it ends.
+  const { data: themeRow } = mayAddChapters && admin
+    ? await admin.from("write_queue").select("status, result, last_error, finished_at").eq("package_id", packageId).eq("kind", "courseop")
+      .eq("actor_id", user!.id).like("idem_key", "theme:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
+    : { data: null };
+  const themeOutcome = themeOutcomeLine(themeRow as { status: string; result: unknown; last_error: string | null; finished_at: string | null } | null);
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
   const href = (p: string) => `/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`;
@@ -199,6 +221,13 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </section>
         );
       })()}
+      {/* The documents for the whole course first, open (owner 2026-11-26): above the chapters. */}
+      {o.course.length ? (
+        <details className="panel mt-6 p-4" data-testid="course-wide-files" open>
+          <summary className="cursor-pointer font-medium">Course-wide files ({o.course.length})</summary>
+          {list(o.course)}
+        </details>
+      ) : null}
       <p className="mt-4 flex items-center gap-4 text-xs text-muted" aria-hidden>
         <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-ok" />completed</span>
         <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full border border-muted" />draft</span>
@@ -330,7 +359,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         </section>
       ) : null}
       {mayAddChapters ? (
-        <details className="panel p-4" data-testid="course-options">
+        <details className="panel p-4" data-testid="course-options" open={!!themeOutcome}>
           <summary className="cursor-pointer font-medium">Course options</summary>
           <form action={setEditReturnsToDraftAction.bind(null, packageId, !editReturnsToDraft)} className="mt-3 text-sm">
             <p>{editReturnsToDraft
@@ -338,6 +367,14 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               : "Off: an edit to a completed page goes public at the next Publish."}</p>
             <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{editReturnsToDraft ? "Turn off" : "Make an edit return a completed page to draft"}</SubmitButton>
           </form>
+          {themeKinds.length ? (
+            <section className="mt-4 border-t border-edge-soft pt-3 text-sm" aria-labelledby="page-themes">
+              <h3 id="page-themes" className="font-medium">Themes</h3>
+              <p className="text-muted">One theme for every page of a kind. Apply puts it in each of those pages, also pages that chose their own, as one change; new pages of that kind start with it. A theme changed inside one page changes only that page.</p>
+              <ThemeDefaults kinds={themeKinds} editReturnsToDraft={editReturnsToDraft} />
+              {themeOutcome ? <p className={`mt-2 ${themeOutcome.tone}`} role="status" data-testid="theme-outcome">{themeOutcome.text}</p> : null}
+            </section>
+          ) : null}
           <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-4 border-t border-edge-soft pt-3 text-sm">
             <p>{site.on ? "Semester pages are on: a home page, this semester's pages and a private Exams folder." : "Semester pages: a home page you arrange, a place for this semester's pages (syllabus, schedule, announcements …) and a private Exams folder, alongside the chapters on the website."}</p>
             <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{site.on ? "Turn off semester pages" : "Turn on semester pages"}</SubmitButton>
@@ -359,12 +396,6 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </ul>
         ) : null}
       </details>
-      {o.course.length ? (
-        <details className="panel p-4">
-          <summary className="cursor-pointer font-medium">Course-wide files ({o.course.length})</summary>
-          {list(o.course)}
-        </details>
-      ) : null}
       {o.instructor.length ? (
         <details className="panel p-4">
           <summary className="cursor-pointer font-medium">Instructor only ({o.instructor.length})</summary>

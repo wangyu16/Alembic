@@ -8,11 +8,12 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
-import { applyCourseOp, parseCourseOp, type ChapterSnapshot } from "./course-ops";
+import { pagesOfKind, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
 import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
+import { mapLimit, READ_CONCURRENCY } from "./publish-job";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -314,7 +315,9 @@ async function alreadyLanded(row: QueueRow, repo: WorkingRepo, deep = true): Pro
       else files.push(entry);
     }
   }
-  return { status: "done", result: { head: head ?? mine[0]!.sha, at: mine[0]!.sha, commits: mine.map((c) => c.sha).reverse(), files, recovered: true } };
+  // A course operation's line in words is its commit's first line (a theme's counts, shown on the overview).
+  const summary = row.kind === "courseop" ? mine[0]!.message.split("\n")[0]?.trim() : undefined;
+  return { status: "done", result: { head: head ?? mine[0]!.sha, at: mine[0]!.sha, commits: mine.map((c) => c.sha).reverse(), files, recovered: true, ...(summary ? { summary } : {}) } };
 }
 
 export interface FileOutcome {
@@ -332,6 +335,8 @@ export type RowResult =
       status: "done";
       result: {
         head: string; commits: string[]; files: FileOutcome[]; recovered?: boolean; base?: string;
+        /** A course operation's line in words, as in its commit (e.g. a theme's counts). */
+        summary?: string;
         /**
          * The commit holding this row's own result (its last commit, or the head it was decided on when it made
          * none). Set for rows applied in a batch, whose `head` is the batch's new head (write-batching-v3 rule 5):
@@ -678,7 +683,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
         if (shas && typeof now === "object") {
           await moveLine(store, row.packageId, line, shas.at(-1));
-          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head, summary } };
         }
         if (now === "unknown") return UNSURE;
         if (isHeadMoved(e)) continue; // decide again on the new head (re-scanning first)
@@ -903,7 +908,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const denied = op.paths.find((p) => !canWritePath(role, p));
       if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
     } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
-      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : "only the owner or deputy changes the course's chapters and details" };
+      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : "only the owner or deputy changes the course's chapters and details" };
     }
     if (op.op === "setLicense" && store.upstreamLicences) {
       for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
@@ -942,6 +947,16 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
           return t ? { path: p, blobSha: t.sha } : null; // a figure: its blob, reused as it is
         }))).filter((f): f is { path: string; content: string } | { path: string; blobSha: string } => f !== null && (!("content" in f) || f.content !== ""));
       }
+      // A theme for one kind of page: every page of that kind as it is at this head (bounded; past ~50 reads the
+      // worker reads the commit whole, adaptive-reads). applyCourseOp changes only their headers.
+      if (op.op === "applyTheme") {
+        let def: SiteType | undefined;
+        try { def = siteTypeOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null).definition; } catch { def = undefined; }
+        const pages = def ? pagesOfKind(def, op.doc, paths) : [];
+        if (pages.length > MAX_THEME_PAGES) return { status: "refused", reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
+        ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
+          .filter((f): f is { path: string; content: string } => f.content !== null);
+      }
       // A withdrawn file's status is the lead's while it stays withdrawn (SITE-TYPE-CONTRACT §7).
       if (op.op === "setStatus" && !can(role, "edit.course-files")) {
         let status: StatusMap | undefined;
@@ -977,7 +992,8 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
           },
         });
         await moveLine(store, row.packageId, line, out.commitShas.at(-1));
-        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: what a restore reads (§13.4)
+        // base: what a restore reads (§13.4); summary: what it did, in words (a theme's counts, shown on the overview).
+        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head, summary } };
       } catch (e) {
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
         const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)

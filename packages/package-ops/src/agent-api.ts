@@ -193,6 +193,8 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
   for (const [k, o] of rawOps.entries()) {
     const op = parseCourseOp(o);
     if (!op) return { ok: false, reason: `courseOps[${k}]: not a course operation` };
+    // A course's themes are chosen by the owner or deputy in Course options, from the themes the editors have.
+    if (op.op === "applyTheme") return { ok: false, reason: `courseOps[${k}]: the course's themes are chosen in Course options` };
     courseOps.push(op);
   }
 

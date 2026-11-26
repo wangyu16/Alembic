@@ -99,6 +99,9 @@ const ChapterRefV3Schema = z.object({
 });
 export type ChapterRefV3 = z.infer<typeof ChapterRefV3Schema>;
 
+/** A page kind's id (the site type's document id) or a carrier theme id: lowercase words and digits joined by hyphens. */
+export const ThemeKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60);
+
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
   /** The site's units in order (SITE-TYPE-CONTRACT §14: `chapters` before 2026-11-02, still read). */
@@ -122,8 +125,16 @@ const v3Fields = {
   /** The course's terms, and the current one (course-website-addon §2). */
   terms: z.array(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), title: z.string().min(1).max(100) }).strict()).max(60).optional(),
   currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
-  /** Alembic's per-course options (owner/deputy). `editReturnsToDraft`: a saved edit to a completed page makes it a draft again. Never public. */
-  options: z.object({ editReturnsToDraft: z.boolean().optional() }).strict().optional(),
+  /**
+   * Alembic's per-course options (owner/deputy). Never public. `editReturnsToDraft`: a saved edit to a completed page
+   * makes it a draft again. `themes` (2026-11-26, additive): the theme new pages of each kind start with, by the course
+   * type's document id (a kind's id → a theme id); set by Apply in Course options (`applyTheme`), which also
+   * puts it in every page of that kind. A theme id is the carrier's (orz-mdhtml, orz-slides, orz-paged).
+   */
+  options: z.object({
+    editReturnsToDraft: z.boolean().optional(),
+    themes: z.record(ThemeKeySchema, ThemeKeySchema).refine((r) => Object.keys(r).length <= 100, { message: "at most 100 page kinds" }).optional(),
+  }).strict().optional(),
 };
 
 function unitSlugs(m: { type?: string | undefined; units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {

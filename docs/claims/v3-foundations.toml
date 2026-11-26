@@ -712,3 +712,145 @@ oracle = "invariant"
 bound_to = [
   "apps/web/src/lib/write-queue-retention.sql.test.ts :: members and anon can't call the retention functions",
 ]
+
+# ─── Profile details (migration 0105; owner 2026-11-26) ─────────────────
+
+[[claim]]
+id = "PD.1"
+claim = "A person may set and clear their own title, affiliation, bio and web page, and nobody else's; signed-in users still cannot change is_admin, ai_status or the GitHub fields."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: each detail can be set and cleared on one's own row",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nobody can change another person's details",
+  "apps/web/src/lib/profile-details.sql.test.ts :: the other columns are still not the person's to set (is_admin, ai_status, GitHub fields)",
+]
+
+[[claim]]
+id = "PD.2"
+claim = "The database refuses details the app would never save: too long, a line break in a one-line field, a control character, a web page that isn't a plain https address."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: too long, a line break in a one-line field, a control character, a web page that isn't https",
+]
+
+[[claim]]
+id = "PD.3"
+claim = "Fellow members of a course read each other's details; outsiders and anonymous visitors read none."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: a member sees every member's details; an outsider sees nobody",
+  "apps/web/src/lib/profile-details.sql.test.ts :: still closed to the public (anon cannot call it)",
+]
+
+[[claim]]
+id = "PD.4"
+claim = "A listed course's page shows its owner's name and details to anyone, signed in or not; nothing for an unlisted, archived or missing course, never a co-author, and no other profile column."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: anyone, signed in or not, reads a listed course's owner: name and details only",
+  "apps/web/src/lib/profile-details.sql.test.ts :: the name falls back to the GitHub name, as the listing credits it",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nothing for a course that isn't listed, is archived, or doesn't exist; never a co-author",
+  "apps/web/src/lib/profile-details.sql.test.ts :: its result has no other profile column (is_admin, ai_status, installation)",
+]
+note = "Owner only: co-authors are not shown on the public page (who works on a course is not public)."
+
+[[claim]]
+id = "PD.5"
+claim = "Signed-in users may update exactly display_name, title, affiliation, bio and website of profiles."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: authenticated may update exactly display_name, title, affiliation, bio and website of profiles",
+]
+
+[[claim]]
+id = "PD.6"
+claim = "Title and affiliation are cleaned to one line, the bio keeps its line breaks; hidden characters are removed and the limits are counted in characters."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/profile-details.test.ts :: one line, hidden characters and runs of spaces become one space, cut to the limit; empty is none",
+  "apps/web/src/lib/profile-details.test.ts :: keeps line breaks, at most one empty line in a row, other hidden characters become spaces, at most 500",
+]
+
+[[claim]]
+id = "PD.7"
+claim = "Only a safe https web page is accepted, with a plain-words reason for any refusal, and a link shows only the site's name."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/profile-details.test.ts :: accepts https addresses (written out in full); empty is none; a bare site name gets https://",
+  "apps/web/src/lib/profile-details.test.ts :: refuses anything else, with a plain reason",
+  "apps/web/src/lib/profile-details.test.ts :: a link shows the site's name only, and nothing for an address that isn't https",
+]
+
+# ─── A course theme per kind of page (owner 2026-11-26) ─────────────────
+
+[[claim]]
+id = "TH.1"
+claim = "The theme goes into a page through the orz text format's header writer: only the header's theme line changes or is added; the body and every other header line stay byte for byte, on the real study guide and slides starters, and a body that looks like a header is never touched."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: a study guide starter (no theme) gets one theme line in its header; its body and every other header line are unchanged, and a second change round-trips",
+  "packages/package-ops/src/course-theme.test.ts :: a slides starter's own theme is replaced in place; the slides, the ratio and the order of the header lines stay",
+  "packages/package-ops/src/course-theme.test.ts :: a body that looks like a header (a theme line, a {{nyml}} block in the text) is never touched: only the real header is",
+]
+
+[[claim]]
+id = "TH.2"
+claim = "Apply rewrites every page of the chosen kind (as the course type places it), pages with their own theme too, and no other file; a page already on the theme is untouched; the theme is stored in the course's private options; an unknown kind, a course changed meanwhile or nothing to change is refused with nothing written."
+oracle = "invariant"
+bound_to = [
+  "packages/package-contract/src/site-type/page-kinds.test.ts :: a kind's pages are the files its definition places (a unit pattern with a slug, a site path), never a look-alike elsewhere",
+  "packages/package-contract/src/site-type/page-kinds.test.ts :: the course's themes per kind are kept under options.themes, ids only",
+  "packages/package-ops/src/course-theme.test.ts :: every page of the kind gets the theme, the one with its own theme too; one already on it is untouched; no other file is written; the default is stored",
+  "packages/package-ops/src/course-theme.test.ts :: a page of the kind missing from what was read (the course changed meanwhile) refuses the whole change",
+  "packages/package-ops/src/course-theme.test.ts :: an unknown kind is refused; nothing to change is refused with a plain reason",
+]
+
+[[claim]]
+id = "TH.3"
+claim = "Applying a theme is an edit: with the course option on, a completed page it changes is a draft again (a page already on the theme keeps its status); the stored theme never goes public."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: with 'an edit returns a completed page to draft' on, a completed page it changes is a draft again; a completed page already on the theme stays completed",
+  "packages/package-ops/src/course-theme.test.ts :: the default stays private: Publish's public settings never carry options",
+]
+
+[[claim]]
+id = "TH.4"
+claim = "New pages of a kind with a course theme start with it (added chapters, started parts); such a page still counts as not started."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: added chapters' parts start with their kind's theme, kinds without one as the starter is; a started part from the overview too",
+  "packages/package-ops/src/course-theme.test.ts :: a started page with its course theme in the header still counts as the empty page; any other change doesn't",
+]
+
+[[claim]]
+id = "TH.5"
+claim = "The themes offered for each kind are the installed editors' own (orz-mdhtml, orz-slides, orz-paged) and all fit the operation's id form; only a kind id and a theme id pass; the assistant can't apply a theme."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/carrier-themes.test.ts :: each kind lists its carrier's own themes (orz-mdhtml, orz-slides, orz-paged), with each carrier's default among them and a swatch where the kit gives colours",
+  "packages/package-ops/src/course-theme.test.ts :: only a kind id and a theme id in the carriers' form pass; the assistant's hand-in can't apply a theme",
+]
+
+[[claim]]
+id = "TH.6"
+claim = "At 200 pages Apply is one commit (201 files), each page read once; more than the bound is refused before anything is written; only the owner or deputy applies; a page open in an editor while it lands keeps both the person's text and the theme (plan files too), and a person who changed the page's own settings meanwhile keeps their version on top with the themed one kept aside."
+oracle = "scenario"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: only when the page's settings alone changed meanwhile and the incoming change kept them: never when a body changed on both sides or the incoming settings changed",
+  "packages/package-ops/src/course-theme.test.ts :: 200 study guides: one commit of 201 files (the pages and the settings), each page read once, no other page touched",
+  "packages/package-ops/src/course-theme.test.ts :: more pages than the bound are refused before anything is written",
+  "packages/package-ops/src/course-theme.test.ts :: a co-author can't apply a theme; nothing is written",
+  "packages/package-ops/src/course-theme.test.ts :: an editor open on a page while the theme lands: its later save keeps both the person's text and the theme",
+  "packages/package-ops/src/course-theme.test.ts :: a concept map (never combined) open while the theme lands: the person's text goes in under the new settings, with no 'both changed'",
+  "packages/package-ops/src/course-theme.test.ts :: a person who changed the page's own settings meanwhile (their own theme) keeps their version on top; the themed one is kept aside, nothing lost",
+]
+note = "The bound is 500 pages per Apply (MAX_THEME_PAGES); real GitHub cost past 50 reads is one archive (adaptive-reads), not measured live."
+
+[[claim]]
+id = "TH.7"
+claim = "After Apply the overview says what it did in the change's own words (how many pages now use the theme, how many already did), or why nothing changed."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/theme-outcome.test.ts :: the change's own line after it lands, why nothing changed when refused, a calm line while on its way; nothing after ten minutes",
+]

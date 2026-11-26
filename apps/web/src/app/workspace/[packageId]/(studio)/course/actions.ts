@@ -3,13 +3,14 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { siteTypeOf, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
+import { carrierThemes } from "@/lib/carrier-themes";
 
 const back = (packageId: string, msg?: string) => {
   revalidatePath(`/workspace/${packageId}/course`);
@@ -71,7 +72,7 @@ export async function startPartsAction(packageId: string, slug: string, which: C
     const files = chapterParts(profile!).filter(({ part }) => which === "all" || part === which)
       .map(({ part }) => ({ path: chapterPartPath(part, slug, profile!), part }))
       .filter((x) => !have.has(x.path))
-      .map((x) => ({ path: x.path, baseVersion: null, text: chapterPartText(x.part, ch!.title, newDocId(), profile!) }));
+      .map((x) => ({ path: x.path, baseVersion: null, text: chapterPartText(x.part, ch!.title, newDocId(), profile!, m.options?.themes) }));
     if (!files.length) back(packageId, "That's already started.");
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files, fromOpenEditor: false });
@@ -88,6 +89,34 @@ export async function setEditReturnsToDraftAction(packageId: string, value: bool
   if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's options.");
   if (!(await queueCourseOp(packageId, user.id, { op: "setOption", option: "editReturnsToDraft", value }, "option"))) back(packageId, "That can't be changed right now; try again.");
   back(packageId, value ? "From now on, an edit returns a completed page to draft." : "Edits no longer change a page's status.");
+}
+
+/**
+ * The course's theme for one kind of page (owner 2026-11-26; owner or deputy): every page of that kind gets it in its
+ * header, pages with their own theme too, as one saved change, and new pages of that kind start with it. The kinds are
+ * the course type's; the themes, the installed editors'. The worker applies it at the course as it is then.
+ */
+export async function applyThemeAction(packageId: string, doc: string, form: FormData): Promise<void> {
+  return withGithub(packageId, async () => {
+    const { user, role } = await member(packageId);
+    if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's themes.");
+    const c = await courseRepo(packageId);
+    if (!c) back(packageId, "That can't be changed right now; try again.");
+    const head = await c!.repo.head();
+    let kind: DocumentDefinition | undefined;
+    try {
+      kind = siteTypeOf(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null") as { type?: unknown }).definition.documents.find((d) => d.id === doc);
+    } catch (e) {
+      if (githubBusy(e)) throw e;
+      kind = undefined;
+    }
+    if (!kind) back(packageId, "This course has no such kind of page.");
+    const theme = String(form.get("theme") ?? "");
+    const found = (await carrierThemes())[kind!.format].themes.find((t) => t.id === theme);
+    if (!found) back(packageId, "Choose one of the themes in the list.");
+    if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) back(packageId, "That can't be changed right now; try again.");
+    back(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, Course options says what changed.`);
+  });
 }
 
 /** The course-website add-on on or off (owner or deputy; course-website-addon §4). */

@@ -124,7 +124,8 @@ export async function decideProposalAction(packageId: string, id: string, approv
   const { data: item } = await supabase.from("needs_you").select("kind, payload, addressed_to").eq("id", id).eq("package_id", packageId).in("state", ["waiting", "shown"]).maybeSingle();
   const payload = item?.payload as { from?: string; action?: unknown } | null;
   const op = item?.kind === "approve" && payload?.from === "assistant" ? parseCourseOp(payload.action) : null;
-  if (!op) return;
+  // A course's themes are chosen in Course options, never from a proposal (the assistant's hand-in refuses them too).
+  if (!op || op.op === "applyTheme") return;
   // Only the people it was addressed to decide it (C4 attack round A L7).
   const to = (item?.addressed_to ?? []) as string[];
   if (to.length && !to.includes(user.id)) return;

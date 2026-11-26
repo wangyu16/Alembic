@@ -14,7 +14,7 @@
  * (figures) never combines.
  */
 
-import { blockFingerprint, canonicalize, kindFromFilename, splitBlocks as orzSplitBlocks, type Kind } from "orz-markdown/carrier";
+import { blockFingerprint, canonicalize, kindFromFilename, readHeader, splitBlocks as orzSplitBlocks, withoutHeader, type Kind } from "orz-markdown/carrier";
 import { isRecordsPath, sha256Hex } from "@alembic/package-contract";
 
 /* -------------------------------------------------------------------------- *
@@ -347,6 +347,35 @@ const NEVER_COMBINED: readonly FileKind[] = ["keep-both"];
 
 const v = async (t: string | null): Promise<string | null> => (t === null ? null : sha256Hex(t));
 
+/** A text's header part (its settings, FC-18 §5: the leading `{{nyml}}` blocks) and its body, as the kit reads them. */
+function splitSettings(text: string): { settings: string; body: string } {
+  const { body } = withoutHeader(text);
+  return { settings: text.slice(0, text.length - body.length), body };
+}
+
+/**
+ * Rule 3b: `current` differs from `base` only in its settings, and `incoming` has `base`'s settings: the incoming body
+ * under the current settings. Null when the rule doesn't apply (no base text, a body changed on both sides, the
+ * incoming change touched the settings too, no settings at all).
+ */
+async function settingsOnlyMeanwhile(c: FileChangeInput): Promise<string | null> {
+  if (c.baseText === undefined || c.baseText === null || c.currentText === null || c.incomingText === null) return null;
+  if ((await sha256Hex(c.baseText)) !== c.baseVersion) return null;
+  try {
+    if (!readHeader(c.baseText) || !readHeader(c.currentText)) return null;
+    const base = splitSettings(c.baseText);
+    const current = splitSettings(c.currentText);
+    const incoming = splitSettings(c.incomingText);
+    if (current.body !== base.body || incoming.settings !== base.settings || current.settings === base.settings) return null;
+    const text = current.settings + incoming.body;
+    // It must read back as those settings over that body (a body starting like a header would be read into it).
+    const again = splitSettings(text);
+    return again.settings === current.settings && again.body === incoming.body && (!c.validate || c.validate(text)) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Apply the version rule to one file. */
 export async function decideFile(c: FileChangeInput): Promise<FileDecision> {
   const records = isRecordsPath(c.path);
@@ -381,6 +410,13 @@ export async function decideFile(c: FileChangeInput): Promise<FileDecision> {
   if (c.currentText === null) return both("edit-vs-delete", false); // the edit is kept; restoring it is offered
   if (c.baseVersion === null) return both("create-exists");
 
+  // Rule 3b: only the page's settings (its header) changed meanwhile, and the incoming change left them as they were
+  // (a course theme applied while the page was open, owner 2026-11-26): the incoming text under the current settings.
+  // The body is the incoming one byte for byte, so nothing is combined (any kind, plan files too).
+  if (c.kind !== "binary" && /\.md$/i.test(c.path)) {
+    const settingsOnly = await settingsOnlyMeanwhile(c);
+    if (settingsOnly !== null) return { outcome: "combined", write: settingsOnly };
+  }
   // Rule 4: course-plan files never combine, and current always stays on top.
   if (NEVER_COMBINED.includes(c.kind)) return both("plan-file", false);
   // Rule 6: binary files never combine.

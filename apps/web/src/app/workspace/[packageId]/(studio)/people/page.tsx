@@ -2,6 +2,7 @@ import { LocalDate } from "@/lib/local-time";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { titleLine, websiteLabel } from "@/lib/profile-details";
 import { endDeputyAction, leaveCourseAction, nameDeputyAction, removeMemberAction, revokeInvitationAction } from "./actions";
 import { InviteForm } from "./invite-form";
 
@@ -18,7 +19,8 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/people`)}`);
 
   const { data: members } = await supabase.rpc("course_member_profiles", { p: packageId });
-  const list = (members ?? []) as Array<{ user_id: string; role: string; deputy_until: string | null; github_username: string | null; display_name: string | null }>;
+  const list = (members ?? []) as Array<{ user_id: string; role: string; deputy_until: string | null; github_username: string | null; display_name: string | null;
+    title?: string | null; affiliation?: string | null; bio?: string | null; website?: string | null }>;
   if (list.length === 0) redirect("/workspace");
   const isOwner = list.some((m) => m.user_id === user.id && m.role === "owner");
   const { data: invites } = isOwner ? await supabase.rpc("course_open_invitations", { p: packageId }) : { data: [] };
@@ -37,13 +39,14 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
           const deputy = m.deputy_until && new Date(m.deputy_until) > new Date();
           return (
             <li key={m.user_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3">
-              <span>
+              <span className="min-w-0 max-w-full">
                 <span className="font-medium">{m.display_name || m.github_username || "Someone"}</span>
                 {m.github_username ? <span className="ml-2 text-sm text-muted">@{m.github_username}</span> : null}
                 <span className="ml-2 text-sm">
                   {ROLE[m.role] ?? m.role}
                   {deputy ? <> · deputy until <LocalDate at={m.deputy_until!} /></> : ""}
                 </span>
+                <MemberAbout m={m} />
               </span>
               {isOwner && m.role !== "owner" ? (
                 <span className="flex flex-wrap items-center gap-3">
@@ -104,5 +107,23 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
         </section>
       ) : null}
     </main>
+  );
+}
+
+/** What a member says about themselves (Settings → About you): title · affiliation, a short bio, their web page. */
+function MemberAbout({ m }: { m: { title?: string | null; affiliation?: string | null; bio?: string | null; website?: string | null } }) {
+  const line = titleLine(m);
+  const site = websiteLabel(m.website);
+  if (!line && !m.bio && !site) return null;
+  return (
+    <span className="mt-1 block max-w-prose text-sm text-muted">
+      {line ? <span className="block">{line}</span> : null}
+      {m.bio ? <span className="block truncate" title={m.bio}>{m.bio}</span> : null}
+      {site ? (
+        <a className="block w-fit underline" href={m.website!} target="_blank" rel="noopener noreferrer nofollow ugc">
+          {site}<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      ) : null}
+    </span>
   );
 }

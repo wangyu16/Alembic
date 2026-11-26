@@ -102,6 +102,13 @@ working-repo writes are ordinary queue rows (`queue-and-jobs-v3.md` §5).
      as a kept version, and an Edited elsewhere item offers to restore it;
    - move: treated as delete-old + create-new under the same rules; a
      create on a path that now exists → both-changed.
+3b. **Only the settings changed meanwhile** (2026-11-26, a course theme applied
+   while the page was open): the current text differs from `base` only in its
+   header (the leading `{{nyml}}` settings, read by the kit) and the incoming
+   text has `base`'s header → **combined**: the incoming body under the current
+   header, byte for byte; nothing in the body is combined, so it applies to
+   every kind, plan files too. A changed body on both sides, or incoming
+   settings that changed too, go on to the rules below.
 4. **Course-plan files** (`concepts/*`, `assessment-support/*`) → never
    combined. The incoming version is committed as a kept version; current
    stays on top regardless of `fromOpenEditor` (the plan's approved text

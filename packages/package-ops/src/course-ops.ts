@@ -8,8 +8,9 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
-import { addChapters, chapterPartPath, chapterPartText, chapterParts } from "./chapter-parts";
+import { pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
+import { readHeader } from "orz-markdown/carrier";
 
 export type CourseOp =
   /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
@@ -28,10 +29,18 @@ export type CourseOp =
   /** The course-website add-on (course-website-addon): on/off, terms, the current term. */
   | { op: "setAddon"; addon: string; on: boolean }
   | { op: "addTerm"; title: string; copyFrom?: string; makeCurrent?: boolean }
-  | { op: "setCurrentTerm"; slug: string };
+  | { op: "setCurrentTerm"; slug: string }
+  /**
+   * The course's theme for one kind of page (owner 2026-11-26; owner/deputy): `doc` is the course type's document id,
+   * `theme` the carrier's theme id, `name` its name for people. Every page of that kind gets it in its header (pages
+   * with their own theme too) in one commit, and new pages of that kind start with it (`options.themes`).
+   */
+  | { op: "applyTheme"; doc: string; theme: string; name?: string };
 
 /** The most files one status change may name (a whole course at once). */
 export const MAX_STATUS_PATHS = 1000;
+/** The most pages one theme change rewrites (one commit; the committer reads each page once). */
+export const MAX_THEME_PAGES = 500;
 
 /** What restoreChapter brings back: the chapter's entry and its part files as they were at `fromCommit` (read by the committer). */
 export interface ChapterSnapshot {
@@ -123,6 +132,13 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       return slugOk(r.slug) ? { op: "setCurrentTerm", slug: r.slug } : null;
     case "setOption":
       return r.option === "editReturnsToDraft" && typeof r.value === "boolean" ? { op: "setOption", option: r.option, value: r.value } : null;
+    case "applyTheme": {
+      // Shapes only: which kinds the course has is its type's (applyCourseOp); which themes a carrier has, the kit's (the caller's).
+      if (!slugOk(r.doc) || !ThemeKeySchema.safeParse(r.theme).success) return null;
+      const name = r.name === undefined ? undefined : oneLine(r.name, 80);
+      if (r.name !== undefined && (!name || /\}\}/.test(name))) return null;
+      return { op: "applyTheme", doc: r.doc, theme: r.theme as string, ...(name ? { name } : {}) };
+    }
     case "restoreChapter":
       return slugOk(r.slug) && typeof r.fromCommit === "string" && /^[0-9a-f]{40}$/.test(r.fromCommit) ? { op: "restoreChapter", slug: r.slug, fromCommit: r.fromCommit } : null;
     default:
@@ -145,6 +161,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "addTerm": return `Added the term “${op.title}”${op.copyFrom ? " from the last term's pages" : ""}`;
     case "setCurrentTerm": return `Made “${m.terms?.find((t) => t.slug === op.slug)?.title ?? op.slug}” the current term`;
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
+    case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
     case "setStatus": {
       const what = op.paths.length === 1 ? (op.paths[0]!.split("/").pop() ?? op.paths[0]!) : `${op.paths.length} files`;
       return op.status === "completed" ? `Marked ${what} completed` : op.status === "draft" ? `Marked ${what} draft` : op.status === "withdrawn" ? `Took ${what} off the website` : `Brought ${what} back to the website`;
@@ -157,7 +174,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
  * mints document ids for started parts. Refuses (nothing written) when the
  * operation no longer applies or the result isn't valid under the profile.
  */
-export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }> } = {}): CourseOpResult {
+export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }> } = {}): CourseOpResult {
   let m: WorkingManifestV3;
   try {
     m = WorkingManifestV3Schema.parse(JSON.parse(manifestText ?? "null"));
@@ -179,7 +196,9 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     return { ok: false, reason: op.op === "setLicense" ? "this course type doesn't offer that licence" : "this course type doesn't have that detail" };
   }
   const parts = chapterParts(profile);
-  const summary = describe(op, m);
+  let summary = describe(op, m);
+  // New pages of a kind with a course theme start with it (owner 2026-11-26).
+  const themes = m.options?.themes;
   const has = (slug: string) => m.units.some((c) => c.slug === slug);
   const writes: CourseOpWrite[] = [];
   let next: WorkingManifestV3;
@@ -197,7 +216,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         for (const { part } of parts) {
           const path = chapterPartPath(part, ch.slug, profile);
           // Without startParts each chapter starts with the parts the profile requires (its study guide).
-          if ((op.startParts || profile.requiredParts.includes(part)) && !paths.has(path)) writes.push({ path, content: chapterPartText(part, ch.title, newUid(), profile) });
+          if ((op.startParts || profile.requiredParts.includes(part)) && !paths.has(path)) writes.push({ path, content: chapterPartText(part, ch.title, newUid(), profile, themes) });
         }
       }
       break;
@@ -291,6 +310,47 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       next = { ...m, options: { ...(m.options ?? {}), [op.option]: op.value } };
       break;
     }
+    case "applyTheme": {
+      const kind = type.definition.documents.find((d) => d.id === op.doc);
+      if (!kind) return { ok: false, reason: "this course type has no such kind of page" };
+      // A kind nobody edits (the type's `who: "fixed"`) keeps what the type gave it.
+      if (kind.who === "fixed") return { ok: false, reason: "pages of that kind can't be changed" };
+      const pages = pagesOfKind(type.definition, op.doc, paths);
+      if (pages.length > MAX_THEME_PAGES) return { ok: false, reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
+      const texts = new Map((ctx.pages ?? []).map((f) => [f.path, f.content]));
+      // Every page of the kind, read at the head by the caller: one missing means the course changed meanwhile.
+      if (pages.some((p) => !texts.has(p))) return { ok: false, reason: "the course changed while the theme was being applied; try again" };
+      const changed: string[] = [];
+      const left: string[] = [];
+      let already = 0;
+      for (const path of pages) {
+        const text = texts.get(path)!;
+        if (readHeader(text)?.fields["theme"] === op.theme) { already++; continue; }
+        // Only the header's theme line (FC-18 §9, the kit's header writer); a page whose header can't take it is left as it is.
+        const after = withTheme(text, op.theme);
+        if (after === text) { left.push(path); continue; }
+        writes.push({ path, content: after });
+        changed.push(path);
+      }
+      const sameDefault = themes?.[op.doc] === op.theme;
+      if (!changed.length && sameDefault) return { ok: false, reason: pages.length ? `every page of that kind already uses “${op.name ?? op.theme}”` : `new pages of that kind already start with “${op.name ?? op.theme}”` };
+      next = { ...m, options: { ...(m.options ?? {}), themes: { ...(themes ?? {}), [op.doc]: op.theme } } };
+      // Applying a theme is an edit: with "an edit returns a completed page to draft" on, a completed page it changes is a draft again.
+      const drafts = m.options?.editReturnsToDraft === true ? changed.filter((p) => m.status?.[p] === "completed") : [];
+      if (drafts.length) {
+        const status = setStatuses(m.status, drafts, "draft");
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+      const n = (k: number) => (k === 1 ? "1 page" : `${k} pages`);
+      const label = kind.label.toLowerCase();
+      summary = `Theme “${oneLine(op.name ?? op.theme, 80)}” for every ${label} page: ${changed.length ? `${n(changed.length)} now use${changed.length === 1 ? "s" : ""} it` : "no page changed"}`
+        + (already ? `; ${already === 1 ? "1 was" : `${already} were`} already on it` : "")
+        + (left.length ? `; ${n(left.length)} left as ${left.length === 1 ? "it was" : "they were"} (no page settings at the top)` : "")
+        + (drafts.length ? `; ${drafts.length === 1 ? "1 completed page is a draft" : `${drafts.length} completed pages are drafts`} again` : "")
+        + (pages.length ? "" : "; new pages of this kind start with it");
+      break;
+    }
     case "setStatus": {
       // Clearing a status (draft, bring back) may name a file that is gone (Door C drops the status of a file deleted on
       // GitHub). Otherwise a page deleted since the person looked is skipped, not a reason to refuse the rest.
@@ -329,7 +389,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       // A part it never had but the profile now requires is started, as for a new chapter.
       for (const p of profile.unitParts) {
         const path = p.path(slug);
-        if (profile.requiredParts.includes(p.id) && !paths.has(path) && !writes.some((w) => w.path === path)) writes.push({ path, content: p.starter(title, newUid()) });
+        if (profile.requiredParts.includes(p.id) && !paths.has(path) && !writes.some((w) => w.path === path)) writes.push({ path, content: chapterPartText(p.id, title, newUid(), profile, themes) });
       }
       break;
     }

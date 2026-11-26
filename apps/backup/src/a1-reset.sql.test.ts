@@ -120,11 +120,14 @@ export const EXPECTED_OLD_SCHEMA: readonly string[] = ${JSON.stringify(lines, nu
   }, 240_000);
 
   it("the kept columns are the same in the 0035 and the v3 schema", async () => {
+    // Columns v3 migrations added to a kept table after the old schema: nullable, so the kept rows land with them empty
+    // (0105: profile details). A new one needs review: a NOT NULL one without a default would refuse the restore.
+    const ADDED: Partial<Record<string, readonly string[]>> = { profiles: ["title", "affiliation", "bio", "website"] };
     const all = await freshDatabase();
     try {
       for (const [t, cols] of Object.entries(KEPT)) {
         const have = (await all.query<{ c: string }>(`select column_name c from information_schema.columns where table_schema = 'public' and table_name = $1`, [t])).rows.map((r) => r.c);
-        expect(have.sort()).toEqual([...cols].sort());
+        expect(have.sort()).toEqual([...cols, ...(ADDED[t] ?? [])].sort());
       }
     } finally {
       await all.close();

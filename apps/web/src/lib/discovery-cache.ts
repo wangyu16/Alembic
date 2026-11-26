@@ -118,6 +118,41 @@ export async function cachedCourse(packageId: string): Promise<DiscoveryCourse |
   }
 }
 
+/** A listed course's owner as its page shows them (migration 0105): name and the words they wrote about themselves. */
+export interface CourseOwner {
+  display_name: string | null;
+  github_username: string | null;
+  title: string | null;
+  affiliation: string | null;
+  bio: string | null;
+  website: string | null;
+}
+
+/** The owner of a listed course (the function answers nothing for any other course), or null. Never throws. */
+export async function cachedCourseOwner(packageId: string): Promise<CourseOwner | null> {
+  const client = createPublicClient();
+  if (!client) return null;
+  try {
+    return await cached(["course-owner", packageId], async () => {
+      const { data, error } = await client.rpc("discovery_course_owner", { p_package_id: packageId });
+      if (error) throw new Unavailable();
+      const row = (Array.isArray(data) ? data[0] : null) as Record<string, unknown> | null | undefined;
+      if (!row) return null;
+      const text = (k: keyof CourseOwner) => (typeof row[k] === "string" && (row[k] as string).trim() ? (row[k] as string) : null);
+      return {
+        display_name: text("display_name"),
+        github_username: text("github_username"),
+        title: text("title"),
+        affiliation: text("affiliation"),
+        bio: text("bio"),
+        website: text("website"),
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Listed courses that name `packageId` as their source (lineage), newest first. */
 export async function cachedAdaptations(
   packageId: string,

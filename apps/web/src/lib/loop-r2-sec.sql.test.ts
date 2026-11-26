@@ -614,6 +614,8 @@ describe("Improvement 2 the API role can write no column that feeds ranking, lis
       "suggestions.chapter_path", "suggestions.source_block_id", "suggestions.suggested_title",
       "suggestions.suggested_body", "suggestions.note", "suggestions.created_at",
       "profiles.display_name",
+      // 0105: what a person says about themselves; shown beside their name, never ranked on.
+      "profiles.title", "profiles.affiliation", "profiles.bio", "profiles.website",
     ]);
     const unknown = rows
       .map((r) => `${r.t}.${r.c}`)

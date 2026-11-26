@@ -3,6 +3,7 @@
  * and their starter texts are the content profile's (FD-10: Coursewerk's,
  * FD-09); this module only applies them.
  */
+import { editHeader, readHeader, withoutHeader } from "orz-markdown/carrier";
 import { activeProfile, assertPathAllowedInWorkingRepo, isReservedChapterSlug, profileFor, WorkingManifestV3Schema, type ContentProfile, type WorkingManifestV3 } from "@alembic/package-contract";
 
 
@@ -73,6 +74,38 @@ export function chapterPartPath(part: ChapterPart, slug: string, profile: Conten
   return path;
 }
 
-export function chapterPartText(part: ChapterPart, chapterTitle: string, uid: string, profile: ContentProfile = activeProfile): string {
-  return partOf(part, profile).starter(chapterTitle, uid);
+/**
+ * A new part's starting text. `themes`: the course's default theme per kind of page (`options.themes`, owner
+ * 2026-11-26): a new page of a kind with one starts with it, set in its header by the orz kit's header writer.
+ */
+export function chapterPartText(part: ChapterPart, chapterTitle: string, uid: string, profile: ContentProfile = activeProfile, themes?: Readonly<Record<string, string>>): string {
+  const text = partOf(part, profile).starter(chapterTitle, uid);
+  const theme = themes && Object.prototype.hasOwnProperty.call(themes, part) ? themes[part] : undefined;
+  return theme ? withTheme(text, theme) : text;
+}
+
+/**
+ * Is `text` still exactly the part's starting text (filled with `title` and `uid`), with or without a course theme in
+ * its header (`options.themes` or an applied theme put one there)? Exact, as before themes; only the theme line may differ.
+ */
+export function isStartingText(text: string, part: ChapterPart, title: string, uid: string, profile: ContentProfile = activeProfile): boolean {
+  const plain = chapterPartText(part, title, uid, profile);
+  if (plain === text) return true;
+  let theme: string | undefined;
+  try { theme = readHeader(text)?.fields["theme"]; } catch { theme = undefined; }
+  return !!theme && withTheme(plain, theme) === text;
+}
+
+/**
+ * `text` with `theme` in its header, by the orz text format's header rules (FC-18 §9, `orz-markdown/carrier`): only
+ * the header's `theme` line changes (or is added); every other byte, the body included, stays as it was. A text whose
+ * header can't take it is returned unchanged.
+ */
+export function withTheme(text: string, theme: string): string {
+  try {
+    const next = editHeader(text, { theme });
+    return withoutHeader(next).body === withoutHeader(text).body ? next : text;
+  } catch {
+    return text;
+  }
 }

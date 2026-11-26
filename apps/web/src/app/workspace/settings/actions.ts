@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { cleanDisplayName } from "@/lib/display-name";
+import { discoveryChanged } from "@/lib/discovery-cache";
+import { AFFILIATION_MAX, cleanBio, cleanLine, cleanWebsite, TITLE_MAX } from "@/lib/profile-details";
 
 const CHOICES = ["week", "day", "off"] as const;
 
@@ -37,4 +39,33 @@ export async function setDisplayNameAction(formData: FormData): Promise<void> {
   if (error) redirect("/workspace/settings?name=failed");
   revalidatePath("/workspace/settings");
   redirect("/workspace/settings?name=saved");
+}
+
+/**
+ * A few words about the person (migration 0105): title, affiliation, bio, web page. Shown with their name on their
+ * courses' People page and on their listed courses' pages. Only their own row (RLS + the column grant); a web page that
+ * isn't a safe https address saves nothing and says why. Empty fields clear.
+ */
+export async function setAboutAction(formData: FormData): Promise<void> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/signin");
+  const website = cleanWebsite(formData.get("website"));
+  if (!website.ok) redirect(`/workspace/settings?about=bad-website&why=${website.problem}#about`);
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      title: cleanLine(formData.get("title"), TITLE_MAX),
+      affiliation: cleanLine(formData.get("affiliation"), AFFILIATION_MAX),
+      bio: cleanBio(formData.get("bio")),
+      website: website.value,
+    })
+    .eq("id", user.id);
+  if (error) redirect("/workspace/settings?about=failed#about");
+  // The course pages show them: drop their cached copies.
+  discoveryChanged();
+  revalidatePath("/workspace/settings");
+  redirect("/workspace/settings?about=saved#about");
 }

@@ -9,9 +9,12 @@ import {
   cachedAdaptations,
   cachedCourse,
   cachedCourseElements,
+  cachedCourseOwner,
+  type CourseOwner,
   cachedListedCourseShape,
 } from "@/lib/discovery-cache";
 import { chapterLinks } from "@/lib/course-chapter-links";
+import { titleLine, websiteLabel } from "@/lib/profile-details";
 import {
   A11Y_LABELS,
   capitalize,
@@ -62,11 +65,12 @@ export default async function CoursePage({
   const course = await cachedCourse(packageId);
   if (!course) notFound();
 
-  const [elements, adaptations, source, shape] = await Promise.all([
+  const [elements, adaptations, source, shape, owner] = await Promise.all([
     cachedCourseElements(course.package_id),
     cachedAdaptations(course.package_id),
     course.adapted_from_package_id ? cachedCourse(course.adapted_from_package_id) : null,
     cachedListedCourseShape(course.package_id),
+    cachedCourseOwner(course.package_id),
   ]);
   // A v3 course (discover-v3 DV.9): titles only, and Adapt is the new model's whole-course copy.
   const manifestChapters = shape.chapters;
@@ -245,6 +249,8 @@ export default async function CoursePage({
         </section>
       )}
 
+      {owner ? <AuthorCard owner={owner} /> : null}
+
       <section aria-labelledby="cite" className="flex flex-col gap-2">
         <h2 id="cite" className="font-serif text-2xl text-ink">
           How to cite
@@ -396,5 +402,34 @@ function V3Adapt({ packageId, signedIn }: { packageId: string; signedIn: boolean
         )}
       </p>
     </>
+  );
+}
+
+/**
+ * The course's owner, as they describe themselves (Settings → About you; migration 0105). Only the owner: who else
+ * works on a course is not public. Shown only when they wrote something beyond their name.
+ */
+function AuthorCard({ owner }: { owner: CourseOwner }) {
+  const line = titleLine(owner);
+  const site = websiteLabel(owner.website);
+  if (!line && !owner.bio && !site) return null;
+  const name = owner.display_name || owner.github_username;
+  return (
+    <section aria-labelledby="author" className="flex flex-col gap-1 rounded-xl border border-edge p-4" data-testid="course-author">
+      <h2 id="author" className="font-serif text-2xl text-ink">
+        About the author
+      </h2>
+      {name && <p className="font-medium text-ink">{name}</p>}
+      {line && <p className="text-sm text-muted">{line}</p>}
+      {owner.bio && <p className="whitespace-pre-line text-sm text-ink [overflow-wrap:anywhere]">{owner.bio}</p>}
+      {site && (
+        <p className="text-sm">
+          <a href={owner.website!} target="_blank" rel="noopener noreferrer nofollow ugc" className="link">
+            {site}
+            <span className="sr-only"> (opens in a new tab)</span> ↗
+          </a>
+        </p>
+      )}
+    </section>
   );
 }

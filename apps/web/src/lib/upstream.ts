@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { can, LicenseSchema, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import {
   acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
-  relicenceCheck, sha256Text, takeSummary, updateKey, NO_BASE, resolvePassages, pageName, addChapters, chapterPartText, headerUid, SqlQueueStore, type Passage, classifyNewPages, combineThreeWay, lineageKey, ownSiteFile, type NewPageRow, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
+  relicenceCheck, sha256Text, takeSummary, updateKey, NO_BASE, resolvePassages, pageName, addChapters, isStartingText, headerUid, SqlQueueStore, type Passage, classifyNewPages, combineThreeWay, lineageKey, ownSiteFile, type NewPageRow, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
   type UpstreamSnapshot,
 } from "@alembic/package-ops";
 import { clientForCourse } from "@/lib/github";
@@ -554,7 +554,8 @@ export async function newPages(packageId: string, c?: NonNullable<Awaited<Return
     if (text === null) return { ...p, exists: false };
     const uid = headerUid(text);
     let starter = false;
-    try { starter = !!(uid && part && title && chapterPartText(part.part, title, uid, profile) === text); } catch { starter = false; }
+    // Its course theme in the header (new pages start with it; Apply puts it in) still counts as the empty page.
+    try { starter = !!(uid && part && title && isStartingText(text, part.part, title, uid, profile)); } catch { starter = false; }
     return { ...p, mineVersion: textVersion(text), ...(starter ? { starter: true } : {}) };
   }));
   // Missing chapters, by the original's own titles (its published settings).

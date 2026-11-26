@@ -150,6 +150,9 @@ export default function CoursesPage() {
             <strong>Assistant</strong> (<strong>Ask about the whole course</strong>).
           </li>
           <li>
+            <strong>Course-wide files</strong>, open: the documents for the whole course.
+          </li>
+          <li>
             The {UNITS}, numbered in order, each with how many of its website pages are
             completed and its documents, each marked completed or draft
             {offWebsiteDocs.length ? <>; planning pages are marked <em>private</em></> : null}.
@@ -166,9 +169,8 @@ export default function CoursesPage() {
             <Link href="/guide/history">History, snapshots and restore</Link>).
           </li>
           <li>
-            <strong>Course-wide files</strong>: the documents for the whole course. When
-            the course has private pages (in its <em>Private</em> part), they are listed
-            under <strong>Instructor only</strong>.
+            <strong>Instructor only</strong>: when the course has private pages (in its{" "}
+            <em>Private</em> part), they are listed here.
           </li>
         </ul>
         <p>
@@ -247,6 +249,16 @@ export default function CoursesPage() {
             first: an edit to a completed page goes public at the next Publish. Turned on,
             any saved edit makes the page a draft again, so a change goes public only after
             someone marks it completed again.
+          </li>
+          <li>
+            <strong>Themes.</strong> One theme for every page of a kind (one line for each
+            kind of page your {UNITS} and course have): choose it from the list (the dot
+            shows its colours) and press{" "}
+            <strong>Apply to every page</strong>. After you confirm, every page of that kind
+            uses it, also pages that had chosen their own, in one change you can see in
+            History; new pages of that kind start with it. Applying a theme is an edit: with
+            the option above on, completed pages it changes become drafts again. A theme
+            chosen inside one page’s settings changes only that page.
           </li>
           <li>
             <strong>Turn on semester pages.</strong> Adds a home page you arrange (it
