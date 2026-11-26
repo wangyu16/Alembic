@@ -854,3 +854,13 @@ oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/theme-outcome.test.ts :: the change's own line after it lands, why nothing changed when refused, a calm line while on its way; nothing after ten minutes",
 ]
+
+[[claim]]
+id = "TH.8"
+claim = "A course option this Alembic doesn't know is kept and written back unchanged by every course-settings write (course operations and the committer's own status write); known options keep their strict checks; a manifest of the older shape still works."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: an unknown option survives every course-settings write (setOption, applyTheme, addChapters) value for value; the known ones are still checked",
+  "packages/package-ops/src/course-theme.test.ts :: a save that returns a completed page to draft (the committer's own settings write) keeps unknown options too",
+]
+note = "v3 courses' settings are written only by applyCourseOp and the committer's followStatus; updateManifest is the v1/v2 package manifest's writer and has no options."

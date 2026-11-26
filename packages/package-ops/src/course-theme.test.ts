@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { readHeader, withoutHeader } from "orz-markdown/carrier";
 import { DEFAULT_SITE_TYPE, SITE_TYPES, profileFor, type Role } from "@alembic/package-contract";
-import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp } from "./course-ops";
+import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type CourseOp } from "./course-ops";
+import { WorkingManifestV3Schema } from "@alembic/package-contract";
 import { chapterPartText, isStartingText, withTheme } from "./chapter-parts";
 import { parseHandIn } from "./agent-api";
 import { decideFile } from "./version-rule";
@@ -281,5 +282,45 @@ describe("in the committer (TH.6)", () => {
     await drainCourse(P, "w", q, repo);
     expect((q.rows[1]!.result as { files: Array<{ outcome: string }> }).files[0]!.outcome).toBe("both-changed");
     expect(repo.file("study-guide/gases.md")).toBe(mine);
+  });
+});
+
+describe("course options this Alembic doesn't know are kept (TH.8)", () => {
+  const unknown = { laterOption: { mode: "x", list: [1, 2, { deep: true }] }, addonSwitch: false };
+  it("[TH.8] an unknown option survives every course-settings write (setOption, applyTheme, addChapters) value for value; the known ones are still checked", () => {
+    let text = manifest(["gases"], { options: { editReturnsToDraft: false, ...unknown } });
+    const paths = new Set(["alembic.json", "study-guide/gases.md"]);
+    const ops: CourseOp[] = [
+      { op: "setOption", option: "editReturnsToDraft", value: true },
+      { op: "applyTheme", doc: "study-guide", theme: "light-neat-3" },
+      { op: "addChapters", titles: ["Atoms"], startParts: false },
+    ];
+    for (const o of ops) {
+      const r = applyCourseOp(text, paths, o, () => "doc-new00000009", { pages: [{ path: "study-guide/gases.md", content: sgStarter("gases") }] });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      text = (r.writes.find((w) => w.path === "alembic.json") as { content: string }).content;
+      for (const w of r.writes) if ("content" in w && w.content !== null) paths.add(w.path);
+      const opts = JSON.parse(text).options;
+      expect({ laterOption: opts.laterOption, addonSwitch: opts.addonSwitch }).toEqual(unknown);
+    }
+    expect(JSON.parse(text).options).toEqual({ editReturnsToDraft: true, themes: { "study-guide": "light-neat-3" }, ...unknown });
+    // Known options keep their checks.
+    const base = JSON.parse(manifest([]));
+    expect(WorkingManifestV3Schema.safeParse({ ...base, options: { editReturnsToDraft: "yes", ...unknown } }).success).toBe(false);
+    expect(WorkingManifestV3Schema.safeParse({ ...base, options: { themes: { "study-guide": "Not An Id" } } }).success).toBe(false);
+    // The older shape (no themes; no options at all) still works.
+    expect(WorkingManifestV3Schema.safeParse({ ...base, options: { editReturnsToDraft: true } }).success).toBe(true);
+    expect(applyCourseOp(manifest(["gases"]), new Set(["alembic.json", "study-guide/gases.md"]), { op: "renameChapter", slug: "gases", title: "Gas laws" }, () => "doc-x").ok).toBe(true);
+  });
+  it("[TH.8] a save that returns a completed page to draft (the committer's own settings write) keeps unknown options too", async () => {
+    const before = sgStarter("gases");
+    const repo = new Repo({ "alembic.json": manifest(["gases"], { options: { editReturnsToDraft: true, ...unknown }, status: { "study-guide/gases.md": "completed" } }), "study-guide/gases.md": before });
+    const q = new Queue();
+    q.add({ id: "s1", packageId: P, kind: "sync", actorId: "co", invokerId: null, payload: { files: [{ path: "study-guide/gases.md", baseVersion: h(before), text: before.replace("Start writing here.", "Gases.") }], fromOpenEditor: true } });
+    await drainCourse(P, "w", q, repo);
+    const m = JSON.parse(repo.file("alembic.json")!);
+    expect(m.status).toBeUndefined();
+    expect(m.options).toEqual({ editReturnsToDraft: true, ...unknown });
   });
 });

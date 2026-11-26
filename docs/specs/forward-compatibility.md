@@ -59,7 +59,9 @@ must not create parallel mechanisms that fight the durable core.
    entitlement-gated, easy to delete; never woven into shared chrome. Placement
    follows [workspace-framework.md](workspace-framework.md). Don't polish UI now (it's being
    redone) — but don't entrench it either.
-6. **Forward-compatible data only:** additive, versioned, append-only; provenance
+6. **Forward-compatible data only:** additive, versioned, append-only; a course's
+   `alembic.json` `options` keep entries this build doesn't know and write them back
+   unchanged (known ones checked strictly; 2026-11-26); provenance
    multi-author from day one (a goal.md commitment); migrations forward-only;
    carrier/orz conformance fixtures append-only.
 7. **Keep the "usable as a plain Git repo without Alembic" guarantee green every

@@ -130,11 +130,13 @@ const v3Fields = {
    * makes it a draft again. `themes` (2026-11-26, additive): the theme new pages of each kind start with, by the course
    * type's document id (a kind's id → a theme id); set by Apply in Course options (`applyTheme`), which also
    * puts it in every page of that kind. A theme id is the carrier's (orz-mdhtml, orz-slides, orz-paged).
+   * Options this Alembic doesn't know (an older or newer build's, an add-on's) are kept as they are and written back
+   * unchanged, never refused (extensible by design, owner 2026-11-26); the ones it knows are checked strictly.
    */
-  options: z.object({
+  options: z.looseObject({
     editReturnsToDraft: z.boolean().optional(),
     themes: z.record(ThemeKeySchema, ThemeKeySchema).refine((r) => Object.keys(r).length <= 100, { message: "at most 100 page kinds" }).optional(),
-  }).strict().optional(),
+  }).optional(),
 };
 
 function unitSlugs(m: { type?: string | undefined; units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
