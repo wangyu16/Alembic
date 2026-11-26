@@ -166,6 +166,54 @@ describe("PD.4 a listed course's page shows its owner's details, and nothing els
   });
 });
 
+describe("PD.8 Discover's cards read the owners of a page of listed courses in one call", () => {
+  const ownersOf = (role: "anon" | "authenticated", ids: string[], user?: string) =>
+    asRole(db, role, () => db.query<Record<string, unknown>>(`select * from public.discovery_course_owners($1::text[]) order by package_id`, [ids]), user).then(
+      (r) => r.rows,
+    );
+
+  it("[PD.8] one call answers for every listed course on the page: its owner's name, title and affiliation only", async () => {
+    const other = await seedUser(db, "second-owner");
+    const second = await seedPackage(db, { owner: other, listed: true });
+    await seedDoc(db, { packageId: second });
+    const rows = await ownersOf("anon", [listed, second, unlisted, "no-such-course"]);
+    expect(rows).toEqual(
+      [
+        { package_id: listed, display_name: "Dr. Ada Owner", github_username: "owner", title: DETAILS.title, affiliation: DETAILS.affiliation },
+        { package_id: second, display_name: "second-owner", github_username: "second-owner", title: null, affiliation: null },
+      ].sort((a, b) => a.package_id.localeCompare(b.package_id)),
+    );
+    expect(await ownersOf("authenticated", [listed, second], outsider)).toEqual(rows);
+    // The same id twice is one row; no ids is no rows.
+    expect(await ownersOf("anon", [listed, listed])).toHaveLength(1);
+    expect(await ownersOf("anon", [])).toEqual([]);
+  });
+
+  it("[PD.8] nothing for a course that isn't listed or is archived; never a co-author, even asking as one", async () => {
+    expect(await ownersOf("anon", [unlisted])).toEqual([]);
+    expect(await ownersOf("authenticated", [unlisted], coauthor)).toEqual([]);
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [listed]);
+    expect(await ownersOf("anon", [listed])).toEqual([]);
+    await db.query(`update public.packages set archived_at = null where id = $1`, [listed]);
+    const rows = await ownersOf("authenticated", [listed], coauthor);
+    expect(rows.map((r) => r["github_username"])).toEqual(["owner"]);
+    expect(JSON.stringify(rows)).not.toContain("coauthor");
+  });
+
+  it("[PD.8] at most 50 courses a call (Discover's largest page): 50 answer, 51 are refused", async () => {
+    const fifty = [listed, ...Array.from({ length: 49 }, (_, i) => `pkg-none-${i}`)];
+    expect(await ownersOf("anon", fifty)).toHaveLength(1);
+    expect(await attempt(() => ownersOf("anon", [...fifty, "pkg-none-x"]))).toBe("refused");
+  });
+
+  it("[PD.8] its result has no other profile column (no bio, web page, is_admin, email)", async () => {
+    const { rows } = await db.query<{ name: string }>(
+      `select unnest(p.proargnames) as name from pg_proc p where p.proname = 'discovery_course_owners'`,
+    );
+    expect(rows.map((r) => r.name).sort()).toEqual(["affiliation", "display_name", "github_username", "p_package_ids", "package_id", "title"]);
+  });
+});
+
 describe("PD.5 the grants", () => {
   it("[PD.5] authenticated may update exactly display_name, title, affiliation, bio and website of profiles", async () => {
     const { rows } = await db.query<{ column_name: string }>(

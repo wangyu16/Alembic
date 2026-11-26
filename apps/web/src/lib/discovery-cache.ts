@@ -11,6 +11,7 @@ import {
 import { createPublicClient } from "@/lib/supabase/public";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseShapeOf, type CourseShape } from "@/lib/course-chapter-links";
+import { fetchCourseOwners, type CardOwner } from "@/lib/course-owners";
 import {
   searchCourses,
   searchElements,
@@ -66,17 +67,24 @@ export function discoveryChanged(): void {
   }
 }
 
-const unavailablePage = <T,>(): SearchPage<T> => ({
+/**
+ * A results page as Discover shows it: for courses, also each listed course's owner (the card's author line), read
+ * for the whole page in one call (`discovery_course_owners`, migration 0106) and cached with the page.
+ */
+export type DiscoverPage = SearchPage<CourseHit | ElementHit> & { owners: Record<string, CardOwner> };
+
+const unavailablePage = (): DiscoverPage => ({
   hits: [],
   next: null,
   facets: { total: 0, values: {} },
   unavailable: true,
+  owners: {},
 });
 
 export async function cachedSearch(
   query: DiscoveryQuery,
   opts: { now?: Date; pageSize?: number } = {},
-): Promise<SearchPage<CourseHit | ElementHit>> {
+): Promise<DiscoverPage> {
   const client = createPublicClient();
   if (!client) return unavailablePage();
   const now = opts.now ?? new Date();
@@ -86,13 +94,17 @@ export async function cachedSearch(
   // for that hour, so the entry is exact for it.
   const key = ["search", JSON.stringify(query), hour.toISOString(), String(opts.pageSize ?? "")];
   try {
-    return await cached(key, async () => {
-      const page: SearchPage<CourseHit | ElementHit> =
-        query.scope === "courses"
-          ? await searchCourses(client, query, { now, pageSize: opts.pageSize })
-          : await searchElements(client, query, { now, pageSize: opts.pageSize });
+    return await cached(key, async (): Promise<DiscoverPage> => {
+      if (query.scope === "courses") {
+        const page = await searchCourses(client, query, { now, pageSize: opts.pageSize });
+        if (page.unavailable) throw new Unavailable();
+        // One more call for the whole page, not one per card; no answer leaves the cards as before.
+        const owners = await fetchCourseOwners(client, page.hits.map((c) => c.package_id));
+        return { ...page, owners };
+      }
+      const page = await searchElements(client, query, { now, pageSize: opts.pageSize });
       if (page.unavailable) throw new Unavailable();
-      return page;
+      return { ...page, owners: {} };
     });
   } catch {
     return unavailablePage();

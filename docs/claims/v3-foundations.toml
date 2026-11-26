@@ -781,6 +781,31 @@ bound_to = [
   "apps/web/src/lib/profile-details.test.ts :: a link shows the site's name only, and nothing for an address that isn't https",
 ]
 
+[[claim]]
+id = "PD.8"
+claim = "Discover reads the owners of a page of listed courses in one call: each listed course's owner name, title and affiliation only; nothing for an unlisted or archived course, never a co-author, at most 50 courses a call."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: one call answers for every listed course on the page: its owner's name, title and affiliation only",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nothing for a course that isn't listed or is archived; never a co-author, even asking as one",
+  "apps/web/src/lib/profile-details.sql.test.ts :: at most 50 courses a call (Discover's largest page): 50 answer, 51 are refused",
+  "apps/web/src/lib/profile-details.sql.test.ts :: its result has no other profile column (no bio, web page, is_admin, email)",
+]
+note = "Migration 0106 (discovery_course_owners); the same rule as 0105's discovery_course_owner."
+
+[[claim]]
+id = "PD.9"
+claim = "A Discover course card names its owner (display name, else GitHub name, never an email), then their title and affiliation when filled in, on one line cut with an ellipsis; the owners of a results page are read in one call; the description is clamped to about three lines and an empty one shows nothing."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/course-owners.test.ts :: one call for a page of results, keyed by course; unknown or malformed rows are dropped",
+  "apps/web/src/lib/course-owners.test.ts :: never more than the function's bound in one call; no ids, no call; a failure is an empty answer",
+  "apps/web/src/lib/course-owners.test.ts :: the author line: name, then title and affiliation; the GitHub name when there is no display name; never an email",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: names the owner, then their title and affiliation when filled in, instead of the course's own credit",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: falls back to the GitHub name, never an email address, then to the course's own credit",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: shows the description clamped to three lines, and nothing at all without one",
+]
+
 # ─── A course theme per kind of page (owner 2026-11-26) ─────────────────
 
 [[claim]]

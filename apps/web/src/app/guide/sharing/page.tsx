@@ -22,6 +22,11 @@ export default function SharingPage() {
           websites. The filters, such as the licence, narrow the list.
         </p>
         <p>
+          Each course shows who made it, with their title and where they teach when
+          they’ve added them (yours: <strong>Settings → About you</strong>), and the
+          start of its description; the course’s page has the rest.
+        </p>
+        <p>
           Each course has <strong>Visit site</strong> (its website),{" "}
           <strong>Adapt →</strong> and <strong>Report</strong>. Its page on Alembic lists
           what’s inside, <strong>How to cite</strong> it, the courses it was adapted

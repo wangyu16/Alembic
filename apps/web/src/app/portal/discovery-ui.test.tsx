@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 vi.mock("server-only", () => ({}));
 vi.mock("./portal-client", () => ({ ClampedDescription: () => null, ReportControl: () => null }));
 vi.mock("./element-adapt", () => ({ ElementAdapt: () => null }));
-const { CourseResult, SearchForm } = await import("./discovery-ui");
+const { CourseResult, SearchForm, courseAuthor } = await import("./discovery-ui");
+import type { CardOwner } from "@/lib/course-owners";
 import type { CourseHit, Facets } from "@/lib/discovery-search";
 
 const facets = (values: Facets["values"]): Facets => ({ total: 1, values });
@@ -52,5 +53,44 @@ describe("Discover's course card (G9 blind run)", () => {
     const html = renderToStaticMarkup(<CourseResult c={hit({})} back="/portal" />);
     expect(html).toContain("By someone");
     expect(html).not.toContain("Subject:");
+  });
+});
+
+const owner = (over: Partial<CardOwner>): CardOwner => ({ display_name: null, github_username: null, title: null, affiliation: null, ...over });
+
+describe("Discover's course card: its owner and its description (owner request 2026-11-26)", () => {
+  it("[PD.9] names the owner, then their title and affiliation when filled in, instead of the course's own credit", () => {
+    const c = hit({ course_context: { instructor: "Ada Lovelace" } });
+    const full = owner({ display_name: "Yu Wang", github_username: "wangyu16", title: "Associate Professor", affiliation: "University of Louisiana at Lafayette" });
+    const html = renderToStaticMarkup(<CourseResult c={c} owner={full} back="/portal" />);
+    expect(html).toContain("By Yu Wang · Associate Professor · University of Louisiana at Lafayette");
+    expect(html).not.toContain("Ada Lovelace");
+    // One line, cut with an ellipsis; the whole line on hover.
+    expect(html).toMatch(/data-testid="card-author" title="Yu Wang · Associate Professor · University of Louisiana at Lafayette" class="[^"]*\btruncate\b/);
+    expect(courseAuthor(c, owner({ display_name: "Yu Wang", affiliation: "UL Lafayette" }))).toBe("Yu Wang · UL Lafayette");
+    expect(courseAuthor(c, owner({ display_name: "Yu Wang", title: "Lecturer" }))).toBe("Yu Wang · Lecturer");
+    expect(courseAuthor(c, owner({ display_name: "Yu Wang" }))).toBe("Yu Wang");
+  });
+
+  it("[PD.9] falls back to the GitHub name, never an email address, then to the course's own credit", () => {
+    const c = hit({ course_context: { instructor: "Ada Lovelace" } });
+    expect(courseAuthor(c, owner({ display_name: "  ", github_username: "wangyu16", title: "Lecturer" }))).toBe("wangyu16 · Lecturer");
+    expect(courseAuthor(c, owner({ display_name: "yu@example.edu", github_username: "wangyu16" }))).toBe("wangyu16");
+    expect(courseAuthor(c, owner({ display_name: "yu@example.edu" }))).toBe("Ada Lovelace");
+    expect(courseAuthor(c, null)).toBe("Ada Lovelace");
+    expect(courseAuthor(hit({}), null)).toBe("someone");
+    expect(courseAuthor(hit({ public_repo_url: "" }), null)).toBeNull();
+  });
+
+  it("[PD.9] shows the description clamped to three lines, and nothing at all without one", () => {
+    const long = "Gases, their laws and the kinetic model. ".repeat(20);
+    const html = renderToStaticMarkup(<CourseResult c={hit({ description: long })} back="/portal" />);
+    expect(html).toMatch(/data-testid="card-description" class="[^"]*\bline-clamp-3\b/);
+    expect(html).toContain(long.trim());
+    for (const description of ["", "   "]) {
+      const none = renderToStaticMarkup(<CourseResult c={hit({ description })} back="/portal" />);
+      expect(none).not.toContain("card-description");
+      expect(none).not.toMatch(/No description/i);
+    }
   });
 });

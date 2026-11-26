@@ -133,6 +133,7 @@ export default async function PortalPage({
             <CourseResult
               key={c.package_id}
               c={c}
+              owner={page.owners[c.package_id] ?? null}
               back={here}
               reportOutcome={reportOutcomeFor(sp, c.package_id)}
             />
