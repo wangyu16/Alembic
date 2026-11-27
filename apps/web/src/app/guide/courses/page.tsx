@@ -142,6 +142,17 @@ export default function CoursesPage() {
             owner, deputy or co-author (see <Link href="/guide/together">Working together</Link>).
           </li>
           <li>
+            Beside the title, buttons for the whole course; hold the pointer over one (or
+            move to it with <kbd>Tab</kbd>) for its name. <strong>Course options</strong>{" "}
+            (the sliders; owner and deputy only), <strong>Work on it on your computer</strong>{" "}
+            (the laptop; owner only, see <Link href="/guide/computer">Working on your computer</Link>;
+            a dot on it while the course is on your computer) and <strong>Snapshots</strong>{" "}
+            (the clock with an arrow; see{" "}
+            <Link href="/guide/history">History, snapshots and restore</Link>). Each opens
+            its panel right under the title; press it again, the close button or{" "}
+            <kbd>Esc</kbd> to close it.
+          </li>
+          <li>
             Three cards: <strong>Website pages completed</strong> (how many of the pages
             meant for the website are completed; planning pages are counted on their own
             line below it),{" "}
@@ -151,6 +162,13 @@ export default function CoursesPage() {
           </li>
           <li>
             <strong>Course-wide files</strong>, open: the documents for the whole course.
+            Then <strong>Instructor only</strong>, when the course has private pages (in
+            its <em>Private</em> part), and <strong>This semester</strong> when semester
+            pages are on.
+          </li>
+          <li>
+            <strong>Chapters</strong>, with the <strong>Add chapters</strong> button (a list
+            with a plus; owner and deputy only) beside the heading.
           </li>
           <li>
             The {UNITS}, numbered in order, each with how many of its website pages are
@@ -158,19 +176,6 @@ export default function CoursesPage() {
             {offWebsiteDocs.length ? <>; planning pages are marked <em>private</em></> : null}.
             A document not yet started has a <strong>Start</strong> button, and{" "}
             <strong>Start every document</strong> (with how many are missing) appears when more than one is missing.
-          </li>
-          <li>
-            <strong>Work on it on your computer</strong> (owner only; see{" "}
-            <Link href="/guide/computer">Working on your computer</Link>).
-          </li>
-          <li>
-            <strong>Add chapters</strong> and <strong>Course options</strong> (owner and
-            deputy only), and <strong>Snapshots</strong> (see{" "}
-            <Link href="/guide/history">History, snapshots and restore</Link>).
-          </li>
-          <li>
-            <strong>Instructor only</strong>: when the course has private pages (in its{" "}
-            <em>Private</em> part), they are listed here.
           </li>
         </ul>
         <p>
@@ -227,7 +232,8 @@ export default function CoursesPage() {
 
       <GuideSection heading="Adding chapters">
         <p>
-          Open <strong>Add chapters</strong> on the overview. Type or paste chapter
+          On the overview, press <strong>Add chapters</strong>, the button beside the{" "}
+          <strong>Chapters</strong> heading. Type or paste chapter
           titles, one per line; a whole table of contents is fine, up to 30 at a time.
           Keep the tick box ticked to start every document of each new {UNIT} too. Press{" "}
           <strong>Add</strong>. The {UNITS} are added at the end of the course; their pages
@@ -242,7 +248,10 @@ export default function CoursesPage() {
       </GuideSection>
 
       <GuideSection heading="Course options">
-        <p>The owner and deputy see <strong>Course options</strong> on the overview:</p>
+        <p>
+          The owner and deputy see <strong>Course options</strong> on the overview: the
+          sliders button beside the course title. It opens one panel with:
+        </p>
         <ul>
           <li>
             <strong>Course details.</strong> What the course says about itself: one field

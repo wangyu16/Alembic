@@ -101,8 +101,8 @@ export default function HistoryPage() {
       <GuideSection heading="Snapshots of the whole course">
         <p>
           A snapshot names the whole course as it is now, for example{" "}
-          <em>Fall 2026</em> at the start of a term. On the course overview, open{" "}
-          <strong>Snapshots</strong>, type a name and press{" "}
+          <em>Fall 2026</em> at the start of a term. On the course overview, press{" "}
+          <strong>Snapshots</strong> (the clock with an arrow, beside the course title), type a name and press{" "}
           <strong>Save a snapshot</strong>. Anyone who writes in the course can.
         </p>
         <p>

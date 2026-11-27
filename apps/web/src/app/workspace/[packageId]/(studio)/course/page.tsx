@@ -24,6 +24,7 @@ import { withWaitingStatus } from "@/lib/pending-status-map";
 import { lastHandout, openHandout } from "@/lib/handout";
 import { HANDOUT_LIMITS } from "@alembic/package-ops";
 import { HandoutPanel } from "./handout-panel";
+import { ChaptersHead, CourseHead, type Tool } from "./course-tools";
 import { takeBackAction } from "./handout-actions";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
 import { CourseDetailsForm } from "./course-details-form";
@@ -160,26 +161,117 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     </ul>
   );
 
+  // The course-wide tools beside the title (owner 2026-11-27): each opens its panel under the title; who sees each is
+  // as before (Course options: owner and deputy; on my computer: the owner; Snapshots: everyone in the course).
+  const tools: Tool[] = [
+    ...(mayAddChapters ? [{
+      id: "options" as const, label: "Course options",
+      panel: (
+        <div id="course-options" className="scroll-mt-20 text-sm" data-testid="course-options">
+          <h2 className="text-base font-medium">Course options</h2>
+          {detailRows.length ? (
+            <section className="mt-3 text-sm" aria-labelledby="course-details" data-testid="course-details">
+              <h3 id="course-details" className="font-medium">Course details</h3>
+              <p className="text-muted">What the course says about itself: Discover lists it with these, and the course’s public page and its website show them.</p>
+              <CourseDetailsForm fields={detailRows} save={saveCourseDetailsAction.bind(null, packageId)} hint={DETAILS_SAVE_HINT} />
+              {detailsOutcome ? <p className={`mt-2 ${detailsOutcome.tone}`} role="status" data-testid="details-outcome">{detailsOutcome.text}</p> : null}
+            </section>
+          ) : null}
+          <form action={setEditReturnsToDraftAction.bind(null, packageId, !editReturnsToDraft)} className={`mt-3 text-sm${detailRows.length ? " border-t border-edge-soft pt-3" : ""}`}>
+            <p>{editReturnsToDraft
+              ? "On: editing a completed page makes it a draft again, so an edit goes public only after someone marks it completed."
+              : "Off: an edit to a completed page goes public at the next Publish."}</p>
+            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{editReturnsToDraft ? "Turn off" : "Make an edit return a completed page to draft"}</SubmitButton>
+          </form>
+          {themeKinds.length ? (
+            <section className="mt-4 border-t border-edge-soft pt-3 text-sm" aria-labelledby="page-themes">
+              <h3 id="page-themes" className="font-medium">Themes</h3>
+              <p className="text-muted">One theme for every page of a kind. Apply puts it in each of those pages, also pages that chose their own, as one change; new pages of that kind start with it. A theme changed inside one page changes only that page.</p>
+              <ThemeDefaults kinds={themeKinds} editReturnsToDraft={editReturnsToDraft} />
+              {themeOutcome ? <p className={`mt-2 ${themeOutcome.tone}`} role="status" data-testid="theme-outcome">{themeOutcome.text}</p> : null}
+            </section>
+          ) : null}
+          <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-4 border-t border-edge-soft pt-3 text-sm">
+            <p>{site.on ? "Semester pages are on: a home page, this semester's pages and a private Exams folder." : "Semester pages: a home page you arrange, a place for this semester's pages (syllabus, schedule, announcements …) and a private Exams folder, alongside the chapters on the website."}</p>
+            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{site.on ? "Turn off semester pages" : "Turn on semester pages"}</SubmitButton>
+          </form>
+        </div>
+      ),
+    }] : []),
+    ...(role === "owner" ? [{
+      id: "computer" as const, label: "Work on it on your computer",
+      ...(handout ? { state: handout.state === "returning" ? "being brought back" : "on your computer now" } : {}),
+      panel: (
+        <HandoutPanel packageId={packageId} out={handout ? { at: handout.at, returning: handout.state === "returning" } : null}
+          lateOk={lastOut?.state === "taken-back" || lastOut?.state === "back" ? lastOut.state : null} maxBytes={HANDOUT_LIMITS.zipBytes} maxLabel="100 MB"
+          takeBack={takeBackAction.bind(null, packageId)} />
+      ),
+    }] : []),
+    {
+      id: "snapshots" as const, label: "Snapshots",
+      panel: (
+        <div id="snapshots" className="scroll-mt-20" data-testid="snapshots">
+          <h2 className="font-medium">Snapshots ({snaps.length})</h2>
+          <p className="mt-1 text-sm text-muted">Name the course as it is now (for example “Fall 2026”), and later see what changed since.</p>
+          <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex flex-wrap gap-2">
+            <input name="name" required maxLength={120} placeholder="Fall 2026" className="input min-w-0 flex-1 basis-40" />
+            <SubmitButton className="btn btn-ghost" pending="Saving…">Save a snapshot</SubmitButton>
+          </form>
+          {snaps.length ? (
+            <ul className="mt-3 space-y-1 text-sm">
+              {snaps.map((sn) => (
+                <li key={sn.slug}><Link prefetch={false} className="underline" href={`/workspace/${packageId}/snapshots/${sn.slug}`}>{sn.name}</Link> <span className="text-muted">· <LocalTime at={sn.created_at} /></span></li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ),
+    },
+  ];
+  const addChapters: Tool | null = mayAddChapters ? {
+    id: "chapters", label: "Add chapters",
+    panel: (
+      <div id="add-chapters" className="scroll-mt-20" data-testid="add-chapters">
+        <h3 className="font-medium">Add chapters</h3>
+        <form action={addChaptersAction.bind(null, packageId)} className="mt-2 space-y-3">
+          <label className="block text-sm text-muted">
+            Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
+            <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder(settings)} />
+          </label>
+          <div className="text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" name="start" defaultChecked aria-describedby="start-hint" /> {startDocumentsText(settings)}
+            </label>
+            {startDocumentsHint(settings) ? <p id="start-hint" className="ml-6 mt-0.5 text-xs text-muted">{startDocumentsHint(settings)}</p> : null}
+          </div>
+          <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
+        </form>
+      </div>
+    ),
+  } : null;
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <p className="studio-hide text-sm text-muted"><Link href="/workspace">← Your courses</Link></p>
-      <div className="mt-2 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="page-title">{(course?.title as string | undefined) ?? "Course"}</h1>
-          <p className="mt-1 text-sm text-muted" data-testid="role">{ROLE_LINE[role as string] ?? ""}</p>
-        </div>
-        <nav className="studio-hide flex flex-wrap gap-2 text-sm" aria-label="This course">
-          <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/assistant`} data-testid="assistant-link">Assistant</Link>
-          <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/needs-you`}>Needs you</Link>
-          <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/people`}>People</Link>
-          <Link prefetch={false} className="btn btn-primary btn-sm" href={`/workspace/${packageId}/publish`}>Publish</Link>
-        </nav>
-      </div>
+      <CourseHead
+        title={<h1 className="page-title min-w-0">{(course?.title as string | undefined) ?? "Course"}</h1>}
+        below={<p className="mt-1 text-sm text-muted" data-testid="role">{ROLE_LINE[role as string] ?? ""}</p>}
+        aside={(
+          <nav className="studio-hide flex flex-wrap gap-2 text-sm" aria-label="This course">
+            <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/assistant`} data-testid="assistant-link">Assistant</Link>
+            <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/needs-you`}>Needs you</Link>
+            <Link className="btn btn-ghost btn-sm" href={`/workspace/${packageId}/people`}>People</Link>
+            <Link prefetch={false} className="btn btn-primary btn-sm" href={`/workspace/${packageId}/publish`}>Publish</Link>
+          </nav>
+        )}
+        tools={tools}
+        initial={themeOutcome || detailsOutcome || openOptions === "1" ? "options" : null}
+      />
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
       {detailRows.length && detailRows.every((f) => !f.value.trim()) && !detailsOutcome ? (
         <p className="mt-3 text-sm text-muted" data-testid="details-empty">
           This course has no details yet ({detailRows.map((f) => f.label.toLowerCase()).join(", ")}), so Discover lists it without them.{" "}
-          <a className="link-action" href="?o=1#course-options">Fill them in under Course options</a>.
+          <a className="link-action" href="?o=1#course-details">Fill them in under Course options</a>.
         </p>
       ) : null}
       {message ? (
@@ -249,88 +341,14 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           {list(o.course)}
         </details>
       ) : null}
-      <p className="mt-4 flex items-center gap-4 text-xs text-muted" aria-hidden>
-        <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-ok" />completed</span>
-        <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full border border-muted" />draft</span>
-      </p>
-      <ol className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="chapters">
-        {o.chapters.map((ch, k) => {
-          const items = [...ch.parts, ...ch.more];
-          // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
-          const pages = items.filter((x) => isPage(x.path) && onWebsite(x.path));
-          const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
-          // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
-          const planDrafts = items.filter((x) => isPage(x.path) && !onWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
-          return (
-            <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
-              <div className="flex items-baseline gap-2">
-                <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
-                <h2 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h2>
-                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length} for the website`}</span> : null}
-              </div>
-              {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
-              <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
-                {items.map((x) => {
-                  const st = statusOf(status, x.path);
-                  return (
-                    <li key={x.path}>
-                      <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
-                        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
-                        <span className="min-w-0 flex-1 truncate">{x.label}</span>
-                        {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
-                        {notStarted.has(x.path) ? <span className="shrink-0 text-xs text-warn" data-testid="not-started" title="Not started: the page's text is still exactly the starter text">not started</span> : null}
-                        <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-              {ch.missing.length ? (
-                <div className="ml-7 mt-2 flex flex-wrap gap-1.5" data-testid="missing">
-                  <span className="sr-only">Not started:</span>
-                  {ch.missing.map((label) => (
-                    <form key={label} action={startPartsAction.bind(null, packageId, ch.slug, partOf.get(label)!)}>
-                      <SubmitButton className="part part-missing" pending={`Starting ${label}…`}>{`Start ${label.toLowerCase()}`}</SubmitButton>
-                    </form>
-                  ))}
-                  {ch.missing.length > 1 ? (
-                    <form action={startPartsAction.bind(null, packageId, ch.slug, "all")}>
-                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">{`Start every document (${ch.missing.length} missing)`}</SubmitButton>
-                    </form>
-                  ) : null}
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
-      {o.chapters.length === 0 && docs.length === 0 ? <p className="mt-6 text-muted">No documents yet.</p> : null}
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-      {role === "owner" ? (
-        <HandoutPanel packageId={packageId} out={handout ? { at: handout.at, returning: handout.state === "returning" } : null}
-          lateOk={lastOut?.state === "taken-back" || lastOut?.state === "back" ? lastOut.state : null} maxBytes={HANDOUT_LIMITS.zipBytes} maxLabel="100 MB"
-          takeBack={takeBackAction.bind(null, packageId)} />
-      ) : null}
-      {mayAddChapters ? (
-        <details className="panel p-4" data-testid="add-chapters" open={o.chapters.length <= 1}>
-          <summary className="cursor-pointer font-medium">Add chapters</summary>
-          <form action={addChaptersAction.bind(null, packageId)} className="mt-3 space-y-3">
-            <label className="block text-sm text-muted">
-              Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
-              <textarea name="titles" rows={4} required className="input mt-1 w-full font-normal" placeholder={unitPlaceholder(settings)} />
-            </label>
-            <div className="text-sm">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" name="start" defaultChecked aria-describedby="start-hint" /> {startDocumentsText(settings)}
-              </label>
-              {startDocumentsHint(settings) ? <p id="start-hint" className="ml-6 mt-0.5 text-xs text-muted">{startDocumentsHint(settings)}</p> : null}
-            </div>
-            <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
-          </form>
+      {o.instructor.length ? (
+        <details className="panel mt-4 p-4" data-testid="instructor-only">
+          <summary className="cursor-pointer font-medium">Instructor only ({o.instructor.length})</summary>
+          {list(o.instructor)}
         </details>
       ) : null}
       {site.on ? (
-        <section className="panel p-4 lg:col-span-2" data-testid="this-semester">
+        <section className="panel mt-4 p-4" data-testid="this-semester">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-medium">This semester{currentTerm ? `: ${currentTerm.title}` : ""}</h2>
             {docs.includes(HOME_PAGE) ? <a className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</a> : null}
@@ -379,59 +397,69 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </div>
         </section>
       ) : null}
-      {mayAddChapters ? (
-        <details className="panel p-4" id="course-options" data-testid="course-options" open={!!themeOutcome || !!detailsOutcome || openOptions === "1"}>
-          <summary className="cursor-pointer font-medium">Course options</summary>
-          {detailRows.length ? (
-            <section className="mt-3 text-sm" aria-labelledby="course-details" data-testid="course-details">
-              <h3 id="course-details" className="font-medium">Course details</h3>
-              <p className="text-muted">What the course says about itself: Discover lists it with these, and the course’s public page and its website show them.</p>
-              <CourseDetailsForm fields={detailRows} save={saveCourseDetailsAction.bind(null, packageId)} hint={DETAILS_SAVE_HINT} />
-              {detailsOutcome ? <p className={`mt-2 ${detailsOutcome.tone}`} role="status" data-testid="details-outcome">{detailsOutcome.text}</p> : null}
-            </section>
+      {/* The chapters under their own heading, adding them a button beside it (owner 2026-11-27). */}
+      {o.chapters.length || addChapters ? (
+        <ChaptersHead tool={addChapters} initial={o.chapters.length <= 1}>
+          {o.chapters.length ? (
+            <p className="ml-auto flex items-center gap-4 text-xs text-muted" aria-hidden>
+              <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-ok" />completed</span>
+              <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full border border-muted" />draft</span>
+            </p>
           ) : null}
-          <form action={setEditReturnsToDraftAction.bind(null, packageId, !editReturnsToDraft)} className={`mt-3 text-sm${detailRows.length ? " border-t border-edge-soft pt-3" : ""}`}>
-            <p>{editReturnsToDraft
-              ? "On: editing a completed page makes it a draft again, so an edit goes public only after someone marks it completed."
-              : "Off: an edit to a completed page goes public at the next Publish."}</p>
-            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{editReturnsToDraft ? "Turn off" : "Make an edit return a completed page to draft"}</SubmitButton>
-          </form>
-          {themeKinds.length ? (
-            <section className="mt-4 border-t border-edge-soft pt-3 text-sm" aria-labelledby="page-themes">
-              <h3 id="page-themes" className="font-medium">Themes</h3>
-              <p className="text-muted">One theme for every page of a kind. Apply puts it in each of those pages, also pages that chose their own, as one change; new pages of that kind start with it. A theme changed inside one page changes only that page.</p>
-              <ThemeDefaults kinds={themeKinds} editReturnsToDraft={editReturnsToDraft} />
-              {themeOutcome ? <p className={`mt-2 ${themeOutcome.tone}`} role="status" data-testid="theme-outcome">{themeOutcome.text}</p> : null}
-            </section>
-          ) : null}
-          <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-4 border-t border-edge-soft pt-3 text-sm">
-            <p>{site.on ? "Semester pages are on: a home page, this semester's pages and a private Exams folder." : "Semester pages: a home page you arrange, a place for this semester's pages (syllabus, schedule, announcements …) and a private Exams folder, alongside the chapters on the website."}</p>
-            <SubmitButton className="btn btn-ghost btn-sm mt-2" pending="Saving…">{site.on ? "Turn off semester pages" : "Turn on semester pages"}</SubmitButton>
-          </form>
-        </details>
+        </ChaptersHead>
       ) : null}
-      <details className="panel p-4" data-testid="snapshots">
-        <summary className="cursor-pointer font-medium">Snapshots ({snaps.length})</summary>
-        <p className="mt-2 text-sm text-muted">Name the course as it is now (for example “Fall 2026”), and later see what changed since.</p>
-        <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex flex-wrap gap-2">
-          <input name="name" required maxLength={120} placeholder="Fall 2026" className="input min-w-0 flex-1 basis-40" />
-          <SubmitButton className="btn btn-ghost" pending="Saving…">Save a snapshot</SubmitButton>
-        </form>
-        {snaps.length ? (
-          <ul className="mt-3 space-y-1 text-sm">
-            {snaps.map((sn) => (
-              <li key={sn.slug}><Link prefetch={false} className="underline" href={`/workspace/${packageId}/snapshots/${sn.slug}`}>{sn.name}</Link> <span className="text-muted">· <LocalTime at={sn.created_at} /></span></li>
-            ))}
-          </ul>
-        ) : null}
-      </details>
-      {o.instructor.length ? (
-        <details className="panel p-4">
-          <summary className="cursor-pointer font-medium">Instructor only ({o.instructor.length})</summary>
-          {list(o.instructor)}
-        </details>
-      ) : null}
-      </div>
+      <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="chapters">
+        {o.chapters.map((ch, k) => {
+          const items = [...ch.parts, ...ch.more];
+          // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
+          const pages = items.filter((x) => isPage(x.path) && onWebsite(x.path));
+          const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
+          // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
+          const planDrafts = items.filter((x) => isPage(x.path) && !onWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
+          return (
+            <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
+              <div className="flex items-baseline gap-2">
+                <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
+                <h3 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h3>
+                {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length} for the website`}</span> : null}
+              </div>
+              {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}
+              <ul className="ml-7 mt-3 flex flex-col gap-0.5 text-sm">
+                {items.map((x) => {
+                  const st = statusOf(status, x.path);
+                  return (
+                    <li key={x.path}>
+                      <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
+                        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
+                        <span className="min-w-0 flex-1 truncate">{x.label}</span>
+                        {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
+                        {notStarted.has(x.path) ? <span className="shrink-0 text-xs text-warn" data-testid="not-started" title="Not started: the page's text is still exactly the starter text">not started</span> : null}
+                        <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+              {ch.missing.length ? (
+                <div className="ml-7 mt-2 flex flex-wrap gap-1.5" data-testid="missing">
+                  <span className="sr-only">Not started:</span>
+                  {ch.missing.map((label) => (
+                    <form key={label} action={startPartsAction.bind(null, packageId, ch.slug, partOf.get(label)!)}>
+                      <SubmitButton className="part part-missing" pending={`Starting ${label}…`}>{`Start ${label.toLowerCase()}`}</SubmitButton>
+                    </form>
+                  ))}
+                  {ch.missing.length > 1 ? (
+                    <form action={startPartsAction.bind(null, packageId, ch.slug, "all")}>
+                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">{`Start every document (${ch.missing.length} missing)`}</SubmitButton>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      {o.chapters.length === 0 && docs.length === 0 ? <p className="mt-6 text-muted">No documents yet.</p> : null}
     </main>
   );
 }

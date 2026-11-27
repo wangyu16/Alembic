@@ -39,7 +39,8 @@ export default function FastPathPage() {
 
       <GuideSection heading="2 · Add chapters to a course you already have">
         <p>
-          On the course overview, open <strong>Add chapters</strong>, paste the titles one
+          On the course overview, press <strong>Add chapters</strong> (beside the{" "}
+          <strong>Chapters</strong> heading), paste the titles one
           per line, keep the box to start every document ticked, and press{" "}
           <strong>Add</strong>. The new {UNITS} go at the end of the course, with their
           pages as drafts. They appear after a few seconds (up to a minute when the course

@@ -40,7 +40,8 @@ export default function ComputerPage() {
       <GuideSection heading="Hand the course to your computer">
         <p>
           The owner can work on the whole course on their computer for a while. On the
-          overview, under <strong>Work on it on your computer</strong>, press{" "}
+          overview, press <strong>Work on it on your computer</strong> (the laptop button
+          beside the course title), then{" "}
           <strong>Hand to my computer</strong>. One zipped folder downloads, with the
           sources you uploaded beside it. Unzip it and work there.
         </p>

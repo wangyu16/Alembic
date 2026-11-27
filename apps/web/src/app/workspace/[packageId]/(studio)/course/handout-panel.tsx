@@ -276,7 +276,7 @@ export function HandoutPanel({ packageId, out, lateOk, maxBytes, maxLabel, takeB
   );
 
   return (
-    <section id="on-my-computer" className="panel min-w-0 p-4 lg:col-span-2" data-testid="handout-panel">
+    <section id="on-my-computer" className="min-w-0 scroll-mt-20" data-testid="handout-panel">
       <h2 className="font-medium">{shown ? (shown.returning ? "Being brought back from your computer" : <>On your computer since <Since at={shown.at} /></>) : "Work on it on your computer"}</h2>
       {notice ? (
         <p role="status" className={`mt-2 break-words text-sm ${notice.tone === "ok" ? "text-ok" : "text-danger"}`} data-testid="handout-notice">
