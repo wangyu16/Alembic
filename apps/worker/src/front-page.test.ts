@@ -21,6 +21,11 @@ describe("the website's front page comes from the site type definition (FD-10)",
     expect(courseIndexText({ title: "Chem", chapters: [{ slug: "gases", title: "Gases" }] } as never, paths)).toContain("**Gases**");
   });
 
+  it("[CD.5] a description typed in paragraphs keeps them on the front page, each as text (no heading, list or markup)", () => {
+    const text = courseIndexText({ ...m, details: { description: "An open course.\nOn two lines.\n\n# Not a heading\n\n1. Not a list <b>x</b>" } }, paths);
+    expect(text).toContain("\nAn open course. On two lines.\n\n\\# Not a heading\n\n1\\. Not a list &lt;b&gt;x&lt;/b&gt;\n\n");
+  });
+
   it("another definition gives another page: no folder or label is Alembic's own", () => {
     const def = {
       ...base,

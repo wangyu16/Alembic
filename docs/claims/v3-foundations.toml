@@ -889,3 +889,77 @@ bound_to = [
   "packages/package-ops/src/course-theme.test.ts :: a save that returns a completed page to draft (the committer's own settings write) keeps unknown options too",
 ]
 note = "v3 courses' settings are written only by applyCourseOp and the committer's followStatus; updateManifest is the v1/v2 package manifest's writer and has no options."
+
+# ─── Course details in Course options (owner 2026-11-26) ───────────────
+
+[[claim]]
+id = "CD.1"
+claim = "Course options → Course details shows one field per detail the course's site type definition declares, in its order, with its label, kind (line, text, web address) and limit, pre-filled from the settings; Alembic names no detail itself, and a type with none shows none."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: one field per detail the type declares, in its order, with its label, kind and limit, pre-filled from the settings",
+  "packages/package-ops/src/course-details.test.ts :: a type of its own (other ids, labels, a web address) gets exactly its fields; a type with none, none",
+]
+
+[[claim]]
+id = "CD.2"
+claim = "What was typed is checked on the server against the definition: each field's limit in characters (line endings made plain), its kind (a web address is https), no control or direction characters; nothing is cut silently; only details that differ from what the form was filled with are sent."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: each field's limit (after line endings are made plain), its kind, and no control characters; nothing is cut silently",
+  "packages/package-ops/src/course-details.test.ts :: a text keeps its line breaks; a line is one line; only what differs from what the form was filled with is sent; unknown ids are ignored",
+]
+
+[[claim]]
+id = "CD.3"
+claim = "Saving is the setCourseDetails course operation: it writes only alembic.json, changes only the named details (an emptied one goes), keeps every other detail and every option (also ones this build doesn't know), refuses a change that changes nothing, and its line names what changed (\"Course details updated (description)\")."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: only alembic.json is written; the named details change, an emptied one goes, every other detail and option is kept; History's line names them",
+  "packages/package-ops/src/course-details.test.ts :: nothing that would change is refused (no empty commit); a rename still reads as before, now in words",
+  "packages/package-ops/src/course-details.test.ts :: a detail the course's type doesn't declare is refused, whatever the client sent",
+]
+
+[[claim]]
+id = "CD.4"
+claim = "In the committer the owner's or deputy's save is one commit of alembic.json alone whose first line History shows; a co-author's is refused with nothing written."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: the owner's or deputy's save: one commit of alembic.json alone; History reads the line it wrote; other details and options untouched",
+  "packages/package-ops/src/course-details.test.ts :: a co-author can't change the details; nothing is written",
+  "packages/package-ops/src/course-details.test.ts :: the same details twice: the second is refused with a plain reason, no second commit",
+]
+
+[[claim]]
+id = "CD.5"
+claim = "The details go public only through Publish: the public settings carry them as saved (what Discover, /p/{id} and the website read; one source) and never the options, statuses, add-on data or the working repository."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: the public settings Publish writes (what Discover, the course page and the website read) carry the details as saved; never the options, statuses or add-on data",
+  "apps/worker/src/front-page.test.ts :: a description typed in paragraphs keeps them on the front page, each as text (no heading, list or markup)",
+]
+
+[[claim]]
+id = "CD.6"
+claim = "Under Course details: the save hint \"Shows on Discover after your next Publish.\" and the last save's line (saving, History's line plus the hint, or why nothing was saved) for ten minutes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: on its way; done with History's line and when it shows; refused with the reason; gone after ten minutes",
+]
+
+[[claim]]
+id = "CD.7"
+claim = "The editor is the owner's or deputy's, its fields come from detailFields, the server action checks with checkCourseDetails and queues one setCourseDetails operation; it has no other write."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: owner or deputy only; fields from the type (detailFields), checked on the server (checkCourseDetails), saved as one setCourseDetails operation",
+]
+
+[[claim]]
+id = "CD.8"
+claim = "Publish compares the working title and details with the last Publish's public settings and offers a Publish (\"Publish will update the course's details on Discover, its public page and its website.\") when only they changed and something is on the website."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: compared with what the last Publish put up: title and details, order and empty values aside",
+  "apps/web/src/lib/details-outcome.test.ts :: the button is offered once something is on the website, and the line says what Publish does",
+]

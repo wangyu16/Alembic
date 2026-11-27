@@ -8,12 +8,12 @@ import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
-import { applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
+import { saveCourseDetailsAction, applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
@@ -26,6 +26,9 @@ import { HANDOUT_LIMITS } from "@alembic/package-ops";
 import { HandoutPanel } from "./handout-panel";
 import { takeBackAction } from "./handout-actions";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
+import { CourseDetailsForm } from "./course-details-form";
+import { detailFields } from "@alembic/package-ops";
+import { DETAILS_SAVE_HINT, detailsOutcomeLine } from "@/lib/details-outcome";
 import { carrierThemes } from "@/lib/carrier-themes";
 import { themeOutcomeLine } from "@/lib/theme-outcome";
 
@@ -39,9 +42,9 @@ const ROLE_LINE: Record<string, string> = {
 };
 
 /** A v3 course's home: its chapters and their documents, straight from the working repo (RC.14). */
-async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string }> }) {
+async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string }> }) {
   const { packageId } = await params;
-  const { m: message, lo: leftOutDetails } = await searchParams;
+  const { m: message, lo: leftOutDetails, o: openOptions } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
   const {
@@ -68,6 +71,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   let editReturnsToDraft = false;
   let site: { on: boolean; terms: Array<{ slug: string; title: string }>; current: string | null } = { on: false, terms: [], current: null };
   let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; options?: { themes?: Record<string, string> } } = {};
+  // The course's details as its settings hold them (older settings kept some at the top level: read as the schema reads them).
+  let details: Record<string, string> | undefined;
   try {
     const m = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}") as { units?: typeof chapters; chapters?: typeof chapters; status?: StatusMap };
     chapters = m.units ?? m.chapters ?? []; // `chapters` in settings written before 2026-11-02
@@ -75,6 +80,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     status = await withWaitingStatus(packageId, m.status);
     editReturnsToDraft = (m as { options?: { editReturnsToDraft?: boolean } }).options?.editReturnsToDraft === true;
     settings = m as typeof settings;
+    const parsed = WorkingManifestV3Schema.safeParse(m);
+    const raw = (m as { details?: unknown }).details;
+    details = parsed.success ? parsed.data.details : raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, string>) : undefined;
     site = { on: addonOn(settings, COURSE_WEBSITE), terms: settings.terms ?? [], current: settings.currentTerm ?? null };
   } catch (e) {
     if (githubBusy(e)) throw e; // the busy page, not a course with no chapters (RC.12)
@@ -135,6 +143,13 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     ? await admin.from("write_queue").select("status, result, last_error, finished_at").eq("package_id", packageId).eq("kind", "courseop")
       .eq("actor_id", user!.id).like("idem_key", "theme:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
+  // The course's details (owner 2026-11-26): one field per detail its type declares, and what the person's last save did.
+  const detailRows = mayAddChapters ? detailFields(def, details) : [];
+  const { data: detailsRow } = mayAddChapters && admin && detailRows.length
+    ? await admin.from("write_queue").select("status, result, finished_at").eq("package_id", packageId).eq("kind", "courseop")
+      .eq("actor_id", user!.id).like("idem_key", "details:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
+    : { data: null };
+  const detailsOutcome = detailsOutcomeLine(detailsRow as { status: string; result: unknown; finished_at: string | null } | null);
   const themeOutcome = themeOutcomeLine(themeRow as { status: string; result: unknown; last_error: string | null; finished_at: string | null } | null);
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
@@ -161,6 +176,12 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         </nav>
       </div>
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
+      {detailRows.length && detailRows.every((f) => !f.value.trim()) && !detailsOutcome ? (
+        <p className="mt-3 text-sm text-muted" data-testid="details-empty">
+          This course has no details yet ({detailRows.map((f) => f.label.toLowerCase()).join(", ")}), so Discover lists it without them.{" "}
+          <a className="link-action" href="?o=1#course-options">Fill them in under Course options</a>.
+        </p>
+      ) : null}
       {message ? (
         <div className="notice mt-4" role="status">
           <p>{message}</p>
@@ -359,9 +380,17 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         </section>
       ) : null}
       {mayAddChapters ? (
-        <details className="panel p-4" data-testid="course-options" open={!!themeOutcome}>
+        <details className="panel p-4" id="course-options" data-testid="course-options" open={!!themeOutcome || !!detailsOutcome || openOptions === "1"}>
           <summary className="cursor-pointer font-medium">Course options</summary>
-          <form action={setEditReturnsToDraftAction.bind(null, packageId, !editReturnsToDraft)} className="mt-3 text-sm">
+          {detailRows.length ? (
+            <section className="mt-3 text-sm" aria-labelledby="course-details" data-testid="course-details">
+              <h3 id="course-details" className="font-medium">Course details</h3>
+              <p className="text-muted">What the course says about itself: Discover lists it with these, and the course’s public page and its website show them.</p>
+              <CourseDetailsForm fields={detailRows} save={saveCourseDetailsAction.bind(null, packageId)} hint={DETAILS_SAVE_HINT} />
+              {detailsOutcome ? <p className={`mt-2 ${detailsOutcome.tone}`} role="status" data-testid="details-outcome">{detailsOutcome.text}</p> : null}
+            </section>
+          ) : null}
+          <form action={setEditReturnsToDraftAction.bind(null, packageId, !editReturnsToDraft)} className={`mt-3 text-sm${detailRows.length ? " border-t border-edge-soft pt-3" : ""}`}>
             <p>{editReturnsToDraft
               ? "On: editing a completed page makes it a draft again, so an edit goes public only after someone marks it completed."
               : "Off: an edit to a completed page goes public at the next Publish."}</p>

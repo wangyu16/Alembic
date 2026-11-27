@@ -3,14 +3,15 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { siteTypeOf, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
+import { siteTypeOf, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
 import { carrierThemes } from "@/lib/carrier-themes";
+import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
 
 const back = (packageId: string, msg?: string) => {
   revalidatePath(`/workspace/${packageId}/course`);
@@ -116,6 +117,43 @@ export async function applyThemeAction(packageId: string, doc: string, form: For
     if (!found) back(packageId, "Choose one of the themes in the list.");
     if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) back(packageId, "That can't be changed right now; try again.");
     back(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, Course options says what changed.`);
+  });
+}
+
+/**
+ * The course's details (owner 2026-11-26; owner or deputy): the fields its type declares, as typed in Course options.
+ * Checked here against the type's definition (each field's bound and kind); only the details that differ from what
+ * the form was filled with are sent, as one course operation (`setCourseDetails`: one commit of the settings, a
+ * History line naming them). Discover, the course page and the website show them after the next Publish.
+ */
+export async function saveCourseDetailsAction(packageId: string, form: FormData): Promise<void> {
+  return withGithub(packageId, async () => {
+    const { user, role } = await member(packageId);
+    if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's details.");
+    const c = await courseRepo(packageId);
+    if (!c) back(packageId, "That can't be saved right now; try again.");
+    let def: SiteType | undefined;
+    try {
+      def = siteTypeOf(JSON.parse((await c!.repo.readFile(await c!.repo.head(), "alembic.json")) ?? "null") as { type?: unknown }).definition;
+    } catch (e) {
+      if (githubBusy(e)) throw e;
+      def = undefined;
+    }
+    if (!def?.details?.length) back(packageId, "This course's type has no details to fill in.");
+    const given: Record<string, string> = {};
+    const was: Record<string, string> = {};
+    for (const d of def!.details!) {
+      const v = form.get(`detail:${d.id}`);
+      if (typeof v === "string") given[d.id] = v;
+      const w = form.get(`was:${d.id}`);
+      was[d.id] = typeof w === "string" ? w : "";
+    }
+    const r = checkCourseDetails(def, given, was);
+    if (!r.ok) back(packageId, `Nothing was saved. ${r.problems.map((p) => p.message).join(" ")}`);
+    const changed = (r as { changed: Record<string, string> }).changed;
+    if (!Object.keys(changed).length) back(packageId, "Nothing to save: the details are as they were.");
+    if (!(await queueCourseOp(packageId, user.id, { op: "setCourseDetails", details: changed }, "details"))) back(packageId, "That can't be saved right now; try again.");
+    back(packageId, `Saving the course details. ${DETAILS_AFTER_PUBLISH}`);
   });
 }
 

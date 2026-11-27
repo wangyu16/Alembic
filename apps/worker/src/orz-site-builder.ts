@@ -140,6 +140,8 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
     .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit")
     .map((d) => ({ label: d.label, path: (slug: string) => d.path.split("{unit}").join(slug) }));
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  // A paragraph of text that would start a heading, a list or a quote stays text.
+  const asText = (t: string) => t.replace(/^([#>+-])/, "\\$1").replace(/^(\d+)([.)])/, "$1\\$2");
   const front = def.website?.front ?? [{ show: "title" }, { show: "units" }];
   for (const e of front as Array<{ show: string; id?: string; doc?: string }>) {
     if (e.show === "title") lines.push(`# ${plainTitle ? clean(plainTitle) : "Course"}`, "");
@@ -147,7 +149,8 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       // The course's details (manifest `details`); older manifests kept them at the top level.
       const d = (m as { details?: unknown }).details;
       const v = d && typeof d === "object" && typeof (d as Record<string, unknown>)[e.id] === "string" ? (d as Record<string, unknown>)[e.id] : (m as Record<string, unknown>)[e.id];
-      if (typeof v === "string" && v.trim()) lines.push(clean(v), "");
+      // A detail's paragraphs (a blank line between them, as typed in Course details) stay paragraphs; each is text.
+      if (typeof v === "string" && v.trim()) for (const para of v.split(/\n[ \t]*\n/)) if (para.trim()) lines.push(asText(clean(para)), "");
     } else if (e.show === "units") {
       // The add-ons' lines (the registry: the course website's home page content, then this term's pages).
       for (const a of ADDONS) lines.push(...a.front({ m: m as AddonManifest, paths, home, clean, target }));

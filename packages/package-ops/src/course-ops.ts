@@ -10,6 +10,7 @@
  */
 import { pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
+import { detailsChangedLine } from "./course-details";
 import { readHeader } from "orz-markdown/carrier";
 
 export type CourseOp =
@@ -243,10 +244,22 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       }
       break;
     case "setCourseDetails": {
+      // Only the details named change; every other one (also one this Alembic's type doesn't declare) is kept as it is.
       const details = { ...(m.details ?? {}) };
-      for (const [id, v] of Object.entries(op.details ?? {})) if (v) details[id] = v; else delete details[id];
+      const changed: string[] = [];
+      for (const [id, v] of Object.entries(op.details ?? {})) {
+        if ((details[id] ?? "") === v) continue;
+        changed.push(id);
+        if (v) details[id] = v; else delete details[id];
+      }
+      const renamed = op.title !== undefined && op.title !== m.title;
+      // Nothing that would change: no commit (a details-only change; a rename to the same name stays as before).
+      if (op.title === undefined && !changed.length) return { ok: false, reason: "the course details are already as given" };
       next = { ...m, ...(op.title !== undefined ? { title: op.title } : {}), details };
       if (!Object.keys(details).length) delete (next as { details?: unknown }).details;
+      // History's line (owner 2026-11-26): which details, by the type's labels.
+      const lines = [...(renamed ? [`Renamed the course to “${op.title}”`] : []), ...(changed.length ? [detailsChangedLine(type.definition, changed)] : [])];
+      if (lines.length) summary = lines.map((l, k) => (k ? l.charAt(0).toLowerCase() + l.slice(1) : l)).join("; ");
       break;
     }
     case "setLicense": {

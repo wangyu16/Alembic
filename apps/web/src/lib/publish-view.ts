@@ -68,9 +68,34 @@ export function keptLine(names: ReadonlyArray<string>): string | null {
  * "put up 0 pages and update 2 other files" before any page was completed): no page goes up or comes off, and no other
  * file changes for pages already on the website. A website whose last build failed may always be published again.
  */
-export function nothingNew(i: { goingUp: number; comingOff: number; otherChanges: number; onWebsite: number; siteFailed: boolean }): boolean {
+export function nothingNew(i: { goingUp: number; comingOff: number; otherChanges: number; onWebsite: number; siteFailed: boolean; detailsChanged?: boolean }): boolean {
   if (i.siteFailed || i.goingUp || i.comingOff) return false;
+  // The course's title or details changed since the last Publish (owner 2026-11-26): Discover, the course page and the
+  // website show them only after a Publish, so one is offered once anything is on the website.
+  if (i.detailsChanged && i.onWebsite > 0) return false;
   return i.otherChanges === 0 || i.onWebsite === 0;
+}
+
+/**
+ * Whether the course's title or details differ from what the last Publish put up (its public settings, recorded with
+ * the run as `publish_runs.public_manifest`). `lastPublic`: undefined when it couldn't be read (nothing is claimed);
+ * null for a run recorded without it (before Discover listed this kind of course): changed when there are details to
+ * show. Empty details count as none; their order doesn't matter. Pure.
+ */
+export function detailsChangedSincePublish(working: { title: string; details?: Record<string, string> | undefined }, lastPublic: unknown): boolean {
+  const norm = (d: unknown) => {
+    const out: Record<string, string> = {};
+    if (d && typeof d === "object" && !Array.isArray(d)) for (const [k, v] of Object.entries(d as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out[k] = v;
+    return out;
+  };
+  const mine = norm(working.details);
+  if (lastPublic === undefined) return false;
+  if (lastPublic === null || typeof lastPublic !== "object" || Array.isArray(lastPublic)) return Object.keys(mine).length > 0;
+  const pub = lastPublic as { title?: unknown; details?: unknown };
+  if (pub.title !== working.title) return true;
+  const theirs = norm(pub.details);
+  const keys = new Set([...Object.keys(mine), ...Object.keys(theirs)]);
+  return [...keys].some((k) => mine[k] !== theirs[k]);
 }
 
 /** Said under "Published" while the website is being built (G9 critic 4): when it changes, and that the link follows. */
@@ -82,13 +107,15 @@ export const SITE_BUILDING_LINE = "The website updates in about a minute; its li
  * 1 change…" beside "✓ … goes up" for a page just set back to draft). Drafts count the website's pages in chapters,
  * as the overview and the outline do, and name the whole-course ones apart (G9 re-check: About this course).
  */
-export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string>; onWebsite?: number }): string {
+export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string>; onWebsite?: number; detailsChanged?: boolean }): string {
   if (i.saving > 0) {
     return `Publish waits until ${i.saving === 1 ? "a change to this course is" : `${i.saving} changes to this course are`} saved (a few seconds); until then the list below may show the pages as they were. This page updates by itself.`;
   }
   const ch = i.chapterDrafts, course = i.courseDrafts;
   const what = !nothingNew({ ...i, onWebsite: i.onWebsite ?? 1, siteFailed: false })
-    ? `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}.`
+    ? !i.goingUp && !i.comingOff && !i.otherChanges && i.detailsChanged
+      ? "Publish will update the course's details on Discover, its public page and its website."
+      : `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}${i.detailsChanged ? ", with the course's new details" : ""}.`
     : ch || course.length ? "Mark pages completed first: only completed pages go up."
     : "Everything completed is already on the website.";
   let drafts = "";

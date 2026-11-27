@@ -5,7 +5,7 @@ import { defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requir
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
   description:
-    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding chapters, course options and semester pages.",
+    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding chapters, course options (course details, themes) and semester pages.",
 };
 
 export default function CoursesPage() {
@@ -244,6 +244,18 @@ export default function CoursesPage() {
       <GuideSection heading="Course options">
         <p>The owner and deputy see <strong>Course options</strong> on the overview:</p>
         <ul>
+          <li>
+            <strong>Course details.</strong> What the course says about itself: one field
+            for each detail the course’s kind asks for (such as its description, who
+            it’s for, its subject and level), filled in with what it has now. The
+            description takes several paragraphs; each field shows how many characters it
+            may have. <strong>Save details</strong> saves only the fields you changed, as
+            one change in History (“Course details updated (description)”). They
+            show on Discover, on the course’s page there and on its website{" "}
+            <strong>after your next Publish</strong>; until then those keep the details of
+            the last Publish. While the details are all empty, the overview says so, with a
+            link here.
+          </li>
           <li>
             <strong>Make an edit return a completed page to draft.</strong> Off at
             first: an edit to a completed page goes public at the next Publish. Turned on,

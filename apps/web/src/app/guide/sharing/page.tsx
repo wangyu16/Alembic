@@ -27,6 +27,14 @@ export default function SharingPage() {
           start of its description; the course’s page has the rest.
         </p>
         <p>
+          The description and the course’s other details are yours to write: the
+          owner or deputy fills them in under{" "}
+          <Link href="/guide/courses">Course options → Course details</Link> on the
+          course overview. Discover and the course’s page show them from the last
+          Publish, so a change shows there after your next Publish (Publish offers one
+          when only the details changed).
+        </p>
+        <p>
           Each course has <strong>Visit site</strong> (its website),{" "}
           <strong>Adapt →</strong> and <strong>Report</strong>. Its page on Alembic lists
           what’s inside, <strong>How to cite</strong> it, the courses it was adapted
