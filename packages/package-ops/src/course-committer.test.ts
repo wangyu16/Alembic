@@ -439,7 +439,7 @@ describe("course operations in the committer (contract v3 §13.3)", () => {
     expect([q.status("o1"), q.status("o2")]).toEqual(["done", "done"]);
     expect(chapters(repo).map((c) => c.title)).toEqual(["The Gas Laws", "Atomic Structure"]);
     expect(repo.refMoves).toBe(2);
-    expect((await repo.recentCommits(1))[0]!.message).toMatch(/^Renamed chapter “Atoms” to “Atomic Structure”/);
+    expect((await repo.recentCommits(1))[0]!.message).toMatch(/^Renamed chapter 2 to “Atomic Structure” \(was “Atoms”\)/);
   });
   it("[K1.15] the actor's right is re-checked when the operation runs: a co-author's, or a removed member's, is refused and nothing changes", async () => {
     const { repo, q } = course();

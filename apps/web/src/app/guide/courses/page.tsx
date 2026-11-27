@@ -5,7 +5,7 @@ import { defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requir
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
   description:
-    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding chapters, course options (course details, themes) and semester pages.",
+    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding, renaming, moving and removing chapters, course options (course details, themes) and semester pages.",
 };
 
 export default function CoursesPage() {
@@ -167,8 +167,9 @@ export default function CoursesPage() {
             pages are on.
           </li>
           <li>
-            <strong>Chapters</strong>, with the <strong>Add chapters</strong> button (a list
-            with a plus; owner and deputy only) beside the heading.
+            <strong>Chapters</strong>, with the <strong>Edit chapters</strong> button (a
+            pencil in a square; owner and deputy only) beside the heading: add, rename, move
+            and remove {UNITS} (below).
           </li>
           <li>
             The {UNITS}, numbered in order, each with how many of its website pages are
@@ -230,21 +231,66 @@ export default function CoursesPage() {
         </p>
       </GuideSection>
 
-      <GuideSection heading="Adding chapters">
+      <GuideSection heading="Adding, renaming, moving and removing chapters">
         <p>
-          On the overview, press <strong>Add chapters</strong>, the button beside the{" "}
-          <strong>Chapters</strong> heading. Type or paste chapter
-          titles, one per line; a whole table of contents is fine, up to 30 at a time.
-          Keep the tick box ticked to start every document of each new {UNIT} too. Press{" "}
-          <strong>Add</strong>. The {UNITS} are added at the end of the course; their pages
-          start as drafts.
+          The owner and deputy see <strong>Edit chapters</strong> on the overview: the
+          pencil button beside the <strong>Chapters</strong> heading. It opens the{" "}
+          <strong>Chapters</strong> panel: every {UNIT} in the course’s order, each with
+          four buttons, and <strong>Add chapters</strong> under them. Each change is saved
+          for everyone at once and takes a few seconds; while it goes in, the buttons wait
+          and the list updates by itself. A line at the top of the panel then says what
+          happened (for example <em>Moved “Gases” up to chapter 2</em>), or why nothing
+          changed.
+        </p>
+        <ul>
+          <li>
+            <strong>Add chapters.</strong> Type or paste chapter titles, one per line; a
+            whole table of contents is fine, up to 30 at a time. Keep the tick box ticked
+            to start every document of each new {UNIT} too. Press <strong>Add</strong>. The{" "}
+            {UNITS} are added at the end of the course; their pages start as drafts.
+          </li>
+          <li>
+            <strong>Rename</strong> (the pencil): type the new title (up to 200
+            characters, not empty) and press <strong>Save</strong>, or <kbd>Esc</kbd> to
+            leave it as it was. Only the title changes: the {UNIT}’s pages, their
+            addresses and their History stay as they are.
+          </li>
+          <li>
+            <strong>Move up</strong> and <strong>Move down</strong> (the arrows) move a{" "}
+            {UNIT} one place. A move puts it next to the {UNIT} you saw there, even if
+            someone else changed the list a moment before; if that {UNIT} was removed
+            meanwhile, nothing moves and the panel says so.
+          </li>
+          <li>
+            <strong>Remove</strong> (the bin) first asks, naming the {UNIT}: how many of
+            its pages go with it, which of them are on the website now, and what stays.
+            Press <strong>Remove chapter</strong> to go ahead, or <strong>Keep it</strong>.
+          </li>
+        </ul>
+        <p>
+          <strong>On the website</strong>, nothing changes until your next{" "}
+          <Link href="/guide/publish">Publish</Link>: then its front page lists the {UNITS}{" "}
+          with their new titles in the new order, and each page’s Previous and Next
+          links follow that order. A removed {UNIT}’s pages stay on the website until that
+          Publish, which takes them off. After a rename or a move alone, Publish offers
+          to update the website.
         </p>
         <p>
-          Add chapters in the order you teach them: chapters can’t yet be moved,
-          renamed or removed from the overview (see{" "}
-          <Link href="/guide/coming-later">Coming later</Link>). The assistant can propose
-          such a change, which the owner or deputy approves in Needs you.
+          <strong>Bringing a {UNIT} back.</strong> A removed {UNIT} is listed under{" "}
+          <strong>Removed chapters</strong> in the same panel. <strong>Bring it back</strong>{" "}
+          puts it at the end of the list with its pages as they were when it was removed,
+          each completed or draft as it was; move it where you want it. Pictures its pages
+          used stay in the course’s assets all along. If someone was still writing in one
+          of its pages, what they saved afterwards waits in <strong>Needs you</strong>,
+          which also offers to bring the {UNIT} back.
         </p>
+        <GuideNote>
+          <p>
+            Other pages kept in a {UNIT}’s own folders (beyond its usual documents) are
+            not removed with it: they stay in the course, listed under{" "}
+            <strong>Course-wide files</strong>. The confirmation says how many there are.
+          </p>
+        </GuideNote>
       </GuideSection>
 
       <GuideSection heading="Course options">

@@ -963,3 +963,66 @@ bound_to = [
   "apps/web/src/lib/details-outcome.test.ts :: compared with what the last Publish put up: title and details, order and empty values aside",
   "apps/web/src/lib/details-outcome.test.ts :: the button is offered once something is on the website, and the line says what Publish does",
 ]
+
+
+[[claim]]
+id = "CH.1"
+claim = "The Chapters panel says how the person's last chapter action went: on its way (or waiting while changes made on GitHub are checked), done with History's line and where it shows next (the website at the next Publish), or why nothing changed; for ten minutes after it ends."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: on its way; waiting for changes made on GitHub; done with History's line and where it shows; refused with the reason",
+]
+
+[[claim]]
+id = "CH.2"
+claim = "Removed chapters lists each chapter removed and not listed again or brought back since (the newest removal of a place), with Bring it back (a restoreChapter from the version before that removal, keyed by the removal)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a done removal not listed again and not restored since; the newest removal of a place only; a listed place never",
+]
+
+[[claim]]
+id = "CH.3"
+claim = "The confirmation before a removal says how many pages go, which are private, which are on the website now and that the next Publish takes them off, what stays (other pages in its folders, pictures), what happens to typing in it and to a hand-out, and how to bring it back."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: how many pages, which are private, which are on the website and when they come off, what stays, how to bring it back",
+]
+
+[[claim]]
+id = "CH.4"
+claim = "After a published chapter is renamed or moved, Publish offers a Publish (\"Publish will update the chapters' titles and order on the website.\"); a chapter not on the website changes nothing there."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a published chapter renamed or moved is something new to put up; an unpublished chapter's change isn't",
+]
+
+[[claim]]
+id = "CH.5"
+claim = "Rename, move, remove and bring back are the owner's or deputy's (as the committer's own check), each one course operation keyed by a per-page nonce, the verb and the chapter's place name; the controls render only for them."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: owner or deputy only (the committer's own check), each action one course operation keyed by a per-page nonce and the chapter's place name",
+]
+
+[[claim]]
+id = "CH.6"
+claim = "A removal is asked first (a modal, Keep it focused, the title the person saw sent along); the buttons wait while a chapter change is on its way."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a removal is asked first, Keep it focused; the buttons wait while a chapter change is on its way",
+]
+
+[[claim]]
+id = "CH.7"
+claim = "The course operations: History's lines name the place and titles; a move names its neighbour, not a position; a repeat changes nothing; a removal drops its pages' statuses and a restore brings them back; a removal of a chapter renamed or replaced meanwhile is refused; the last chapter may be removed."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: History's lines name the place and the titles",
+  "packages/package-ops/src/course-ops.test.ts :: a move names the neighbour, not a position: a chapter added or moved meanwhile doesn't misplace it",
+  "packages/package-ops/src/course-ops.test.ts :: a second click (or a late copy) changes nothing and writes nothing",
+  "packages/package-ops/src/course-ops.test.ts :: a move's neighbour is shape-checked: one at most, a place name, never itself",
+  "packages/package-ops/src/course-ops.test.ts :: removing a chapter drops its pages' statuses, so a new chapter at the same place starts as drafts; restoring brings them back",
+  "packages/package-ops/src/course-ops.test.ts :: a removal names the title the person saw: a chapter renamed or replaced at that place meanwhile isn't removed",
+  "packages/package-ops/src/course-ops.test.ts :: the last chapter may be removed (the type asks for none at least): the course is then empty",
+]

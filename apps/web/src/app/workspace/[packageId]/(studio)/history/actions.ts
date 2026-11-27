@@ -123,7 +123,7 @@ async function mayRestoreRemoved(c: NonNullable<Awaited<ReturnType<typeof course
   // The course's own type's parts (settings that name no type, or can't be read: the default type's, as before).
   if (m.success && !SITE_TYPES.has(siteTypeKeyOf(m.data))) back(to, "This course's type isn't one this Alembic has, so nothing can be restored here.");
   const part = unitPartForPath(path, profileFor(m.success ? m.data : null));
-  if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This part belongs to a removed chapter: ask the owner or deputy to restore the chapter.");
+  if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This page belongs to a removed chapter: the owner or deputy can bring the whole chapter back, under Edit chapters on the course overview (Removed chapters).");
 }
 
 /** Name the course as it is now (history-v3 §5): a tag on the working repo plus a row. */

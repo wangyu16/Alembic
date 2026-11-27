@@ -43,7 +43,7 @@ describe("course operations applied at the head (K1.15)", () => {
   it("[K1.16] removing a chapter removes it and its part files in one change", () => {
     const r = applyCourseOp(manifest([{ slug: "gases", title: "Gases" }, { slug: "atoms", title: "Atoms" }]), new Set([...parts("gases"), ...parts("atoms"), "assets/gases/x.png"]), { op: "removeChapter", slug: "gases" }, uid);
     expect(r.ok && r.writes.filter((w) => ("content" in w && w.content === null)).map((w) => w.path).sort()).toEqual(parts("gases").sort());
-    expect(r.ok && r.summary).toBe("Removed chapter “Gases”");
+    expect(r.ok && r.summary).toBe("Removed chapter 1, “Gases”, and its 5 pages");
   });
   it("[K1.15] adding chapters starts the parts the profile requires (concept map, study guide, assessment guide), or all five; never a chapter without them", () => {
     const r = applyCourseOp(manifest([]), new Set(), { op: "addChapters", titles: ["Gases", "Atoms"], startParts: false }, uid);
@@ -86,6 +86,72 @@ describe("course operations applied at the head (K1.15)", () => {
     expect(r.ok).toBe(true);
     const add = applyCourseOp(manifest([{ slug: "gases", title: "Gases" }]), new Set(["study-guide/gases.md"]), { op: "removeChapter", slug: "gases" }, uid);
     expect(add.ok).toBe(true);
+  });
+});
+
+describe("the overview's chapter controls (owner 2026-11-27): rename, move up/down, remove", () => {
+  const three = () => manifest([{ slug: "atoms", title: "Atoms" }, { slug: "bonds", title: "Bonds" }, { slug: "gases", title: "Gases" }]);
+  const all = () => new Set([...parts("atoms"), ...parts("bonds"), ...parts("gases")]);
+  const order = (r: ReturnType<typeof applyCourseOp>) => (r.ok ? r.manifest.units.map((c) => c.slug) : r.reason);
+  it("[CH.7] History's lines name the place and the titles", () => {
+    const r = applyCourseOp(three(), all(), { op: "renameChapter", slug: "gases", title: "The Gas Laws" }, uid);
+    expect(r.ok && r.summary).toBe("Renamed chapter 3 to “The Gas Laws” (was “Gases”)");
+    const up = applyCourseOp(three(), all(), { op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" }, uid);
+    expect(up.ok && up.summary).toBe("Moved “Gases” up to chapter 2");
+    const down = applyCourseOp(three(), all(), { op: "moveChapter", slug: "atoms", toIndex: 1, after: "bonds" }, uid);
+    expect(down.ok && down.summary).toBe("Moved “Atoms” down to chapter 2");
+    const far = applyCourseOp(three(), all(), { op: "moveChapter", slug: "gases", toIndex: 0 }, uid);
+    expect(far.ok && far.summary).toBe("Moved “Gases” to chapter 1");
+  });
+  it("[CH.7] a move names the neighbour, not a position: a chapter added or moved meanwhile doesn't misplace it", () => {
+    // Seen: atoms, bonds, gases; "move gases up" = before bonds. Meanwhile someone moved atoms to the end.
+    const meanwhile = manifest([{ slug: "bonds", title: "Bonds" }, { slug: "gases", title: "Gases" }, { slug: "atoms", title: "Atoms" }]);
+    expect(order(applyCourseOp(meanwhile, all(), { op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" }, uid))).toEqual(["gases", "bonds", "atoms"]);
+    // The neighbour removed meanwhile: refused, nothing written.
+    const gone = manifest([{ slug: "atoms", title: "Atoms" }, { slug: "gases", title: "Gases" }]);
+    expect(order(applyCourseOp(gone, all(), { op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" }, uid))).toMatch(/changed meanwhile, so nothing was moved/);
+  });
+  it("[CH.7] a second click (or a late copy) changes nothing and writes nothing", () => {
+    const once = applyCourseOp(three(), all(), { op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" }, uid);
+    const text = once.ok ? (once.writes[0] as { content: string }).content : "";
+    expect(applyCourseOp(text, all(), { op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" }, uid)).toEqual({ ok: false, reason: "“Gases” is already there" });
+    expect(applyCourseOp(three(), all(), { op: "renameChapter", slug: "gases", title: "Gases" }, uid)).toEqual({ ok: false, reason: "chapter 3 is already called “Gases”" });
+  });
+  it("[CH.7] a move's neighbour is shape-checked: one at most, a place name, never itself", () => {
+    expect(parseCourseOp({ op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" })).toEqual({ op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds" });
+    expect(parseCourseOp({ op: "moveChapter", slug: "gases", toIndex: 1, before: "bonds", after: "atoms" })).toBeNull();
+    expect(parseCourseOp({ op: "moveChapter", slug: "gases", toIndex: 1, after: "gases" })).toBeNull();
+    expect(parseCourseOp({ op: "moveChapter", slug: "gases", toIndex: 1, after: "../x" })).toBeNull();
+    expect(parseCourseOp({ op: "renameChapter", slug: "gases", title: "   " })).toBeNull();
+    expect((parseCourseOp({ op: "renameChapter", slug: "gases", title: "x".repeat(300) }) as { title: string }).title).toHaveLength(200);
+  });
+  it("[CH.7] removing a chapter drops its pages' statuses, so a new chapter at the same place starts as drafts; restoring brings them back", () => {
+    const start = `${JSON.stringify({ ...JSON.parse(manifest([{ slug: "gases", title: "Gases" }, { slug: "atoms", title: "Atoms" }])), status: { "study-guide/gases.md": "completed", "slides/gases.slides.md": "withdrawn", "study-guide/atoms.md": "completed" } })}\n`;
+    const paths = new Set([...parts("gases"), ...parts("atoms")]);
+    const r = applyCourseOp(start, paths, { op: "removeChapter", slug: "gases" }, uid);
+    expect(r.ok && r.manifest.status).toEqual({ "study-guide/atoms.md": "completed" });
+    const after = run(start, new Set(paths), [{ op: "removeChapter", slug: "gases" }, { op: "addChapters", titles: ["Gases"], startParts: true }]);
+    expect(JSON.parse(after.text).status).toEqual({ "study-guide/atoms.md": "completed" });
+    // Brought back from the version before the removal: its pages with their statuses, at the end.
+    const removed = r.ok ? (r.writes[0] as { content: string }).content : "";
+    const left = new Set(parts("atoms"));
+    const back = applyCourseOp(removed, left, { op: "restoreChapter", slug: "gases", fromCommit: "a".repeat(40) }, uid, {
+      snapshot: { chapter: { slug: "gases", title: "Gases" }, files: parts("gases").map((p) => ({ path: p, content: "x" })), status: { "study-guide/gases.md": "completed", "slides/gases.slides.md": "withdrawn" } },
+    });
+    expect(back.ok && back.manifest.units.map((c) => c.slug)).toEqual(["atoms", "gases"]);
+    expect(back.ok && back.manifest.status).toEqual({ "study-guide/atoms.md": "completed", "study-guide/gases.md": "completed", "slides/gases.slides.md": "withdrawn" });
+    expect(back.ok && back.summary).toBe("Brought back chapter “Gases” and its 5 pages (at the end)");
+  });
+  it("[CH.7] a removal names the title the person saw: a chapter renamed or replaced at that place meanwhile isn't removed", () => {
+    expect(parseCourseOp({ op: "removeChapter", slug: "gases", was: " Gases " })).toEqual({ op: "removeChapter", slug: "gases", was: "Gases" });
+    expect(parseCourseOp({ op: "removeChapter", slug: "gases", was: "" })).toBeNull();
+    const r = applyCourseOp(three(), all(), { op: "removeChapter", slug: "gases", was: "The Gas Laws" }, uid);
+    expect(r).toEqual({ ok: false, reason: "that chapter changed meanwhile (it is now called “Gases”), so nothing was removed; look again" });
+    expect(applyCourseOp(three(), all(), { op: "removeChapter", slug: "gases", was: "Gases" }, uid).ok).toBe(true);
+  });
+  it("[CH.7] the last chapter may be removed (the type asks for none at least): the course is then empty", () => {
+    const r = applyCourseOp(manifest([{ slug: "gases", title: "Gases" }]), new Set(parts("gases")), { op: "removeChapter", slug: "gases" }, uid);
+    expect(r.ok && r.manifest.units).toEqual([]);
   });
 });
 

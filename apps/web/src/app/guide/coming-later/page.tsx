@@ -14,15 +14,16 @@ export default function ComingLaterPage() {
       title="Coming later"
       lede="These are planned but not in Alembic yet. Nothing on this page works today; the rest of the guide describes only what does. If one of them matters to you, write to us: it helps us decide what comes first."
     >
-      <GuideSection heading="Changing the shape of a course from the overview">
+      <GuideSection heading="Changing the licence from the overview">
         <p>
-          Renaming, moving and removing chapters, and changing the licence, with a button
-          on the overview.
+          Changing the course’s licence with a button on the overview. (Renaming, moving
+          and removing chapters is there now: see{" "}
+          <Link href="/guide/courses">Courses and chapters</Link>.)
         </p>
         <p>
           <strong>Meanwhile:</strong> ask the assistant (for example{" "}
-          <em>Rename chapter 3 to Gases</em>). It proposes the change in Needs you, and
-          the owner or deputy approves it (a licence change, the owner). See{" "}
+          <em>Change the licence to CC BY-SA</em>). It proposes the change in Needs you,
+          and the owner approves it. See{" "}
           <Link href="/guide/assistant">The assistant and AI credit</Link>.
         </p>
       </GuideSection>

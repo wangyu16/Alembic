@@ -57,7 +57,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
         slug: "courses",
         href: "/guide/courses",
         title: "Courses and chapters",
-        blurb: "The course overview and outline, Go to, the documents of a chapter, adding chapters, course options and semester pages.",
+        blurb: "The course overview and outline, Go to, the documents of a chapter, adding, renaming, moving and removing chapters, course options and semester pages.",
         status: "live",
       },
       {

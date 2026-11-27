@@ -10,7 +10,7 @@ import { LocalTime } from "@/lib/local-time";
 import { requestPublishAction, setStatusAction } from "./actions";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
-import { detailsChangedSincePublish, allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
+import { chaptersChangedSincePublish, detailsChangedSincePublish, allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
 import { untouchedStarters } from "@/lib/untouched-starters";
 import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
@@ -88,6 +88,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
     .in("status", ["committed", "site-built", "site-failed"]).not("public_sha", "is", null)
     .order("committed_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const detailsChanged = !pubErr && pubRow ? detailsChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
+  // A chapter renamed or moved since (owner 2026-11-27): the website's chapter list and Previous / Next follow at a Publish.
+  const chaptersChanged = !pubErr && pubRow ? chaptersChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
 
   // Every file at the head and what was published (one tree listing; RC.24).
   const blobs = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
@@ -249,12 +251,12 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           {canPublish ? (busy || saving
             ? <button type="button" disabled className="btn btn-ghost">{busy ? "Publishing…" : `Saving ${saving} change${saving === 1 ? "" : "s"}…`}</button>
             // Nothing a Publish would change (G9 critic 4): said on the button itself, the reason beside it.
-            : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged })
+            : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged })
             ? <button type="button" disabled className="btn btn-ghost" data-testid="publish-nothing">Nothing new to put up</button>
             : <SubmitButton pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
           <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
-            {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
+            {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chaptersChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
           </p>
           {toMark.length && !saving && lead ? (
             <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</button>

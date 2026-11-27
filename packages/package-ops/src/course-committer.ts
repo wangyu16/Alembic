@@ -866,20 +866,26 @@ async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promi
   }
   let chapter: ChapterSnapshot["chapter"] | undefined;
   let profile: ContentProfile;
+  let was: StatusMap | undefined;
   try {
     const m = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null"));
     chapter = m.units.find((c) => c.slug === slug);
     profile = profileFor(m); // the course's own type's parts (an unknown type: nothing to restore)
+    was = m.status;
   } catch {
     return undefined;
   }
   if (!chapter) return undefined;
   const files: ChapterSnapshot["files"] = [];
+  const status: NonNullable<ChapterSnapshot["status"]> = {};
   for (const p of profile.unitParts) {
     const content = await repo.readFile(commit, p.path(slug));
-    if (content !== null) files.push({ path: p.path(slug), content });
+    if (content === null) continue;
+    files.push({ path: p.path(slug), content });
+    const s = was?.[p.path(slug)];
+    if (s) status[p.path(slug)] = s;
   }
-  return { chapter, files };
+  return { chapter, files, ...(Object.keys(status).length ? { status } : {}) };
 }
 
 /**

@@ -8,7 +8,7 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { followFiles, pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { readHeader } from "orz-markdown/carrier";
@@ -17,8 +17,14 @@ export type CourseOp =
   /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
   | { op: "addChapters"; titles: string[]; startParts: boolean; slugs?: string[] }
   | { op: "renameChapter"; slug: string; title: string }
-  | { op: "moveChapter"; slug: string; toIndex: number }
-  | { op: "removeChapter"; slug: string }
+  /**
+   * `before` / `after`: the chapter it goes next to, by its place name (owner 2026-11-27, the overview's move up / move
+   * down): then the move is decided at the course as it is when it lands, never by a position a person saw before
+   * someone else's change; that chapter gone meanwhile refuses it. Without either, `toIndex` (the assistant's).
+   */
+  | { op: "moveChapter"; slug: string; toIndex: number; before?: string; after?: string }
+  /** `was`: its title as the person saw it (the overview's Remove): a chapter renamed or replaced at that place since is refused. */
+  | { op: "removeChapter"; slug: string; was?: string }
   /** The title and the course's details, by the site type's detail ids (`details`; an empty text removes one). */
   | { op: "setCourseDetails"; title?: string; details?: Record<string, string> }
   | { op: "setLicense"; license: string }
@@ -47,6 +53,8 @@ export const MAX_THEME_PAGES = 500;
 export interface ChapterSnapshot {
   chapter: { slug: string; title: string };
   files: Array<{ path: string; content: string }>;
+  /** Its pages' statuses then (completed, off the website): they come back with them (SITE-TYPE-CONTRACT §7). */
+  status?: Record<string, "completed" | "withdrawn">;
 }
 
 /**
@@ -84,10 +92,20 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
         ? { op: "addChapters", titles: r.titles as string[], startParts: r.startParts, ...(r.slugs ? { slugs: r.slugs as string[] } : {}) } : null;
     case "renameChapter":
       return slugOk(r.slug) && oneLine(r.title, 200) ? { op: "renameChapter", slug: r.slug, title: oneLine(r.title, 200) } : null;
-    case "moveChapter":
-      return slugOk(r.slug) && Number.isInteger(r.toIndex) && (r.toIndex as number) >= 0 ? { op: "moveChapter", slug: r.slug, toIndex: r.toIndex as number } : null;
-    case "removeChapter":
-      return slugOk(r.slug) ? { op: "removeChapter", slug: r.slug } : null;
+    case "moveChapter": {
+      if (!slugOk(r.slug) || !Number.isInteger(r.toIndex) || (r.toIndex as number) < 0) return null;
+      // At most one neighbour, never the chapter itself.
+      if (r.before !== undefined && r.after !== undefined) return null;
+      const next = r.before ?? r.after;
+      if (next !== undefined && (!slugOk(next) || next === r.slug)) return null;
+      return { op: "moveChapter", slug: r.slug, toIndex: r.toIndex as number, ...(r.before !== undefined ? { before: r.before as string } : {}), ...(r.after !== undefined ? { after: r.after as string } : {}) };
+    }
+    case "removeChapter": {
+      if (!slugOk(r.slug)) return null;
+      if (r.was === undefined) return { op: "removeChapter", slug: r.slug };
+      const was = oneLine(r.was, 200);
+      return was ? { op: "removeChapter", slug: r.slug, was } : null;
+    }
     case "setCourseDetails": {
       // The details the site type declares (`details`: id, type, max); anything else is refused.
       const out: { op: "setCourseDetails"; title?: string; details?: Record<string, string> } = { op: "setCourseDetails" };
@@ -152,6 +170,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
   const title = (slug: string) => m.units.find((c) => c.slug === slug)?.title ?? slug;
   switch (op.op) {
     case "addChapters": return op.titles.filter((t) => t.trim()).length === 1 ? `Added chapter “${oneLine(op.titles.find((t) => t.trim()), 120)}”` : "Added chapters";
+    // Rename, move and remove make their own line where they apply (they need the place and the pages).
     case "renameChapter": return `Renamed chapter “${title(op.slug)}” to “${op.title}”`;
     case "moveChapter": return `Moved chapter “${title(op.slug)}”`;
     case "removeChapter": return `Removed chapter “${title(op.slug)}”`;
@@ -222,27 +241,58 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       }
       break;
     }
-    case "renameChapter":
+    case "renameChapter": {
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const at = m.units.findIndex((c) => c.slug === op.slug);
+      const was = m.units[at]!.title;
+      // The same title again (a second click, a late copy): no change, nothing written.
+      if (was === op.title) return { ok: false, reason: `chapter ${at + 1} is already called “${oneLine(op.title, 120)}”` };
       next = { ...m, units: m.units.map((c) => (c.slug === op.slug ? { ...c, title: op.title } : c)) };
-      break;
-    case "moveChapter": {
-      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
-      const rest = m.units.filter((c) => c.slug !== op.slug);
-      const ch = m.units.find((c) => c.slug === op.slug)!;
-      const at = Math.min(op.toIndex, rest.length);
-      next = { ...m, units: [...rest.slice(0, at), ch, ...rest.slice(at)] };
+      summary = `Renamed chapter ${at + 1} to “${oneLine(op.title, 120)}” (was “${oneLine(was, 80)}”)`;
       break;
     }
-    case "removeChapter":
+    case "moveChapter": {
       if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const from = m.units.findIndex((c) => c.slug === op.slug);
+      const rest = m.units.filter((c) => c.slug !== op.slug);
+      const ch = m.units[from]!;
+      let at = Math.min(op.toIndex, rest.length);
+      const beside = op.before ?? op.after;
+      if (beside !== undefined) {
+        // Next to the chapter the person saw there, wherever it is now (stable names, not positions).
+        const k = rest.findIndex((c) => c.slug === beside);
+        if (k < 0) return { ok: false, reason: "the chapter next to it changed meanwhile, so nothing was moved; look again and try once more" };
+        at = op.before !== undefined ? k : k + 1;
+      }
+      // Already there (a second click, two people moving it the same way): no change, nothing written.
+      if (at === from) return { ok: false, reason: `“${oneLine(ch.title, 120)}” is already there` };
+      next = { ...m, units: [...rest.slice(0, at), ch, ...rest.slice(at)] };
+      const step = Math.abs(at - from) === 1 ? (at < from ? "up" : "down") : null;
+      summary = `Moved “${oneLine(ch.title, 120)}” ${step ? `${step} ` : ""}to chapter ${at + 1}`;
+      break;
+    }
+    case "removeChapter": {
+      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const at = m.units.findIndex((c) => c.slug === op.slug);
+      // Renamed, or a new chapter at the same place, since the person asked: not the chapter they meant to remove.
+      if (op.was !== undefined && m.units[at]!.title !== op.was) return { ok: false, reason: `that chapter changed meanwhile (it is now called “${oneLine(m.units[at]!.title, 120)}”), so nothing was removed; look again` };
       next = { ...m, units: m.units.filter((c) => c.slug !== op.slug) };
       // Its parts go with it, at their current versions (§13.4); history keeps them for restoreChapter.
+      const gone: string[] = [];
       for (const { part } of parts) {
         const path = chapterPartPath(part, op.slug, profile);
-        if (paths.has(path)) writes.push({ path, content: null });
+        if (paths.has(path)) { writes.push({ path, content: null }); gone.push(path); }
       }
+      // Their statuses go with them (a status follows its file, SITE-TYPE-CONTRACT §7): a later chapter at the same
+      // place starts its pages as drafts; restoreChapter brings them back from the snapshot.
+      const status = followFiles(m.status, { deletes: gone });
+      if (status) {
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+      summary = `Removed chapter ${at + 1}, “${oneLine(m.units[at]!.title, 120)}”${gone.length ? `, and its ${gone.length === 1 ? "page" : `${gone.length} pages`}` : ""}`;
       break;
+    }
     case "setCourseDetails": {
       // Only the details named change; every other one (also one this Alembic's type doesn't declare) is kept as it is.
       const details = { ...(m.details ?? {}) };
@@ -393,12 +443,17 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         title = `${title} (restored)`;
       }
       next = { ...m, units: [...m.units, { slug, title }] };
+      const restored: Array<{ path: string; status: "completed" | "withdrawn" | undefined }> = [];
       for (const f of snap.files) {
         const hit = profile.unitParts.find((p) => p.path(op.slug) === f.path);
         if (!hit) continue;
         const path = hit.path(slug);
-        if (!paths.has(path)) writes.push({ path, content: f.content });
+        if (!paths.has(path)) { writes.push({ path, content: f.content }); restored.push({ path, status: snap.status?.[f.path] }); }
       }
+      // Each page comes back with the status it had (completed, off the website), as a restored file does.
+      const status = followFiles(m.status, { restored });
+      if (status) next = { ...next, status };
+      summary = `Brought back chapter “${oneLine(title, 120)}”${restored.length ? ` and its ${restored.length === 1 ? "page" : `${restored.length} pages`}` : ""} (at the end)`;
       // A part it never had but the profile now requires is started, as for a new chapter.
       for (const p of profile.unitParts) {
         const path = p.path(slug);

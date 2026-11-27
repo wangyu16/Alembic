@@ -108,7 +108,10 @@ export default function HistoryPage() {
         <p>
           Opening a snapshot later lists every page <em>added since</em>,{" "}
           <em>changed since</em> or <em>removed since</em>. Each opens its History, where
-          you can restore the version you want.
+          you can restore the version you want. A page removed with its whole chapter comes
+          back with the chapter: the owner or deputy brings it back under{" "}
+          <strong>Removed chapters</strong> (see{" "}
+          <Link href="/guide/courses">Courses and chapters</Link>).
         </p>
         <p>
           Alembic makes a snapshot of its own when it has to put a course back (see{" "}

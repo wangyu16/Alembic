@@ -1,24 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { History, Laptop, ListPlus, Settings2, X } from "lucide-react";
+import { History, Laptop, Settings2, SquarePen, X } from "lucide-react";
 
 /**
  * The course overview's course-wide tools (owner 2026-11-27): icon buttons beside the course title (Course options,
- * Work on it on your computer, Snapshots) and beside the Chapters heading (Add chapters). Each opens its panel in the
- * page, right under its buttons, one at a time; every panel stays in the page while closed (a hand-out in progress,
- * a half-typed form keep their state). The address opens one: #options, #course-details, #on-my-computer, #snapshots,
- * #add-chapters.
+ * Work on it on your computer, Snapshots) and beside the Chapters heading (Edit chapters: add, rename, move, remove;
+ * owner 2026-11-27). Each opens its panel in the page, right under its buttons, one at a time; every panel stays in the
+ * page while closed (a hand-out in progress, a half-typed form keep their state). The address opens one: #options,
+ * #course-details, #on-my-computer, #snapshots, #chapters (#add-chapters, #removed-chapters).
  */
 export type ToolId = "options" | "computer" | "snapshots" | "chapters";
 
-const ICON = { options: Settings2, computer: Laptop, snapshots: History, chapters: ListPlus } as const;
+const ICON = { options: Settings2, computer: Laptop, snapshots: History, chapters: SquarePen } as const;
 /** The address part each panel answers to; the first is what the address shows while it is open. */
 const HASHES: Record<ToolId, string[]> = {
   options: ["options", "course-options", "course-details", "page-themes"],
   computer: ["on-my-computer", "computer"],
   snapshots: ["snapshots"],
-  chapters: ["add-chapters"],
+  chapters: ["chapters", "add-chapters", "removed-chapters"],
 };
 const toolOfHash = (hash: string, ids: ToolId[]): ToolId | null => {
   const h = decodeURIComponent(hash.replace(/^#/, ""));
@@ -166,7 +166,7 @@ export function CourseHead({ title, aside, below, tools, initial }: { title: Rea
   );
 }
 
-/** The Chapters heading, its add-chapters button beside it and that panel under it. */
+/** The Chapters heading, its Edit chapters button beside it and that panel under it. */
 export function ChaptersHead({ tool, initial, children }: { tool: Tool | null; initial: boolean; children?: ReactNode }) {
   const { bar, panels } = useTools(tool ? [tool] : [], initial ? "chapters" : null);
   return (

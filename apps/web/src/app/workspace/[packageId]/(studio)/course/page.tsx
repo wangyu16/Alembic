@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -32,6 +33,8 @@ import { detailFields } from "@alembic/package-ops";
 import { DETAILS_SAVE_HINT, detailsOutcomeLine } from "@/lib/details-outcome";
 import { carrierThemes } from "@/lib/carrier-themes";
 import { themeOutcomeLine } from "@/lib/theme-outcome";
+import { CHAPTER_OPS, CHAPTERS_KEY_PREFIX, chapterOutcomeLine, removalLines, removedChapters } from "@/lib/chapter-outcome";
+import { ChapterList, type ChapterRow } from "./chapter-list";
 
 export const dynamic = "force-dynamic";
 
@@ -43,9 +46,9 @@ const ROLE_LINE: Record<string, string> = {
 };
 
 /** A v3 course's home: its chapters and their documents, straight from the working repo (RC.14). */
-async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string }> }) {
+async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string; c?: string }> }) {
   const { packageId } = await params;
-  const { m: message, lo: leftOutDetails, o: openOptions } = await searchParams;
+  const { m: message, lo: leftOutDetails, o: openOptions, c: openChapters } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
   const {
@@ -142,16 +145,50 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // What the person's last theme change did (its line in words), for ten minutes after it ends.
   const { data: themeRow } = mayAddChapters && admin
     ? await admin.from("write_queue").select("status, result, last_error, finished_at").eq("package_id", packageId).eq("kind", "courseop")
-      .eq("actor_id", user!.id).like("idem_key", "theme:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
+      .eq("actor_id", user!.id).like("idem_key", "courseop:theme:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
   // The course's details (owner 2026-11-26): one field per detail its type declares, and what the person's last save did.
   const detailRows = mayAddChapters ? detailFields(def, details) : [];
   const { data: detailsRow } = mayAddChapters && admin && detailRows.length
     ? await admin.from("write_queue").select("status, result, finished_at").eq("package_id", packageId).eq("kind", "courseop")
-      .eq("actor_id", user!.id).like("idem_key", "details:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
+      .eq("actor_id", user!.id).like("idem_key", "courseop:details:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
   const detailsOutcome = detailsOutcomeLine(detailsRow as { status: string; result: unknown; finished_at: string | null } | null);
   const themeOutcome = themeOutcomeLine(themeRow as { status: string; result: unknown; last_error: string | null; finished_at: string | null } | null);
+  // Chapters from the overview (owner 2026-11-27; owner or deputy): the person's last chapter action, whether one is on
+  // its way (then the controls wait), the chapters removed lately, and what removing each chapter would do to its pages.
+  const chapterOps = mayAddChapters && admin ? await Promise.all([
+    admin.from("write_queue").select("status, result, last_error, finished_at, payload").eq("package_id", packageId).eq("kind", "courseop")
+      .eq("actor_id", user!.id).like("idem_key", `${CHAPTERS_KEY_PREFIX}%`).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    admin.from("write_queue").select("payload").eq("package_id", packageId).eq("kind", "courseop").in("status", ["queued", "processing", "retry"]).limit(50),
+    admin.from("write_queue").select("id, payload, result, finished_at").eq("package_id", packageId).eq("kind", "courseop").eq("status", "done")
+      .in("payload->op->>op", ["removeChapter", "restoreChapter"]).order("finished_at", { ascending: false }).limit(100),
+    supabase.from("published_files").select("path").eq("package_id", packageId),
+  ]) : null;
+  const chapterOutcome = chapterOutcomeLine((chapterOps?.[0].data ?? null) as Parameters<typeof chapterOutcomeLine>[0]);
+  const chaptersBusy = mayAddChapters && (chapterOps
+    ? ((chapterOps[1].data ?? []) as Array<{ payload: { op?: { op?: string } } | null }>).some((r) => CHAPTER_OPS.has(r.payload?.op?.op ?? ""))
+    : (open ?? []).length > 0);
+  const removedList = chapterOps ? removedChapters(((chapterOps[2].data ?? []) as Array<{ id: string; payload: { op?: unknown } | null; result: unknown; finished_at: string | null }>)
+    .map((r) => ({ id: r.id, op: r.payload?.op ?? null, result: r.result, finished_at: r.finished_at })), new Set(chapters.map((c) => c.slug))) : [];
+  const live = new Set(((chapterOps?.[3].data ?? []) as Array<{ path: string }>).map((r) => r.path));
+  const outFor = mayAddChapters ? (handout ?? (role === "owner" ? null : await openHandout(packageId).catch(() => null))) : null;
+  const whose = outFor ? (outFor.by === user!.id ? "your" : outFor.name ? `${outFor.name}’s` : "the owner’s") : null;
+  const figures = (p: string) => {
+    if (!known) return null;
+    try { return `${profileFor(settings).figureFolder(p)}/`; } catch { return null; }
+  };
+  const chapterRows: ChapterRow[] = mayAddChapters ? o.chapters.map((ch) => {
+    const own = ch.parts.map((x) => x.path);
+    const folders = own.map(figures).filter((f): f is string => !!f);
+    return {
+      slug: ch.slug, title: ch.title,
+      removal: removalLines({
+        pages: own, onWebsite: live, privatePages: new Set(own.filter((p) => !onWebsite(p))), others: ch.more.length,
+        pictures: paths.filter((p) => folders.some((f) => p.startsWith(f))).length, computer: whose, only: o.chapters.length === 1,
+      }),
+    };
+  }) : [];
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
   const href = (p: string) => `/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`;
@@ -229,10 +266,16 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     },
   ];
   const addChapters: Tool | null = mayAddChapters ? {
-    id: "chapters", label: "Add chapters",
+    id: "chapters", label: "Edit chapters",
     panel: (
-      <div id="add-chapters" className="scroll-mt-20" data-testid="add-chapters">
-        <h3 className="font-medium">Add chapters</h3>
+      <div id="chapters" className="scroll-mt-20" data-testid="chapters-panel">
+        <h3 className="text-base font-medium">Chapters</h3>
+        <p className="mt-1 text-sm text-muted">Add chapters, rename them, put them in order or remove them. Each change is saved for everyone at once; the website follows at your next Publish.</p>
+        {openChapters === "1" && message ? <p className="notice mt-2 text-sm" role="status" data-testid="chapters-message">{message}</p> : null}
+        {chapterOutcome ? <p className={`mt-2 text-sm ${chapterOutcome.tone}`} role="status" data-testid="chapters-outcome">{chapterOutcome.text}</p> : null}
+        <ChapterList packageId={packageId} chapters={chapterRows} removed={removedList} nonce={randomUUID()} busy={chaptersBusy} />
+      <section id="add-chapters" className="mt-4 scroll-mt-20 border-t border-edge-soft pt-3" data-testid="add-chapters">
+        <h4 className="font-medium">Add chapters</h4>
         <form action={addChaptersAction.bind(null, packageId)} className="mt-2 space-y-3">
           <label className="block text-sm text-muted">
             Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
@@ -246,6 +289,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </div>
           <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
         </form>
+      </section>
       </div>
     ),
   } : null;
@@ -274,7 +318,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <a className="link-action" href="?o=1#course-details">Fill them in under Course options</a>.
         </p>
       ) : null}
-      {message ? (
+      {message && !(openChapters === "1" && mayAddChapters) ? (
         <div className="notice mt-4" role="status">
           <p>{message}</p>
           {/* What a course brought in left out: in words above, the files and why only here (G9 re-check). */}
@@ -399,7 +443,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       ) : null}
       {/* The chapters under their own heading, adding them a button beside it (owner 2026-11-27). */}
       {o.chapters.length || addChapters ? (
-        <ChaptersHead tool={addChapters} initial={o.chapters.length <= 1}>
+        <ChaptersHead tool={addChapters} initial={o.chapters.length <= 1 || openChapters === "1" || !!chapterOutcome}>
           {o.chapters.length ? (
             <p className="ml-auto flex items-center gap-4 text-xs text-muted" aria-hidden>
               <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-ok" />completed</span>
@@ -417,10 +461,10 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
           const planDrafts = items.filter((x) => isPage(x.path) && !onWebsite(x.path) && statusOf(status, x.path) !== "completed").length;
           return (
-            <li key={ch.slug} className="panel flex flex-col p-4" data-testid={`chapter-${ch.slug}`}>
+            <li key={ch.slug} className="panel flex min-w-0 flex-col p-4" data-testid={`chapter-${ch.slug}`}>
               <div className="flex items-baseline gap-2">
                 <span className="w-5 shrink-0 text-right text-sm tabular-nums text-muted">{k + 1}</span>
-                <h3 className="min-w-0 flex-1 font-medium leading-snug text-ink">{ch.title}</h3>
+                <h3 className="min-w-0 flex-1 font-medium leading-snug text-ink [overflow-wrap:anywhere]">{ch.title}</h3>
                 {pages.length ? <span className={`shrink-0 whitespace-nowrap text-xs tabular-nums ${done === pages.length ? "text-ok" : "text-muted"}`} data-testid="completed-count" title={`${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planDrafts ? `; ${planDrafts} planning page${planDrafts === 1 ? "" : "s"} still draft` : ""}`}>{done === pages.length ? (planDrafts ? "website pages completed" : "all completed") : `${done} of ${pages.length} for the website`}</span> : null}
               </div>
               {pages.length ? <div className="ml-7 mt-2 h-1 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${Math.round((done / pages.length) * 100)}%` }} /></div> : null}

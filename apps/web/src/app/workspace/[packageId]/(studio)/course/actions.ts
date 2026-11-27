@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { siteTypeOf, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, SyncRefused, type ChapterPart } from "@alembic/package-ops";
+import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
@@ -12,10 +12,17 @@ import { courseRepo, textVersion } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
 import { carrierThemes } from "@/lib/carrier-themes";
 import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
+import { CHAPTERS_TAG } from "@/lib/chapter-outcome";
 
 const back = (packageId: string, msg?: string) => {
   revalidatePath(`/workspace/${packageId}/course`);
   return redirect(`/workspace/${packageId}/course${msg ? `?m=${encodeURIComponent(msg)}` : ""}`);
+};
+
+/** Back to the overview with the Chapters panel open (its line says how the action went; `msg`: why nothing was sent). */
+const backToChapters = (packageId: string, msg?: string) => {
+  revalidatePath(`/workspace/${packageId}/course`);
+  return redirect(`/workspace/${packageId}/course?c=1${msg ? `&m=${encodeURIComponent(msg)}` : ""}#chapters`);
 };
 
 /** A GitHub rate limit inside an action becomes a message on the page, not an error page (RC.12). */
@@ -214,4 +221,83 @@ export async function startTermPageAction(packageId: string, where: "term" | "ex
     }
     back(packageId, `${label} is being started; it appears here in a few seconds.`);
   });
+}
+
+/* -------------------------------------------------------------------------- *
+ * Chapters from the overview (owner 2026-11-27): rename, move up / down, remove, bring back. Owner or deputy (the
+ * committer re-checks `edit.course-files` when it runs). Each is one course operation, named by the chapter's place
+ * name (never its position), so a change someone made meanwhile can't make it act on another chapter. `nonce`: one per
+ * rendering of the overview, so a double click (or a form sent twice) is one queued change, never two.
+ * -------------------------------------------------------------------------- */
+
+const NONCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The most characters a chapter title has (the course operation's own bound). */
+const CHAPTER_TITLE_MAX = 200;
+
+async function queueChapterOp(packageId: string, raw: CourseOp, nonce: string, verb: string): Promise<void> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "edit.course-files")) backToChapters(packageId, "Only the owner or deputy changes the chapters.");
+  const op = parseCourseOp(raw);
+  if (!op || !NONCE.test(nonce)) backToChapters(packageId, "That chapter can't be changed here. Reload the page and try again.");
+  let queued = false;
+  try {
+    queued = await queueCourseOp(packageId, user.id, op!, CHAPTERS_TAG, `${nonce}:${verb}:${"slug" in op! ? op!.slug : ""}`);
+  } catch {
+    queued = false;
+  }
+  if (!queued) backToChapters(packageId, "That can't be changed right now; nothing was changed. Please try again.");
+  backToChapters(packageId);
+}
+
+/** Rename a chapter: its title only (its pages and their addresses stay). Spaces are collapsed; 1 to 200 characters. */
+export async function renameChapterAction(packageId: string, slug: string, nonce: string, form: FormData): Promise<void> {
+  const raw = String(form.get("title") ?? "");
+  const title = raw.replace(/\s+/g, " ").trim();
+  if (!title) backToChapters(packageId, "Give the chapter a title; nothing was changed.");
+  if (title.length > CHAPTER_TITLE_MAX) backToChapters(packageId, `A chapter title has at most ${CHAPTER_TITLE_MAX} characters; nothing was changed.`);
+  if (title === String(form.get("was") ?? "")) backToChapters(packageId, "That is already its title; nothing was changed.");
+  await queueChapterOp(packageId, { op: "renameChapter", slug, title }, nonce, "rename");
+}
+
+/**
+ * Move a chapter one place up or down: next to the chapter the person saw there (`beside`), wherever that one is when
+ * the change goes in. `toIndex`: where that was, kept for the operation's shape.
+ */
+export async function moveChapterAction(packageId: string, slug: string, dir: "up" | "down", beside: string, toIndex: number, nonce: string): Promise<void> {
+  await queueChapterOp(packageId, { op: "moveChapter", slug, toIndex: Math.max(0, toIndex), ...(dir === "up" ? { before: beside } : { after: beside }) }, nonce, `move-${dir}`);
+}
+
+/** Remove a chapter and its pages, only from the confirmation (it sends `confirmed`). */
+export async function removeChapterAction(packageId: string, slug: string, nonce: string, form: FormData): Promise<void> {
+  if (form.get("confirmed") !== "yes") backToChapters(packageId, "Nothing was removed: confirm it in the box that asks.");
+  // The title the person saw goes with it: a chapter renamed or replaced at that place meanwhile is not removed.
+  const was = String(form.get("was") ?? "");
+  await queueChapterOp(packageId, { op: "removeChapter", slug, ...(was ? { was } : {}) }, nonce, "remove");
+}
+
+/**
+ * Bring a removed chapter back (Removed chapters in the Chapters panel): from the course as it was just before that
+ * removal, at the end of the list, its pages with their statuses. Keyed by the removal, so it is asked for once.
+ */
+export async function restoreRemovedChapterAction(packageId: string, removalId: string): Promise<void> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "edit.course-files")) backToChapters(packageId, "Only the owner or deputy brings a chapter back.");
+  const sql = directDb();
+  if (!sql || !/^[0-9a-f-]{36}$/i.test(removalId)) backToChapters(packageId, "That chapter can't be brought back here.");
+  const { rows } = await sql!.query<{ op: { op?: string; slug?: string } | null; base: string | null }>(
+    `select payload->'op' as op, result->>'base' as base from public.write_queue
+      where id = $1::uuid and package_id = $2 and kind = 'courseop' and status = 'done'`, [removalId, packageId]).catch(() => ({ rows: [] as Array<{ op: { op?: string; slug?: string } | null; base: string | null }> }));
+  const r = rows[0];
+  if (!r || r.op?.op !== "removeChapter" || typeof r.op.slug !== "string" || !r.base || !/^[0-9a-f]{40}$/.test(r.base)) backToChapters(packageId, "That removal can't be found any more.");
+  const op = parseCourseOp({ op: "restoreChapter", slug: r!.op!.slug, fromCommit: r!.base });
+  if (!op) backToChapters(packageId, "That chapter can't be brought back here.");
+  let queued = false;
+  try {
+    queued = await queueCourseOp(packageId, user.id, op!, CHAPTERS_TAG, `restore:${removalId}`);
+  } catch {
+    // The same removal brought back by someone else already (its key is theirs): that request stands.
+    backToChapters(packageId, "Someone has already asked to bring that chapter back; it appears in a few seconds.");
+  }
+  if (!queued) backToChapters(packageId, "That can't be done right now; nothing was changed. Please try again.");
+  backToChapters(packageId);
 }
