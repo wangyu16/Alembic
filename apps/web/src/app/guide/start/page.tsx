@@ -60,7 +60,8 @@ export default function StartPage() {
 
       <GuideSection heading="3 · Create your course">
         <p>
-          In the <strong>New course</strong> box on your Workspace:
+          On your Workspace, the <strong>New course</strong> box is already open while you
+          have no course yet (later it sits closed below your courses; press it to open):
         </p>
         <ol>
           <li>Type the course title, as your students know it.</li>

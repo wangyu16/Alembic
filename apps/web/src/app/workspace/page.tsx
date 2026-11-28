@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronDown, Plus } from "lucide-react";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createPackageAction } from "./actions";
@@ -13,6 +14,7 @@ import { githubConnected, pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/githu
 import { SubmitButton } from "./submit-button";
 import { BringInForm } from "./bring-in-form";
 import { NewCourseDraft } from "./new-course-draft";
+import { newCourseOpen } from "./new-course-open";
 import { BRING_IN_MAX_BYTES, BRING_IN_MAX_LABEL } from "@/lib/course-zip";
 import { v3Enabled } from "@/lib/db";
 import { courseLicences, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
@@ -130,6 +132,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   const waiting = toAdapt && !sp.t ? pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value, user.id) : null;
   const keptTitle = sp.t?.trim() ? sp.t.slice(0, 200) : waiting && waiting.id === toAdapt?.id && waiting.title.trim() ? waiting.title : null;
 
+  // New course starts open only when it is needed (owner 2026-11-28): no course yet, a notice of its own, or adapting.
+  const newOpen = v3On && newCourseOpen({ courses: packages.length, notice: v3, noticeKnown: Boolean(v3 && NOTICE[v3]), adapt: sp.adapt, adaptm: sp.adaptm, find: sp.find });
+
   const name =
     (user.user_metadata?.["full_name"] as string | undefined) ??
     (user.user_metadata?.["user_name"] as string | undefined) ??
@@ -156,10 +161,121 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
         <StorageNote />
       </header>
 
+      {/* The previous model's package box: hidden when the new workspace is on (newcomer review: two "create" boxes). */}
+      {!v3On ? (
+      <section className="panel p-6">
+        <h2 className="text-lg font-medium text-ink">Create a package</h2>
+        <p className="mt-1 text-sm text-muted">
+          Starts in your trial workspace — no GitHub needed. You can connect
+          publishing later and take everything with you.
+        </p>
+        <form action={createPackageAction} className="mt-4 flex flex-col gap-3 sm:flex-row">
+          <input
+            name="title"
+            required
+            placeholder="e.g. Intro Acid–Base Chemistry"
+            className="field flex-1"
+          />
+          <select
+            name="unitTerm"
+            defaultValue="chapter"
+            title="What this course calls its units"
+            className="field min-w-0"
+          >
+            {UNIT_TERMS.map((t) => (
+              <option key={t} value={t}>
+                {cap(t)}s
+              </option>
+            ))}
+          </select>
+          <select
+            name="license"
+            defaultValue="CC-BY-4.0"
+            title="Licence — an open licence to share, or Private (all rights reserved) to keep it to yourself"
+            className="field min-w-0"
+          >
+            {LICENSES.map((license) => (
+              <option key={license} value={license}>
+                {LICENSE_OPTION_LABEL[license]}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="btn btn-primary">
+            Create
+          </button>
+        </form>
+        <p className="mt-4 border-t border-edge pt-4 text-sm text-muted">
+          Built a package offline (e.g. with an AI agent)?{" "}
+          <span className="text-ink">Create the course above and publish it</span>,
+          then open it and upload your <code className="text-xs">.zip</code> to fill
+          it in — images and all.
+        </p>
+      </section>
+      ) : null}
+
+      <section>
+        <h2 className="text-lg font-medium text-ink">{v3On ? "Your courses" : "Your packages"}</h2>
+        {!packages?.length ? (
+          <p className="mt-3 text-muted">
+            {v3On
+              ? "Nothing here yet. Create your first course below, bring one in from your computer, or adapt a published one."
+              : "Nothing here yet — create your first package above."}
+          </p>
+        ) : (
+          <ul className="panel mt-3 divide-y divide-[var(--edge-soft)]">
+            {packages.map((pkg) => (
+              <li key={pkg.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="truncate font-medium text-ink">{pkg.title}</div>
+                  <div className="text-xs text-faint">
+                    {/* A v3 course says nothing about where it is kept: whether it is published is on its overview. */}
+                    {pkg.storage === "sandbox"
+                      ? "Trial — saved only in Alembic, not yet on your GitHub · "
+                      : (pkg as { schema?: unknown }).schema === 3 ? "" : "Published via GitHub · "}
+                    created <LocalDate at={pkg.created_at} />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <OpenCourseLink href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/open` : `/workspace/${pkg.id}/edit`}>
+                    {(pkg as { schema?: unknown }).schema === 3 ? "Open course" : "Open editor"}
+                  </OpenCourseLink>
+                  <Link href={`/workspace/${pkg.id}/needs-you`} className="btn btn-ghost btn-sm">
+                    Needs you
+                  </Link>
+                  <Link href={`/workspace/${pkg.id}/people`} className="btn btn-ghost btn-sm">
+                    People
+                  </Link>
+                  {/* The older model's snapshots; a v3 course keeps its own inside the course (its overview and History). */}
+                  {pkg.storage === "github" && (pkg as { schema?: unknown }).schema !== 3 && (
+                    <PackageSnapshots packageId={pkg.id} />
+                  )}
+                  <PackageActions
+                    packageId={pkg.id}
+                    title={pkg.title}
+                    storage={pkg.storage}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* New course (owner 2026-11-28): closed until wanted, below the courses; open when there is no course yet, or
+          when one of its notices or flows is under way (every NOTICE belongs to it: making a course, connecting or
+          checking GitHub; and the adapt links). A draft kept across the trip to GitHub opens it from the browser. */}
       {v3On ? (
-        <section className="panel p-6">
-          <h2 className="text-lg font-medium text-ink">New course</h2>
-          <p className="mt-1 text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
+        <details className="panel group/new" data-testid="new-course" open={newOpen}>
+          <summary className="flex min-h-11 cursor-pointer list-none items-start gap-3 rounded-[var(--radius)] px-6 py-4 transition-colors duration-150 hover:bg-[var(--elevated)] [&::-webkit-details-marker]:hidden">
+            <Plus className="mt-1 h-5 w-5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-lg font-medium text-ink">New course</span>
+              <span className="text-sm text-muted">Create one, adapt a published course, or bring one in from your computer.</span>
+            </span>
+            <ChevronDown className="mt-1 h-5 w-5 shrink-0 text-muted transition-transform duration-200 group-open/new:rotate-180" strokeWidth={1.75} aria-hidden />
+          </summary>
+          <div className="border-t border-edge-soft px-6 pb-6 pt-4">
+          <p className="text-sm text-muted">Keeps the course privately in your own GitHub account; its documents open in the editor and save to the course on their own.</p>
           {/* The GitHub connection, as the guide describes it (G9 critic 3). */}
           {connectFirst ? (
             <p className="mt-2 text-sm text-muted" data-testid="github-connection">GitHub: not connected yet. Your first course connects it.</p>
@@ -230,108 +346,10 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
               </form>
             )}
           </details>
-        </section>
+          </div>
+        </details>
       ) : null}
 
-      {/* The previous model's package box: hidden when the new workspace is on (newcomer review: two "create" boxes). */}
-      {!v3On ? (
-      <section className="panel p-6">
-        <h2 className="text-lg font-medium text-ink">Create a package</h2>
-        <p className="mt-1 text-sm text-muted">
-          Starts in your trial workspace — no GitHub needed. You can connect
-          publishing later and take everything with you.
-        </p>
-        <form action={createPackageAction} className="mt-4 flex flex-col gap-3 sm:flex-row">
-          <input
-            name="title"
-            required
-            placeholder="e.g. Intro Acid–Base Chemistry"
-            className="field flex-1"
-          />
-          <select
-            name="unitTerm"
-            defaultValue="chapter"
-            title="What this course calls its units"
-            className="field min-w-0"
-          >
-            {UNIT_TERMS.map((t) => (
-              <option key={t} value={t}>
-                {cap(t)}s
-              </option>
-            ))}
-          </select>
-          <select
-            name="license"
-            defaultValue="CC-BY-4.0"
-            title="Licence — an open licence to share, or Private (all rights reserved) to keep it to yourself"
-            className="field min-w-0"
-          >
-            {LICENSES.map((license) => (
-              <option key={license} value={license}>
-                {LICENSE_OPTION_LABEL[license]}
-              </option>
-            ))}
-          </select>
-          <button type="submit" className="btn btn-primary">
-            Create
-          </button>
-        </form>
-        <p className="mt-4 border-t border-edge pt-4 text-sm text-muted">
-          Built a package offline (e.g. with an AI agent)?{" "}
-          <span className="text-ink">Create the course above and publish it</span>,
-          then open it and upload your <code className="text-xs">.zip</code> to fill
-          it in — images and all.
-        </p>
-      </section>
-      ) : null}
-
-      <section>
-        <h2 className="text-lg font-medium text-ink">{v3On ? "Your courses" : "Your packages"}</h2>
-        {!packages?.length ? (
-          <p className="mt-3 text-muted">
-            {v3On
-              ? "Nothing here yet. Create your first course above, bring one in from your computer, or adapt a published one."
-              : "Nothing here yet — create your first package above."}
-          </p>
-        ) : (
-          <ul className="panel mt-3 divide-y divide-[var(--edge-soft)]">
-            {packages.map((pkg) => (
-              <li key={pkg.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1 basis-48">
-                  <div className="truncate font-medium text-ink">{pkg.title}</div>
-                  <div className="text-xs text-faint">
-                    {/* A v3 course says nothing about where it is kept: whether it is published is on its overview. */}
-                    {pkg.storage === "sandbox"
-                      ? "Trial — saved only in Alembic, not yet on your GitHub · "
-                      : (pkg as { schema?: unknown }).schema === 3 ? "" : "Published via GitHub · "}
-                    created <LocalDate at={pkg.created_at} />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <OpenCourseLink href={(pkg as { schema?: unknown }).schema === 3 ? `/workspace/${pkg.id}/open` : `/workspace/${pkg.id}/edit`}>
-                    {(pkg as { schema?: unknown }).schema === 3 ? "Open course" : "Open editor"}
-                  </OpenCourseLink>
-                  <Link href={`/workspace/${pkg.id}/needs-you`} className="btn btn-ghost btn-sm">
-                    Needs you
-                  </Link>
-                  <Link href={`/workspace/${pkg.id}/people`} className="btn btn-ghost btn-sm">
-                    People
-                  </Link>
-                  {/* The older model's snapshots; a v3 course keeps its own inside the course (its overview and History). */}
-                  {pkg.storage === "github" && (pkg as { schema?: unknown }).schema !== 3 && (
-                    <PackageSnapshots packageId={pkg.id} />
-                  )}
-                  <PackageActions
-                    packageId={pkg.id}
-                    title={pkg.title}
-                    storage={pkg.storage}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
       <ArchivedPackages packages={archived} />
     </main>

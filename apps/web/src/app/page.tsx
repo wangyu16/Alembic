@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowRight, BookOpen, CirclePlay, Compass } from "lucide-react";
 import { v3Enabled } from "@/lib/db";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -73,6 +74,7 @@ function PeopleIcon() {
 
 export default async function Home() {
   const member = await signedIn();
+  const tryOn = v3Enabled();
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-10 px-6 py-16 sm:py-24">
       <div className="flex flex-col gap-6">
@@ -88,7 +90,11 @@ export default async function Home() {
           Every version of your course is kept, where each piece came from is
           recorded, and it’s published as a website{" "}
           <em className="font-serif">you own</em>.{" "}
-          <span className="text-muted">Alembic does the rest, so there is nothing technical to learn.</span>
+          <span className="text-muted">
+            You write in Markdown, plain text with a few simple marks, and Alembic takes care of
+            saving, versions and publishing. There’s a little to learn at first;{" "}
+            {tryOn ? "the guide and the try-it page get you going" : "the guide gets you going"} in an afternoon.
+          </span>
         </p>
         <p className="max-w-2xl text-lg leading-relaxed text-ink text-pretty">
           You stay on the high ground —{" "}
@@ -100,43 +106,56 @@ export default async function Home() {
         </p>
       </div>
 
-      {/* One primary action (G9 blind run): signing in for a visitor, the workspace for someone signed in; browsing,
-          trying and the guide beside it. How signing in works is said next to the button. */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-4">
-          {member ? (
-            <Link href="/workspace" className="btn btn-primary">
-              Open your workspace
+      {/* One primary action (G9 blind run; owner 2026-11-28): signing in for a visitor, the workspace for someone signed
+          in. Browsing, trying and the guide sit below it as one quiet row, each with what it is for. */}
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <div>
+            <Link href={member ? "/workspace" : "/signin"} className="btn btn-primary w-full px-5 py-3 text-base sm:w-auto" data-testid="home-primary">
+              {member ? "Open your workspace" : "Sign in with GitHub"}
+              <ArrowRight className="h-4 w-4" strokeWidth={2} aria-hidden />
             </Link>
-          ) : (
-            <Link href="/signin" className="btn btn-primary">
-              Sign in with GitHub
-            </Link>
+          </div>
+          {member ? null : (
+            <p className="max-w-2xl text-sm leading-relaxed text-muted">
+              You sign in with a free GitHub account: that is where your course is kept. No account yet? You can make
+              one, free, on GitHub’s sign-in page.
+            </p>
           )}
-          <Link href="/portal" className="btn">
-            Browse courses
-          </Link>
-          {v3Enabled() ? (
-            <Link href="/try" className="btn">
-              Try it: make a sample chapter
-            </Link>
-          ) : null}
-          <Link href="/guide" className="link inline-block py-1 text-sm">
-            Read the guide
-          </Link>
         </div>
-        {member ? null : (
-          <p className="max-w-2xl text-sm leading-relaxed text-muted">
-            You sign in with a free GitHub account: that is where your course is kept. No account yet? You can make
-            one, free, on GitHub’s sign-in page.
-          </p>
-        )}
+        <nav
+          aria-label="More ways in"
+          className="panel grid overflow-hidden divide-y divide-[var(--edge-soft)] sm:grid-flow-col sm:auto-cols-fr sm:divide-x sm:divide-y-0"
+          data-testid="home-secondary"
+        >
+          {[
+            { href: "/portal", label: "Browse courses", desc: "See what others publish", Icon: Compass, on: true },
+            { href: "/try", label: "Try it", desc: "No account needed", Icon: CirclePlay, on: tryOn },
+            { href: "/guide", label: "Read the guide", desc: "How everything works", Icon: BookOpen, on: true },
+          ]
+            .filter((a) => a.on)
+            .map(({ href, label, desc, Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                className="group flex min-h-11 items-start gap-3 px-4 py-3.5 transition-colors duration-150 hover:bg-[var(--elevated)] focus-visible:rounded-none focus-visible:outline-offset-[-2px]"
+              >
+                <Icon className="mt-px h-5 w-5 shrink-0 text-[var(--accent)]" strokeWidth={1.5} aria-hidden />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-sm font-medium text-ink group-hover:text-[var(--accent)]">{label}</span>
+                  <span className="text-sm text-muted">{desc}</span>
+                </span>
+              </Link>
+            ))}
+        </nav>
       </div>
 
-      <p className="max-w-2xl text-sm leading-relaxed text-muted">
-        <span className="font-medium text-ink">Alembic is free and open to use.</span>{" "}
-        The optional course assistant runs on AI credit, given by the Alembic team (for example
-        through a workshop or a grant), so the platform stays free for everyone.
+      <p className="max-w-2xl text-sm leading-relaxed text-muted" data-testid="home-openness">
+        <span className="font-medium text-ink">Alembic is open:</span> using the platform is free, and courses
+        published with it can be shared openly for anyone to read, cite and adapt. The optional course assistant
+        uses AI, which costs real money each time it runs, so it needs AI credit. For now, the Alembic team grants
+        credit to collaborators, for example through grant support, awards or workshops. Buying credit is planned
+        for later. Everything else stays free, with or without credit.
       </p>
 
       <dl className="grid gap-x-8 gap-y-5 border-t border-edge-soft pt-8 sm:grid-cols-3">

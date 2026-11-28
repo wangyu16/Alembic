@@ -32,8 +32,8 @@ export default function CoursesPage() {
 
       <GuideSection heading="Creating a course">
         <p>
-          On your <Link href="/workspace">Workspace</Link>, the <strong>New course</strong>{" "}
-          box asks for:
+          On your <Link href="/workspace">Workspace</Link>, <strong>New course</strong>{" "}
+          (below your courses; press it to open) asks for:
         </p>
         <ul>
           <li>

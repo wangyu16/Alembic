@@ -78,8 +78,9 @@ export default function ComingLaterPage() {
       <GuideSection heading="Buying AI credit">
         <p>Buying credit for the assistant yourself.</p>
         <p>
-          <strong>Meanwhile:</strong> credit is given by the Alembic team, for example
-          for a workshop or a grant. <Link href="/contact">Write to us</Link>.
+          <strong>Meanwhile:</strong> the Alembic team grants credit to collaborators, for
+          example through grant support, awards or workshops. Everything else in Alembic
+          is free, with or without credit. <Link href="/contact">Write to us</Link>.
         </p>
       </GuideSection>
 

@@ -17,8 +17,8 @@ export default function FastPathPage() {
     >
       <GuideSection heading="1 · Create the course with every chapter at once">
         <p>
-          On your <Link href="/workspace">Workspace</Link>, in the{" "}
-          <strong>New course</strong> box: type the title, choose the licence, paste
+          On your <Link href="/workspace">Workspace</Link>, open{" "}
+          <strong>New course</strong> (below your courses): type the title, choose the licence, paste
           your table of contents into <strong>Chapters, one per line</strong>, tick the
           box to start every document of each {UNIT}, and press{" "}
           <strong>Create course</strong>. About 15 seconds later the course opens with

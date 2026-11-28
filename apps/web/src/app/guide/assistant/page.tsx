@@ -135,8 +135,11 @@ export default function AssistantPage() {
         </p>
         <p>
           <strong>AI credit</strong>, on your Workspace, shows your balance and every
-          recent use and return. Credit is given by the Alembic team (for example, for a
-          workshop or a grant); buying credit isn’t available yet. If a size needs
+          recent use and return. The assistant uses AI, which costs real money each time
+          it runs; that is what credit pays for. For now, the Alembic team grants credit
+          to collaborators, for example through grant support, awards or workshops;
+          buying credit is planned for later. Everything else in Alembic is free, with
+          or without credit. If a size needs
           more than you have, <strong>Start</strong> waits until you choose a smaller size
           or have more credit.
         </p>

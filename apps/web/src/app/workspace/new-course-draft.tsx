@@ -59,6 +59,9 @@ export function NewCourseDraft({ uid, notice, made }: { uid: string; notice?: st
       if (l && draft.license && [...l.options].some((o) => o.value === draft.license)) l.value = draft.license;
       if (s) s.checked = draft.start;
       setRestored(true);
+      // New course is closed by default (owner 2026-11-28): what was typed before is shown, not kept out of sight.
+      const box = form.closest("details");
+      if (box) box.open = true;
     }
     // Typing keeps the draft; pressing Create marks it sent (the trip to GitHub may start from here).
     let auto = false;

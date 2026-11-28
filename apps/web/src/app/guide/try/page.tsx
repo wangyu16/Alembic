@@ -20,7 +20,7 @@ export default function TryGuidePage() {
         <ol>
           <li>
             Open <Link href="/try">Try it</Link> (also on Alembic’s front page:{" "}
-            <em>Try it: make a sample chapter</em>). Read the short introduction and
+            <em>Try it</em>, no account needed). Read the short introduction and
             press <strong>Try it</strong>.
           </li>
           <li>
