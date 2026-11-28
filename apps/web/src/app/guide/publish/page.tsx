@@ -161,7 +161,16 @@ export default function PublishPage() {
           {UNITS} in order, each with links to its published pages; slides play as a
           slideshow. With semester pages turned on (see{" "}
           <Link href="/guide/courses">Courses and chapters</Link>), your home page and
-          this term’s pages come first.
+          this term’s pages come first. To give the front page a different look (a
+          template with chapters, this semester, about, instructor, licence and how to
+          cite), use <strong>Course options → Front page</strong>; see{" "}
+          <Link href="/guide/courses">Courses and chapters</Link>.
+        </p>
+        <p>
+          Every website made with Alembic ends its front page with a small line,{" "}
+          <em>Made with Alembic</em>, linking to Alembic. If the front page you chose
+          can’t be made one time, the website shows the simple list instead and the
+          Publish page says so; publish again to try once more.
         </p>
         <GuideShot
           src="/guide/site.webp"

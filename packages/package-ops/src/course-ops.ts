@@ -11,6 +11,7 @@
 import { followFiles, pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
+import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
 import { readHeader } from "orz-markdown/carrier";
 
 export type CourseOp =
@@ -42,7 +43,12 @@ export type CourseOp =
    * `theme` the carrier's theme id, `name` its name for people. Every page of that kind gets it in its header (pages
    * with their own theme too) in one commit, and new pages of that kind start with it (`options.themes`).
    */
-  | { op: "applyTheme"; doc: string; theme: string; name?: string };
+  | { op: "applyTheme"; doc: string; theme: string; name?: string }
+  /**
+   * The website's front page (owner 2026-11-28; owner/deputy): orz-site's template (null = the simple list) and the
+   * blocks in order (`kinds`: the course type's document ids the chapter list shows). `options.frontPage`.
+   */
+  | { op: "setFrontPage"; template: string | null; blocks: FrontBlock[] };
 
 /** The most files one status change may name (a whole course at once). */
 export const MAX_STATUS_PATHS = 1000;
@@ -163,6 +169,10 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       if (r.name !== undefined && (!name || /\}\}/.test(name))) return null;
       return { op: "applyTheme", doc: r.doc, theme: r.theme as string, ...(name ? { name } : {}) };
     }
+    case "setFrontPage": {
+      const fp = parseFrontPage(r);
+      return fp ? { op: "setFrontPage", template: fp.template, blocks: fp.blocks } : null;
+    }
     case "restoreChapter":
       return slugOk(r.slug) && typeof r.fromCommit === "string" && /^[0-9a-f]{40}$/.test(r.fromCommit) ? { op: "restoreChapter", slug: r.slug, fromCommit: r.fromCommit } : null;
     default:
@@ -187,6 +197,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "setCurrentTerm": return `Made “${m.terms?.find((t) => t.slug === op.slug)?.title ?? op.slug}” the current term`;
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
     case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
+    case "setFrontPage": return "Front page changed"; // the full line is made when it applies
     case "setStatus": {
       const what = op.paths.length === 1 ? (op.paths[0]!.split("/").pop() ?? op.paths[0]!) : `${op.paths.length} files`;
       return op.status === "completed" ? `Marked ${what} completed` : op.status === "draft" ? `Marked ${what} draft` : op.status === "withdrawn" ? `Took ${what} off the website` : `Brought ${what} back to the website`;
@@ -417,6 +428,29 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         + (left.length ? `; ${n(left.length)} left as ${left.length === 1 ? "it was" : "they were"} (no page settings at the top)` : "")
         + (drafts.length ? `; ${drafts.length === 1 ? "1 completed page is a draft" : `${drafts.length} completed pages are drafts`} again` : "")
         + (pages.length ? "" : "; new pages of this kind start with it");
+      break;
+    }
+    case "setFrontPage": {
+      // Kinds are the course's own type's; blocks this build doesn't know (and a known block's options it doesn't
+      // know) are kept as they were stored (extensible by design, owner 2026-11-26).
+      const kinds = chapterKinds(type.definition);
+      for (const b of op.blocks) if (b.kinds?.some((k) => !kinds.some((x) => x.id === k))) return { ok: false, reason: "this course type has no such kind of page for the chapter list" };
+      const stored = m.options?.frontPage;
+      const was = new Map((stored?.blocks ?? []).map((b) => [b.id, b]));
+      const given = new Set(op.blocks.map((b) => b.id));
+      const blocks = [
+        ...op.blocks.map((b) => {
+          const keep = { ...(was.get(b.id) ?? {}) } as FrontBlock;
+          delete keep.kinds;
+          return { ...keep, id: b.id, on: b.on !== false, ...(b.kinds ? { kinds: b.kinds } : {}) };
+        }),
+        ...(stored?.blocks ?? []).filter((b) => !given.has(b.id)),
+      ];
+      const frontPage = { ...(stored ?? {}), template: op.template, blocks };
+      // The same choice again (a second click): nothing written.
+      if (stored && canonical(frontPageChoice(type.definition, stored)) === canonical(frontPageChoice(type.definition, frontPage))) return { ok: false, reason: "the front page is already set like that" };
+      next = { ...m, options: { ...(m.options ?? {}), frontPage } };
+      summary = frontPageLine(type.definition, frontPage);
       break;
     }
     case "setStatus": {

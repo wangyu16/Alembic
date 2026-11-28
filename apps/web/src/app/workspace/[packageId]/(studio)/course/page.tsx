@@ -9,12 +9,12 @@ import { v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
-import { saveCourseDetailsAction, applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
+import { saveCourseDetailsAction, saveFrontPageAction, frontPagePreviewAction, applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
@@ -35,6 +35,9 @@ import { carrierThemes } from "@/lib/carrier-themes";
 import { themeOutcomeLine } from "@/lib/theme-outcome";
 import { CHAPTER_OPS, CHAPTERS_KEY_PREFIX, chapterOutcomeLine, removalLines, removedChapters } from "@/lib/chapter-outcome";
 import { ChapterList, type ChapterRow } from "./chapter-list";
+import { FrontPagePanel } from "./front-page-panel";
+import { chapterKinds, frontPageChoice } from "@alembic/package-ops/front-page";
+import { FRONT_PAGE_AFTER_PUBLISH, frontPageOutcomeLine } from "@/lib/front-page-outcome";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +77,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   let status: StatusMap | undefined;
   let editReturnsToDraft = false;
   let site: { on: boolean; terms: Array<{ slug: string; title: string }>; current: string | null } = { on: false, terms: [], current: null };
-  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; options?: { themes?: Record<string, string> } } = {};
+  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; options?: { themes?: Record<string, string>; frontPage?: FrontPageOption } } = {};
   // The course's details as its settings hold them (older settings kept some at the top level: read as the schema reads them).
   let details: Record<string, string> | undefined;
   try {
@@ -172,6 +175,17 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const removedList = chapterOps ? removedChapters(((chapterOps[2].data ?? []) as Array<{ id: string; payload: { op?: unknown } | null; result: unknown; finished_at: string | null }>)
     .map((r) => ({ id: r.id, op: r.payload?.op ?? null, result: r.result, finished_at: r.finished_at })), new Set(chapters.map((c) => c.slug))) : [];
   const live = new Set(((chapterOps?.[3].data ?? []) as Array<{ path: string }>).map((r) => r.path));
+  // The website's front page (owner 2026-11-28): the choice as stored, the type's kinds of page, the About page's state,
+  // and what the person's last save did.
+  const frontKinds = chapterKinds(def);
+  const aboutPath = def ? (def.website?.front ?? []).map((e) => ((e as { show: string; doc?: string }).show === "link" ? def.documents.find((d) => d.id === (e as { doc?: string }).doc) : undefined))
+    .find((d) => d && d.scope === "site" && d.website !== false)?.path : undefined;
+  const aboutReady = !aboutPath || live.has(aboutPath) || (docs.includes(aboutPath) && statusOf(status, aboutPath) === "completed");
+  const { data: frontRow } = mayAddChapters && admin && def
+    ? await admin.from("write_queue").select("status, result, finished_at").eq("package_id", packageId).eq("kind", "courseop")
+      .eq("actor_id", user!.id).like("idem_key", "courseop:frontpage:%").order("created_at", { ascending: false }).limit(1).maybeSingle()
+    : { data: null };
+  const frontOutcome = frontPageOutcomeLine(frontRow as { status: string; result: unknown; finished_at: string | null } | null);
   const outFor = mayAddChapters ? (handout ?? (role === "owner" ? null : await openHandout(packageId).catch(() => null))) : null;
   const whose = outFor ? (outFor.by === user!.id ? "your" : outFor.name ? `${outFor.name}’s` : "the owner’s") : null;
   const figures = (p: string) => {
@@ -226,6 +240,15 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <p className="text-muted">One theme for every page of a kind. Apply puts it in each of those pages, also pages that chose their own, as one change; new pages of that kind start with it. A theme changed inside one page changes only that page.</p>
               <ThemeDefaults kinds={themeKinds} editReturnsToDraft={editReturnsToDraft} />
               {themeOutcome ? <p className={`mt-2 ${themeOutcome.tone}`} role="status" data-testid="theme-outcome">{themeOutcome.text}</p> : null}
+            </section>
+          ) : null}
+          {def ? (
+            <section id="front-page" className="mt-4 scroll-mt-20 border-t border-edge-soft pt-3 text-sm" aria-labelledby="front-page-h" data-testid="front-page">
+              <h3 id="front-page-h" className="font-medium">Front page</h3>
+              <p className="text-muted">The first page of the course’s website. Every website made with Alembic ends with a small “Made with Alembic” line.</p>
+              <FrontPagePanel initial={frontPageChoice(def, settings.options?.frontPage)} kinds={frontKinds} aboutReady={aboutReady}
+                save={saveFrontPageAction.bind(null, packageId)} loadFacts={frontPagePreviewAction.bind(null, packageId)} hint={FRONT_PAGE_AFTER_PUBLISH} />
+              {frontOutcome ? <p className={`mt-2 ${frontOutcome.tone}`} role="status" data-testid="front-page-outcome">{frontOutcome.text}</p> : null}
             </section>
           ) : null}
           <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-4 border-t border-edge-soft pt-3 text-sm">
@@ -311,7 +334,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </nav>
         )}
         tools={tools}
-        initial={themeOutcome || detailsOutcome || openOptions === "1" ? "options" : null}
+        initial={themeOutcome || detailsOutcome || frontOutcome || openOptions === "1" ? "options" : null}
       />
       <RefreshWhile active={(open ?? []).length > 0} everyMs={3000} />
       {detailRows.length && detailRows.every((f) => !f.value.trim()) && !detailsOutcome ? (

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { siteTypeOf, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { parseFrontPage } from "@alembic/package-ops/front-page";
+import { frontPagePreviewFacts, type FrontPagePreviewFacts } from "@/lib/front-page-facts";
 import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -125,6 +127,40 @@ export async function applyThemeAction(packageId: string, doc: string, form: For
     if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) back(packageId, "That can't be changed right now; try again.");
     back(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, Course options says what changed.`);
   });
+}
+
+/** Back to the overview with Course options open at the Front page (its line says how the save went). */
+const backToFrontPage = (packageId: string, msg?: string) => {
+  revalidatePath(`/workspace/${packageId}/course`);
+  return redirect(`/workspace/${packageId}/course?o=1${msg ? `&m=${encodeURIComponent(msg)}` : ""}#front-page`);
+};
+
+/**
+ * Save the website's front page (owner 2026-11-28; owner or deputy): the template and the blocks as chosen in
+ * Course options → Front page, as one `setFrontPage` course operation (one commit of alembic.json). The shape is
+ * checked here and again by the worker, which also checks the page kinds against the course's type.
+ */
+export async function saveFrontPageAction(packageId: string, form: FormData): Promise<void> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "edit.course-files")) backToFrontPage(packageId, "Only the owner or deputy changes the website's front page.");
+  let raw: unknown = null;
+  try { raw = JSON.parse(String(form.get("frontPage") ?? "null")); } catch { raw = null; }
+  const fp = parseFrontPage(raw);
+  if (!fp) backToFrontPage(packageId, "That front page can't be saved; nothing was changed. Please choose again.");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setFrontPage", template: fp!.template, blocks: fp!.blocks }, "frontpage"))) backToFrontPage(packageId, "That can't be saved right now; try again.");
+  backToFrontPage(packageId);
+}
+
+/** The live preview's facts (owner or deputy), read when the Front page panel is first shown. */
+export async function frontPagePreviewAction(packageId: string): Promise<FrontPagePreviewFacts | null> {
+  const { role } = await member(packageId);
+  if (!can(role, "edit.course-files")) return null;
+  try {
+    return await frontPagePreviewFacts(packageId);
+  } catch (e) {
+    if (githubBusy(e)) return null;
+    throw e;
+  }
 }
 
 /**

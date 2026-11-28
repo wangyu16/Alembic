@@ -1037,3 +1037,79 @@ bound_to = [
   "packages/package-ops/src/course-ops.test.ts :: the chapter before it removed meanwhile: its old index, clamped to the list",
   "packages/package-ops/src/course-ops.test.ts :: no record of its place (an older snapshot): at the end, and the line says why",
 ]
+
+[[claim]]
+id = "FP.1"
+claim = "Course options → Front page offers orz-site 0.4's four templates (or Default, the simple list) and its blocks; the chapter list's kinds of page come from the course's site type definition (unitLinks, default the first two); a stored choice keeps unknown blocks; a client's choice is shape-checked."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: the chapter list's kinds are the type's website unit documents (unitLinks), with their folders and labels; default the first two",
+  "packages/package-ops/src/front-page.test.ts :: the default is no template (the simple list) with the announcement off; a stored choice keeps unknown blocks in place, adds missing known ones switched off, the title first",
+  "packages/package-ops/src/front-page.test.ts :: a choice from a client is checked: a template orz-site has, distinct block ids, the title present, kinds well formed",
+]
+
+[[claim]]
+id = "FP.2"
+claim = "Save is one setFrontPage course operation (owner or deputy): one commit of alembic.json, options.frontPage = { template, blocks }, every other option and unknown blocks/options kept, History's line (\"Front page: Cards template; Chapters list study guides and slides\"), a repeat refused, a kind the type lacks refused, never from the assistant."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: only alembic.json is written; options.frontPage = { template, blocks }; every other option, an unknown block and a known block's unknown option are kept; History's line",
+  "packages/package-ops/src/front-page.test.ts :: History's words follow the choice; the same choice again is refused (no empty commit); a kind the type lacks is refused",
+  "packages/package-ops/src/front-page.test.ts :: the assistant can't set it (Course options only)",
+  "packages/package-ops/src/front-page.test.ts :: the owner's or deputy's save: one commit of alembic.json alone, History reads its line; a co-author's is refused",
+]
+
+[[claim]]
+id = "FP.3"
+claim = "The website build passes orz-site index.template/blocks/data from the run's recorded choice and the course's facts (details, About you with the GitHub name as fallback, the About page's opening only while published, This semester, licence, citation from CITATION.cff or built, adapt link for an open licence, the publish date, chapters with their pages), every text fitted to orz-site's rules; and the credit \"Made with Alembic\" → https://alembic.orz.how on every course, template or not."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: the credit on every course, template or not; no template: the credit only",
+  "packages/package-ops/src/front-page.test.ts :: a template: blocks in orz-site's shape (kinds as folders, labels from the type); data from the course, its published files and About you",
+  "packages/package-ops/src/front-page.test.ts :: fallbacks: no About you → the GitHub name; an About page not published → no about; no citation file → one built from the facts; a closed licence → no adapt link",
+  "packages/package-ops/src/front-page.test.ts :: the description wins over About's opening (orz-site shows one): both are passed; the about block off reads no opening",
+  "packages/package-ops/src/front-page.test.ts :: subtitle and term only when the course has them (a type that declares them); else the current term's title; This semester from the add-on's published pages; the announcement only when its block is on",
+  "packages/package-ops/src/front-page.test.ts :: every text fits orz-site's rules (no control or format character, bounded); hrefs percent-encoded",
+  "packages/package-ops/src/front-page.test.ts :: the About page's opening is its first paragraph of prose; a citation file's fields; the newest announcement",
+  "apps/worker/src/front-page.test.ts :: the credit on every course (also over the course's own settings); a template sets index.template/blocks/data with the index on",
+  "apps/worker/src/front-page.test.ts :: the simple list Alembic writes ends with the credit, as orz-site ends its own index",
+  "apps/worker/src/front-page.test.ts :: the facts for a build come from the public tree, the run's recorded choice, About you and the publish date",
+]
+
+[[claim]]
+id = "FP.4"
+claim = "The live preview beside the choices is drawn in the browser by orz-site's own buildSite with the config from the same frontPageSiteConfig the website build uses (pages behind the links are header-only stand-ins; fonts inlined; links inert)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/front-page-preview.test.ts :: the live preview is drawn by orz-site from the same config the website build uses",
+]
+
+[[claim]]
+id = "FP.5"
+claim = "Publish records the chosen front page with the run (results.frontPage; never public) and offers a Publish (\"Publish will update the website's front page.\") when only it changed since the last run; a front page the website couldn't use is said on Publish."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: compared with what the last run recorded; key order doesn't matter; a run before front pages counts as none",
+  "packages/package-ops/src/publish-job.front-page.test.ts :: the choice from options.frontPage (null when none); never in the public settings; a front-page-only change is recorded without a commit",
+  "apps/web/src/lib/front-page-outcome.test.ts :: the button is offered once something is on the website, and the line says what Publish does",
+  "apps/web/src/lib/front-page-outcome.test.ts :: a front page the website couldn't use is said on Publish (the simple list was built)",
+]
+
+[[claim]]
+id = "FP.6"
+claim = "On the real substrate (orz-site 0.4, carriers 1.4): a template gives orz-site's plain front page with the chapters, instructor, licence, adapt link and the credit, Alembic's own index out and every page's bar home to it; no template keeps the simple list ending with the credit; a front page orz-site refuses falls back to the simple list, never stopping the website."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/site-build.real.test.ts :: a template: index.html is orz-site's plain front page (chapters, instructor, licence, adapt link, the credit), Alembic's own index stays out, every page's bar links home to it",
+  "apps/worker/src/site-build.real.test.ts :: no template: Alembic's simple list as before, ending with the credit line",
+  "apps/worker/src/site-build.real.test.ts :: a front page orz-site refuses never stops the website: the simple list is built instead, and said",
+]
+
+[[claim]]
+id = "FP.7"
+claim = "The panel's wiring: owner or deputy only, the shape checked on the server, one setFrontPage operation and nothing else written; its outcome line (saving, done with History's line and \"It shows on the website after your next Publish.\", refused with the reason) for ten minutes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/front-page-outcome.test.ts :: on its way; done with History's line and when it shows; refused with the reason; gone after ten minutes",
+  "apps/web/src/lib/front-page-outcome.test.ts :: owner or deputy only; the shape checked on the server; saved as one setFrontPage operation; nothing else written",
+]

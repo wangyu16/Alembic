@@ -5,7 +5,7 @@
 export type SiteView =
   | { kind: "none" }
   | { kind: "building" }
-  | { kind: "live"; url: string; note: string | null; leftOut: string[]; settingsIgnored: boolean }
+  | { kind: "live"; url: string; note: string | null; leftOut: string[]; settingsIgnored: boolean; frontPageFallback?: boolean }
   | { kind: "updated" }
   | { kind: "failed"; error: string; problems: string[] };
 
@@ -21,7 +21,7 @@ export function siteView(run: { status: string; results: unknown } | undefined):
   const url = typeof site["url"] === "string" && /^https:\/\/[a-z0-9-]+\.github\.io\//i.test(site["url"]) ? site["url"] : null;
   // Pages the website couldn't build are left out (family SITE-TYPE-CONTRACT §8): said as a plain fact.
   const leftOut = Array.isArray(site["leftOut"]) ? site["leftOut"].filter((x): x is string => typeof x === "string").slice(0, 50) : [];
-  if (run.status === "site-built" && url) return { kind: "live", url, note: typeof site["pagesNote"] === "string" ? site["pagesNote"] : null, leftOut, settingsIgnored: site["settingsIgnored"] === true };
+  if (run.status === "site-built" && url) return { kind: "live", url, note: typeof site["pagesNote"] === "string" ? site["pagesNote"] : null, leftOut, settingsIgnored: site["settingsIgnored"] === true, ...(site["frontPageFallback"] === true ? { frontPageFallback: true } : {}) };
   return { kind: "updated" };
 }
 
@@ -68,12 +68,13 @@ export function keptLine(names: ReadonlyArray<string>): string | null {
  * "put up 0 pages and update 2 other files" before any page was completed): no page goes up or comes off, and no other
  * file changes for pages already on the website. A website whose last build failed may always be published again.
  */
-export function nothingNew(i: { goingUp: number; comingOff: number; otherChanges: number; onWebsite: number; siteFailed: boolean; detailsChanged?: boolean; chaptersChanged?: boolean }): boolean {
+export function nothingNew(i: { goingUp: number; comingOff: number; otherChanges: number; onWebsite: number; siteFailed: boolean; detailsChanged?: boolean; chaptersChanged?: boolean; frontPageChanged?: boolean }): boolean {
   if (i.siteFailed || i.goingUp || i.comingOff) return false;
   // The course's title or details changed since the last Publish (owner 2026-11-26): Discover, the course page and the
   // website show them only after a Publish, so one is offered once anything is on the website. So for the chapters'
   // titles and order (owner 2026-11-27): the website's chapter list and its Previous / Next follow them.
-  if ((i.detailsChanged || i.chaptersChanged) && i.onWebsite > 0) return false;
+  // So for the website's front page (owner 2026-11-28: Course options → Front page).
+  if ((i.detailsChanged || i.chaptersChanged || i.frontPageChanged) && i.onWebsite > 0) return false;
   return i.otherChanges === 0 || i.onWebsite === 0;
 }
 
@@ -126,17 +127,19 @@ export const SITE_BUILDING_LINE = "The website updates in about a minute; its li
  * 1 change…" beside "✓ … goes up" for a page just set back to draft). Drafts count the website's pages in chapters,
  * as the overview and the outline do, and name the whole-course ones apart (G9 re-check: About this course).
  */
-export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string>; onWebsite?: number; detailsChanged?: boolean; chaptersChanged?: boolean }): string {
+export function publishSummary(i: { saving: number; goingUp: number; comingOff: number; otherChanges: number; chapterDrafts: number; courseDrafts: ReadonlyArray<string>; onWebsite?: number; detailsChanged?: boolean; chaptersChanged?: boolean; frontPageChanged?: boolean }): string {
   if (i.saving > 0) {
     return `Publish waits until ${i.saving === 1 ? "a change to this course is" : `${i.saving} changes to this course are`} saved (a few seconds); until then the list below may show the pages as they were. This page updates by itself.`;
   }
   const ch = i.chapterDrafts, course = i.courseDrafts;
+  const front = i.frontPageChanged;
   const what = !nothingNew({ ...i, onWebsite: i.onWebsite ?? 1, siteFailed: false })
-    ? !i.goingUp && !i.comingOff && !i.otherChanges && (i.detailsChanged || i.chaptersChanged)
-      ? i.detailsChanged && i.chaptersChanged ? "Publish will update the course's details and its chapters' titles and order on the website."
-        : i.detailsChanged ? "Publish will update the course's details on Discover, its public page and its website."
-        : "Publish will update the chapters' titles and order on the website."
-      : `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}${i.detailsChanged ? ", with the course's new details" : ""}${i.chaptersChanged ? `${i.detailsChanged ? " and" : ", with"} the chapters' new titles and order` : ""}.`
+    ? !i.goingUp && !i.comingOff && !i.otherChanges && (i.detailsChanged || i.chaptersChanged || front)
+      ? !i.detailsChanged && !i.chaptersChanged ? "Publish will update the website's front page."
+        : (i.detailsChanged && i.chaptersChanged ? "Publish will update the course's details and its chapters' titles and order on the website"
+          : i.detailsChanged ? "Publish will update the course's details on Discover, its public page and its website"
+          : "Publish will update the chapters' titles and order on the website") + (front ? ", and its front page." : ".")
+      : `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}${i.detailsChanged ? ", with the course's new details" : ""}${i.chaptersChanged ? `${i.detailsChanged ? " and" : ", with"} the chapters' new titles and order` : ""}${front ? `${i.detailsChanged || i.chaptersChanged ? " and" : ", with"} the new front page` : ""}.`
     : ch || course.length ? "Mark pages completed first: only completed pages go up."
     : "Everything completed is already on the website.";
   let drafts = "";

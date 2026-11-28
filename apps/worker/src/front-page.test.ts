@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
-import { courseIndexText, courseNav } from "./orz-site-builder";
+import { frontPageSiteConfig } from "@alembic/package-ops";
+import { courseIndexText, courseNav, siteConfig, siteFrontPage } from "./orz-site-builder";
 
 const base = siteType(DEFAULT_SITE_TYPE).definition;
 const m = { title: "Chem", details: { description: "About." }, units: [{ slug: "gases", title: "Gases" }] };
@@ -56,5 +57,41 @@ describe("the website's navigation bar comes from the site type definition too (
     expect(courseNav(course, p, def)!.pages).toEqual(["practice/gases.md"]);
     expect(courseNav(course, ["index.md"])).toBeNull();
     expect(courseNav({ units: [{ slug: "gases" }] }, ["study-guide/gases.md"])).toMatchObject({ title: "Course", home: null, labels: { "study-guide/gases.md": "gases · Study guide" } });
+  });
+});
+
+describe("the front page template and the credit reach orz-site 0.4 (FP.3, owner 2026-11-28)", () => {
+  const v4 = { format: 1, readerCopy: false, nav: null, credit: null, index: { mode: "auto", title: null, theme: null, lang: "en", template: null, blocks: null, data: null } };
+  const v3 = { format: 1, readerCopy: false, nav: null, index: { mode: "auto", title: null, theme: null, lang: "en" } };
+  const front = frontPageSiteConfig(base, { template: "classic", blocks: [{ id: "header" }, { id: "chapters", kinds: ["study-guide"] }] }, {
+    manifest: m, paths, read: () => null, owner: { displayName: "Yu Wang" }, packageId: "p1", updated: "2026-11-28", siteUrl: "https://x.github.io/y/",
+  });
+  it("[FP.3] the credit on every course (also over the course's own settings); a template sets index.template/blocks/data with the index on", () => {
+    const plain = siteConfig(null, "Chem", v4, { courseIndex: true, front: { credit: front.credit } });
+    expect(plain.credit).toEqual({ text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" });
+    expect((plain.index as { mode: string }).mode).toBe("off");
+    expect(siteConfig({ format: 1, credit: null }, "Chem", v4, { front: { credit: front.credit } }).credit).toEqual(front.credit);
+    const t = siteConfig(null, "Chem", v4, { front });
+    expect(t.index).toMatchObject({ mode: "auto", title: "Chem", template: "classic", blocks: front.index!.blocks, data: front.index!.data });
+    // An orz-site before 0.4 never gets the keys (an unknown key would stop the build).
+    const old = siteConfig(null, "Chem", v3, { front });
+    expect(old).not.toHaveProperty("credit");
+    expect(old.index).not.toHaveProperty("template");
+  });
+  it("[FP.3] the simple list Alembic writes ends with the credit, as orz-site ends its own index", () => {
+    expect(courseIndexText(m, paths).trimEnd().endsWith("---\n\n[Made with Alembic](https://alembic.orz.how)")).toBe(true);
+  });
+  it("[FP.3] the facts for a build come from the public tree, the run's recorded choice, About you and the publish date", () => {
+    const enc = (t: string) => new TextEncoder().encode(t);
+    const files = new Map([
+      ["alembic.json", enc(JSON.stringify({ title: "Chem", license: "CC-BY-4.0", details: { description: "About." }, units: [{ slug: "gases", title: "Gases" }] }))],
+      ["study-guide/gases.md", enc("# g")], ["README.md", enc("# About\n\nIntro words.\n")],
+    ]);
+    const c = siteFrontPage(files, { template: "compact", blocks: [{ id: "header" }, { id: "about" }] }, { owner: { displayName: null, githubName: "wangyu16" }, packageId: "p1", updated: "2026-11-27", siteUrl: "https://x.github.io/y/" });
+    expect(c.credit.text).toBe("Made with Alembic");
+    expect(c.index!.template).toBe("compact");
+    expect(c.index!.data).toMatchObject({ title: "Chem", instructor: { name: "wangyu16" }, updated: "2026-11-27", about: { href: "README.md", opening: "Intro words." }, chapters: [{ title: "Gases", pages: ["study-guide/gases.md"] }] });
+    // No choice recorded (a run before front pages): the credit only.
+    expect(siteFrontPage(files, null, { owner: null, packageId: "p1", updated: null, siteUrl: "https://x.github.io/y/" })).toEqual({ credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" } });
   });
 });

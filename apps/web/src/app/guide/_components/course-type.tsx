@@ -85,3 +85,8 @@ export function UnitDocsTable() {
     </div>
   );
 }
+
+/** The kinds of page a front page's chapter list can show (the definition's `unitLinks`), and the two it starts with. */
+export const frontKinds = (def.website?.unitLinks ?? unitDocs.map((d) => d.id)).map((id) => unitDocs.find((d) => d.id === id)?.label).filter((l): l is string => !!l);
+/** The site document the website's front page links as its About page (the definition's first front link). */
+export const aboutDoc = (def.website?.front ?? []).map((e) => ((e as { show: string; doc?: string }).show === "link" ? siteDocs.find((d) => d.id === (e as { doc?: string }).doc) : undefined)).find((d) => !!d);

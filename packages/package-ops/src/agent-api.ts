@@ -195,6 +195,8 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
     if (!op) return { ok: false, reason: `courseOps[${k}]: not a course operation` };
     // A course's themes are chosen by the owner or deputy in Course options, from the themes the editors have.
     if (op.op === "applyTheme") return { ok: false, reason: `courseOps[${k}]: the course's themes are chosen in Course options` };
+    // So is the website's front page (owner 2026-11-28: Course options → Front page).
+    if (op.op === "setFrontPage") return { ok: false, reason: `courseOps[${k}]: the website's front page is chosen in Course options` };
     courseOps.push(op);
   }
 

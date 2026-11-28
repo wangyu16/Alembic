@@ -15,7 +15,7 @@ export type ToolId = "options" | "computer" | "snapshots" | "chapters";
 const ICON = { options: Settings2, computer: Laptop, snapshots: History, chapters: SquarePen } as const;
 /** The address part each panel answers to; the first is what the address shows while it is open. */
 const HASHES: Record<ToolId, string[]> = {
-  options: ["options", "course-options", "course-details", "page-themes"],
+  options: ["options", "course-options", "course-details", "page-themes", "front-page"],
   computer: ["on-my-computer", "computer"],
   snapshots: ["snapshots"],
   chapters: ["chapters", "add-chapters", "removed-chapters"],

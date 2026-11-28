@@ -102,6 +102,20 @@ export type ChapterRefV3 = z.infer<typeof ChapterRefV3Schema>;
 /** A page kind's id (the site type's document id) or a carrier theme id: lowercase words and digits joined by hyphens. */
 export const ThemeKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60);
 
+/**
+ * `options.frontPage` (owner 2026-11-28). Shapes only (a template or block id another build knows is kept): which
+ * templates and blocks exist is orz-site's, checked when a person saves (`setFrontPage`).
+ */
+export const FrontPageOptionSchema = z.looseObject({
+  template: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40).nullable(),
+  blocks: z.array(z.looseObject({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+    on: z.boolean().optional(),
+    kinds: z.array(ThemeKeySchema).min(1).max(10).optional(),
+  })).max(50),
+});
+export type FrontPageOption = z.infer<typeof FrontPageOptionSchema>;
+
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
   /** The site's units in order (SITE-TYPE-CONTRACT §14: `chapters` before 2026-11-02, still read). */
@@ -136,6 +150,12 @@ const v3Fields = {
   options: z.looseObject({
     editReturnsToDraft: z.boolean().optional(),
     themes: z.record(ThemeKeySchema, ThemeKeySchema).refine((r) => Object.keys(r).length <= 100, { message: "at most 100 page kinds" }).optional(),
+    /**
+     * The website's front page (owner 2026-11-28; set by Course options → Front page, `setFrontPage`): `template` (an
+     * orz-site template id, null = the simple list) and `blocks` in order (`{ id, on?, kinds? }`, kinds = the course
+     * type's document ids). Ids and options this build doesn't know are kept as they are (a newer build's).
+     */
+    frontPage: FrontPageOptionSchema.optional(),
   }).optional(),
 };
 

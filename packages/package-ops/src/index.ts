@@ -49,6 +49,7 @@ export * from "./publish-sql-store";
 export * from "./chapter-parts";
 export * from "./course-ops";
 export * from "./course-details";
+export * from "./front-page";
 export * from "./course-harness";
 export * from "./both-changed-items";
 export * from "./raw-html";
@@ -70,3 +71,5 @@ export * from "./page-name";
 export * from "./handout";
 export * from "./handout-sql";
 export * from "./agent-commands";
+/** The kit's header reader (FC-18 §9), for callers that read a page's settings (title, theme) without their own kit. */
+export { readHeader as readTextHeader } from "orz-markdown/carrier";

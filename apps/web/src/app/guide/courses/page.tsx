@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
-import { defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
+import { aboutDoc, frontKinds, defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
 
 export const metadata = {
   title: "Courses and chapters — Alembic Guide",
@@ -328,6 +328,26 @@ export default function CoursesPage() {
             History; new pages of that kind start with it. Applying a theme is an edit: with
             the option above on, completed pages it changes become drafts again. A theme
             chosen inside one page’s settings changes only that page.
+          </li>
+          <li>
+            <strong>Front page.</strong> How the first page of the course’s website looks.
+            Choose a <strong>template</strong> from the four small pictures (Classic, Cards,
+            Sidebar, Compact), or keep <strong>Default</strong>, the simple list. With a
+            template, arrange its <strong>blocks</strong>: switch each one on or off and move
+            it up or down (the title stays first). For <strong>Chapters</strong>, tick which
+            pages each {UNIT} lists (from <LabelList labels={frontKinds} />; at first the
+            first two); the {UNIT}’s title opens the first one ticked.{" "}
+            <strong>{aboutDoc?.label ?? "About"}</strong> shows the opening of that page,
+            and only once it is published (until then it says so); a description from
+            Course details is shown in its place when there is one. <strong>Instructor</strong>{" "}
+            shows the owner’s name, title, affiliation and bio from{" "}
+            <Link href="/workspace/settings">About you</Link> (with no name there, their
+            GitHub name). The <strong>Preview</strong> beside the choices draws the page
+            with your course as your next Publish will put it up, at a computer’s or a
+            phone’s width. <strong>Save front page</strong> saves the choice as one change in
+            History (“Front page: Cards template; …”); the website shows it{" "}
+            <strong>after your next Publish</strong>, which is offered
+            even when nothing else changed.
           </li>
           <li>
             <strong>Turn on semester pages.</strong> Adds a home page you arrange (it

@@ -10,8 +10,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
-import { cleanRawHtml, type MdToken } from "@alembic/package-ops";
-import { ADDONS, definitionOf, type AddonManifest, type SiteType } from "@alembic/package-contract";
+import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
+import { ADDONS, definitionOf, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -57,8 +57,29 @@ export interface SiteNav { title: string; home: string | null; pages: string[]; 
  * orz-site knows `nav` (orz-site 0.3) and the course's settings set none —
  * the course's navigation bar.
  */
-export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean; nav?: SiteNav | null } = {}): Record<string, unknown> {
-  return withNav(forcedConfig(own, title, defaults, o), own, defaults, o.nav ?? null);
+export function siteConfig(own: unknown, title: string | null, defaults: Record<string, unknown>, o: { courseIndex?: boolean; readerCopy?: boolean; nav?: SiteNav | null; front?: FrontPageSiteConfig | null } = {}): Record<string, unknown> {
+  return withFront(withNav(forcedConfig(own, title, defaults, o), own, defaults, o.nav ?? null), defaults, o.front ?? null);
+}
+
+/** Whether the installed orz-site draws front pages and the credit (0.4: `credit` and `index.template` in its defaults). */
+export const knowsFrontPage = (defaults: Record<string, unknown>): boolean =>
+  "credit" in defaults && !!defaults["index"] && typeof defaults["index"] === "object" && "template" in (defaults["index"] as object);
+
+/**
+ * The front page (orz-site 0.4, owner 2026-11-28): the credit on EVERY Alembic website (all websites made by Alembic
+ * link back to it), the course's own settings' credit replaced; with a template, orz-site writes the front page
+ * (`index.template`, `blocks`, `data`; the generated index on). An orz-site that doesn't know the keys never gets
+ * them (an unknown key would stop the build).
+ */
+function withFront(config: Record<string, unknown>, defaults: Record<string, unknown>, front: FrontPageSiteConfig | null): Record<string, unknown> {
+  if (!knowsFrontPage(defaults)) return config;
+  if (!front) return config;
+  const out: Record<string, unknown> = { ...config, credit: front.credit };
+  if (front?.index) {
+    const index = (config["index"] && typeof config["index"] === "object" ? config["index"] : {}) as Record<string, unknown>;
+    out["index"] = { ...index, mode: "auto", template: front.index.template, blocks: front.index.blocks, data: front.index.data };
+  }
+  return out;
 }
 
 /**
@@ -172,6 +193,8 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
     }
   }
   // The home page is shown above; its own page is not linked again.
+  // The last line of every Alembic website (owner 2026-11-28), as orz-site ends its own generated index.
+  lines.push("", "---", "", `[${ALEMBIC_CREDIT.text}](${ALEMBIC_CREDIT.href})`);
   return lines.join("\n") + "\n";
 }
 
@@ -235,11 +258,24 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
       let readerCopy = true;
       // Nor does the navigation bar: an orz-site or carriers that can't draw it (before 0.3 / 1.4) build without it.
       let nav = o.nav ?? null;
+      // Nor does the front page: a template orz-site can't draw from these facts falls back to Alembic's simple list
+      // (the credit stays); a credit it refuses is left out. The template replaces only the index Alembic wrote.
+      let front: FrontPageSiteConfig | null = o.front ?? { credit: { ...ALEMBIC_CREDIT } };
+      let template = !!front?.index && o.courseIndex === true && knowsFrontPage(defaults);
+      const frontFault = (f: { target?: string; path?: string }) => /^(index\.(template|blocks|data)|credit)\b/.test(f.target ?? "") || (template && f.path === "index.html");
       const describe = (f: { path?: string; line?: number; message: string }) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${f.message}`;
       for (let round = 0; round < MAX_BUILD_ROUNDS; round++) {
-        const config = siteConfig(own, o.title, defaults, { courseIndex: o.courseIndex === true, readerCopy, nav });
-        const r = await site.buildSite(input, config, { carriers, baseUrl: o.baseUrl, offline: true });
-        if (r.ok) return { ok: true, files: r.files, errors: [], warnings: r.report.warnings.length, leftOut, settingsIgnored };
+        // With a template the front page is orz-site's: Alembic's own index (index.md and its index.html) stays out,
+        // and the navigation bar's home is the generated front page.
+        const files = template ? new Map([...input].filter(([p]) => p !== "index.md" && p !== "index.html")) : input;
+        const config = siteConfig(own, o.title, defaults, {
+          courseIndex: o.courseIndex === true && !template, readerCopy, nav: template && nav ? { ...nav, home: null } : nav,
+          front: front ? { credit: front.credit, ...(template && front.index ? { index: front.index } : {}) } : null,
+        });
+        const r = await site.buildSite(files, config, { carriers, baseUrl: o.baseUrl, offline: true });
+        if (r.ok) return { ok: true, files: r.files, errors: [], warnings: r.report.warnings.length, leftOut, settingsIgnored, ...(o.front?.index ? { frontPage: template ? "template" as const : "fallback" as const } : {}) };
+        if (template && r.report.errors.some(frontFault)) { template = false; round--; continue; }
+        if (front && r.report.errors.some((f) => (f.target ?? "").startsWith("credit"))) { front = null; round--; continue; }
         if (readerCopy && r.report.errors.some((f) => f.code === "reader-copy-unsupported")) { readerCopy = false; round--; continue; }
         if (nav && r.report.errors.some((f) => f.code === "nav-unsupported" || (f.target ?? "").startsWith("nav"))) { nav = null; round--; continue; }
         const atFault = [...new Set(r.report.errors.map((f) => f.path).filter((p): p is string => !!p && input.has(p)))];
@@ -284,7 +320,7 @@ export function childProcessBuilder(script: string): SiteBuilder {
           child.on("close", (c) => { clearTimeout(t); if (c !== 0 && err) console.error(`[alembic-worker] site child: ${err.slice(0, 500)}`); resolve(c); });
         });
         // The child explains a failure it caught in result.json; no result means it was stopped (time, memory) (r3 L4).
-        const result = await readFile(join(dir, "result.json"), "utf8").then((t) => JSON.parse(t) as { ok: boolean; errors: string[]; warnings: number; leftOut?: string[]; settingsIgnored?: boolean }).catch(() => null);
+        const result = await readFile(join(dir, "result.json"), "utf8").then((t) => JSON.parse(t) as { ok: boolean; errors: string[]; warnings: number; leftOut?: string[]; settingsIgnored?: boolean; frontPage?: "template" | "fallback" }).catch(() => null);
         if (!result || (code !== 0 && result.ok)) return { ok: false, files: new Map(), errors: ["The website build ran out of time or memory"], warnings: 0 };
         const out = new Map<string, Uint8Array>();
         if (result.ok) {
@@ -307,4 +343,23 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
     else if (e.isFile()) out.push(rel);
   }
   return out;
+}
+
+/**
+ * The front page's config for a build (owner 2026-11-28): the choice the run recorded, the course's facts from the
+ * public tree (its public settings, the About page, the citation file, this term's pages), the owner's About you and
+ * the publish date. The credit always. Pure over its inputs.
+ */
+export function siteFrontPage(files: ReadonlyMap<string, Uint8Array>, recorded: unknown, o: { owner: OwnerProfile | null; packageId: string; updated: string | null; siteUrl: string }): FrontPageSiteConfig {
+  const text = (p: string): string | null => {
+    const b = files.get(p);
+    if (!b) return null;
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return null; }
+  };
+  let manifest: Record<string, unknown> = {};
+  try { const m = JSON.parse(text("alembic.json") ?? "{}") as unknown; if (m && typeof m === "object" && !Array.isArray(m)) manifest = m as Record<string, unknown>; } catch { /* no settings: no facts */ }
+  let def: SiteType | undefined;
+  try { def = definitionOf(manifest); } catch { def = undefined; }
+  const stored = recorded && typeof recorded === "object" && !Array.isArray(recorded) ? (recorded as FrontPageOption) : null;
+  return frontPageSiteConfig(def, stored, { manifest, paths: [...files.keys()], read: text, owner: o.owner, packageId: o.packageId, updated: o.updated, siteUrl: o.siteUrl });
 }

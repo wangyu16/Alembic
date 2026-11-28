@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./coursewerk-release": "./src/coursewerk-release.ts",
     "./collections": "./src/collections.ts",
-    "./package-size": "./src/package-size.ts"
+    "./package-size": "./src/package-size.ts",
+    "./front-page": "./src/front-page.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

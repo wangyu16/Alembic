@@ -417,6 +417,10 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   const publicManifestText = assembled.files.get("alembic.json")?.text;
   const publicManifest = publicManifestText !== undefined ? (JSON.parse(publicManifestText) as unknown) : null;
 
+  // The website's front page as chosen now (owner 2026-11-28; alembic.json options are never public): recorded with the
+  // run, so the website build uses it and the next Publish page can tell when only it changed. null: the simple list.
+  const frontPage = manifest.options?.frontPage ?? null;
+
   const extras = { ...(leftOut.length ? { leftOut } : {}), ...(htmlAsText.length ? { htmlAsText } : {}), ...(i.broughtIn?.length ? { broughtIn: i.broughtIn } : {}) };
 
   // 10. Record pending, then one commit to the public repo (CAS on P, retried).
@@ -438,7 +442,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     if (attempt === 0 && deletions.length === 0 && (await sameAsTree(current.entries, files))) {
       await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records, publicManifest });
       pendingInserted = true;
-      await store.markCommitted(i.runId, P, records, { unchanged: true, kept: assembled.kept });
+      await store.markCommitted(i.runId, P, records, { unchanged: true, kept: assembled.kept, frontPage });
       finished = true;
       await store.acknowledge(i.packageId, P);
       return { status: "committed", runId: i.runId, publicSha: P, published: [...assembled.publishedChapters], kept: assembled.kept, unchanged: true, ...extras };
@@ -450,7 +454,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     try {
       const publicSha = await pub.commit({ expectedHead: P, message: `Publish\n\n${TRAILER}: ${i.runId}`, files: [...files, ...deletions] });
       // 11. Record committed immediately (before any site build).
-      await store.markCommitted(i.runId, publicSha, records, { kept: assembled.kept });
+      await store.markCommitted(i.runId, publicSha, records, { kept: assembled.kept, frontPage });
       finished = true;
       await store.acknowledge(i.packageId, publicSha);
       return { status: "committed", runId: i.runId, publicSha, published: [...assembled.publishedChapters], kept: assembled.kept, ...extras };

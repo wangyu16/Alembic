@@ -30,6 +30,7 @@
     "next": "16.2.9",
     "orz-mdhtml-browser": "^1.4.0",
     "orz-paged-browser": "^1.4.0",
+    "orz-site": "0.3.0",
     "orz-slides-browser": "^1.4.0",
     "react": "19.2.4",
     "react-dom": "19.2.4"

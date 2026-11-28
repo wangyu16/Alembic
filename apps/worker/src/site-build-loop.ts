@@ -10,8 +10,8 @@
  */
 import { gitBlobSha, GitHubClient, installationTokenSource, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { inPrivateSpace } from "@alembic/package-contract";
-import type { SqlClient } from "@alembic/package-ops";
-import { siteInputFiles, type SiteNav } from "./orz-site-builder";
+import type { FrontPageSiteConfig, SqlClient } from "@alembic/package-ops";
+import { siteFrontPage, siteInputFiles, type SiteNav } from "./orz-site-builder";
 
 export const PAGES_BRANCH = "gh-pages";
 /** A claimed build that hasn't finished in this long is taken again. */
@@ -34,8 +34,8 @@ export interface SiteBuildConfig {
 export interface SiteBuilder {
   build(
     files: Map<string, Uint8Array>,
-    o: { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav },
-  ): Promise<{ ok: boolean; files: Map<string, Uint8Array>; errors: string[]; warnings: number; leftOut?: string[]; settingsIgnored?: boolean }>;
+    o: { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav; front?: FrontPageSiteConfig },
+  ): Promise<{ ok: boolean; files: Map<string, Uint8Array>; errors: string[]; warnings: number; leftOut?: string[]; settingsIgnored?: boolean; frontPage?: "template" | "fallback" }>;
 }
 
 const parse = <T>(v: unknown): T => (typeof v === "string" ? (JSON.parse(v) as T) : (v as T));
@@ -61,7 +61,7 @@ function utf8(bytes: Uint8Array): string | null {
 
 export async function siteBuildPass(cfg: SiteBuildConfig): Promise<void> {
   // Claim the latest committed run of one course whose site isn't built yet (counting attempts).
-  const { rows } = await cfg.sql.query<{ id: string; package_id: string; public_sha: string; attempts: number }>(
+  const { rows } = await cfg.sql.query<{ id: string; package_id: string; public_sha: string; attempts: number; front_page: unknown; committed_on: string | null }>(
     `with latest as (
        select distinct on (package_id) id, package_id, public_sha, status, results
          from public.publish_runs
@@ -78,7 +78,8 @@ export async function siteBuildPass(cfg: SiteBuildConfig): Promise<void> {
                        and coalesce((l.results->>'siteClaimAt')::timestamptz, 'epoch') < now() - make_interval(mins => ${CLAIM_MINUTES})
                      limit 1)
         and r.status = 'committed'
-      returning r.id, r.package_id, r.public_sha, (r.results->>'siteAttempts')::int as attempts`);
+      returning r.id, r.package_id, r.public_sha, (r.results->>'siteAttempts')::int as attempts,
+                r.results->'frontPage' as front_page, to_char(r.committed_at at time zone 'UTC', 'YYYY-MM-DD') as committed_on`);
   const run = rows[0];
   if (!run) return;
   if (run.attempts > MAX_ATTEMPTS) {
@@ -101,9 +102,14 @@ async function mark(sql: SqlClient, runId: string, status: "site-built" | "site-
       where id = $1 and status = 'committed'`, [runId, status, JSON.stringify(site)]);
 }
 
-async function buildOne(cfg: SiteBuildConfig, run: { id: string; package_id: string; public_sha: string }): Promise<string> {
-  const { rows } = await cfg.sql.query<{ installation_id: string; public_repo: unknown }>(
-    `select i.installation_id, p.public_repo from public.packages p join public.course_installations i on i.package_id = p.id where p.id = $1`, [run.package_id]);
+async function buildOne(cfg: SiteBuildConfig, run: { id: string; package_id: string; public_sha: string; front_page?: unknown; committed_on?: string | null }): Promise<string> {
+  // The owner's About you, for the front page's instructor (owner 2026-11-28): their name (else their GitHub name),
+  // title, affiliation and bio, as they are when the website is built.
+  const { rows } = await cfg.sql.query<{ installation_id: string; public_repo: unknown; display_name: string | null; github_username: string | null; title: string | null; affiliation: string | null; bio: string | null }>(
+    `select i.installation_id, p.public_repo, pr.display_name, pr.github_username, pr.title, pr.affiliation, pr.bio
+       from public.packages p join public.course_installations i on i.package_id = p.id
+       left join public.profiles pr on pr.id = p.owner_id
+      where p.id = $1`, [run.package_id]);
   const pr = parse<{ owner?: unknown; name?: unknown } | null>(rows[0]?.public_repo);
   if (!rows[0] || !pr || typeof pr.owner !== "string" || typeof pr.name !== "string") {
     await mark(cfg.sql, run.id, "site-failed", { error: "The course has no public copy" });
@@ -141,7 +147,12 @@ async function buildOne(cfg: SiteBuildConfig, run: { id: string; package_id: str
     return "bad JSON";
   }
   const url = pagesUrl(coords);
-  const built = await cfg.site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: url, courseIndex: !input.ownIndex, ...(input.indexFallback ? { indexFallback: input.indexFallback } : {}), ...(input.nav ? { nav: input.nav } : {}) });
+  const r0 = rows[0];
+  const front = siteFrontPage(files, run.front_page, {
+    owner: { displayName: r0.display_name, githubName: r0.github_username, title: r0.title, affiliation: r0.affiliation, bio: r0.bio },
+    packageId: run.package_id, updated: run.committed_on ?? null, siteUrl: url,
+  });
+  const built = await cfg.site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: url, courseIndex: !input.ownIndex, ...(input.indexFallback ? { indexFallback: input.indexFallback } : {}), ...(input.nav ? { nav: input.nav } : {}), front });
   if (!built.ok) {
     await mark(cfg.sql, run.id, "site-failed", { error: "The website build found problems; the previous one stays up.", problems: built.errors.slice(0, 20) });
     return `build failed (${built.errors.length} problems)`;
@@ -189,7 +200,8 @@ async function buildOne(cfg: SiteBuildConfig, run: { id: string; package_id: str
   await mark(cfg.sql, run.id, "site-built", {
     url: pagesUrl(coords), commit: pushed.commitSha, unchanged: pushed.unchanged, warnings: built.warnings,
     ...(built.leftOut?.length ? { leftOut: built.leftOut } : {}), ...(built.settingsIgnored || input.settingsIgnored ? { settingsIgnored: true } : {}),
-    ...(pagesNote ? { pagesNote } : {}),
+    ...(pagesNote ? { pagesNote } : {}), ...(built.frontPage === "fallback" ? { frontPageFallback: true } : {}),
   });
   return `built (${built.files.size} files, ${uploads} uploads${pushed.unchanged ? ", unchanged" : ""}) → ${pages?.url ?? url}${pagesNote ? ` [${pagesNote}]` : ""}`;
 }
+

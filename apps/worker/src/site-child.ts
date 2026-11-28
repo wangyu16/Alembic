@@ -7,6 +7,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { inProcessBuilder, SITE_OUT, type SiteNav } from "./orz-site-builder";
+import type { FrontPageSiteConfig } from "@alembic/package-ops";
 
 async function listFiles(root: string, prefix = ""): Promise<string[]> {
   const out: string[] = [];
@@ -19,7 +20,7 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
 }
 
 async function main(dir: string) {
-  const job = JSON.parse(await readFile(join(dir, "job.json"), "utf8")) as { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav };
+  const job = JSON.parse(await readFile(join(dir, "job.json"), "utf8")) as { ownConfig: unknown; title: string | null; baseUrl: string; courseIndex?: boolean; indexFallback?: string; nav?: SiteNav; front?: FrontPageSiteConfig };
   const files = new Map<string, Uint8Array>();
   for (const rel of await listFiles(join(dir, "in"))) files.set(rel, await readFile(join(dir, "in", rel)));
   const r = await (await inProcessBuilder()).build(files, job);
@@ -43,7 +44,7 @@ async function main(dir: string) {
       await writeFile(at, bytes);
     }
   }
-  await writeFile(join(dir, "result.json"), JSON.stringify({ ok, errors: errors.slice(0, 50), warnings: r.warnings, leftOut: (r.leftOut ?? []).slice(0, 200), settingsIgnored: r.settingsIgnored === true }));
+  await writeFile(join(dir, "result.json"), JSON.stringify({ ok, errors: errors.slice(0, 50), warnings: r.warnings, leftOut: (r.leftOut ?? []).slice(0, 200), settingsIgnored: r.settingsIgnored === true, ...(r.frontPage ? { frontPage: r.frontPage } : {}) }));
 }
 
 main(process.argv[2]!).catch(async (e) => {

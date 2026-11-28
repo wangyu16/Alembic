@@ -1,11 +1,11 @@
 /**
- * The website build on the real substrate: orz-site 0.3.0 with the installed
+ * The website build on the real substrate: orz-site (0.4.0) with the installed
  * 1.x carriers (1.4.0), exactly as the worker's child runs it (no fakes).
  */
 import { describe, expect, it } from "vitest";
 import { extract as extractMd } from "orz-mdhtml";
 import { extract as extractSlides, upgradeText } from "orz-slides";
-import { inProcessBuilder, READER_NOTICE, siteInputFiles } from "./orz-site-builder";
+import { inProcessBuilder, READER_NOTICE, siteFrontPage, siteInputFiles } from "./orz-site-builder";
 
 const enc = (t: string) => new TextEncoder().encode(t);
 const legacyDeck = "<!-- deck\ntitle: Chapter 5: Gases\nratio: 16:9\n-->\n\n<!-- slide template=title -->\n# Gases\n\n<!-- slide -->\n## Pressure\n- force per area\n";
@@ -204,5 +204,63 @@ describe("published pages carry the course's navigation bar (K1.56, orz-site 0.3
       expect(s, p).not.toBeNull();
       expect(s, p).not.toHaveProperty("siteNav");
     }
+  }, 60_000);
+});
+
+describe("the front page from a template, and the credit on every website (FP.6, orz-site 0.4, owner 2026-11-28)", () => {
+  const doc = (t: string) => `{{nyml\nkind: document\nformat: 1\ntitle: ${t}\n}}\n\n# ${t}\n`;
+  const raw: Record<string, string> = {
+    "alembic.json": JSON.stringify({ title: "General Chemistry", license: "CC-BY-4.0", details: { description: "An open course." }, units: [{ slug: "gases", title: "Gases" }, { slug: "intro", title: "Intro" }] }),
+    "study-guide/gases.md": doc("Gases"), "slides/gases.slides.md": upgradeText(legacyDeck).text,
+    "practice/gases.md": doc("Practice: Gases"), "study-guide/intro.md": doc("Intro"),
+    "README.md": "{{nyml\nkind: document\nformat: 1\ntitle: About this course\n}}\n\n# About this course\n\nWhat this course is about.\n",
+    "LICENSE": "CC BY 4.0\n",
+  };
+  const files = new Map(Object.entries(raw).map(([p, t]) => [p, enc(t)]));
+  const facts = { owner: { displayName: "Yu Wang", title: "Professor", affiliation: "UL Lafayette" }, packageId: "abc123", updated: "2026-11-28", siteUrl: "https://x.github.io/y/" };
+  const blocks = [{ id: "header" }, { id: "semester" }, { id: "chapters", kinds: ["study-guide", "slides"] }, { id: "description" }, { id: "about" }, { id: "instructor" }, { id: "licence" }, { id: "updated" }];
+  const build = async (front: ReturnType<typeof siteFrontPage>) => {
+    const input = siteInputFiles(files);
+    const site = await inProcessBuilder();
+    return site.build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: "https://x.github.io/y/", courseIndex: !input.ownIndex, ...(input.nav ? { nav: input.nav } : {}), front });
+  };
+  const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b!);
+
+  it("[FP.6] a template: index.html is orz-site's plain front page (chapters, instructor, licence, adapt link, the credit), Alembic's own index stays out, every page's bar links home to it", async () => {
+    const built = await build(siteFrontPage(files, { template: "cards", blocks }, facts));
+    expect(built.errors).toEqual([]);
+    expect(built.ok).toBe(true);
+    expect(built.frontPage).toBe("template");
+    const index = text(built.files.get("index.html"));
+    expect(index).not.toMatch(/<script/i);
+    expect(index).not.toMatch(/url=index\.md\.html/);
+    for (const t of ["General Chemistry", "Gases", "Intro", "Yu Wang", "UL Lafayette", "An open course.", "Creative Commons Attribution 4.0", "https://alembic.orz.how/p/abc123", "2026"]) expect(index, t).toContain(t);
+    expect(index).toContain('href="study-guide/gases.md.html"');
+    expect(index).toContain('href="slides/gases.slides.html"');
+    expect(index).toMatch(/<p class="credit"><a class="tap" href="https:\/\/alembic\.orz\.how">[\s\S]*<span>Made with Alembic<\/span><\/a><\/p>/);
+    expect([...built.files.keys()]).not.toContain("index.md.html");
+    expect([...built.files.keys()].some((p) => p.startsWith("orz-site-fonts/"))).toBe(true);
+    const shell = text(built.files.get("study-guide/gases.md.html")).match(/<script[^>]*\bid="orz-shell"[^>]*>([\s\S]*?)<\/script>/)![1]!;
+    expect((JSON.parse(shell) as { siteNav?: { home?: string } }).siteNav?.home).toBe("../index.html");
+  }, 60_000);
+
+  it("[FP.6] no template: Alembic's simple list as before, ending with the credit line", async () => {
+    const built = await build(siteFrontPage(files, null, facts));
+    expect(built.ok).toBe(true);
+    expect(built.frontPage).toBeUndefined();
+    expect(text(built.files.get("index.html"))).toMatch(/url=index\.md\.html/);
+    const page = text(built.files.get("index.md.html"));
+    expect(page).toContain("Made with Alembic");
+    expect(page).toContain("https://alembic.orz.how");
+  }, 60_000);
+
+  it("[FP.6] a front page orz-site refuses never stops the website: the simple list is built instead, and said", async () => {
+    const front = siteFrontPage(files, { template: "classic", blocks }, facts);
+    const bad = { ...front, index: { ...front.index!, data: { ...front.index!.data, updated: "yesterday" } } };
+    const built = await build(bad);
+    expect(built.ok).toBe(true);
+    expect(built.frontPage).toBe("fallback");
+    expect(text(built.files.get("index.html"))).toMatch(/url=index\.md\.html/);
+    expect(text(built.files.get("index.md.html"))).toContain("Made with Alembic");
   }, 60_000);
 });

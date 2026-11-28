@@ -2,7 +2,7 @@ import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, isOpenLicenseId, fileKind, isOnWebsite, isPage, profileFor, statusOf, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
-import { licenceLabelOf, unitOf } from "@alembic/package-ops";
+import { frontPageChangedSincePublish, licenceLabelOf, unitOf } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { blobsAt, courseRepo, textAtCommit } from "@/lib/course-v3";
@@ -84,12 +84,14 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const profile = profileFor(manifest);
   // What the last Publish put up about the course (its public settings): the title and details Discover, the course
   // page and the website show. Read apart, so a database without the column changes nothing here (undefined: unknown).
-  const { data: pubRow, error: pubErr } = await supabase.from("publish_runs").select("public_manifest").eq("package_id", packageId)
+  const { data: pubRow, error: pubErr } = await supabase.from("publish_runs").select("public_manifest, results").eq("package_id", packageId)
     .in("status", ["committed", "site-built", "site-failed"]).not("public_sha", "is", null)
     .order("committed_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const detailsChanged = !pubErr && pubRow ? detailsChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
   // A chapter renamed or moved since (owner 2026-11-27): the website's chapter list and Previous / Next follow at a Publish.
   const chaptersChanged = !pubErr && pubRow ? chaptersChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
+  // The front page chosen in Course options since (owner 2026-11-28): recorded with each run (results.frontPage).
+  const frontPageChanged = !pubErr && pubRow ? frontPageChangedSincePublish(manifest.options?.frontPage, (pubRow as { results: unknown }).results ?? null) : false;
 
   // Every file at the head and what was published (one tree listing; RC.24).
   const blobs = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
@@ -213,7 +215,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           Website: {site.kind === "live" ? <><a className="underline" href={site.url}>{site.url}</a>{site.note ? <> ({site.note})</> : null}
             {site.leftOut.length ? <details className="mt-1"><summary className="cursor-pointer text-muted">{site.leftOut.length} page{site.leftOut.length === 1 ? "" : "s"} couldn’t be built and {site.leftOut.length === 1 ? "is" : "are"} not on the website; open {site.leftOut.length === 1 ? "it" : "them"} to fix</summary>
               <ul className="mt-1 list-disc pl-5">{site.leftOut.map((p) => <li key={p}><Link prefetch={false} className="underline" href={docHref(packageId, p)}>{p}</Link></li>)}</ul></details> : null}
-            {site.settingsIgnored ? <p className="mt-1 text-muted">The course’s own website settings (orz-site.json) couldn’t be used, so the website was built with the standard settings.</p> : null}</>
+            {site.settingsIgnored ? <p className="mt-1 text-muted">The course’s own website settings (orz-site.json) couldn’t be used, so the website was built with the standard settings.</p> : null}
+            {site.frontPageFallback ? <p className="mt-1 text-muted" data-testid="front-page-fallback">The front page you chose couldn’t be made this time, so the website shows the simple list of chapters. Publish again to try once more.</p> : null}</>
             : site.kind === "failed" ? <>not updated — {site.error}{site.problems.length ? (
               <ul className="mt-1 list-disc pl-5" data-testid="site-problems">{site.problems.map((x) => <li key={x}>{x}</li>)}</ul>
             ) : null}</>
@@ -251,12 +254,12 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
           {canPublish ? (busy || saving
             ? <button type="button" disabled className="btn btn-ghost">{busy ? "Publishing…" : `Saving ${saving} change${saving === 1 ? "" : "s"}…`}</button>
             // Nothing a Publish would change (G9 critic 4): said on the button itself, the reason beside it.
-            : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged })
+            : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged, frontPageChanged })
             ? <button type="button" disabled className="btn btn-ghost" data-testid="publish-nothing">Nothing new to put up</button>
             : <SubmitButton pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
           <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
-            {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chaptersChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
+            {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chaptersChanged, frontPageChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
           </p>
           {toMark.length && !saving && lead ? (
             <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</button>

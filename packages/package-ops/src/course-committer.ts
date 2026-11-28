@@ -918,7 +918,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const denied = op.paths.find((p) => !canWritePath(role, p));
       if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
     } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
-      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : "only the owner or deputy changes the course's chapters and details" };
+      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : "only the owner or deputy changes the course's chapters and details" };
     }
     if (op.op === "setLicense" && store.upstreamLicences) {
       for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
