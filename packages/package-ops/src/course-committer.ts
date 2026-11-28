@@ -867,9 +867,13 @@ async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promi
   let chapter: ChapterSnapshot["chapter"] | undefined;
   let profile: ContentProfile;
   let was: StatusMap | undefined;
+  let place: ChapterSnapshot["place"];
   try {
     const m = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null"));
     chapter = m.units.find((c) => c.slug === slug);
+    const index = m.units.findIndex((c) => c.slug === slug);
+    // Where it was: the chapter before it (by name) and its index, so it can come back to its old place.
+    if (index >= 0) place = { after: index > 0 ? m.units[index - 1]!.slug : null, index };
     profile = profileFor(m); // the course's own type's parts (an unknown type: nothing to restore)
     was = m.status;
   } catch {
@@ -885,7 +889,7 @@ async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promi
     const s = was?.[p.path(slug)];
     if (s) status[p.path(slug)] = s;
   }
-  return { chapter, files, ...(Object.keys(status).length ? { status } : {}) };
+  return { chapter, files, ...(Object.keys(status).length ? { status } : {}), ...(place ? { place } : {}) };
 }
 
 /**

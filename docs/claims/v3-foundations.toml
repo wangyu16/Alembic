@@ -1026,3 +1026,14 @@ bound_to = [
   "packages/package-ops/src/course-ops.test.ts :: a removal names the title the person saw: a chapter renamed or replaced at that place meanwhile isn't removed",
   "packages/package-ops/src/course-ops.test.ts :: the last chapter may be removed (the type asks for none at least): the course is then empty",
 ]
+
+[[claim]]
+id = "CH.8"
+claim = "Bring it back puts a removed chapter at its old place: right after the chapter that was before it (by place name, read from the version before the removal), first if it was first, else at its old index clamped to the list, else (no record) at the end; History's line says where (\"as chapter 3\" / \"at the end: its old place is gone\")."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: right after the chapter that was before it, wherever that one is now",
+  "packages/package-ops/src/course-ops.test.ts :: it was first: first again",
+  "packages/package-ops/src/course-ops.test.ts :: the chapter before it removed meanwhile: its old index, clamped to the list",
+  "packages/package-ops/src/course-ops.test.ts :: no record of its place (an older snapshot): at the end, and the line says why",
+]

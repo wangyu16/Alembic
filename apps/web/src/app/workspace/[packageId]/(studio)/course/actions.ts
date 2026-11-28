@@ -277,7 +277,7 @@ export async function removeChapterAction(packageId: string, slug: string, nonce
 
 /**
  * Bring a removed chapter back (Removed chapters in the Chapters panel): from the course as it was just before that
- * removal, at the end of the list, its pages with their statuses. Keyed by the removal, so it is asked for once.
+ * removal, at its old place (after the chapter that was before it, else its old number), its pages with their statuses. Keyed by the removal, so it is asked for once.
  */
 export async function restoreRemovedChapterAction(packageId: string, removalId: string): Promise<void> {
   const { user, role } = await member(packageId);

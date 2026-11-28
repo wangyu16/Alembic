@@ -269,13 +269,14 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     id: "chapters", label: "Edit chapters",
     panel: (
       <div id="chapters" className="scroll-mt-20" data-testid="chapters-panel">
-        <h3 className="text-base font-medium">Chapters</h3>
-        <p className="mt-1 text-sm text-muted">Add chapters, rename them, put them in order or remove them. Each change is saved for everyone at once; the website follows at your next Publish.</p>
+        {/* No title of its own (owner 2026-11-27): the page's Chapters heading right above names it (aria-labelledby). */}
+        <p className="text-sm text-muted">Add chapters, rename them, put them in order or remove them. Each change is saved for everyone at once; the website follows at your next Publish.</p>
         {openChapters === "1" && message ? <p className="notice mt-2 text-sm" role="status" data-testid="chapters-message">{message}</p> : null}
         {chapterOutcome ? <p className={`mt-2 text-sm ${chapterOutcome.tone}`} role="status" data-testid="chapters-outcome">{chapterOutcome.text}</p> : null}
-        <ChapterList packageId={packageId} chapters={chapterRows} removed={removedList} nonce={randomUUID()} busy={chaptersBusy} />
-      <section id="add-chapters" className="mt-4 scroll-mt-20 border-t border-edge-soft pt-3" data-testid="add-chapters">
-        <h4 className="font-medium">Add chapters</h4>
+        {/* Add chapters first, then the chapters in order, then the removed ones (owner 2026-11-27). */}
+        <ChapterList packageId={packageId} chapters={chapterRows} removed={removedList} nonce={randomUUID()} busy={chaptersBusy}>
+      <section id="add-chapters" className="mt-3 scroll-mt-20" data-testid="add-chapters">
+        <h3 className="font-medium">Add chapters</h3>
         <form action={addChaptersAction.bind(null, packageId)} className="mt-2 space-y-3">
           <label className="block text-sm text-muted">
             Chapter titles, one per line (paste a whole table of contents if you like). They are added at the end; their pages start as drafts.
@@ -290,6 +291,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <SubmitButton className="btn btn-primary" pending="Adding…">Add</SubmitButton>
         </form>
       </section>
+        </ChapterList>
       </div>
     ),
   } : null;

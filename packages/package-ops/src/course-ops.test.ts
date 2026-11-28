@@ -140,7 +140,30 @@ describe("the overview's chapter controls (owner 2026-11-27): rename, move up/do
     });
     expect(back.ok && back.manifest.units.map((c) => c.slug)).toEqual(["atoms", "gases"]);
     expect(back.ok && back.manifest.status).toEqual({ "study-guide/atoms.md": "completed", "study-guide/gases.md": "completed", "slides/gases.slides.md": "withdrawn" });
-    expect(back.ok && back.summary).toBe("Brought back chapter “Gases” and its 5 pages (at the end)");
+    expect(back.ok && back.summary).toBe("Brought back chapter “Gases” at the end: its old place is gone (with its 5 pages)");
+  });
+  describe("bringing a chapter back puts it at its old place, by name first (CH.8)", () => {
+    const now = (slugs: string[]) => manifest(slugs.map((x) => ({ slug: x, title: x.toUpperCase() })));
+    const snap = (place?: { after: string | null; index: number }) => ({ snapshot: { chapter: { slug: "gases", title: "Gases" }, files: [], ...(place ? { place } : {}) } });
+    const back = (slugs: string[], place?: { after: string | null; index: number }) => {
+      const r = applyCourseOp(now(slugs), new Set(slugs.flatMap(parts)), { op: "restoreChapter", slug: "gases", fromCommit: "a".repeat(40) }, uid, snap(place));
+      return r.ok ? { order: r.manifest.units.map((c) => c.slug), summary: r.summary } : r.reason;
+    };
+    it("[CH.8] right after the chapter that was before it, wherever that one is now", () => {
+      // Was: atoms, bonds, gases, kinetics. Meanwhile kinetics moved first.
+      expect(back(["kinetics", "atoms", "bonds"], { after: "bonds", index: 2 })).toEqual({ order: ["kinetics", "atoms", "bonds", "gases"], summary: "Brought back chapter “Gases” as chapter 4" });
+      expect(back(["atoms", "bonds", "kinetics"], { after: "bonds", index: 2 })).toEqual({ order: ["atoms", "bonds", "gases", "kinetics"], summary: "Brought back chapter “Gases” as chapter 3" });
+    });
+    it("[CH.8] it was first: first again", () => {
+      expect(back(["atoms", "bonds"], { after: null, index: 0 })).toEqual({ order: ["gases", "atoms", "bonds"], summary: "Brought back chapter “Gases” as chapter 1" });
+    });
+    it("[CH.8] the chapter before it removed meanwhile: its old index, clamped to the list", () => {
+      expect(back(["atoms", "kinetics", "waves"], { after: "bonds", index: 2 })).toEqual({ order: ["atoms", "kinetics", "gases", "waves"], summary: "Brought back chapter “Gases” as chapter 3" });
+      expect(back(["atoms"], { after: "bonds", index: 4 })).toEqual({ order: ["atoms", "gases"], summary: "Brought back chapter “Gases” as chapter 2" });
+    });
+    it("[CH.8] no record of its place (an older snapshot): at the end, and the line says why", () => {
+      expect(back(["atoms", "bonds"])).toEqual({ order: ["atoms", "bonds", "gases"], summary: "Brought back chapter “Gases” at the end: its old place is gone" });
+    });
   });
   it("[CH.7] a removal names the title the person saw: a chapter renamed or replaced at that place meanwhile isn't removed", () => {
     expect(parseCourseOp({ op: "removeChapter", slug: "gases", was: " Gases " })).toEqual({ op: "removeChapter", slug: "gases", was: "Gases" });

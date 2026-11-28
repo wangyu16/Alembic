@@ -55,6 +55,11 @@ export interface ChapterSnapshot {
   files: Array<{ path: string; content: string }>;
   /** Its pages' statuses then (completed, off the website): they come back with them (SITE-TYPE-CONTRACT §7). */
   status?: Record<string, "completed" | "withdrawn">;
+  /**
+   * Its place then (owner 2026-11-27): the chapter just before it, by place name (null: it was first), and its index.
+   * It comes back right after that chapter if it is still there, else at its old index (clamped), else at the end.
+   */
+  place?: { after: string | null; index: number };
 }
 
 /**
@@ -442,7 +447,17 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         for (let n = 1; has(slug); n++) slug = n === 1 ? `${op.slug}-restored` : `${op.slug}-restored-${n}`;
         title = `${title} (restored)`;
       }
-      next = { ...m, units: [...m.units, { slug, title }] };
+      // Its old place, by name first (as moves): after the chapter that was before it; else its old index; else the end.
+      let at = m.units.length;
+      let where: string;
+      const pl = snap.place;
+      const k = pl?.after ? m.units.findIndex((c) => c.slug === pl.after) : -1;
+      if (pl && pl.after === null) at = 0;
+      else if (k >= 0) at = k + 1;
+      else if (pl && Number.isInteger(pl.index) && pl.index >= 0) at = Math.min(pl.index, m.units.length);
+      if (pl) where = `as chapter ${at + 1}`;
+      else where = "at the end: its old place is gone";
+      next = { ...m, units: [...m.units.slice(0, at), { slug, title }, ...m.units.slice(at)] };
       const restored: Array<{ path: string; status: "completed" | "withdrawn" | undefined }> = [];
       for (const f of snap.files) {
         const hit = profile.unitParts.find((p) => p.path(op.slug) === f.path);
@@ -453,7 +468,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       // Each page comes back with the status it had (completed, off the website), as a restored file does.
       const status = followFiles(m.status, { restored });
       if (status) next = { ...next, status };
-      summary = `Brought back chapter “${oneLine(title, 120)}”${restored.length ? ` and its ${restored.length === 1 ? "page" : `${restored.length} pages`}` : ""} (at the end)`;
+      summary = `Brought back chapter “${oneLine(title, 120)}” ${where}${restored.length ? ` (with its ${restored.length === 1 ? "page" : `${restored.length} pages`})` : ""}`;
       // A part it never had but the profile now requires is started, as for a new chapter.
       for (const p of profile.unitParts) {
         const path = p.path(slug);

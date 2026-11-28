@@ -177,18 +177,18 @@ export function ChapterList({ packageId, chapters, removed, nonce, busy, childre
     <div data-testid="manage-chapters">
       {children}
       {chapters.length ? (
-        <ol className="mt-2" aria-label="Chapters in order">
+        <ol className={children ? "mt-4 border-t border-edge-soft pt-2" : "mt-2"} aria-label="Chapters in order">
           {chapters.map((row, k) => (
             <Row key={row.slug} packageId={packageId} n={k + 1} row={row} prev={slugs[k - 1] ?? null} next={slugs[k + 1] ?? null}
               nonce={nonce} busy={busy} editing={editing === row.slug} setEditing={(on) => setEditing(on ? row.slug : null)}
               asking={asking === row.slug} setAsking={(on) => setAsking(on ? row.slug : null)} />
           ))}
         </ol>
-      ) : <p className="mt-2 text-sm text-muted">No chapters yet.</p>}
+      ) : <p className={`text-sm text-muted ${children ? "mt-4 border-t border-edge-soft pt-3" : "mt-2"}`}>No chapters yet.</p>}
       {removed.length ? (
         <section className="mt-4 border-t border-edge-soft pt-3 text-sm" aria-labelledby="removed-chapters" data-testid="removed-chapters">
-          <h4 id="removed-chapters" className="font-medium">Removed chapters</h4>
-          <p className="text-muted">Bring it back puts the chapter at the end of the list, with its pages as they were when it was removed.</p>
+          <h3 id="removed-chapters" className="font-medium">Removed chapters</h3>
+          <p className="text-muted">Bring it back puts the chapter back at its old place (after the chapter that was before it), with its pages as they were when it was removed.</p>
           <ul className="mt-2 space-y-1.5">
             {removed.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">

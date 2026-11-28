@@ -117,6 +117,6 @@ export function removalLines(i: {
   if (n) lines.push("If someone is writing in one of its pages right now, what they save afterwards isn’t lost: it waits in Needs you, with a way to bring the chapter back.");
   if (i.computer) lines.push(`The course is on ${i.computer} computer: when it is brought back, this chapter’s pages from there are left out (and named).`);
   if (i.only) lines.push("It is the course’s only chapter: the course has none until you add one.");
-  lines.push("You can bring it back afterwards: under Removed chapters in this panel, Bring it back puts it at the end of the list, with its pages as they are now.");
+  lines.push("You can bring it back afterwards: under Removed chapters in this panel, Bring it back puts it back at its old place, with its pages as they are now.");
   return lines;
 }

@@ -29,6 +29,8 @@ export type Tool = {
   id: ToolId;
   /** Its name: the button's accessible name and its tooltip. */
   label: string;
+  /** The panel is named by this element (e.g. the page heading right above it) instead of by `label`. */
+  labelledBy?: string;
   /** Said after the name, in the tooltip and to a screen reader (e.g. "on your computer now"); a dot marks the button. */
   state?: string;
   panel: ReactNode;
@@ -129,7 +131,7 @@ function useTools(tools: Tool[], initial: ToolId | null) {
       key={t.id}
       id={panelId(t.id)}
       hidden={open !== t.id}
-      aria-label={t.label}
+      {...(t.labelledBy ? { "aria-labelledby": t.labelledBy } : { "aria-label": t.label })}
       // Esc closes it, except while typing or choosing (a half-typed field stays as it is either way).
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) set(null, t.id); }}
       className="panel relative mt-4 min-w-0 p-4 pr-12"
@@ -168,11 +170,13 @@ export function CourseHead({ title, aside, below, tools, initial }: { title: Rea
 
 /** The Chapters heading, its Edit chapters button beside it and that panel under it. */
 export function ChaptersHead({ tool, initial, children }: { tool: Tool | null; initial: boolean; children?: ReactNode }) {
-  const { bar, panels } = useTools(tool ? [tool] : [], initial ? "chapters" : null);
+  // The panel has no title of its own: the heading right above names it (owner 2026-11-27).
+  const heading = useId();
+  const { bar, panels } = useTools(tool ? [{ ...tool, labelledBy: heading }] : [], initial ? "chapters" : null);
   return (
     <div className="mt-8" data-testid="chapters-head">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className="text-lg font-medium text-ink">Chapters</h2>
+        <h2 id={heading} className="text-lg font-medium text-ink">Chapters</h2>
         {tool ? <div className="-my-2 flex items-center">{bar}</div> : null}
         {children}
       </div>

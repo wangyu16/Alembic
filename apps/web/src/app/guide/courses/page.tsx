@@ -234,9 +234,9 @@ export default function CoursesPage() {
       <GuideSection heading="Adding, renaming, moving and removing chapters">
         <p>
           The owner and deputy see <strong>Edit chapters</strong> on the overview: the
-          pencil button beside the <strong>Chapters</strong> heading. It opens the{" "}
-          <strong>Chapters</strong> panel: every {UNIT} in the course’s order, each with
-          four buttons, and <strong>Add chapters</strong> under them. Each change is saved
+          pencil button beside the <strong>Chapters</strong> heading. It opens a panel
+          under the heading: <strong>Add chapters</strong> first, then every {UNIT} in the
+          course’s order, each with four buttons, then any removed {UNITS}. Each change is saved
           for everyone at once and takes a few seconds; while it goes in, the buttons wait
           and the list updates by itself. A line at the top of the panel then says what
           happened (for example <em>Moved “Gases” up to chapter 2</em>), or why nothing
@@ -278,8 +278,10 @@ export default function CoursesPage() {
         <p>
           <strong>Bringing a {UNIT} back.</strong> A removed {UNIT} is listed under{" "}
           <strong>Removed chapters</strong> in the same panel. <strong>Bring it back</strong>{" "}
-          puts it at the end of the list with its pages as they were when it was removed,
-          each completed or draft as it was; move it where you want it. Pictures its pages
+          puts it back at its old place, right after the {UNIT} that was before it (if
+          that one was removed too, at its old number; the panel says where, for example{" "}
+          <em>Brought back chapter “Gases” as chapter 3</em>), with its pages as they were
+          when it was removed, each completed or draft as it was. Pictures its pages
           used stay in the course’s assets all along. If someone was still writing in one
           of its pages, what they saved afterwards waits in <strong>Needs you</strong>,
           which also offers to bring the {UNIT} back.

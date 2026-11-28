@@ -57,7 +57,7 @@ describe("the confirmation before a removal says what happens to the pages (CH.3
       "2 other pages in its own folders stay in the course, listed under Course-wide files.",
       "The 1 picture its pages use stays among the course’s assets.",
       "If someone is writing in one of its pages right now, what they save afterwards isn’t lost: it waits in Needs you, with a way to bring the chapter back.",
-      "You can bring it back afterwards: under Removed chapters in this panel, Bring it back puts it at the end of the list, with its pages as they are now.",
+      "You can bring it back afterwards: under Removed chapters in this panel, Bring it back puts it back at its old place, with its pages as they are now.",
     ]);
     const quiet = removalLines({ pages: pages.slice(1), onWebsite: new Set(), privatePages: new Set(), others: 0, pictures: 0, computer: "Ana’s", only: true });
     expect(quiet).toContain("None of them is on the website.");
@@ -104,6 +104,13 @@ describe("the wiring (CH.5, CH.6)", () => {
     expect(list).toMatch(/name="was" value=\{row\.title\}/);
     expect(actions).toMatch(/op: "removeChapter", slug, \.\.\.\(was \? \{ was \} : \{\}\)/);
     expect(list).toMatch(/disabled=\{busy \|\| !prev\}/);
+    // [owner 2026-11-27] Add chapters first, then the chapters, then the removed ones; no title of its own, named by the page heading.
+    const body = list.slice(list.indexOf("export function ChapterList"));
+    expect(body.indexOf("{children}")).toBeLessThan(body.indexOf("<ol"));
+    expect(body.indexOf("<ol")).toBeLessThan(body.indexOf("removed-chapters"));
+    expect(page).toMatch(/<ChapterList [^>]*>\s*<section id="add-chapters"/);
+    expect(page).not.toMatch(/>Chapters<\/h3>/);
+    expect(course("course-tools.tsx")).toMatch(/labelledBy: heading/);
     expect(list).toMatch(/disabled=\{busy \|\| !next\}/);
   });
 });
