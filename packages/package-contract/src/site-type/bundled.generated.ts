@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.2",
+      "version": "1.0.0-dev.3",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -185,6 +185,12 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "max": 2000
         },
         {
+          "id": "subtitle",
+          "label": "Course number",
+          "type": "line",
+          "max": 120
+        },
+        {
           "id": "audience",
           "label": "Who it's for",
           "type": "line",
@@ -201,6 +207,12 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "label": "Level",
           "type": "line",
           "max": 100
+        },
+        {
+          "id": "term",
+          "label": "Term",
+          "type": "line",
+          "max": 120
         }
       ],
       "licences": {
@@ -316,11 +328,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.7",
-      "commit": "5f4ee03afd3ff0dde451f6e4bf12c6314919276f",
-      "version": "1.0.0-dev.2",
-      "copiedAt": "2026-11-18T03:27:37.226Z",
-      "checksum": "b6800a4dd19f36c01470d7d661ec325de43d80e36cb9dbedf5013eedf60cf855"
+      "tag": "v1.0.9",
+      "commit": "4067ee3",
+      "version": "1.0.0-dev.3",
+      "copiedAt": "2026-11-28T22:04:57.165Z",
+      "checksum": "eb5cb3aa68ed6f48fbbe11b0344da4eaf9156e010ae48fd323988f16aa552cd6"
     }
   }
 };
