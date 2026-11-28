@@ -1,7 +1,7 @@
 {
   "schema": "alembic.site-type/1",
   "type": "oer-course",
-  "version": "1.0.0-dev.2",
+  "version": "1.0.0-dev.3",
   "names": { "site": "course", "unit": "chapter", "units": "chapters" },
   "units": { "first": "Introduction" },
   "documents": [
@@ -55,9 +55,11 @@
   "records": { "private": "private/coursewerk", "public": "provenance/coursewerk" },
   "details": [
     { "id": "description", "label": "Description", "type": "text", "max": 2000 },
+    { "id": "subtitle", "label": "Course number", "type": "line", "max": 120 },
     { "id": "audience", "label": "Who it's for", "type": "line", "max": 200 },
     { "id": "subject", "label": "Subject", "type": "line", "max": 100 },
-    { "id": "level", "label": "Level", "type": "line", "max": 100 }
+    { "id": "level", "label": "Level", "type": "line", "max": 100 },
+    { "id": "term", "label": "Term", "type": "line", "max": 120 }
   ],
   "licences": {
     "choices": [
