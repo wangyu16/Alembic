@@ -125,7 +125,7 @@ describe("handleMessages", () => {
     const d = deps();
     const r = await handleMessages(req(ok), d);
     expect(r.status).toBe(200);
-    expect(d.recordUsage).toHaveBeenCalledWith(d.job, "msg_1", "claude-haiku-5-5", expect.objectContaining({ input_tokens: 1000 }), expect.closeTo(0.0002, 8), expect.closeTo(0.02, 6));
+    expect(d.recordUsage).toHaveBeenCalledWith(d.job, "msg_1", "claude-haiku-5-5", expect.objectContaining({ input_tokens: 1000 }), expect.closeTo(0.0002, 8), expect.closeTo(0.02, 6), false);
     expect(d.capture).toHaveBeenCalledWith(d.job, "msg_1", expect.closeTo(0.02, 6));
     const failing = deps({ capture: vi.fn(async () => { throw new Error("db down"); }) });
     expect((await handleMessages(req(ok), failing)).status).toBe(200);
@@ -195,7 +195,7 @@ describe("review round 3", () => {
     const broken = () => new Response(new ReadableStream({ start(c) { c.error(new Error("reset")); } }));
     const d = deps({ upstream: vi.fn(async () => (++n === 1 ? broken() : new Response(JSON.stringify({ id: "msg_ok", usage: { input_tokens: 1, output_tokens: 1 } })))) });
     await expect(handleMessages(req(ok), d)).rejects.toThrow();
-    expect(d.recordUsage).toHaveBeenCalledWith(d.job, expect.stringMatching(/^call_/), "claude-haiku-5-5", expect.objectContaining({ output_tokens: 100 }), expect.any(Number), expect.any(Number));
+    expect(d.recordUsage).toHaveBeenCalledWith(d.job, expect.stringMatching(/^call_/), "claude-haiku-5-5", expect.objectContaining({ output_tokens: 100 }), expect.any(Number), expect.any(Number), true);
     expect((await handleMessages(req(ok), d)).status).toBe(200); // not stuck at 429
   });
 });

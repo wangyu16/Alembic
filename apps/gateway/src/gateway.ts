@@ -12,6 +12,21 @@
  * 5. usage (Anthropic's own fields; an estimate if a stream ends early) is
  *    written durably, then charged to the job (ledger_capture by message id),
  *    also when the caller disconnects. A failed charge is retried later.
+ *    A caller that stops a streamed reply (G-1, owner 2026-11-30): the call
+ *    is cancelled upstream at once (nothing more is read or passed on), then
+ *    charged once: the input exactly as message_start gave it, the output as
+ *    an estimate of what was generated (everything read counts, passed on or
+ *    not): the text read counted by Anthropic's own count_tokens (never below
+ *    ASCII/3 + other bytes); without that count in 3 s, every ASCII character
+ *    a token and other text its UTF-8 bytes (audit B-M1); at least one token
+ *    per delta, thinking at least its time × 250 tokens/s
+ *    (its text may be summarised or hidden); +20 % and +32 tokens; never
+ *    above max_tokens. Final usage already seen: charged exactly. Stopped
+ *    before message_start: it reads on (passing nothing) until it comes, up
+ *    to 3 s. Any other early end keeps the max_tokens rule (review r4 M3).
+ *    Estimates are recorded as such (gateway_usage.estimated). The job's
+ *    next call, arriving while a finished call's usage is being written,
+ *    waits for it (up to 5 s) instead of getting 429.
  *    If the usage itself can't be written (a few quick tries), the job stays
  *    locked: its further calls are refused until a background retry writes
  *    it (fail closed, ledger G8 M1). Before the first retry the numbers are
@@ -21,10 +36,14 @@
  */
 import { createHash } from "node:crypto";
 import { costUsd, knownModel, worstInputRate, worstOutputRate, type Usage } from "./pricing";
-import { chargeableUsage, StreamUsage } from "./usage";
+import { chargeableUsage, stoppedOutputTokens, StreamUsage } from "./usage";
 
 /** A call's usage that couldn't be written yet (numbers only). */
-export interface UnrecordedUsage { jobId: string; callId: string; model: string; usage: Usage; usd: number; credits: number }
+export interface UnrecordedUsage {
+  jobId: string; callId: string; model: string; usage: Usage; usd: number; credits: number;
+  /** G-1: the usage is the gateway's estimate, not Anthropic's report (absent: reported). */
+  estimated?: boolean;
+}
 
 /** Durable note of unrecorded usage (journal.ts): `add` before the first retry, `done` once written. */
 export interface UsageJournal {
@@ -34,8 +53,11 @@ export interface UsageJournal {
 
 export interface GatewayDeps {
   checkKey(hash: string): Promise<{ jobId: string; models: string[]; remaining: number } | null>;
-  /** Record a call's usage (numbers only) before charging; returns false if it was already recorded. */
-  recordUsage(jobId: string, callId: string, model: string, usage: Usage, usd: number, credits: number): Promise<boolean>;
+  /**
+   * Record a call's usage (numbers only) before charging; returns false if it was already recorded. `estimated`: the
+   * gateway's estimate (a stopped or broken call, G-1), not Anthropic's report.
+   */
+  recordUsage(jobId: string, callId: string, model: string, usage: Usage, usd: number, credits: number, estimated: boolean): Promise<boolean>;
   /** Charge credits to the job (idempotent per call id) and mark the usage captured. */
   capture(jobId: string, callId: string, credits: number): Promise<void>;
   /** USD per credit now. */
@@ -52,12 +74,29 @@ export interface GatewayDeps {
   /** After the quick tries fail: how often the background retry runs (default 30 s). */
   pendingRetryMs?: number;
   journal?: UsageJournal;
+  /** A clock in milliseconds, for the thinking-time bound (G-1; default performance.now). */
+  now?(): number;
+  /** G-1 waits, for tests: MESSAGE_START_WAIT_MS and STOP_SETTLE_WAIT_MS by default. */
+  messageStartWaitMs?: number;
+  settleWaitMs?: number;
+  countWaitMs?: number;
+  recordTimeoutMs?: number;
 }
 
 /** Credits for a cost, rounded UP to the ledger's 4 decimals (a float's last-digit noise doesn't add a step). */
 export const creditsFor = (usd: number, perCredit: number) => Math.ceil((usd / perCredit) * 10_000 - 1e-6) / 10_000;
 
 export const MAX_TOKENS_CAP = 32_000;
+/** The upstream call's time limit. */
+const UPSTREAM_TIMEOUT_MS = 10 * 60_000;
+/** G-1: a call stopped before message_start reads on (passing nothing) this long for its exact input. */
+export const MESSAGE_START_WAIT_MS = 3_000;
+/** G-1: the job's next call waits this long for a finished call's usage to be written before it is refused. */
+export const STOP_SETTLE_WAIT_MS = 5_000;
+/** G-1: how long a stopped call waits for Anthropic's count of the text it read (then the per-character bound). */
+export const STOP_COUNT_WAIT_MS = 3_000;
+/** A usage write that takes longer than this counts as failed (journaled, retried; audit B-L1). */
+export const RECORD_TIMEOUT_MS = 10_000;
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 /** Request fields that pass through. Anything else (speed, service_tier, inference_geo, container, mcp_servers, fallbacks, …) is refused. */
@@ -86,6 +125,11 @@ const inFlight = new Set<string>();
  * spend past its hold on calls nobody recorded, and a background retry writes the usage, then frees it.
  */
 const unrecorded = new Map<string, number>();
+/**
+ * Stream calls that have ended (finished, stopped or broken) and are writing their usage, per job (G-1): resolves
+ * once the usage is written (lock released) or its quick tries failed (job kept locked, G8 M1).
+ */
+const settling = new Map<string, Promise<void>>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -96,7 +140,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function settleUsage(deps: GatewayDeps, e: UnrecordedUsage, release: () => void, journaled = false): Promise<void> {
   const { jobId, callId } = e;
   const recordAndCapture = async () => {
-    if (!(await deps.recordUsage(jobId, callId, e.model, e.usage, e.usd, e.credits))) return; // already written (a replay)
+    // A write that hangs (a stuck connection) counts as failed, so it is journaled before anything else (audit B-L1);
+    // a late success is harmless: the row is unique per call and the charge is skipped when it is already there.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hung = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("usage write timed out")), deps.recordTimeoutMs ?? RECORD_TIMEOUT_MS); });
+    try { await Promise.race([recordOnce(), hung]); } finally { clearTimeout(timer); }
+  };
+  const recordOnce = async () => {
+    if (!(await deps.recordUsage(jobId, callId, e.model, e.usage, e.usd, e.credits, e.estimated === true))) return; // already written (a replay)
     try { await deps.capture(jobId, callId, e.credits); } catch (err) {
       deps.log?.(`charge pending for job ${jobId}: ${(err as Error).message}`); // the worker retries recorded, uncaptured usage
     }
@@ -235,6 +286,14 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
   const unknownBeta = betas.find((b) => !ALLOWED_BETAS.has(b));
   if (unknownBeta) return json(400, `beta feature ${unknownBeta.slice(0, 80)} is not available through the gateway`);
 
+  // The job's last call has ended and its usage is being written (a Stop, then the next call at once, G-1): wait for
+  // it, briefly, rather than refuse. A call still streaming isn't settling: the next one gets 429 at once.
+  const pendingSettle = settling.get(key.jobId);
+  if (pendingSettle && inFlight.has(key.jobId)) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([pendingSettle, new Promise((r) => { timer = setTimeout(r, deps.settleWaitMs ?? STOP_SETTLE_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
   if (unrecorded.has(key.jobId)) return json(503, "this job's last call isn't recorded yet; it can continue once it is");
   // Lock the job first, then read the body and re-check the credit under the lock (review r2 H1).
   if (inFlight.has(key.jobId)) return json(429, "this job already has a call in progress");
@@ -286,16 +345,19 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
   }
 
   async function forward(outBody: string, parsed: Record<string, unknown>, model: string, perCredit: number, worst: Usage): Promise<Response> {
-  const charge = async (usage: Usage, callId: string) => {
+  const charge = async (usage: Usage, callId: string, estimated: boolean) => {
     const usd = costUsd(model, usage);
     // Write the usage first, then charge it (settleUsage); a failed charge stays recorded for the worker's retry.
-    await settleUsage(deps, { jobId, callId, model, usage, usd, credits: creditsFor(usd, perCredit) }, release);
+    await settleUsage(deps, { jobId, callId, model, usage, usd, credits: creditsFor(usd, perCredit), estimated }, release);
   };
   const fallbackId = `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
+  // G-1: a Stop aborts the upstream call (with the time limit, whichever comes first).
+  const upstreamAbort = new AbortController();
   let up: Response;
   try {
-    up = await deps.upstream(outBody, { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(betas.length ? { "anthropic-beta": betas.join(",") } : {}) }, AbortSignal.timeout(10 * 60_000));
+    up = await deps.upstream(outBody, { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(betas.length ? { "anthropic-beta": betas.join(",") } : {}) },
+      AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]));
   } catch (e) {
     release();
     throw e;
@@ -306,46 +368,124 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
   }
 
   if (parsed["stream"] === true) {
+    const now = deps.now ?? (() => performance.now());
+    const maxTokens = worst.output_tokens ?? MAX_TOKENS_CAP;
     const reader = up.body.getReader();
-    const meter = new StreamUsage();
+    const meter = new StreamUsage(now);
     const dec = new TextDecoder();
-    let clientGone = false;
-    const out = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            meter.push(dec.decode(value, { stream: true }));
-            if (!clientGone) {
-              try { controller.enqueue(value); } catch { clientGone = true; } // keep reading upstream to learn the final usage
-            }
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let clientGone = false; // nothing more is passed on
+    let stopped = false; // the client stopped the call before it ended: charged by the G-1 rule
+    let charged: Promise<void> | undefined;
+    let startWait: ReturnType<typeof setTimeout> | undefined;
+    let stopAt: number | null = null;
+    // A stopped call's visible output counted by Anthropic's own count (free) when it can be had in time; else every
+    // ASCII character a token (audit 2026-11-30 B-M1: dense ASCII is below 3 characters a token).
+    const countStopped = async (u: Usage, at: number): Promise<Usage> => {
+      const text = meter.seenText();
+      let counted: number | null = null;
+      if (text && deps.countTokens) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        counted = await Promise.race([
+          deps.countTokens(JSON.stringify({ model, messages: [{ role: "user", content: text }] })).catch(() => null),
+          new Promise<null>((r) => { timer = setTimeout(() => r(null), deps.countWaitMs ?? STOP_COUNT_WAIT_MS); }),
+        ]);
+        clearTimeout(timer);
+      } else if (text === "") counted = 0;
+      return { ...u, output_tokens: stoppedOutputTokens(meter, at, maxTokens, typeof counted === "number" && counted >= 0 ? counted : null) };
+    };
+    // While this call's usage is being written, the job's next call waits for it instead of getting 429 (G-1).
+    let ended!: () => void;
+    const endedP = new Promise<void>((r) => { ended = r; });
+    void endedP.then(() => { if (settling.get(jobId) === endedP) settling.delete(jobId); });
+    const markEnding = () => { settling.set(jobId, endedP); };
+    // Stop reading and abort the call upstream. The read loop then ends at once (a cancelled reader's reads are done)
+    // and charges: a chunk already read is counted before the numbers are taken.
+    const stopUpstream = () => { upstreamAbort.abort(); void reader.cancel().catch(() => {}); };
+
+    // Charge once (G-1): the first caller (the loop's end, normally after a Stop) takes the numbers; any later call
+    // returns the same promise, so a Stop racing the end, a second Stop or a late one never charges twice.
+    const finish = (): Promise<void> => {
+      if (charged) return charged;
+      clearTimeout(startWait);
+      req.signal.removeEventListener("abort", onCancel);
+      markEnding();
+      let usage: Usage;
+      let estimated = true;
+      if (meter.sawFinalUsage) {
+        usage = meter.usage; // Anthropic's own count, also when stopped after it arrived
+        estimated = false;
+      } else if (stopped && meter.sawMessageStart) {
+        // Stopped: exact input, the output generated so far with the margin (counted below, before charging).
+        usage = { ...meter.usage, output_tokens: stoppedOutputTokens(meter, now(), maxTokens) };
+        stopAt = now();
+      } else {
+        // Any other end with no final usage (reset, abort, a Stop with no message_start): all of max_tokens (review r4 M3).
+        const u = chargeableUsage(meter);
+        usage = { ...u, output_tokens: Math.max(u.output_tokens ?? 0, maxTokens) };
+      }
+      charged = (stopAt !== null ? countStopped(usage, stopAt) : Promise.resolve(usage))
+        .then((u) => charge(u, meter.messageId ?? fallbackId, estimated))
+        .catch((e) => { deps.log?.(`usage settle failed for job ${jobId}: ${(e as Error).message}`); })
+        .finally(ended);
+      return charged;
+    };
+
+    const onCancel = () => {
+      if (clientGone) return;
+      clientGone = true;
+      if (charged) return; // the stream had already ended: its charge stands
+      stopped = true;
+      markEnding();
+      // The exact input comes with message_start: if it hasn't come yet, read on (passing nothing) until it does,
+      // up to MESSAGE_START_WAIT_MS; then stop regardless (charged by the max_tokens rule).
+      if (meter.sawMessageStart) stopUpstream();
+      else startWait = setTimeout(stopUpstream, deps.messageStartWaitMs ?? MESSAGE_START_WAIT_MS);
+    };
+
+    const pump = async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          meter.push(dec.decode(value, { stream: true })); // everything read counts, passed on or not (G-1)
+          if (clientGone) {
+            if (stopped && meter.sawMessageStart) stopUpstream(); // a Stop waiting for message_start: it has come
+            continue;
           }
-        } catch (e) {
-          deps.log?.(`upstream stream ended early: ${(e as Error).message}`);
-        } finally {
-          // No final usage (reset, abort): charge all of max_tokens, as the non-stream path does (review r4 M3).
-          await charge(meter.sawFinalUsage ? meter.usage : { ...chargeableUsage(meter), output_tokens: Math.max(chargeableUsage(meter).output_tokens ?? 0, worst.output_tokens ?? 0) }, meter.messageId ?? fallbackId);
-          if (!clientGone) try { controller.close(); } catch { /* already closed */ }
+          try { controller.enqueue(value); } catch { onCancel(); }
         }
-      },
-      cancel() { clientGone = true; },
+      } catch (e) {
+        if (!stopped) deps.log?.(`upstream stream ended early: ${(e as Error).message}`);
+      } finally {
+        await finish();
+        if (!clientGone) try { controller.close(); } catch { /* already closed */ }
+      }
+    };
+
+    const out = new ReadableStream<Uint8Array>({
+      start(c) { controller = c; void pump(); },
+      // The client stopped (index.ts cancels the body when its connection closes).
+      cancel() { onCancel(); },
     });
+    // A close before the body is read (index.ts aborts the request's signal) is a Stop too.
+    if (req.signal.aborted) onCancel(); else req.signal.addEventListener("abort", onCancel, { once: true });
     return new Response(out, { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
   }
 
+  // Not streamed: the answer is read whole, whatever the client does (aborting it would hide output already made).
   let text: string;
   try {
     text = await up.text();
   } catch (e) {
     // The answer couldn't be read (reset, timeout): charge the conservative estimate; the lock is released (review r3 M).
-    await charge(worst, fallbackId);
+    await charge(worst, fallbackId, true);
     throw e;
   }
-  let usage: Usage = {};
+  let usage: Usage | null = null;
   let id = fallbackId;
-  try { const r = JSON.parse(text) as { id?: string; usage?: Usage }; usage = r.usage ?? {}; id = r.id ?? id; } catch { /* not JSON: nothing to charge */ }
-  await charge(usage, id);
+  try { const r = JSON.parse(text) as { id?: string; usage?: Usage }; usage = r.usage ?? null; id = r.id ?? id; } catch { /* not JSON: nothing to charge */ }
+  await charge(usage ?? {}, id, usage === null); // no usage in the answer: recorded as zero, and not as Anthropic's count
   return new Response(text, { status: up.status, headers: { "content-type": "application/json" } });
 }
 }

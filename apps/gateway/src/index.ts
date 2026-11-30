@@ -27,10 +27,11 @@ const deps: GatewayDeps = {
     const r = rows[0];
     return r ? { jobId: r["job_id"] as string, models: r["models"] as string[], remaining: Number(r["remaining"]) } : null;
   },
-  async recordUsage(jobId, callId, model, usage, usd, credits) {
+  async recordUsage(jobId, callId, model, usage, usd, credits, estimated) {
+    // `estimated` (G-1, migration 0108): the gateway's estimate for a stopped or broken call, not Anthropic's count.
     const rows = await sql.unsafe(
-      `insert into public.gateway_usage (job_id, call_id, model, usage, usd, credits) values ($1, $2, $3, $4::text::jsonb, $5, $6)
-       on conflict do nothing returning 1`, [jobId, callId, model, JSON.stringify(usage), usd, credits]);
+      `insert into public.gateway_usage (job_id, call_id, model, usage, usd, credits, estimated) values ($1, $2, $3, $4::text::jsonb, $5, $6, $7)
+       on conflict do nothing returning 1`, [jobId, callId, model, JSON.stringify(usage), usd, credits, estimated]);
     return rows.length > 0;
   },
   async capture(jobId, callId, credits) {
@@ -76,17 +77,32 @@ createServer(async (req, res) => {
     if (req.method !== "POST" || path !== "/v1/messages") { res.writeHead(404).end(); return; }
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
-    const request = new Request("http://gateway/v1/messages", { method: "POST", headers, body: Readable.toWeb(req) as ReadableStream, duplex: "half" } as RequestInit);
+    // The client going away is a Stop (G-1): before the answer starts, through the request's signal; after, by
+    // cancelling the answer's body.
+    const clientClosed = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let gone = false;
+    res.on("close", () => {
+      if (res.writableEnded) return;
+      gone = true;
+      clientClosed.abort();
+      void reader?.cancel().catch(() => {});
+    });
+    const request = new Request("http://gateway/v1/messages", { method: "POST", headers, body: Readable.toWeb(req) as ReadableStream, duplex: "half", signal: clientClosed.signal } as RequestInit);
     const out = await handleMessages(request, deps);
+    if (gone) { void out.body?.cancel().catch(() => {}); return; }
     res.writeHead(out.status, Object.fromEntries(out.headers));
     if (!out.body) { res.end(); return; }
-    const reader = out.body.getReader();
-    let gone = false;
-    res.on("close", () => { if (!res.writableEnded) { gone = true; void reader.cancel().catch(() => {}); } });
+    reader = out.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done || gone) break;
-      if (!res.write(value)) await new Promise((r) => res.once("drain", r)); // backpressure
+      // Backpressure; a client that stops reading without closing is let go after a minute (audit B-L2): the call is
+      // then charged by the Stop rule like any other.
+      if (!res.write(value)) {
+        const drained = await new Promise<boolean>((r) => { const t = setTimeout(() => r(false), 60_000); res.once("drain", () => { clearTimeout(t); r(true); }); });
+        if (!drained) { gone = true; void reader.cancel().catch(() => {}); res.destroy(); break; }
+      }
     }
     if (!gone) res.end();
   } catch (e) {

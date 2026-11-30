@@ -6,7 +6,9 @@
  * through the same record + charge path: idempotent, as gateway_usage is
  * unique per (job_id, call_id) and a row already there is never charged again
  * by the replay (the worker's gateway_capture_pending charges it).
- * Numbers only, never prompts.
+ * Numbers only, never prompts. Each line carries `estimated` (G-1); a line
+ * written before it existed reads as an estimate only if its call id is the
+ * gateway's own fallback (`call_…`: no message id, so no reported usage).
  */
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
@@ -34,7 +36,7 @@ export function fileJournal(path: string): UsageJournal & { pending(): Unrecorde
         if (typeof o.jobId !== "string" || typeof o.callId !== "string") continue;
         if (o.op === "done") { open.delete(keyOf(o)); continue; }
         const { op: _op, ...e } = o;
-        open.set(keyOf(e), e);
+        open.set(keyOf(e), { ...e, estimated: typeof e.estimated === "boolean" ? e.estimated : e.callId.startsWith("call_") });
       }
       const rest = [...open.values()];
       writeFileSync(path + ".tmp", rest.map((e) => JSON.stringify({ op: "add", ...e }) + "\n").join(""), { mode: 0o600 });
