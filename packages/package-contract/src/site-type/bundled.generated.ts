@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.3",
+      "version": "1.0.0-dev.4",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -305,6 +305,21 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "size": "large",
           "who": "lead",
           "offer": true
+        },
+        {
+          "id": "quick-check",
+          "title": "Quick check (publishable now)",
+          "summary": "Checks the course quickly so it can go to students now: copyright to settle, files in order, and a quick read for obvious slips. Copyright items come to you as questions; nothing stops you publishing.",
+          "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). Run the light check level for this job (gate.mjs --level light); starting this changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md. Then, in this order:\n1. Index (inside the one units session the job steps describe), then run: node assistant/scripts/coursewerk.mjs status --root work.\n2. Fix what is yours and mechanical: study-guide sections without block ids (node assistant/scripts/block_ids.mjs --root work --mint), a stale ATTRIBUTION.md (node assistant/scripts/generate_attribution.mjs --root work), slides whose formulas differ from their study-guide blocks (recopy them), placeholder or starter text you wrote. Change no sentence's meaning.\n3. Read a sample for obvious slips: node assistant/scripts/verify.mjs glance --root work.\n4. Run the light check and write its report: node assistant/scripts/gate.mjs --root work --level light --report.\n5. Finish as the job steps say (the export hands the copyright items and the quick read's notes to the instructor as questions).\n\nIn your last message, start with the report's headline (private/coursewerk/checks/LATEST.md), then what you fixed, the copyright items waiting for the instructor, and what the thorough check still owes. Never run a command in the background, and never end your turn while one is running.",
+          "size": "small"
+        },
+        {
+          "id": "thorough-check",
+          "title": "Thorough check",
+          "summary": "Checks every fact against its sources, reviews the text blind and checks the plans' approvals: the full verification. It takes longer and costs more than the quick check.",
+          "instruction": "The instructor started this from Alembic: \"Thorough check\", with the Coursewerk release in assistant/ (assistant/VERSION). Run the thorough check level for this job (gate.mjs --level thorough); starting this changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md, and work as assistant/PROCEDURE.md's work loop says: index, run the gate at the thorough level, run the verification tools on what it routes to you (verify.mjs semi, absolutes, knowledge, alignment, and condense for slides that cite their study-guide blocks), fix what is yours, and run the gate again until a run raises nothing new for you or the job's budget is spent. Then write the report: node assistant/scripts/gate.mjs --root work --level thorough --report, and finish as the job steps say.\n\nIn your last message, start with the report's headline (private/coursewerk/checks/LATEST.md), then what you verified and fixed, what still blocks each chapter, and what waits for the instructor. Never run a command in the background, and never end your turn while one is running.",
+          "size": "large",
+          "who": "lead"
         }
       ]
     },
@@ -328,11 +343,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.0.9",
-      "commit": "4067ee3",
-      "version": "1.0.0-dev.3",
-      "copiedAt": "2026-11-28T22:04:57.165Z",
-      "checksum": "eb5cb3aa68ed6f48fbbe11b0344da4eaf9156e010ae48fd323988f16aa552cd6"
+      "tag": "v1.1.0",
+      "commit": "57f99e0",
+      "version": "1.0.0-dev.4",
+      "copiedAt": "2026-11-30T21:18:43.710Z",
+      "checksum": "64ea967006e6d35b6194f74503d37ffa3717a3c152c7a2c01f1207196ea1787d"
     }
   }
 };
