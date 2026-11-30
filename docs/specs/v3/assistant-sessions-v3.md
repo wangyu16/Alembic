@@ -1,14 +1,18 @@
 # Assistant sessions (conversations with the course assistant): design note
 
-**Status:** draft 1, 2026-11-29, for the owner. A design only: no code, migration or deploy. Owner-approved direction
-(2026-11-29): the assistant should feel like working with Claude Code or Codex in a folder on your own computer. It
-is conversational, its replies stream, its steps are visible, a follow-up continues the same conversation, you can
-stop and redirect it, its changes show as they happen, and there is no setup on every request. Owner decisions taken
-in: a kept change needs an explicit **Keep changes** click (or **Discard**); everything kept goes through the normal
-write path and is undoable from History; credits are shown per reply.
+**Status:** draft 2, 2026-11-29. Draft 1 (same day, `bf4a9ceb`) went to the owner; the owner approved the direction,
+the mock-up and all ten recommended answers (§13), and asked for phase 0. Draft 2 records the answers, adds the
+phase 0 spike's results (§14, run locally on a Mac against a stub, see there for what that covers and what it does
+not), and adjusts the design where the spike disagreed (§14.3). Still a design only: no code, migration or deploy.
+
+Owner-approved direction (2026-11-29): the assistant should feel like working with Claude Code or Codex in a folder
+on your own computer. It is conversational, its replies stream, its steps are visible, a follow-up continues the same
+conversation, you can stop and redirect it, its changes show as they happen, and there is no setup on every request.
+Owner decisions taken in: a kept change needs an explicit **Keep changes** click (or **Discard**); everything kept
+goes through the normal write path and is undoable from History; credits are shown per reply.
 
 Clickable mock-up (scripted, no backend): `output/assistant-sessions-mockup/index.html` in the family root, served
-on agentPortal as "Assistant sessions — design mock-up".
+on agentPortal as "Assistant sessions — design mock-up". **Approved by the owner, 2026-11-29.**
 
 Builds on [agent-runtime-v3.md](agent-runtime-v3.md) (the job model, §16–§23), [queue-and-jobs-v3.md](queue-and-jobs-v3.md),
 [write-path-v3.md](write-path-v3.md), [history-v3.md](history-v3.md), [workspace-ui-v3.md](workspace-ui-v3.md) §5,
@@ -70,26 +74,30 @@ assistant state, one per course, which carries the `paused:owner` and `paused:ha
 | **resting** | instabox cooldown (0089 rules unchanged) | Not reachable | Nothing; the clocks wait |
 | **ended** | **End conversation**; idle for N minutes; the warm limit is reached; the person loses edit rights; course handed out | Freed. Processes and home removed. | Hold released |
 
-- **Idle window.** **N = 10 minutes** after the last turn ends, and **2 minutes when someone is waiting** for the
-  box. Shown in the panel: "Stays ready while open, and 10 minutes after your last message".
+- **Idle window (owner, Q1, with the warm limit below).** **N = 10 minutes** after the last turn ends, and
+  **2 minutes when someone is waiting** for the box. Shown in the panel: "Stays ready while open, and 10 minutes after your last message".
 - **Warm limit.** **2 hours** in all; **60 minutes when someone is waiting**. At the limit, the turn in progress
   finishes first.
-- **Pre-warm.** When the panel opens, warm-up starts while the person types, so the cold start (§4) is hidden. It
-  costs no credit, because nothing calls the AI. If the person closes the panel without sending anything, the
-  conversation ends after 2 minutes.
+- **Pre-warm (owner, Q9: yes).** When the panel opens, warm-up starts while the person types, so the cold start (§4)
+  is hidden. Warm-up includes **starting the harness process** itself: it waits silently on stdin (phase 0: it prints
+  nothing until the first message) and has finished its own start by the time the person sends, which saves
+  1.3–2.3 s on the first reply (§14.2). It costs no credit, because nothing calls the AI. If the person closes the
+  panel without sending anything, the conversation ends after 2 minutes.
 - **One conversation per box** while production has one shared instabox machine, which accepts O22 only with one
   job at a time. Later, with per-course boxes (hosting plan, "Later"), one box per course gives each course its own
   conversation and the busy state disappears. A **course** still has one live conversation at a time: the
-  existing unique index. A second editor of the same course sees "Ana is talking with the assistant on this course"
-  and can read along (see open question Q6).
+  existing unique index. A second editor of the same course sees "Ana is talking with the assistant on this course",
+  and nothing of the conversation itself (owner, Q6: a conversation is visible only to the person who started it;
+  §7.1).
 - **Busy state (mock-up: Mock-up controls → "Another course is using the assistant").** The panel says the assistant
   is busy with another course, that you're next, and that nothing is charged while you wait. You can write your
   request now and it is sent when the box is free; "Tell me when it starts" uses web push (0078). The other
   conversation's holder sees "Someone is waiting: this conversation ends after 2 quiet minutes".
-- **Resuming later.** An ended conversation stays in the panel's list, read-only. **Continue** starts a new warm
-  conversation seeded with a **recap**: the visible transcript (messages, final replies, what was kept or
-  discarded), at most about 8k tokens. The harness's raw session file is not kept, because it contains the text of
-  every file read, private files included. See Q2.
+- **Resuming later (owner, Q2: from a summary).** An ended conversation stays in the panel's list, read-only, for its
+  starter. **Continue** starts a new warm conversation seeded with a **recap**: a summary of what was shown (the
+  messages, the final replies, what was kept or discarded), at most about 8k tokens. The harness's raw session file is
+  **not kept** past the conversation, because it contains the text of every file read, private files included; it is
+  deleted with the home. (Within one warm conversation the session file is used only for crash recovery, §4.)
 
 ### 2.2 Where the panel lives
 
@@ -144,27 +152,33 @@ tree listing plus an archive, refused over 200 MB). There is no git in a job and
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
-       --allowedTools "<grant>,Read,Edit,Write" --model <ASSISTANT_MODEL>
+       --allowedTools "<grant>,Read,Edit,Write" --permission-prompts none --model <ASSISTANT_MODEL>
 ```
 
 started by a small **relay** (`/usr/local/lib/alembic/relay.mjs`, installed at prepare like `sync.mjs`) as the
 course user, with the same `run.sh` environment as today: ulimits, `ANTHROPIC_BASE_URL` = the AI pass-through,
-`ANTHROPIC_CUSTOM_HEADERS`, and the quiet settings.
+`ANTHROPIC_CUSTOM_HEADERS`, and the quiet settings (which phase 0 showed are **required**, not cosmetic: without
+`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` the harness sends eight betas and the gateway would refuse every call). Also
+`SHELL=/bin/bash` with no rc file in the fresh home (§14.3, interrupt during a tool) and `DISABLE_AUTOUPDATER=1`.
 
-| | Long-running process (proposed) | `claude -p --resume <id>` per turn |
+| | Long-running process (proposed, **verified** in phase 0) | `claude -p --resume <id>` per turn |
 |---|---|---|
-| Startup per turn | none | ≈ 2–4 s (node start, settings, reloading the transcript) |
-| Prompt cache | warm across turns within 5 minutes | also hit within 5 minutes (same prefix), after the reload |
-| Stop | native interrupt (a control message on stdin); the conversation continues | kill the process; the next turn resumes |
-| A follow-up while working | queued on stdin, answered after the current reply (as in Claude Code) | must wait for the exit |
-| Crash or box rest | lose the process → restart with `--resume <session id>` from the kept home | the same |
+| Startup per turn | none: harness overhead **40–125 ms** from the message on stdin to the first stream event, beyond the model's own wait (§14.2) | **+1.0–2.0 s** per turn measured (spawn, settings, reloading the transcript) |
+| Prompt cache | warm across turns within 5 minutes (the harness asks for the 5-minute cache when it uses an API key, as through the gateway) | also hit within 5 minutes after the reload: measured, a resumed call read 51.5k cached tokens and wrote 27 |
+| Stop | `{"type":"control_request","request_id":…,"request":{"subtype":"interrupt"}}` on stdin: acknowledged in 4–32 ms, the turn ends in 29–115 ms, **the process and the session stay** | kill the process; the next turn resumes |
+| A follow-up while working | the harness folds it into the running reply at the next tool boundary, or answers it after the reply; **the relay holds it instead** (§14.3) | must wait for the exit |
+| Model change ("more careful") | `{"subtype":"set_model","model":…}` control request between turns, no restart (verified) | a flag on the next start |
+| Crash or box rest | lose the process → kill its process group, restart with `--resume <session id>` from the kept home: verified, including after a kill **in the middle of a tool** (the harness repairs the open tool call) | the same |
 | Needs | the home (with `~/.claude`) kept for the warm conversation | the same |
 
+**SIGINT is not an interrupt**: it ends the process (exit 0 in about 80 ms, no `result` line). Only the control
+message stops a turn and keeps the conversation. The process's exit code is not meaningful either (1 after a last
+turn that was stopped, 0 otherwise); the relay reads the `result` lines.
+
 Both need the home kept for the life of the conversation instead of the job. That is the same rule, with a
-conversation as the unit. Resume per turn is simpler, but it adds 2–4 s to every turn and makes Stop a kill. The
-long-running process gives the "Claude Code in a folder" feel. **Phase 0 must verify on the pinned version**:
-stream-json input over several turns, the interrupt control message, `--resume` after a kill, and that only the four
-billing-neutral betas are sent (§17.2).
+conversation as the unit. Phase 0 confirmed the long-running process on Claude Code **2.1.288** (the version of the
+§17 spike) and **2.1.330** (installed on the Mac): same protocol, same timings. Resume per turn stays the recovery
+path only.
 
 ## 5. Streaming: harness → relay → Alembic → panel
 
@@ -185,6 +199,12 @@ web ──Realtime Broadcast (text deltas only, private channel)─────�
   (`GET /api/agent/inbox`), authenticated exactly like every agent route today (`sandboxJob`). It returns within
   about 100 ms of a new row (Postgres `LISTEN`/`NOTIFY`, or a 250 ms poll of the turn table), else after 25 s, well
   under Cloudflare's 100 s. The WAF skip rule for `/api/agent/` already exists (§17.1).
+- **One message in flight.** The relay writes the next message to the harness's stdin only after the current turn's
+  `result`. Phase 0 showed the harness would otherwise fold a message sent between tool calls into the running reply,
+  or answer it after a Stop: either blurs the turn's boundary (its credits, its tray, its end line). A message sent
+  while working waits in `agent_turns` as `queued` and shows as "Sent after this reply". **Stop** ends the running
+  turn and returns any queued messages to the composer. Deliberate steering ("add this to the current reply") is
+  possible later with the same protocol; it is not in the first build.
 - **Outbound.** The relay maps stream-json to the **closed event list** below, coalesces text deltas, and POSTs at
   most about 4 batches a second. The 120-per-minute event limit of §4.4 becomes a per-batch limit, with the same
   64 KiB cap per event.
@@ -204,12 +224,20 @@ web ──Realtime Broadcast (text deltas only, private channel)─────�
 |---|---|---|
 | `turn-start` | web | the person's message bubble |
 | `text` (+ Broadcast deltas) | stream-json `assistant` text blocks | streamed reply text |
+| `thinking` (Broadcast only, not stored) | a `content_block_start` of type `thinking` (phase 0: a 2–4 s silent span with Sonnet before the first text; its text arrives as one summarised delta and is never shown) | "Thinking…" on the working line |
 | `step` | stream-json `tool_use`, mapped to plain verbs: Read → "Reading Gases — study guide", Edit/Write → "Editing slide 3…", `alembic`/`node assistant/…` → "Running the course type's check" | a step line with an outline icon, its elapsed seconds, and the file path faint |
 | `step-done` | the matching `tool_result` (ok, or its error in one plain line) | ✓ on the step; a type package's own words as given |
 | `file` | the relay, after any write in `~/course/` (end of each Edit/Write/Bash step: a diff against `pull.json`) | the tray grows (§6) |
-| `question` | a digest from the harness (§22 shapes, unchanged) | inline choices in the thread; Needs you if the panel is closed |
+| `question` | a digest from the harness (§22 shapes, unchanged) | inline choices in the thread while the panel is open; a Needs-you item for the starter only when it is closed (owner, Q8) |
 | `cost` | web, from `gateway_usage` for the turn (§8) | "This reply 4.6 credits · conversation 9.1 of 200" |
-| `done` / `stopped` / `error` | relay (`result` message), or web (limits) | the turn's end line in plain words |
+| `done` / `stopped` / `error` | relay: the `result` line (`subtype` `success` → done; `error_during_execution` after the relay's own interrupt → stopped; anything else → error), or web (limits) | the turn's end line in plain words |
+
+The stream-json lines the relay reads (phase 0, both versions): `system` (`init`, `status`, `session_state_changed`
+running/idle), `stream_event` (`message_start`, `content_block_start/delta/stop`, `message_delta`, `message_stop`),
+`assistant` (one per complete content block, so a tool's full input is known here), `user` (tool results),
+`control_response`, and one `result` per turn. Text deltas follow the first stream event within 10–25 ms. The
+harness's `result.usage` is zero for a stopped turn and its `total_cost_usd` is cumulative per process, so the
+credits shown come from the gateway (§8), never from the harness.
 
 Tool calls are never shown raw. A step's verb comes from a fixed map in Alembic; unknown tools read "Working…".
 Bash commands, arguments and keys never reach the panel: the same rule as `harness.err`, which goes to the worker's
@@ -238,9 +266,11 @@ mid-turn. Owner decision.
   only" mark for private paths. It grows during the turn.
   - Each file opens to **Changes / Before / After**. The diff is computed server-side from the draft text and the
     base version (the projection), so it needs no sandbox call and works after the box is gone.
-  - **Leave this file out** drops one file from the draft and reverts it in the working copy. Whether to offer this
-    at all is Q3.
-  - Private-file drafts are readable only by the invoker, and only while they still hold `edit.private`.
+  - **Leave this file out** (owner, Q3: yes, in addition to Keep all / Discard all) drops one file from the draft and
+    reverts it in the working copy. The assistant is told in its next turn's message ("Ana left out
+    slides/gases.slides.md"), so it does not redo it.
+  - Drafts, private or not, are readable only by the invoker (Q6), and private-file drafts only while they still hold
+    `edit.private`. Diffs are served by the server, never by a table read (§7.1).
 - **Keep changes** turns the draft into one changeset, through the hand-in path as it is today (`handIn` →
   `queue_insert(kind 'changeset')` → the committer's `permitted()` re-check → one commit "the assistant, for <name>",
   `Alembic-On-Behalf-Of`, history-v3).
@@ -255,15 +285,16 @@ mid-turn. Owner decision.
   rewrites a `.jsonl` log; it is left to the type package.
 - **Discard** empties the draft and tells the relay to revert the working copy from the cache plus the base versions.
   The conversation goes on.
-- **Unkept at the end.** When a conversation ends with a draft, the draft stays for **7 days** as one Needs-you item
-  "Unsaved changes from the assistant" for the invoker, with Keep or Discard there. Then it is purged. See Q7.
+- **Unkept at the end (owner, Q7).** When a conversation ends with a draft, the draft stays for **7 days** as one
+  Needs-you item "Unsaved changes from the assistant" for the invoker only, with Keep or Discard there. Then it is
+  discarded (the payload purged, the row kept as `purged` for History's account).
 - **Records and checks (Coursewerk).** Coursewerk's checks are tools the assistant runs in the working copy
   (`node assistant/…`), so they see the draft state. Alembic runs them and shows a step line ("Running the course
   type's check") and their own words. It never counts findings, gates Keep or warns (FD-09/FD-10; agent-runtime
   §22). Their records changes are drafts like any file and land on Keep. Answers to questions keep the `answers[]`
   shape of catch-up, so Coursewerk's `answer`/`approve` tools are unchanged.
-- **Background jobs** (ready-made tasks, automatic jobs) keep today's direct landing at first. Whether they also
-  stage for Keep is Q4.
+- **Background jobs** (ready-made tasks, automatic jobs) keep today's direct landing (owner, Q4): **Keep is for
+  conversations**. Their hand-ins still go through the queue, the committer and History as today.
 
 ## 7. Safety: what changes from "job" to "conversation"
 
@@ -273,9 +304,11 @@ mid-turn. Owner decision.
 | Gateway: running job, open hold, one call at a time, model list, betas, counted bound | per job | **unchanged**, per conversation job; key lifetime = warm limit + 10 min, extended by rests as today |
 | Egress: DNS + Alembic host only | per course user | **unchanged** |
 | Fresh home (H2) | per job | **per conversation**; the cache is root-owned and read-only |
-| Nothing outlives its job (`killScript`) | at job end | at conversation end; after a Stop only the turn is interrupted, the process stays |
+| Nothing outlives its job (`killScript`) | at job end | at conversation end; after a Stop only the turn is interrupted, the process stays. The relay starts the harness in its own process group and kills the whole group before a `--resume` restart (phase 0: a killed harness left its running tool command alive) |
+| Harness version | §17.2 says the orchestrator pins it; **phase 0 found no pin in code** (the box has whatever was installed by hand) | prepare checks `claude --version` against one pinned value named in `packages/ai-assist` and records it in `agent_sessions.harness_version`; a mismatch refuses warm-up with an operator alert; `DISABLE_AUTOUPDATER=1` |
 | Write path | hand-ins → queue | drafts are checked on arrival, and **Keep** → the same hand-in → queue → committer re-check. Nothing reaches the course without the person's click. |
-| Private files | `canWritePath`, role-filtered reads | unchanged; private drafts readable only by the invoker; the recap for "Continue" never includes file text |
+| Private files | `canWritePath`, role-filtered reads | unchanged; drafts readable only by the invoker (§7.1); the recap for "Continue" never includes file text |
+| Who sees what | the session's events and jobs: every course member | a conversation, its turns, events, Broadcast channel and drafts: **only its starter** (owner, Q6; §7.1). Kept changes: History, for everyone, as any change |
 | Who may act | the invoker must be an editor at every request | unchanged, re-checked on each inbox poll; losing the role ends the conversation |
 | Time limit 30 min | per job | per turn 30 min (the same), warm limit 2 h |
 | One job per sandbox (O22) | `max_jobs = 1` | one warm conversation per box; others wait; idle holders are let go fast when someone waits |
@@ -288,15 +321,48 @@ New attack surface to cover in the attack round:
   `sandboxJob`.
 - Stream batches: bounded size and rate. Text is shown as untrusted plain text, as the report is today (`ReportText`).
 - The draft endpoint: the same checks as a hand-in.
-- Realtime row-level security: the events and Broadcast channel of a conversation readable only by course members
-  (Q6), and private-file diffs only through the server.
+- Realtime row-level security: the events and Broadcast channel of a conversation readable only by its starter
+  (§7.1), and diffs only through the server.
+- Stop and the gateway's one-call lock (§14.3, G-1): a Stop must not leave the conversation locked out of its next
+  call, and must not let an abandoned reply be billed without a record.
+
+### 7.1 A conversation is visible only to the person who started it (owner, Q6)
+
+Today every course member can read every row of `agent_session_events`, `agent_jobs` (columns of 0072) and
+`agent_changesets` (0069 policies `*_members_read`). For conversations the read rule narrows; for jobs it stays.
+
+| Table / channel | Read policy (authenticated) |
+|---|---|
+| `agent_conversations` (new) | `invoker_id = auth.uid() and course_role(package_id) is not null` |
+| `agent_turns` (new) | through its conversation, with the same predicate |
+| `agent_session_events` | **replace** the one policy `agent_session_events_members_read` with one policy (a single permissive policy, so no second one can widen it): `course_role(session's package) is not null and (conversation_id is null or exists (select 1 from agent_conversations c where c.id = conversation_id and c.invoker_id = auth.uid()))`. Job events stay member-readable; conversation events become starter-only. |
+| `agent_changesets` | `revoke select` on the table, then `grant select` on every column **except** `pending_payload` (today 0075's payload, up to 50 MB of file text, is readable by any member through the API: harmless today because every member holds `edit.private`, but a draft must not be). Policy: members, `and (status <> 'draft' or invoker_id = auth.uid())`. Draft content and diffs only through `GET …/:id/diff`, which re-checks the invoker and `edit.private` for private paths. |
+| `agent_jobs` | unchanged policy. A conversation job's `task` holds a fixed text ("Conversation with the assistant"), never the first message, since `task` is member-readable. `invoker_id` stays readable: it is what the busy line "Ana is talking with the assistant on this course" needs. |
+| Realtime `postgres_changes` | applies the table policies above per subscriber (as `doc_versions` does). |
+| Realtime Broadcast `assistant:<conversation id>` | a policy on `realtime.messages` like 0058's presence policy: `extension = 'broadcast'`, topic prefix `assistant`, and the conversation's `invoker_id = auth.uid()` with a live course role; **no insert policy** for `authenticated` (only the server broadcasts). |
+| Needs-you items (questions while the panel is closed; "Unsaved changes from the assistant") | addressed to the starter only. |
+
+The course owner or a deputy does not read another person's conversation. What they see is what everyone sees: the
+busy line, the credits charged to the course when the course pays (automatic jobs only; a conversation is paid by its
+starter), and every kept change in History ("the assistant, for Ana"). The 90-day event retention applies unchanged.
+Adversarial tests in phase 1: a co-author of the same course, a member of another course, a removed member, and an
+anonymous client, each reading conversation rows, draft payloads and the Broadcast channel directly through the API.
 - A harness instructed by a page's text to write outside `~/course/`: it can't land anything without Keep and the
   write path, and the relay diffs only `~/course/`.
 
 ## 8. Cost and credits
 
-- **The hold is the conversation's budget**: default **200 credits**, changeable in the panel. It is held at
-  warm-up, after prepare (so a resting box holds nothing, as today).
+- **The hold is the conversation's budget** (owner, Q5): default **200 credits**, with a one-click raise in the
+  panel. It is held at warm-up, after prepare (so a resting box holds nothing, as today).
+- **A stopped reply** is charged for what the model produced before the Stop, never for the whole reply it would
+  have written (§14.3, G-1).
+- **Model (owner, Q10).** The default model, with the assistant choosing the stronger one when a task needs it (as
+  today: both are on the gateway key's model list), plus a **"More careful"** switch in the panel that the person
+  sets. The switch sends `set_model` (strong) to the harness before the next turn and back when turned off; the
+  per-reply line says which was used. Both models stay named only in `packages/ai-assist` (CLAUDE.md rule 6).
+- **The prompt cache lasts 5 minutes** (the harness's request through an API key asks for the default 5-minute
+  cache). A follow-up after 5 quiet minutes, still inside the 10-minute idle window, writes the cache again: about
+  the cost of a first reply's prefix (≈ 50k tokens with Claude Code's tools and prompt).
 - **Per-turn metering.** One call at a time per key means a conversation's calls are strictly ordered. A turn's
   credits are the `gateway_usage` rows of the conversation's AI job whose call started between `turn.started_at` and
   `turn.ended_at`, so no gateway change is needed. Optionally, the relay could tag a header later. The usage rows are
@@ -312,32 +378,50 @@ New attack surface to cover in the attack round:
 - **The cost shown first (R.25)** stays for background jobs. In a conversation, the running per-reply line plus the
   budget replace it, as in Claude Code's own cost line.
 
-## 9. Latency budget per turn (estimates, to be measured in phase 0)
+## 9. Latency budget per turn (phase 0: harness side measured, Alembic side still estimated)
 
-No timings are recorded for today's jobs in Status.md or DecisionLog.md; the figures below are estimates from the
-code paths and should be replaced by phase 0's measurements.
+No timings are recorded for today's jobs in Status.md or DecisionLog.md. Phase 0 (§14) measured everything the
+harness does, locally on a Mac, against a stub with a fixed 600 ms time to first byte (so the harness's own share is
+the measured time minus 600 ms), and a few real Sonnet calls with the Mac's own login, straight to Anthropic. The
+hops through Alembic (inbox, relay POST, gateway, Realtime) and the box itself were **not** measured: phase 0 was
+not allowed to use an instabox box, the testing or production databases or VMs. They stay estimates (marked *est.*)
+until the first warm conversation runs on testing (phase 2, §11).
 
 **Warm turn (the common case):**
 
-| Step | Estimate |
-|---|---|
-| POST message → row + NOTIFY → inbox long poll returns → relay writes to stdin | 0.1–0.4 s |
-| `alembic sync` before the turn (one `changes` call, usually empty) | 0.2–0.5 s |
-| First AI call through the pass-through and gateway: key check, **count_tokens** (each Claude Code request is ≈ 170 KB, above the 16 KB threshold, §19), Anthropic time to first token with a cache hit | 1.0–2.5 s (count_tokens ≈ 0.3–0.5 s of it) |
-| First event → relay batch (≤ 250 ms) → POST → Realtime → panel | 0.3–0.7 s |
-| **First visible step or text** | **≈ 1.5–4 s** |
-| Each further step (one model call + tool) | 1–4 s each |
-| A typical edit request (8–15 model calls), e.g. the Gases slides | 30–90 s, with steps visible throughout |
-| Keep → queue → commit landed | 2–10 s (committer, one commit) |
+| Step | Phase 0 | Source |
+|---|---|---|
+| POST message → row + NOTIFY → inbox long poll returns → relay writes to stdin | 0.1–0.4 s *est.* | not measured |
+| `alembic sync` before the turn (one `changes` call, usually empty) | 0.2–0.5 s *est.* | not measured |
+| Harness: message on stdin → its request leaves | **0.04–0.13 s** (15 warm turns; median ≈ 0.06 s) | stub |
+| Gateway: key check and **count_tokens** before the call (requests measured at **77 KB** for a first call and **≈ 122 KB** after reading a 39 KB study guide, 21 tools: above the 16 KB threshold, §19) | 0.3–0.5 s *est.* | sizes: stub log |
+| Model: time to first stream event, warm process, cache hit (Sonnet, direct) | **1.1–1.75 s** (n = 3) | real |
+| Harness: first stream event → first text delta | **0.01–0.025 s** | stub, real |
+| First event → relay batch (≤ 250 ms) → POST → Realtime → panel | 0.3–0.7 s *est.* | not measured |
+| **First visible step or text** | **≈ 2–3.5 s** (≈ 1.2–1.9 s of it measured) | |
+| Each further step: the tool runs, the next request leaves | **Read 0.02–0.44 s** (0.44 s with the harness's own count_tokens after a 39 KB read), **Write 0.04–0.06 s**, tool result → next request ≈ 0.07–0.12 s; then the model's own time | stub |
+| A real two-step turn (Read the study guide, think 4 s, answer), cold | 7.7 s; warm follow-up with a Read: 3.9 s | real |
+| A typical edit request (8–15 model calls), e.g. the Gases slides | 30–90 s *est.*, with steps visible throughout | not measured |
+| **Stop**: control message → acknowledged → turn ended | **4–32 ms → 29–115 ms** (mid-text and mid-tool; real Sonnet: 21 ms → 58 ms); the upstream request is closed at once | stub, real |
+| Keep → queue → commit landed | 2–10 s *est.* (committer, one commit) | not measured |
 
 **Cold start (first message, no pre-warm):**
 - 0 s for the 15 s orchestrator pass, because the claim is triggered by `NOTIFY` (or the pass runs every 2 s while a
   conversation waits);
-- `/wake` 0–20 s if idle-paused (minutes if cooling down: shown, nothing charged);
-- prepare 2–5 s;
-- the cache copy plus `sync` 1–3 s (a cold full pull of 63 MB: 10–30 s);
-- harness start 2–4 s.
-- **Total about 6–15 s with the cache, 20–60 s without.** Pre-warm on panel open hides most of it.
+- `/wake` 0–20 s if idle-paused (minutes if cooling down: shown, nothing charged) *est.*;
+- prepare 2–5 s *est.*;
+- the cache copy plus `sync`: copying the public General Chemistry repository (17 MB, 257 files) on local disk took
+  **0.4 s**; fetching the same files from GitHub took 26 s; `sync` itself *est.* 0.2–1 s. (Draft 1's 63 MB is the
+  course with its private repository and figures as `alembic pull` sees it; the public part alone is 17 MB.)
+- harness start: **1.4–2.3 s** when the message arrives together with the spawn; **≈ 0.25 s** extra on the first
+  reply when the process was started ≥ 3 s earlier (pre-warm). Real Sonnet, spawn and message together: first stream
+  event at 2.6 s.
+- **Total about 5–12 s with the cache, 20–60 s without** *est.* Pre-warm on panel open hides most of it.
+
+**Recovery (crash, rest, box restart): `--resume`.** Spawn → first output line **1.0–1.75 s**; first stream event of
+the resumed turn **1.6–2.5 s** with the stub (600 ms of it the stub) and **3.4 s** with real Sonnet; the resumed call
+hit the prompt cache (51.5k tokens read, 27 written; $0.005 instead of $0.20 for the first reply). Only within the
+cache's 5 minutes; after that the prefix is written again.
 
 **Today, for comparison:** up to 15 s before a pass claims the job, the same wake, prepare and launch costs
 **every** request, often a full pull, no streaming (4 s page reloads), and up to 15 s after the end before the
@@ -356,11 +440,14 @@ Cuts available if needed:
   started_at, ended_at, credits numeric, summary)`.
 - `agent_jobs`: `kind text default 'request'` (`'conversation'` added), `conversation_id`.
 - `agent_session_events`: `conversation_id`, `turn_id`; kinds extended (§5); added to `supabase_realtime`. Policy:
-  course members today; see Q6.
-- `agent_changesets`: `status 'draft'`, `conversation_id`. The existing `pending_payload` is reused.
+  narrowed for conversation rows to their starter (§7.1).
+- `agent_changesets`: `status 'draft'`, `conversation_id`. The existing `pending_payload` is reused; its column is no
+  longer granted to `authenticated` (§7.1).
+- `agent_turns.model` (default or strong) and `agent_conversations.careful boolean` for the "More careful" switch.
 - `agent_sandboxes`: `holder_conversation_id` and `waiting` (FIFO) for the busy state, and a cache column
   `cache_commits jsonb` (per course user).
-- No change to `gateway_*`, `fetch_*`, `write_queue` or the committer.
+- No change to `fetch_*`, `write_queue` or the committer. One change to the gateway's stream path (§14.3, G-1): a
+  call whose client went away stops reading upstream, releases the job's lock and charges what was produced.
 
 **Endpoints** (web; the person's Supabase session):
 - `POST /api/assistant/conversations` (start or warm);
@@ -381,9 +468,9 @@ assistant page's "Earlier" list shows both. Later, a ready-made task can also op
 
 | Phase | What | Effort (agent-days) |
 |---|---|---|
-| **0. Spike** (testing box) | The pinned Claude Code in stream-json input mode for several turns: interrupt, `--resume` after a kill, betas. A relay prototype with the long poll and batched POSTs through the tunnel. Measure §9 (warm and cold, with and without count_tokens), cache copy and `sync` on General Chemistry. | 2–3 |
-| **1. Durable logic** | Migrations (§10); conversation lifecycle and box queue in the orchestrator; conversation job, keys and hold; per-turn metering; the draft path in `handIn`; Keep/Discard → queue; the end-of-conversation draft item; Realtime publication and policies. Tests, including adversarial ones: another course's inbox and stream, private drafts, a role lost mid-turn, budget, rest. | 6–8 |
-| **2. Sandbox side** | `relay.mjs` (stream-json mapping, the closed event list, inbox, Stop, revert); `alembic sync`; the course cache; the draft mode of `handin`/`push`/`figure`; warm-up script; restart with `--resume` on crash. | 5–6 |
+| **0. Spike** ✅ (local, 2026-11-29; §14) | The harness protocol on 2.1.288 and 2.1.330: streaming, follow-ups, Stop, `--resume` after a kill, betas, a base URL with a path prefix and custom headers through a logging pass-through; harness-side timings; cache copy size. **Not done (needs a box):** a relay prototype through the tunnel, Realtime latency, `sync` on the box, prepare and wake times, cooldown behaviour under a held box. Moved to the start of phase 2. | 1 (done) |
+| **1. Durable logic** | Migrations (§10) with the starter-only read rule (§7.1) and the column grant on `agent_changesets`; conversation lifecycle and box queue in the orchestrator; conversation job (fixed `task` text), keys and hold; per-turn metering; the draft path in `handIn`; Keep / Keep without a file / Discard → queue; the end-of-conversation draft item (7 days); Realtime publication and policies (`postgres_changes` and the Broadcast channel); the gateway's Stop handling (G-1); the harness version pin and its check at prepare (G-3). Tests, including adversarial ones: another course's inbox and stream, a co-author reading a conversation or a draft through the API, private drafts, a role lost mid-turn, budget, rest, Stop then an immediate next call. | 7–9 |
+| **2. Sandbox side** | First, on **testing** (with the owner's go-ahead for the box): the rest of phase 0 (a relay prototype through the tunnel, Realtime, prepare/wake/`sync` timings, a held box and cooldowns). Then `relay.mjs` (stream-json mapping, the closed event list, inbox, one message in flight, Stop by control message, `set_model`, revert, process group); `alembic sync`; the course cache; the draft mode of `handin`/`push`/`figure`; warm-up script that also starts the harness; restart with `--resume` on crash. The relay's protocol handling is tested against the phase 0 stub (no key, no box). | 5–7 |
 | **3. Panel** | The chat panel on the overview and pages (slide-over, pinned, phone tab); Realtime and Broadcast; steps, the tray with diffs, Keep/Discard, per-reply credits, busy and waiting, the ended list and Continue. History's "Undo this assistant change". Follows the mock-up and DESIGN.md; layout audit at 390/1024/1440. | 5–7 |
 | **4. Closed loop** | An attack round on the new routes and Realtime (§7). A blind critique as an educator (the Gases example end to end, Stop, follow-up, Keep, Undo). Live on testing, then the guide pages last (owner: guide last). | 4–5 |
 
@@ -392,11 +479,14 @@ assistant page's "Earlier" list shows both. Later, a ready-made task can also op
 ## 12. Risks
 
 - **instabox cooldowns.** 74 minutes was seen on 2026-11-08. They break "fast": a warm conversation can't dodge a
-  provider rest, and holding the box warm may change how often it rests (unknown; measure in phase 0). The plain
+  provider rest, and holding the box warm may change how often it rests (unknown; phase 0 could not measure it
+  without a box: first thing in phase 2, on testing). The plain
   "resting until 7:58" message stays. The real fix is the hosting plan's per-course boxes when a trigger fires.
 - **Harness protocol churn.** stream-json input and the interrupt control message are less documented than `-p`.
-  Mitigations:
-  - the version is pinned (§17.2);
+  Phase 0 found them identical on 2.1.288 and 2.1.330, but the betas already differ between the two
+  (`mid-conversation-system` is sent by 2.1.288 only). Mitigations:
+  - the version is pinned **and checked** (today it is not: §7, G-3);
+  - the relay's protocol tests run against the phase 0 stub, so a version bump is checked on a laptop first;
   - the relay is the one adapter (C5);
   - `coursewerk-agent` (§16) implements the same relay contract: messages in, closed events out.
 - **One shared box (O22).** One conversation at a time; a long conversation blocks others. The shortened idle
@@ -409,22 +499,141 @@ assistant page's "Earlier" list shows both. Later, a ready-made task can also op
   place for `/api/agent/`.
 - **Drafts versus edits by people.** A long conversation's base can age. `sync` before each turn plus the version
   rule at Keep keep it safe, and the tray shows "changed by Ana since" before Keep.
+- **Stop through the whole chain.** Phase 0 showed the harness closes its request at once on Stop. Whether the close
+  travels through the pass-through (`req.signal`), the Cloudflare tunnel and the gateway to Anthropic was not
+  measured; until G-1 is built, a Stop leaves the gateway reading the abandoned reply to its end, holding the
+  conversation's one-call lock (the next call is refused with 429 until then) and charging the whole reply.
+- **The first shell command.** Claude Code builds a snapshot of the user's login shell at the first Bash call; a heavy
+  rc file made that take up to 10 s, and a Stop waited for it (§14.3). The course user's fresh home has no rc file;
+  prepare must keep it that way.
+- **Cache expiry inside the idle window.** The 5-minute prompt cache is shorter than the 10-minute idle window, so a
+  follow-up after 5–10 quiet minutes pays the prefix again (§8).
 
-## 13. Open questions for the owner
+## 13. Owner answers (2026-11-29)
 
-1. **Idle window and limits:** 10 minutes idle (2 when someone waits), 2 hours warm (60 minutes when someone waits)?
-2. **Continue a conversation later:** from a recap of the visible transcript (proposed: nothing private stored), or
-   keep the harness's full session file, which holds every file read, private ones too, encrypted and kept 7 days?
-3. **Partial Keep:** offer "Leave this file out" per file (in the mock-up), or only Keep all / Discard all?
-4. **Background jobs and ready-made tasks:** should they also wait for Keep (consistent, but a nightly job then waits
-   for a person), or keep landing directly as today?
-5. **Default budget per conversation:** 200 credits, with a one-click raise?
-6. **Who sees a conversation:** only the person who started it, or every editor of the course (the events table is
-   member-readable today)? Private-file diffs stay with the invoker either way.
-7. **Unkept changes at the end:** wait 7 days in Needs you (proposed), or discard at once?
-8. **Questions:** inline in the conversation while the panel is open, and Needs you only when it is closed
-   (proposed)?
-9. **Pre-warm on panel open:** fine to hold the box while someone has the panel open but hasn't typed (2-minute
-   bound)?
-10. **Model:** keep the default model with the strong one chosen by the assistant (as today), or offer the person a
-    "more careful" switch per conversation?
+The owner accepted every recommendation of draft 1 and approved the mock-up. Folded into the sections named.
+
+| # | Question | Answer | Where |
+|---|---|---|---|
+| 1 | Idle window and limits | **10 minutes** idle (**2** when someone waits); **2 hours** warm (**60 minutes** when someone waits) | §2.1 |
+| 2 | Continue a conversation later | From a **summary of what was shown**; the harness's full session file is not kept | §2.1, §7 |
+| 3 | Partial Keep | **"Leave this file out"** per file, in addition to Keep all / Discard all | §6 |
+| 4 | Background jobs and ready-made tasks | Keep **landing directly**; Keep is for conversations | §6 |
+| 5 | Default budget | **200 credits**, one-click raise | §8 |
+| 6 | Who sees a conversation | **Only the person who started it**; kept changes show in History for all. The events table's read policy narrows for conversation rows | §7.1 |
+| 7 | Unkept changes at the end | Wait **7 days** in Needs you, then discarded | §6 |
+| 8 | Questions | **Inline** while the panel is open; Needs you only when it is closed | §5 |
+| 9 | Pre-warm | **Yes**: warm the box when the panel opens | §2.1 |
+| 10 | Model | The assistant picks the stronger model when needed, plus a **"More careful"** switch the person sets | §8 |
+
+## 14. Phase 0 results (2026-11-29)
+
+### 14.1 What was run, and what was not
+
+- **Where:** locally on the owner's Mac only. No instabox box (production's only box was not touched), no testing or
+  production database or VM.
+- **Harness:** Claude Code **2.1.288** (the version of the §17 spike and of the gateway's beta list; installed into
+  `/tmp` from npm for this) and **2.1.330** (installed on the Mac). **No version is pinned in Alembic's code**: the
+  orchestrator runs whatever `claude` the box has (G-3).
+- **The "course":** a throwaway copy in `/tmp/as-spike/work` of `alembic.json`, `README.md` and the Gases study guide,
+  slides and practice set from the public repository `wangyu16/general-chemistry-ktz790`.
+- **The model:** no API key was in the environment (and no `.env*`, `~/alembic-*.env` or `.secrets/` file was
+  read), so (a)–(e) ran against a **local stub of the Messages API** (`assistant-sessions-spike/stub-messages-api.ts`)
+  that streams SSE exactly as the API does (`message_start`, `content_block_*` with `text_delta` and
+  `input_json_delta`, `message_delta`, `message_stop`), with a fixed 600 ms to the first byte, scripted tool calls
+  (Read the study guide, Write a summary, a 20 s `sleep`, a 10 s streamed reply), and the API's own refusal of a
+  tool call with no result. Separately, a short run with **real Sonnet 5.5** used the Mac's existing Claude login
+  straight to Anthropic, **without** any proxy (four turns, a Stop and a resume), only for real latencies.
+- **The proxy (e):** `assistant-sessions-spike/logging-proxy.ts`, a pass-through mounted at `/api/agent/ai` like
+  Alembic's, forwarding to the stub, logging headers, first-byte times and chunk counts.
+- **Scripts:** `assistant-sessions-spike/drive-harness.ts` drives one long-running process the way the relay would
+  (scenarios `protocol`, `repeat`, `toolint`, `sigint`, `queue`, `killmid`, `real`). Every timeline is in
+  `/tmp/as-spike/out-*` (not kept).
+
+### 14.2 Findings for (a)–(e)
+
+| | Result | Evidence |
+|---|---|---|
+| **(a) Streams incrementally** | ✅ With `--include-partial-messages`, every text delta arrives as its own `stream_event` within 10–25 ms of the API sending it; a tool's start (`content_block_start` of `tool_use`) arrives as soon as the API sends it, and the complete call as an `assistant` line about 30–50 ms later; tool results as `user` lines; one `result` per turn. Through the proxy, 105 SSE chunks of a 10 s reply arrived as 105 chunks (no buffering). | stub, proxy, real |
+| **(b) Follow-up in the same session** | ✅ A second `{"type":"user",…}` line on stdin after `result` is answered in the same process and session; the API request carries the whole conversation (message count grows 2 → 4 → … → 24). A message sent **during** a reply is either folded into it at the next tool boundary (one `result` for both) or, with no tool boundary, answered as the next turn. | stub |
+| **(c) Interrupt without killing** | ✅ **Only** with the control message `{"type":"control_request","request_id":"<id>","request":{"subtype":"interrupt"}}` on stdin. Reply: `{"type":"control_response","response":{"subtype":"success","request_id":"<id>","response":{"still_queued":[]}}}` in **4–32 ms**; the turn ends with `result` `subtype: "error_during_execution"`, `is_error: true` in **29–115 ms**, mid-text or mid-tool (a running `sleep 20` is killed; its result reads "The user doesn't want to proceed with this tool use", then "[Request interrupted by user for tool use]"); the API request is closed at once (the stub and the proxy saw the client go). The process stays and the next message is answered normally (same session). Real Sonnet: 21 ms → 58 ms. **SIGINT ends the process** (exit 0 after ≈ 80 ms, no `result`): never use it. A message queued before the Stop is still answered after it. **Exception:** the first Bash call of a process waits for a snapshot of the login shell; with the Mac's heavy `~/.zshrc` that took up to 10 s (it then failed), and a Stop during it took 3.3–9.8 s. With `SHELL=/bin/bash` and no rc file: 39–115 ms every time. | stub, real |
+| **(d) `--resume <id>` after a kill** | ✅ After `SIGKILL` (idle, and in the middle of a running tool), a new process with `--resume <session id>` continues the same session id with the whole history; the open tool call is repaired by the harness (no API error). Spawn → first output 1.0–1.75 s; first stream event of the next turn 1.6–2.5 s (stub, 0.6 s of it the stub's) and 3.4 s (real); the prompt cache is hit (51.5k read, 27 written). **The killed process's tool command kept running** (orphaned `sleep 20`): the relay must kill the process group. | stub, real |
+| **(e) Through a proxy at `ANTHROPIC_BASE_URL`** | ✅ (against the stub, not the real API: no key in the environment). A base URL with a path (`http://127.0.0.1:8788/api/agent/ai`) works: calls arrive as `/api/agent/ai/v1/messages?beta=true`; `ANTHROPIC_CUSTOM_HEADERS` (two lines) is sent on every call, the count call included; streaming passes chunk by chunk; on Stop the proxy sees the client close and can close upstream. The harness also calls **`/v1/messages/count_tokens`** (beta `token-counting-2024-11-01`) after a large file read; Alembic's pass-through has no such route, and a 404 there was verified harmless (the turn completes). | stub + proxy |
+
+**Betas** (only with the quiet settings): 2.1.330 sends `claude-code-20250219`, `interleaved-thinking-2025-05-14`,
+`effort-2025-11-24`; 2.1.288 adds `mid-conversation-system-2026-04-07`. Both are inside the gateway's four. Without
+`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` 2.1.330 sends eight (adding `context-management`, `per-turn-control`,
+`mid-conversation-tool-changes`, `thinking-token-count`, `advanced-tool-use`, `structured-outputs`,
+`thinking-display-updates`) and calls `/api/hello`. **Cache:** with an API key the harness marks its prefix
+`{"type":"ephemeral"}` (5 minutes); with a claude.ai login it used the 1-hour cache. **Permissions:** a tool outside
+`--allowedTools` is denied and the turn goes on; with stream-json input nothing waits on the host for an answer
+(`--permission-prompts none` makes that explicit). Without `--model` the harness picked its own default
+(`claude-opus-5-5` here), so the relay always passes `--model`. **`set_model`** as a control request switches the
+model for the next call, no restart.
+
+**Measured numbers** are in §9. In short: harness overhead per warm turn 40–125 ms; harness start 1.4–2.3 s
+(hidden by starting it at warm-up); Stop 29–115 ms; resume +1.0–2.0 s; real Sonnet first stream event 1.1–1.75 s
+warm, 2.6 s cold.
+
+### 14.3 Design changes from the spike
+
+- **Stop = the `interrupt` control message**, never a signal (§4). The relay maps the `result` that follows to
+  `stopped`.
+- **One message in flight** (§5): the relay holds follow-ups until `result`, so a turn has clean boundaries;
+  Stop returns queued messages to the composer.
+- **Pre-warm starts the harness process** (§2.1): it waits silently on stdin.
+- **Process group** for the harness, killed before a `--resume` restart (§7).
+- **The course user's shell:** `SHELL=/bin/bash`, no rc file in the fresh home, so Stop is fast even during the first
+  command (§4).
+- **Required flags:** `--permission-prompts none`, an explicit `--model`, the quiet settings, `DISABLE_AUTOUPDATER=1`.
+- **"More careful"** = `set_model` between turns (§8).
+- **`thinking`** becomes a "Thinking…" line (Broadcast only) (§5).
+- **G-1. The gateway on Stop (new, small, in phase 1).** Today, when the client goes away mid-stream,
+  `apps/gateway/src/gateway.ts` keeps reading upstream "to learn the final usage" and keeps the job's one-call lock
+  until the reply ends. In a conversation that means a Stop is followed by 429s for up to a whole reply (up to 8000
+  output tokens) and the whole reply is charged. Change: on the client's cancel, cancel upstream, release the lock,
+  and charge the input usage from `message_start` (exact) plus the output deltas seen so far with a fixed margin,
+  recorded as `estimated`. Today's rule (charge `max_tokens` when no final usage arrives) stays for resets that are
+  not the client's own Stop. To be attacked in phase 4 (a client that "stops" to dodge charges still pays for every
+  token it received, plus the margin).
+- **G-2. No count_tokens route** is needed; the harness's own count calls 404 harmlessly at the pass-through.
+- **G-3. Pin the harness for real:** one value in `packages/ai-assist` next to the model names; prepare checks
+  `claude --version`, records `agent_sessions.harness_version`, and refuses warm-up on a mismatch (operator alert).
+  Upgrades: run the stub tests with the new version on a laptop, then the box.
+- **Latency table** (§9) now carries measured numbers where phase 0 could measure.
+- **Per-turn metering stays on the gateway** (§8): the harness's own usage is zero for a stopped turn and its cost
+  is cumulative per process.
+
+### 14.4 Risks remaining
+
+- Everything between the harness and the person (inbox long poll, relay POSTs, Realtime and Broadcast, the tunnel's
+  handling of a closed stream) and the box itself (prepare, wake, `sync` on 63 MB with private files, cooldowns
+  while a box is held warm) is unmeasured. First task of phase 2, on testing, with the owner's go-ahead.
+- G-1 changes how the gateway charges a stopped call: it needs the owner's nod and an attack round.
+- No real-API run went through a proxy (no key). The real-model numbers come from a direct claude.ai login, which
+  uses a 1-hour cache and Anthropic's own endpoint; the gateway path adds its count_tokens and hop.
+- Harness churn: two minor versions already differ in betas; G-3 makes a bump deliberate.
+
+## 15. Proposed phase 1 scope
+
+Durable logic only (rule 9), no sandbox or panel code; testable with the stub and the local database:
+
+1. **Migrations:** `agent_conversations`, `agent_turns` (with `model`), `agent_jobs.kind/conversation_id`,
+   `agent_session_events.conversation_id/turn_id` and the extended kinds, `agent_changesets` `draft` status and
+   `conversation_id`, `agent_sandboxes` holder/waiting/cache columns; the **starter-only read policies** and the
+   **column grant** on `agent_changesets` (§7.1); `supabase_realtime` publication; the Broadcast policy on
+   `realtime.messages`.
+2. **Orchestrator:** conversation claim by `NOTIFY`, warm-up (prepare, cache, harness start), idle / warm-limit /
+   someone-waiting ends, the FIFO busy queue, end on lost role or handout, the 7-day unsaved-changes item and purge.
+3. **Agent endpoints** (§18 auth): `GET /api/agent/inbox` (one message in flight, Stop, `set_model`, revert),
+   `POST /api/agent/stream` (batched closed events, limits), `POST /api/agent/draft` (hand-in checks).
+4. **Person endpoints:** start/warm, messages, stop, keep (all or without some files), discard, end, raise budget,
+   careful switch, diff.
+5. **Write path:** drafts in `handIn` (conversation mode), Keep → one changeset → queue → committer; "Undo this
+   assistant change" data in History (the button is phase 3).
+6. **Gateway G-1** (Stop) and **harness pin G-3**; per-turn metering from `gateway_usage`.
+7. **Tests:** adversarial reads of conversations, drafts and Broadcast by a co-author, another course, a removed
+   member and anon; another course's inbox and stream; a role lost mid-turn; budget reached and raise; Stop then an
+   immediate next call (no 429, charged for what was produced); rest; the relay contract against the phase 0 stub.
+
+Effort 7–9 agent-days (§11). Phase 2 starts with the box measurements phase 0 could not make.
