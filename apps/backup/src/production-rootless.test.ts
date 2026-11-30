@@ -6,7 +6,7 @@
  * /etc/systemd/system moved into the fake home). No real VM, Docker, database or network is touched.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -72,7 +72,7 @@ function run(script: string, env: string, extra: { args?: string[]; vars?: Recor
   try {
     const out = execFileSync("bash", [join(root, script), ...(extra.args ?? ["--dry-run", ...(DRY_ARGS[script] ?? [])])], {
       env: { PATH: process.env["PATH"] ?? "", HOME: root, ALEMBIC_PRODUCTION_ENV: file, ALEMBIC_TESTING_ENV: join(root, "testing.env"),
-        ALEMBIC_SSH_CONFIG: join(root, "ssh_config"), ...extra.vars },
+        ALEMBIC_SSH_CONFIG: join(root, "ssh_config"), ALEMBIC_MIGRATIONS_RECORDED: join(root, "recorded"), ...extra.vars },
       encoding: "utf8", stdio: "pipe",
     });
     return { code: 0, out };
@@ -133,7 +133,7 @@ const service = (compose: string, name: string) => {
 beforeAll(async () => {
   recipient = await identityToRecipient(await generateIdentity());
   root = mkdtempSync(join(tmpdir(), "alembic-prod-rootless-"));
-  for (const s of [...SCRIPTS, "ops/production/guard.sh"]) {
+  for (const s of [...SCRIPTS, "ops/production/guard.sh", "ops/check-migrations.ts"]) {
     mkdirSync(dirname(join(root, s)), { recursive: true });
     copyFileSync(join(REPO, s), join(root, s));
   }
@@ -142,6 +142,11 @@ beforeAll(async () => {
   // The real sources and tools for the scripts' local build step (esbuild).
   symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
   for (const a of ["gateway", "backup", "fetch-proxy"]) symlinkSync(join(REPO, "apps", a, "src"), join(root, "apps", a, "src"));
+  // The migration check (migration_guard): the real checker and migrations, every version recorded (a fixture file,
+  // ALEMBIC_MIGRATIONS_RECORDED, tests only; production-guard.test.ts and migration-guard.test.ts cover the refusals).
+  mkdirSync(join(root, "supabase"), { recursive: true });
+  symlinkSync(join(REPO, "supabase/migrations"), join(root, "supabase/migrations"));
+  writeFileSync(join(root, "recorded"), [...new Set(readdirSync(join(REPO, "supabase/migrations")).map((f) => f.slice(0, 4)))].join("\n") + "\n");
   writeFileSync(join(root, "alembic-production-app.pem"), "-----BEGIN RSA PRIVATE KEY-----\nsekrit-PEM\n-----END RSA PRIVATE KEY-----\n");
   writeFileSync(join(root, "testing.env"), `SUPABASE_URL=https://whbhiqnzknxnaxlulqga.supabase.co\nVM_HOST=198.51.100.4\n`);
   writeFileSync(join(root, "ssh_config"), "Host real-prod\n  HostName 203.0.113.7\n");

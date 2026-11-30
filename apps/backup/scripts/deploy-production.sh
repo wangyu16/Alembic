@@ -3,7 +3,7 @@
 # (apps/backup/src/backup.ts), a small image (node:22-alpine + the PostgreSQL client), backup.env, a compose service
 # under the "backup" profile (never started by `up`), and a systemd timer that runs it every night at 03:17 UTC.
 # Reads ~/alembic-production.env through the production guard (ops/production/guard.sh).
-#   apps/backup/scripts/deploy-production.sh [--dry-run] [--run-now]
+#   apps/backup/scripts/deploy-production.sh [--dry-run] [--allow-pending-migrations=NNNN,…] [--run-now]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../../../ops/production/guard.sh
@@ -48,6 +48,8 @@ backup_env() {
   fi
   return 0
 }
+
+migration_guard   # every migration recorded in the database, before anything is built or sent (dry run too)
 
 if is_dry_run; then
   echo "backup (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"

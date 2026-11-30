@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
 [[ -n "${FETCH_PROXY_DATABASE_URL:-}" ]] || { echo "FETCH_PROXY_DATABASE_URL is not set (see migration 0098's OWNER STEP); refusing"; exit 1; }
 [[ "$FETCH_PROXY_DATABASE_URL" == postgres*://alembic_fetch_proxy[.:]* ]] || { echo "FETCH_PROXY_DATABASE_URL is not the alembic_fetch_proxy role; refusing"; exit 1; }
 [[ "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL_POOLER:-}" && "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL:-}" ]] || { echo "FETCH_PROXY_DATABASE_URL is the full-privilege address; refusing"; exit 1; }
+migration_guard   # every migration recorded in testing's database, before anything is built or sent (--dry-run stops here)
 SSH=(ssh -i ~/.ssh/alembic_testing_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes)
 VM="$VM_USER@$VM_HOST"
 OUT=$(mktemp -d)

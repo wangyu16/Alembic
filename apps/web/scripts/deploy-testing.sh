@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . ../../ops/testing/guard.sh   # reads ~/alembic-testing.env; every database address must be testing's, never production's
 [[ "$NEXT_PUBLIC_SUPABASE_URL" == *whbhiqnzknxnaxlulqga* ]] || { echo "not the testing project; refusing"; exit 1; }
+migration_guard   # every migration recorded in testing's database, before anything is built or sent (--dry-run stops here)
 SSH=(ssh -i ~/.ssh/alembic_testing_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes)
 VM="$VM_USER@$VM_HOST"
 

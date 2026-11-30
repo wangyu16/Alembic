@@ -4,7 +4,7 @@
  * connecting). The guard file is copied with a made-up PRODUCTION_REF, as the owner will fill it in.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,9 @@ function envText(over: Record<string, string | null> = {}): string {
   return Object.entries(merged).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
 }
 
+/** Every migration version in the repo (the first four digits of each file), in order. */
+const allVersions = () => [...new Set(readdirSync(join(REPO, "supabase/migrations")).filter((f) => /^\d{4}_.*\.sql$/.test(f)).map((f) => f.slice(0, 4)))].sort();
+
 let n = 0;
 /** Run one script's dry run (or a snippet with the guard) against an env file; returns { code, out }. */
 function run(script: string, env: string, extra: { mode?: number; args?: string[]; vars?: Record<string, string> } = {}) {
@@ -81,7 +84,7 @@ function run(script: string, env: string, extra: { mode?: number; args?: string[
   try {
     const out = execFileSync("bash", [join(root, script), ...(extra.args ?? ["--dry-run", ...(DRY_ARGS[script] ?? [])])], {
       env: { PATH: process.env["PATH"] ?? "", HOME: root, ALEMBIC_PRODUCTION_ENV: file, ALEMBIC_TESTING_ENV: join(root, "testing.env"),
-        ALEMBIC_SSH_CONFIG: join(root, "ssh_config"), ...extra.vars },
+        ALEMBIC_SSH_CONFIG: join(root, "ssh_config"), ALEMBIC_MIGRATIONS_RECORDED: join(root, "recorded"), ...extra.vars },
       encoding: "utf8", stdio: "pipe",
     });
     return { code: 0, out };
@@ -103,12 +106,19 @@ function sourced(guard: string, vars: Record<string, string>): string {
 beforeAll(async () => {
   recipient = await identityToRecipient(await generateIdentity());
   root = mkdtempSync(join(tmpdir(), "alembic-prod-guard-"));
-  for (const s of [...SCRIPTS, "ops/production/guard.sh", "ops/testing/guard.sh", ...TESTING_APPS.map((a) => `apps/${a}/scripts/deploy-testing.sh`)]) {
+  for (const s of [...SCRIPTS, "ops/production/guard.sh", "ops/testing/guard.sh", "ops/check-migrations.ts", ...TESTING_APPS.map((a) => `apps/${a}/scripts/deploy-testing.sh`)]) {
     mkdirSync(dirname(join(root, s)), { recursive: true });
     copyFileSync(join(REPO, s), join(root, s));
   }
   const guard = readFileSync(join(root, "ops/production/guard.sh"), "utf8");
   writeFileSync(join(root, "ops/production/guard.sh"), guard.replace(/^PRODUCTION_REF="[a-z]*"$/m, `PRODUCTION_REF="${REF}"`));
+  // The migration check (migration_guard): the real checker and migrations; the recorded versions from a fixture file
+  // (ALEMBIC_MIGRATIONS_RECORDED, tests only), every version recorded unless a test says otherwise.
+  symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
+  symlinkSync(join(REPO, "apps/backup/src"), join(root, "apps/backup/src"));
+  mkdirSync(join(root, "supabase"), { recursive: true });
+  symlinkSync(join(REPO, "supabase/migrations"), join(root, "supabase/migrations"));
+  writeFileSync(join(root, "recorded"), allVersions().join("\n") + "\n");
   writeFileSync(join(root, "alembic-production-app.pem"), "-----BEGIN RSA PRIVATE KEY-----\nsekrit-PEM\n-----END RSA PRIVATE KEY-----\n");
   writeFileSync(join(root, "testing.env"), [`SUPABASE_URL=https://${TESTING_REF}.supabase.co`, `VM_HOST="198.51.100.4"`, "R2_BUCKET=alembic-testing",
     "R2_ACCESS_KEY_ID=testing-r2-key-id", "R2_SECRET_ACCESS_KEY='testing-r2-secret'", "INSTABOX_API_KEY=ib_testing", "INSTABOX_SANDBOX_ID=sbx-testing",
@@ -416,5 +426,107 @@ describe("[S6] the testing scripts keep their own guard, untouched by production
   });
   it("refuses a testing env file that mentions the production project once its ref is filled in", () => {
     expect(testingGuard(testingEnv({ "# copied from": `https://${REF}.supabase.co` }))).toMatch(/mentions the production project/);
+  });
+});
+
+describe("migration guard (2026-11-30): every deploy refuses while a migration in supabase/migrations is not recorded in the target", { timeout: 180_000 }, () => {
+  // (timeout: each run starts the checker, tsx, once more, and these cases run tens of scripts.)
+  const newest = () => allVersions()[allVersions().length - 1]!;
+  const missingNewest = () => {
+    const f = join(root, `recorded-${++n}`);
+    writeFileSync(f, allVersions().slice(0, -1).join("\n") + "\n");
+    return f;
+  };
+  const DEPLOYS = SCRIPTS.filter((s) => /deploy-production\.sh$/.test(s));
+
+  it("a dry run reads the records and says they are all there", () => {
+    for (const s of DEPLOYS) {
+      const r = run(s, envText());
+      expect(r.code, `${s}\n${r.out}`).toBe(0);
+      expect(r.out, s).toMatch(new RegExp(`migrations: every one in supabase/migrations is recorded in production \\(\\d+ versions, newest ${newest()}\\)`));
+    }
+  });
+
+  it("each production deploy (dry run too) refuses with the missing files in order and the SQL-editor form; nothing planned, no secret printed", () => {
+    const file = readdirSync(join(REPO, "supabase/migrations")).filter((f) => f.startsWith(`${newest()}_`)).sort()[0]!;
+    const key = join(root, "fake-production-key"); writeFileSync(key, "fake");
+    for (const s of DEPLOYS) {
+      for (const args of [["--dry-run", ...(DRY_ARGS[s] ?? [])], []]) {
+        // Outside a dry run the guard wants the SSH key file first (never used: the check refuses before any ssh).
+        const r = run(s, envText({ PROD_SSH_KEY: key }), { args, vars: { ALEMBIC_MIGRATIONS_RECORDED: missingNewest() } });
+        expect(r.code, `${s} ${args.join(" ")}\n${r.out}`).not.toBe(0);
+        expect(r.out).toMatch(/refusing: production's database is missing a migration/);
+        expect(r.out).toContain(`  ${file}`);
+        expect(r.out).toContain(`begin;\n-- paste the whole of supabase/migrations/${file} here\ninsert into supabase_migrations.schema_migrations (version, name) values ('${newest()}', '${file.slice(5, -4)}');\ncommit;`);
+        expect(r.out).toMatch(/Nothing was built or sent/);
+        expect(r.out).not.toMatch(/would:|sekrit/);
+      }
+    }
+  });
+
+  it("--allow-pending-migrations=NNNN lets exactly that one wait (and says so); a malformed value or a bare flag refuses", () => {
+    const gw = "apps/gateway/scripts/deploy-production.sh";
+    const ok = run(gw, envText(), { args: ["--dry-run", `--allow-pending-migrations=${newest()}`], vars: { ALEMBIC_MIGRATIONS_RECORDED: missingNewest() } });
+    expect(ok.code, ok.out).toBe(0);
+    expect(ok.out).toMatch(new RegExp(`except ${newest()}, left pending on purpose`));
+    expect(ok.out).toMatch(/would:/);
+    // Another missing one still refuses.
+    const two = join(root, "recorded-two"); writeFileSync(two, allVersions().slice(0, -2).join("\n") + "\n");
+    const r2 = run(gw, envText(), { args: ["--dry-run", `--allow-pending-migrations=${newest()}`], vars: { ALEMBIC_MIGRATIONS_RECORDED: two } });
+    expect(r2.code).not.toBe(0);
+    expect(r2.out).toMatch(/missing a migration/);
+    for (const bad of ["--allow-pending-migrations=all", "--allow-pending-migrations=", "--allow-pending-migrations", "--allow-pending-migrations=109"]) {
+      const r = run(gw, envText(), { args: ["--dry-run", bad], vars: { ALEMBIC_MIGRATIONS_RECORDED: missingNewest() } });
+      expect(r.code, bad).not.toBe(0);
+      expect(r.out, bad).not.toMatch(/would:/);
+    }
+  });
+
+  it("the test fixture can never come from an env file", () => {
+    const r = run("apps/gateway/scripts/deploy-production.sh", envText({ ALEMBIC_MIGRATIONS_RECORDED: "/dev/null" }));
+    expect(r.code).not.toBe(0);
+    expect(r.out).toMatch(/sets ALEMBIC_MIGRATIONS_RECORDED, which only the guard sets/);
+  });
+
+  // The testing scripts (zsh): the same check; --dry-run stops right after it.
+  const tenv = [`SUPABASE_URL=https://${TESTING_REF}.supabase.co`, `NEXT_PUBLIC_SUPABASE_URL=https://${TESTING_REF}.supabase.co`,
+    `DATABASE_URL_POOLER=postgresql://postgres.${TESTING_REF}:sekrit@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
+    `FETCH_PROXY_DATABASE_URL=postgresql://alembic_fetch_proxy.${TESTING_REF}:sekrit-p@aws-0-us-east-1.pooler.supabase.com:5432/postgres`,
+    "ANTHROPIC_API_KEY=sekrit-a", "VM_HOST=198.51.100.4", "VM_USER=ubuntu", ""].join("\n");
+  const testingRun = (app: string, args: string[], recorded: string, env = tenv) => {
+    const home = mkdtempSync(join(root, "thome-"));
+    writeFileSync(join(home, "alembic-testing.env"), env);
+    try {
+      const out = execFileSync("zsh", [join(root, `apps/${app}/scripts/deploy-testing.sh`), ...args], { encoding: "utf8", stdio: "pipe",
+        env: { PATH: process.env["PATH"] ?? "", HOME: home, ALEMBIC_MIGRATIONS_RECORDED: recorded } });
+      return { code: 0, out };
+    } catch (e) {
+      const x = e as { status?: number; stdout?: string; stderr?: string };
+      return { code: x.status ?? 1, out: `${x.stdout ?? ""}${x.stderr ?? ""}` };
+    }
+  };
+
+  it("each testing deploy: --dry-run checks and stops; a missing migration refuses before anything is built or sent", () => {
+    for (const app of TESTING_APPS) {
+      const ok = testingRun(app, ["--dry-run"], join(root, "recorded"));
+      expect(ok.code, `${app}\n${ok.out}`).toBe(0);
+      expect(ok.out).toMatch(/recorded in testing .*\n.*dry run: the guard and the migration check pass; nothing built or sent/);
+      for (const args of [["--dry-run"], []]) {
+        const r = testingRun(app, args, missingNewest());
+        expect(r.code, `${app} ${args.join(" ")}\n${r.out}`).not.toBe(0);
+        expect(r.out).toMatch(/refusing: testing's database is missing a migration/);
+        expect(r.out).toMatch(/Nothing was built or sent/);
+        expect(r.out).not.toMatch(/sekrit|dry run: the guard/);
+      }
+      const allowed = testingRun(app, ["--dry-run", `--allow-pending-migrations=${newest()}`], missingNewest());
+      expect(allowed.code, allowed.out).toBe(0);
+      expect(allowed.out).toMatch(/left pending on purpose/);
+    }
+  });
+
+  it("a testing env file may not set the test fixture", () => {
+    const r = testingRun("gateway", ["--dry-run"], join(root, "recorded"), tenv + "ALEMBIC_MIGRATIONS_RECORDED=/dev/null\n");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toMatch(/sets ALEMBIC_MIGRATIONS_RECORDED \(tests only\); refusing/);
   });
 });

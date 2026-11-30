@@ -3,7 +3,7 @@
 # The production twin of deploy-testing.sh: reads ~/alembic-production.env through the production guard
 # (ops/production/guard.sh). Everything the worker needs comes from the env file on the Mac (the VM holds no unique
 # data); a ~/alembic-production/agent.env on the VM is still appended when present, as on testing.
-#   apps/worker/scripts/deploy-production.sh [--dry-run]
+#   apps/worker/scripts/deploy-production.sh [--dry-run] [--allow-pending-migrations=NNNN,…]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../../../ops/production/guard.sh
@@ -34,6 +34,8 @@ worker_env() {
   for v in "${PASS[@]}"; do [[ -n "${!v:-}" ]] && env_line "$v" "${!v}"; done
   return 0
 }
+
+migration_guard   # every migration recorded in the database, before anything is built or sent (dry run too)
 
 if is_dry_run; then
   echo "worker (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"

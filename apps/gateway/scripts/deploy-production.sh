@@ -2,13 +2,15 @@
 # Bundle the AI gateway and run it on the PRODUCTION VM, reachable only from the other Alembic containers
 # (http://gateway:4100). The production twin of deploy-testing.sh: reads ~/alembic-production.env through the
 # production guard (ops/production/guard.sh: production project only, never testing's, the production VM's marker).
-#   apps/gateway/scripts/deploy-production.sh [--dry-run]
+#   apps/gateway/scripts/deploy-production.sh [--dry-run] [--allow-pending-migrations=NNNN,…]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../../../ops/production/guard.sh
 . ../../ops/production/guard.sh
 production_guard
 [[ -n "${ANTHROPIC_API_KEY:-}" ]] || refuse "ANTHROPIC_API_KEY missing"
+
+migration_guard   # every migration recorded in the database, before anything is built or sent (dry run too)
 
 if is_dry_run; then
   echo "gateway (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"

@@ -58,7 +58,8 @@ older mode (`VM_DOCKER=system`, the default: the machine's Docker through sudo) 
   ref (once filled in; only that line of `ops/production/guard.sh` is read), and `SUPABASE_URL` must be testing's.
   Check the testing env file without deploying: `zsh -c 'cd apps/web && . ../../ops/testing/guard.sh && echo passes'`.
 - Every production script has `--dry-run`: the guard runs, then it prints what it would do (env files by **name**
-  only, never values) and stops before building or connecting.
+  only, never values) and stops before building or sending anything. The deploy scripts' dry run also runs the
+  migration guard (§Deploying: migrations first), which reads the database once (read-only).
 
 ## `~/alembic-production.env`
 
@@ -298,6 +299,44 @@ age, because it is one small key pair, no keyring, and a standard file format: `
 (`age1…`) in the env file as `BACKUP_AGE_RECIPIENT`; keep the file with the `AGE-SECRET-KEY-1…` line **only** in the
 password manager. Losing it makes every backup unreadable; the VM never sees it.
 
+## Deploying: migrations first (the migration guard)
+
+Found 2026-11-30: a testing worker deploy went out with code that needed migrations 0107/0108 before they were applied;
+the worker crash-looped on `column j.kind does not exist` and saving stopped until it was rolled back. So every deploy
+script (`apps/{web,worker,gateway,fetch-proxy}/scripts/deploy-testing.sh` and `deploy-production.sh`,
+`apps/backup/scripts/deploy-production.sh`: the backup calls `backup_record`, 0101) calls `migration_guard` (in
+`ops/testing/guard.sh` / `ops/production/guard.sh`) after its own checks and **before anything is built or sent**,
+dry run included:
+
+- It runs `ops/check-migrations.ts` (`apps/backup/src/migration-guard.ts`): every file in `supabase/migrations/` must be
+  recorded in the target's `supabase_migrations.schema_migrations`, as the owner records them (version = the file's
+  number, name = the rest; when numbers repeat the first file's name is recorded and the number counts for all its
+  files; A1 recorded production's the same way). ONE read-only query (`select version from
+  supabase_migrations.schema_migrations`, in a read-only transaction) on `DATABASE_URL_POOLER`, read from the
+  environment the guard loaded; the address is never on a command line or printed, and a failed read is reported by
+  its code only (and refuses: no records read = no deploy).
+- If any is missing it refuses, lists the missing files in order, and prints the SQL-editor form for each version:
+
+  ```sql
+  begin;
+  -- paste the whole of supabase/migrations/0107_v3_assistant_conversations.sql here
+  insert into supabase_migrations.schema_migrations (version, name) values ('0107', 'v3_assistant_conversations');
+  commit;
+  ```
+
+  The same blocks with each file's text already in them are written to `$TMPDIR/alembic-pending-migrations-<testing|production>.sql`
+  (mode 600): open it, paste it whole into the SQL editor, run, then run the deploy again. Read each migration's header
+  first (READ-ONLY PRE-CHECK, OWNER STEP).
+- When it passes it prints `migrations: every one in supabase/migrations is recorded in <target> (N versions, newest NNNN)`.
+- `--allow-pending-migrations=NNNN[,NNNN…]` lets **exactly those** versions stay unapplied, and only for a migration
+  whose header says the code goes first (`DEPLOY ORDER: CODE FIRST`: it drops or narrows something the running code
+  still uses; the refusal points such a file at the flag). Deploy, then apply it at once. Any other missing migration
+  still refuses; there is no blanket skip ("this code doesn't use the new migration" is not a reason: apply it first,
+  migrations are written to run before the code that needs them).
+- The testing scripts take `--dry-run` too: the guard and the migration check, then they stop (nothing built or sent).
+- Tests only: `ALEMBIC_MIGRATIONS_RECORDED` names a file of recorded versions read instead of the database (every run
+  says `TEST FIXTURE`); an env file that sets it is refused by both guards.
+
 ## Rebuild the VM from scratch (target: under an hour)
 
 1. A machine: either a shared one set up as in §Shared machine (the owner's root steps, `VM_USER=alembic`,
@@ -313,7 +352,7 @@ password manager. Losing it makes every backup unreadable; the VM never sees it.
    `gateway-data/unrecorded-usage.jsonl` to the new VM's `~/alembic-production/gateway-data/` if it is reachable;
    otherwise decrypt the newest `journal/<stamp>.jsonl.age` from R2 to that place (lines still unrecorded are replayed,
    idempotently, when the gateway starts).
-4. Deploy, in this order (each prints its own check):
+4. Deploy, in this order (each prints its own check; each first checks every migration is recorded, §Deploying):
    1. `apps/gateway/scripts/deploy-production.sh`
    2. `apps/fetch-proxy/scripts/deploy-production.sh`
    3. `apps/worker/scripts/deploy-production.sh`
@@ -576,6 +615,13 @@ then run `select public.write_queue_compact(100, 3, 14);` again until its `more`
   guard variables, testing's values, an ssh alias for the testing VM, a ref only in a password), each script's dry run
   (names only, no value ever printed), the web's anon key and explicit build environment, the drill's VM guard,
   keep-now; the testing guard run for real (zsh) on fixture env files.
+- `apps/backup/src/migration-guard.test.ts`: the migration guard: what counts as applied (shared numbers, gaps, other
+  record formats), the refusal (files in order, the SQL-editor form, the code-first hint), `--allow-pending-migrations`,
+  the query and the ready-to-paste SQL run on PGlite against a fake `schema_migrations`, the CLI (address only from a
+  variable, never printed, read errors by code), and a static check that every deploy script calls `migration_guard`
+  once, after its guard and before any build or send (production: before the dry-run branch).
+  `production-guard.test.ts` runs every production and testing deploy script against fixtures: refused with the list
+  and the SQL (dry run and real run), the narrow escape, the fixture never from an env file.
 - `apps/backup/src/retention.test.ts`, `backup.test.ts`: retention, the container's guard, age round trip, the database
   password never on pg_dump's command line (PGPASSWORD), the
   nightly run with stand-ins (journal unreadable, stale work folders, cleanup/record failures after a good upload, no

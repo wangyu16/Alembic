@@ -4,7 +4,7 @@
 # ~/alembic-production.env through the production guard (ops/production/guard.sh). Needs migration 0098 applied and
 # the proxy's own role given a login (0098's OWNER STEP), its pooler address stored as FETCH_PROXY_DATABASE_URL: the
 # proxy never gets the full-privilege address.
-#   apps/fetch-proxy/scripts/deploy-production.sh [--dry-run]
+#   apps/fetch-proxy/scripts/deploy-production.sh [--dry-run] [--allow-pending-migrations=NNNN,…]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../../../ops/production/guard.sh
@@ -14,6 +14,8 @@ production_guard
 [[ -n "${FETCH_PROXY_DATABASE_URL:-}" ]] || refuse "FETCH_PROXY_DATABASE_URL is not set (see migration 0098's OWNER STEP)"
 [[ "$FETCH_PROXY_DATABASE_URL" == postgres*://alembic_fetch_proxy[.:]* ]] || refuse "FETCH_PROXY_DATABASE_URL is not the alembic_fetch_proxy role"
 [[ "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL_POOLER:-}" && "$FETCH_PROXY_DATABASE_URL" != "${DATABASE_URL:-}" ]] || refuse "FETCH_PROXY_DATABASE_URL is the full-privilege address"
+
+migration_guard   # every migration recorded in the database, before anything is built or sent (dry run too)
 
 if is_dry_run; then
   echo "fetch-proxy (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE"

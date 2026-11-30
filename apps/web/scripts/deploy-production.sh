@@ -5,7 +5,7 @@
 # deploy-testing.sh: reads ~/alembic-production.env through the production guard (ops/production/guard.sh).
 # web.env is written whole on every deploy from the env file (so the VM holds nothing the Mac doesn't), with the
 # database address from DATABASE_URL_POOLER, the fetch proxy's address, and ALEMBIC_BACKUPS_EXPECTED=1.
-#   apps/web/scripts/deploy-production.sh [--dry-run]
+#   apps/web/scripts/deploy-production.sh [--dry-run] [--allow-pending-migrations=NNNN,…]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../../../ops/production/guard.sh
@@ -69,6 +69,8 @@ build_env() {
   printf '%s\n' "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" __NEXT_PROCESSED_ENV=true ALEMBIC_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
   [[ -z "${NODE_OPTIONS:-}" ]] || printf '%s\n' "NODE_OPTIONS=$NODE_OPTIONS"
 }
+
+migration_guard   # every migration recorded in the database, before anything is built or sent (dry run too)
 
 if is_dry_run; then
   echo "web (dry run): production $PRODUCTION_REF on $VM:~/$REMOTE, for $NEXT_PUBLIC_APP_URL"

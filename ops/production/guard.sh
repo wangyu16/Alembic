@@ -18,6 +18,17 @@ DRY_RUN="${DRY_RUN:-0}"
 for __a in "$@"; do [[ "$__a" == "--dry-run" ]] && DRY_RUN=1; done
 unset __a
 [[ "$DRY_RUN" == 0 || "$DRY_RUN" == 1 ]] || refuse "DRY_RUN must be 0 or 1"
+# --allow-pending-migrations=NNNN[,NNNN…] (migration_guard): exactly these migrations may still be unapplied, for one
+# whose header says the code goes first (it drops or narrows what the running code still uses). Never a blanket skip.
+ALLOW_PENDING_MIGRATIONS=""
+for __a in "$@"; do
+  case "$__a" in
+    --allow-pending-migrations=*) ALLOW_PENDING_MIGRATIONS="${__a#*=}" ;;
+    --allow-pending-migrations) refuse "--allow-pending-migrations takes the migration numbers, e.g. --allow-pending-migrations=0109" ;;
+  esac
+done
+unset __a
+[[ -z "$ALLOW_PENDING_MIGRATIONS" || "$ALLOW_PENDING_MIGRATIONS" =~ ^[0-9]{4}(,[0-9]{4})*$ ]] || refuse "--allow-pending-migrations takes migration numbers, e.g. =0109 or =0109,0110"
 is_dry_run() { [[ "$DRY_RUN" == "1" ]]; }
 plan() { echo "  would: $*"; }
 
@@ -27,9 +38,9 @@ TESTING_ENV_FILE="${ALEMBIC_TESTING_ENV:-$HOME/alembic-testing.env}"
 SSH_CONFIG_FILE="${ALEMBIC_SSH_CONFIG:-}"
 # The guard's own variables: set here, read-only from now on, and an env file that sets any of them (or a shell
 # variable the checks rely on) is refused before it is read.
-GUARD_VARS="PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT TESTING_COMPARED TESTING_LINES TV DBREF ENV_NAMES ALEMBIC_PRODUCTION_ENV ALEMBIC_TESTING_ENV ALEMBIC_SSH_CONFIG SSH VM REMOTE PATH HOME IFS BASH_ENV ENV SHELLOPTS BASHOPTS DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR"
+GUARD_VARS="ALLOW_PENDING_MIGRATIONS ALEMBIC_MIGRATIONS_RECORDED PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT TESTING_COMPARED TESTING_LINES TV DBREF ENV_NAMES ALEMBIC_PRODUCTION_ENV ALEMBIC_TESTING_ENV ALEMBIC_SSH_CONFIG SSH VM REMOTE PATH HOME IFS BASH_ENV ENV SHELLOPTS BASHOPTS DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR"
 GUARD_SNAPSHOT="$PRODUCTION_REF|$TESTING_REF|$TESTING_HOST_NAME|$TESTING_SSH_KEY|$DRY_RUN|$PRODUCTION_ENV_FILE|$TESTING_ENV_FILE|$SSH_CONFIG_FILE"
-readonly PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT
+readonly ALLOW_PENDING_MIGRATIONS PRODUCTION_REF TESTING_REF TESTING_HOST_NAME TESTING_SSH_KEY DRY_RUN PRODUCTION_ENV_FILE TESTING_ENV_FILE SSH_CONFIG_FILE GUARD_VARS GUARD_SNAPSHOT
 
 # Export every variable the env file sets. VM_DOCKER comes from the env file only (never from the caller's shell).
 load_env_file() {
@@ -229,6 +240,20 @@ remote_guard() {
   fi
 }
 
+# migration_guard: called by every deploy script after its own checks, before anything is built or sent (a dry run
+# too). Every migration in supabase/migrations must be recorded in production's supabase_migrations.schema_migrations,
+# or it refuses with the missing files in order and the SQL-editor form to apply them (ops/check-migrations.ts: ONE
+# read-only query on DATABASE_URL_POOLER, read from the environment, never printed). Found 2026-11-30: a deploy whose
+# code needed unapplied migrations crash-looped the worker and stopped saving.
+migration_guard() {
+  local root tsx
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  tsx="$root/node_modules/.bin/tsx"
+  [[ -x "$tsx" ]] || refuse "the migration check needs tsx ($tsx); run pnpm install"
+  "$tsx" "$root/ops/check-migrations.ts" --migrations "$root/supabase/migrations" --address-from DATABASE_URL_POOLER \
+    --target production ${ALLOW_PENDING_MIGRATIONS:+--allow "$ALLOW_PENDING_MIGRATIONS"} || exit 1
+}
+
 # The dry run's line on how Docker runs on the VM.
 plan_docker_mode() {
   if [[ "$VM_DOCKER" == rootless ]]; then
@@ -261,4 +286,4 @@ app_key_line() {
 }
 
 # The guard's functions can't be replaced either (by an env file or a script).
-readonly -f refuse is_dry_run plan load_env_file check_env_shape db_ref db_ref_to_var read_testing_lines testing_value ssh_hostname recheck_guard production_guard remote_guard plan_docker_mode on_vm env_names env_line app_key_line
+readonly -f refuse is_dry_run plan migration_guard load_env_file check_env_shape db_ref db_ref_to_var read_testing_lines testing_value ssh_hostname recheck_guard production_guard remote_guard plan_docker_mode on_vm env_names env_line app_key_line
