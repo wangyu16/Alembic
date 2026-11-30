@@ -8,7 +8,7 @@ import "server-only";
  */
 import { createHash } from "node:crypto";
 import {
-  appliedAppend, fetchSealId, openForJob, parseEvent, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
+  appliedAppend, DRAFT_LIMITS, fetchSealId, saveToDraft, openForJob, parseEvent, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
   type PullFile,
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
@@ -18,7 +18,8 @@ import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
 import { courseRepo } from "@/lib/course-v3";
 
-export type AgentCtx = { claims: AgentClaims; invoker: Role; rightsCap: "co-author" | null; sessionState: string; sql: SqlClient };
+/** `conversationId`: the job is a conversation's (assistant-sessions-v3): its hand-ins become the draft, never queued. */
+export type AgentCtx = { claims: AgentClaims; invoker: Role; rightsCap: "co-author" | null; sessionState: string; sql: SqlClient; conversationId: string | null };
 export type Reply = { status: number; body: Record<string, unknown> };
 const fail = (status: number, reason: string): Reply => ({ status, body: { error: reason } });
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
@@ -83,8 +84,8 @@ export async function agentAuth(req: Request): Promise<{ ok: true; ctx: AgentCtx
     if (!v.ok) return { ok: false, reply: fail(401, `agent token: ${v.reason}`) };
     c = v.claims;
   }
-  const { rows } = await sql.query<{ status: string; rights_cap: string | null; invoker_id: string | null; state: string }>(
-    `select j.status, j.rights_cap, j.invoker_id::text as invoker_id, s.state
+  const { rows } = await sql.query<{ status: string; rights_cap: string | null; invoker_id: string | null; state: string; kind: string; conversation_id: string | null }>(
+    `select j.status, j.rights_cap, j.invoker_id::text as invoker_id, s.state, j.kind, j.conversation_id
        from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
       where j.id = $1 and j.session_id = $2 and j.package_id = $3 and s.package_id = $3`,
     [c.job_id, c.session_id, c.package_id],
@@ -94,7 +95,7 @@ export async function agentAuth(req: Request): Promise<{ ok: true; ctx: AgentCtx
   let invoker: Role = await new SqlQueueStore(sql).roleOf(c.package_id, c.invoker_id);
   if (j.rights_cap === "co-author" && (RANK[invoker] ?? 0) > RANK["co-author"]!) invoker = "co-author";
   if (!(invoker in RANK)) return { ok: false, reply: fail(403, "the person who asked can't edit this course any more") };
-  return { ok: true, ctx: { claims: c, invoker, rightsCap: j.rights_cap === "co-author" ? "co-author" : null, sessionState: j.state, sql } };
+  return { ok: true, ctx: { claims: c, invoker, rightsCap: j.rights_cap === "co-author" ? "co-author" : null, sessionState: j.state, sql, conversationId: j.kind === "conversation" ? j.conversation_id : null } };
 }
 
 type Registry = { id: string; package_id: string; job_id: string; status: string; queue_row_id: string | null; reason: string | null };
@@ -109,6 +110,8 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
   const parsed = parseHandIn(raw, ctx.invoker);
   if (!parsed.ok) return fail(400, parsed.reason);
   const h: HandIn = parsed.value;
+  // In a conversation nothing lands until the person keeps it (§6): the hand-in, checked the same way, joins the draft.
+  if (ctx.conversationId) return draftHandIn(ctx, h);
 
   // One record from first receipt (R-12): a repeat answers with what happened the first time.
   const ins = await sql.query<Registry>(
@@ -163,7 +166,66 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
     );
   }
 
-  // Course operations are proposals (§11.2): one approve item each, for the owner and deputy (the licence: the owner).
+  await raiseProposals(ctx, h.changesetId, h.courseOps);
+
+  const files: RowFile[] = [...h.files];
+  // Figures go through exactly a person's upload path: the checks, the blob, the ledger (counted against the asker
+  // and the course), with the agent's rights capped by its asker's (§11.1, R.20).
+  for (const fig of h.figures) {
+    const stored = await storeFigure({
+      sql, packageId: claims.package_id, uploader: claims.invoker_id, role: ctx.invoker, path: fig.path, bytes: fig.bytes, baseBlob: fig.baseBlob,
+      mayWrite: (p) => { try { return canWritePath("agent", p, { invoker: ctx.invoker }); } catch { return false; } },
+    });
+    if (!stored.ok) return refuse(`${fig.path}: ${stored.message}`);
+    files.push({ path: stored.path, baseVersion: null, text: null, blob: { sha: stored.sha, size: stored.size }, baseBlob: fig.baseBlob });
+  }
+  return landFiles(ctx, h.changesetId, { files, appends: h.appends, proposals: h.courseOps.length, dependsOn: h.dependsOn }, refuse);
+}
+
+/**
+ * A hand-in inside a conversation (assistant-sessions-v3 §6): checked exactly as a hand-in (parseHandIn: the agent's
+ * write rights capped by the person's; figures through the upload path at once), then folded into the conversation's
+ * one rolling draft. Nothing is queued: the person keeps it or not. Questions become lines in the conversation (its
+ * starter alone reads them, §7.1), never a Needs-you item (every member reads those). Bounded per hour.
+ */
+async function draftHandIn(ctx: AgentCtx, h: HandIn): Promise<Reply> {
+  const { sql, claims } = ctx;
+  const conversationId = ctx.conversationId!;
+  const refuse = (reason: string): Reply => ({ status: 409, body: { changesetId: h.changesetId, status: "refused", reason } });
+  if (ctx.sessionState === "paused:owner" || ctx.sessionState === "paused:handout") return refuse("the assistant is paused for this course");
+  const course = await sql.query<{ archived: boolean }>(`select archived_at is not null as archived from public.packages where id = $1`, [claims.package_id]);
+  if (course.rows[0]?.archived !== false) return refuse("the course is read-only");
+  const n = (await sql.query<{ n: number }>(
+    `update public.agent_conversations
+        set draft_window_n = case when draft_window_at > now() - interval '1 hour' then draft_window_n + 1 else 1 end,
+            draft_window_at = case when draft_window_at > now() - interval '1 hour' then draft_window_at else now() end
+      where id = $1 and state <> 'ended' returning draft_window_n as n`, [conversationId])).rows[0]?.n;
+  if (n === undefined) return refuse("the conversation has ended");
+  if (n > DRAFT_LIMITS.updatesPerHour) return refuse("too many hand-ins this hour; try again later");
+  if (h.questions.length) {
+    const turn = (await sql.query<{ id: string }>(`select id from public.agent_turns where conversation_id = $1 and status = 'working'`, [conversationId])).rows[0];
+    await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, 'question', $5::text::jsonb)`,
+      [claims.session_id, claims.job_id, conversationId, turn?.id ?? null, JSON.stringify({ changesetId: h.changesetId, questions: h.questions })]);
+  }
+  const files: RowFile[] = [...h.files];
+  for (const fig of h.figures) {
+    const stored = await storeFigure({
+      sql, packageId: claims.package_id, uploader: claims.invoker_id, role: ctx.invoker, path: fig.path, bytes: fig.bytes, baseBlob: fig.baseBlob,
+      mayWrite: (p) => { try { return canWritePath("agent", p, { invoker: ctx.invoker }); } catch { return false; } },
+    });
+    if (!stored.ok) return refuse(`${fig.path}: ${stored.message}`);
+    files.push({ path: stored.path, baseVersion: null, text: null, blob: { sha: stored.sha, size: stored.size }, baseBlob: fig.baseBlob });
+  }
+  if (!files.length && !h.appends.length && !h.courseOps.length) return { status: 202, body: { changesetId: h.changesetId, status: "draft", files: 0 } };
+  const saved = await saveToDraft(sql, { conversationId, packageId: claims.package_id, jobId: claims.job_id, invokerId: claims.invoker_id }, { files, appends: h.appends, courseOps: h.courseOps });
+  if (!saved.ok) return refuse(saved.reason);
+  return { status: 202, body: { changesetId: h.changesetId, status: "draft", draftId: saved.draftId, files: saved.files, reason: "set aside: the person keeps or discards it" } };
+}
+
+/** Course operations are proposals (§11.2): one approve item each, for the owner and deputy (the licence: the owner). */
+async function raiseProposals(ctx: AgentCtx, changesetId: string, courseOps: HandIn["courseOps"]): Promise<void> {
+  const { sql, claims } = ctx;
+  const h = { changesetId, courseOps };
   if (h.courseOps.length) {
     const leads = await sql.query<{ user_id: string; role: string }>(
       // The owner and the current deputies (a deputy is a co-author with a running `deputy_until`).
@@ -180,18 +242,17 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
       );
     }
   }
+}
 
-  const files: RowFile[] = [...h.files];
-  // Figures go through exactly a person's upload path: the checks, the blob, the ledger (counted against the asker
-  // and the course), with the agent's rights capped by its asker's (§11.1, R.20).
-  for (const fig of h.figures) {
-    const stored = await storeFigure({
-      sql, packageId: claims.package_id, uploader: claims.invoker_id, role: ctx.invoker, path: fig.path, bytes: fig.bytes, baseBlob: fig.baseBlob,
-      mayWrite: (p) => { try { return canWritePath("agent", p, { invoker: ctx.invoker }); } catch { return false; } },
-    });
-    if (!stored.ok) return refuse(`${fig.path}: ${stored.message}`);
-    files.push({ path: stored.path, baseVersion: null, text: null, blob: { sha: stored.sha, size: stored.size }, baseBlob: fig.baseBlob });
-  }
+/**
+ * The landing half of a hand-in, shared with Keep (a conversation's draft, §6): records logs' appends applied to the
+ * course's copy, the records' size budgets, the change it depends on, the typing wait, then the queue (the committer
+ * checks it all again). `refuse` records the refusal and answers it.
+ */
+export async function landFiles(ctx: AgentCtx, changesetId: string, input: { files: RowFile[]; appends: HandIn["appends"]; proposals: number; dependsOn: string | null }, refuse: (reason: string) => Promise<Reply>): Promise<Reply> {
+  const { sql, claims } = ctx;
+  const files = [...input.files];
+  const h = { changesetId, appends: input.appends, dependsOn: input.dependsOn, courseOps: { length: input.proposals } };
   if (h.appends.length) {
     const course = await courseRepo(claims.package_id);
     if (!course) return refuse("the course's files can't be reached now; try again");

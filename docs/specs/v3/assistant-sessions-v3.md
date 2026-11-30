@@ -1,6 +1,7 @@
 # Assistant sessions (conversations with the course assistant): design note
 
-**Status:** draft 2, 2026-11-29. Draft 1 (same day, `bf4a9ceb`) went to the owner; the owner approved the direction,
+**Status:** draft 3, 2026-11-29: **phase 1 built** (durable logic, local tests; §16 records what was built and where
+it differs from the sections above). Draft 2: Draft 1 (same day, `bf4a9ceb`) went to the owner; the owner approved the direction,
 the mock-up and all ten recommended answers (§13), and asked for phase 0. Draft 2 records the answers, adds the
 phase 0 spike's results (§14, run locally on a Mac against a stub, see there for what that covers and what it does
 not), and adjusts the design where the spike disagreed (§14.3). Still a design only: no code, migration or deploy.
@@ -637,3 +638,94 @@ Durable logic only (rule 9), no sandbox or panel code; testable with the stub an
    immediate next call (no 429, charged for what was produced); rest; the relay contract against the phase 0 stub.
 
 Effort 7–9 agent-days (§11). Phase 2 starts with the box measurements phase 0 could not make.
+
+## 16. Phase 1: built (2026-11-29, local; not deployed, migrations not applied)
+
+Owner decisions taken in (2026-11-30): **G-1 approved** (a stopped reply is cancelled upstream at once, the lock freed,
+the exact input plus the output seen so far charged with a small margin, marked as an estimate); **G-3** (a real
+harness pin, checked at prepare) is part of phase 1. Built and tested locally only: no instabox box, no testing or
+production database or VM, no real API call. Claims `AS.*` in `docs/claims/assistant-sessions.toml`.
+
+### 16.1 What was built
+
+| Piece | Where |
+|---|---|
+| Migrations **0107** (conversations, turns, the relay's inbox, `agent_jobs.kind/conversation_id` with the fixed task, events' `conversation_id/turn_id`, the new kinds, the trigger and the ONE replaced read policy, drafts on `agent_changesets` and its column grant, `agent_sandboxes.cache_commits`, the Broadcast rule and policy, the `unsaved-changes` Needs-you kind, a metering index) and **0108** (`gateway_usage.estimated`) | `supabase/migrations/` |
+| Conversation lifecycle, inbox, stream, metering, budget, More careful, End, the 7-day purge | `packages/package-ops/src/agent-conversations.ts` |
+| Drafts (merge, leave out, discard), Undo's restore rows | `packages/package-ops/src/agent-drafts.ts` |
+| Orchestrator: conversation claim and warm-up (hold = budget, keys for warm limit + one turn + 10 min, the relay launch, no task on stdin), the harness version check (G-3), idle / warm-limit / someone-waiting / hand-out / warming-too-long / relay-exit ends, turn limits and dead-relay Stops, rest (state `resting`, clocks moved on at wake), the purge | `packages/package-ops/src/agent-orchestrator.ts`; worker `agent-loop.ts` (2 s quick pass, one pass at a time) |
+| Sandbox scripts (written and unit-tested; run on a box in phase 2): the harness argv and quiet environment, control lines, the conversation launch (`~/conv/<job>/`, `relay.json`, `run.sh` under `setsid` and `timeout`), rc files removed, the process-group kill; the pin `ASSISTANT_HARNESS_VERSION = "2.1.288"` | `packages/package-ops/src/agent-conversation-scripts.ts`; `packages/ai-assist/src/assistant-models.ts` |
+| Agent endpoints `GET /api/agent/inbox`, `POST /api/agent/stream`, `POST /api/agent/draft`; inside a conversation `POST /api/agent/changesets` (handin/push) also goes to the draft | `apps/web/src/app/api/agent/…`, `apps/web/src/lib/agent-endpoint.ts` (`draftHandIn`, `landFiles` shared with Keep) |
+| Person endpoints `POST /api/assistant/conversations` and `…/:id/{messages,stop,keep,discard,end,budget,careful,seen}`, `GET …/:id/{diff,files}` | `apps/web/src/app/api/assistant/…`, `apps/web/src/lib/assistant-conversations.ts` (Keep, diff, Undo, Broadcast) |
+| G-1 in the gateway | `apps/gateway/src/gateway.ts`, `usage.ts`, `index.ts`, `journal.ts` |
+
+### 16.2 Where phase 1 differs from the sections above
+
+1. **The busy queue is derived, not stored** (§10): the FIFO is the `starting` jobs by time (as today) and the holder
+   is the running conversation job; `agent_sandboxes` gets only `cache_commits`. No second copy to drift.
+2. **Claims within about 2 s by a quick pass, not `NOTIFY`** (§9): the worker runs a pass every 2 s only while a
+   conversation waits and nothing runs in the box; `sendMessage` sends `pg_notify('alembic_agent_inbox', …)` for a
+   later listener. The inbox long poll polls the inbox every 250 ms (§5 allows either).
+3. **Questions inside a conversation are lines of the conversation only** (`question` events, starter-only), never a
+   Needs-you item (§5 Q8 says Needs you when the panel is closed): Needs-you rows are read by every member, so a
+   question there would show its text to co-authors. Phase 3 raises a content-free item ("The assistant has a question
+   for you") when the panel is closed.
+4. **The hand-out is still refused while a conversation is warm** (`handout_open`'s `assistant-busy`, 0087, is
+   unchanged): the owner ends the conversation first or waits for its idle end. The orchestrator ends a conversation on
+   `paused:handout` anyway, keeping its draft (§7). Changing `handout_open` is left for the owner (decision below).
+5. **Keep is idempotent per draft id** with a new changeset status `keeping` (claimed from `draft` in one statement):
+   a double click keeps once, the second answers with what happened; a refusal while landing (records' budgets, a log
+   changed meanwhile, a right lost) puts the draft back. The panel sends the tray's draft id.
+6. **A turn's credits** are its AI calls from its start to the NEXT turn's start (not to its own end), because a stopped
+   call's usage is written a moment after the Stop (G-1); `credits_final` once a later turn started or the
+   conversation ended; `credits_estimated` when any call was charged by estimate. The `cost` event says "about".
+7. **"Reached this conversation's budget"** is read from the hold (less than 2 credits left when a turn fails), not
+   from the relay's words.
+8. **The harness pin is checked only for conversations** (recorded in `agent_sessions.harness_version` for every job):
+   a box whose `claude` isn't 2.1.288 would otherwise stop background jobs too on deploy. A mismatch fails warm-up in
+   plain words, holds nothing and records the setup problem `assistant_harness` (operators are emailed from the health
+   page); the next good warm-up resolves it.
+9. **The conversation's job keeps its keys for the warm limit + one turn + 10 minutes (160 minutes)** and `run.sh`'s
+   `timeout` is the same, so a turn that started just before the warm limit can finish (the scripts agent's concern).
+10. **"Stays ready while open"** needs a sign of the open panel: `POST …/:id/seen` (phase 3's panel calls it); a
+    warmed conversation nobody wrote in ends 2 minutes after the later of its warm-up and the panel's last sign.
+11. **The draft's "before"** is the version the assistant read (`doc_versions`, recorded by `alembic read`/`pull`);
+    diffs only through `GET …/:id/diff`, which re-checks the starter and `canWritePath` now.
+12. **Draft hand-ins are bounded** at 600 an hour per conversation and 250 files per draft (besides the column's
+    50 MB): a looping script can't rewrite the draft without end.
+13. **Undo** is built as data (`undoAssistantChange`: one `restore` row per landed file, from the Keep's
+    `result.base`, over the version it wrote; a file it created is removed); the History button is phase 3.
+14. **The `unsaved-changes` item** is addressed to the starter but, like every Needs-you item, readable by members:
+    it carries only the conversation id, the draft id, the file count and the 7 days, never a name or path.
+15. **The relay's message line** follows the spike (`content` a plain string), not an array of blocks.
+16. **A session bound to a retired box** (found live on testing 2026-11-30: every new job of such a course waited
+    forever, silently): the orchestrator treats a session bound to a retired or unknown box as unbound
+    (`PLACEABLE_HERE`, also in the rest path, `someoneWaiting` and the worker's quick pass), rebinds it when its next
+    job or conversation starts, logs it and tells the person ("The assistant moved to a new computer; your request
+    starts there."); work left running or stopping on a retired box ends in plain words with its keys revoked
+    (`endOrphans`, no call to any box). Claim AS.13.
+
+### 16.3 Self-audit round 1 (2026-11-30, independent, privacy policies and G-1)
+
+No HIGH. Every read path of Part A (tables, definer functions, Needs-you payloads, job columns, Broadcast and its
+OR with 0058's presence policies, person endpoints) found sound.
+
+| # | Finding | Outcome |
+|---|---|---|
+| B-M1 | A deliberate Stop on ASCII-dense output (base64, hex, symbol-heavy code: under 2.5 characters a token) was charged at ASCII ÷ 3: about 60 % of the real output, repeatable with prefill | **Fixed:** the text read is counted by Anthropic's free `count_tokens` (taken only when above the old heuristic), waited for ≤ 3 s; without it, every ASCII character counts a whole token (the only bound without a tokenizer). Test AS.10k (base64; count, no count, a hung count) |
+| B-L1 | A usage write that hangs (no statement timeout) was never journaled; a restart then lost the charge | **Fixed:** a write over 10 s counts as failed (journaled, retried; a late success is deduplicated by the call's key) |
+| B-L2 | A client that stops reading without closing held a handler and buffered the reply | **Fixed:** let go after 60 s without drain (charged by the Stop rule) |
+| A-L1 | Supabase Realtime doesn't apply RLS to DELETE events: when a course is deleted, any subscriber could see the ids (`ac-…`, event seq) of cascaded rows, never content | **Accepted:** `publish = 'insert, update'` would change the shared `supabase_realtime` publication for every table (doc_versions too). Owner may prefer a separate publication later. Recommended: Realtime "Allow public access" off in the project |
+
+### 16.4 Left for phase 2 (sandbox side) and phase 3 (panel)
+
+- Phase 2, first on testing with the owner's go-ahead: the measurements phase 0 couldn't make; `relay.mjs` (stream-json
+  mapping to the closed events, inbox loop by cursor, one message in flight, Stop by the control message, `set_model`,
+  revert, the process group, restart with `--resume`, killing the harness on `timeout`'s SIGTERM); `alembic sync`; the
+  course cache (`cache_commits`); `handin`/`push`/`figure` in draft mode (the endpoints already accept them);
+  installing the pinned `claude` at prepare.
+- Phase 3: the panel (Realtime `postgres_changes` on `agent_session_events`/`agent_conversations`, the Broadcast
+  channel, steps, the tray with diffs, Keep/Leave out/Discard, per-reply credits, busy and waiting, the ended list and
+  Continue with a recap), the Needs-you card for `unsaved-changes` and the content-free question item, History's
+  "Undo this assistant change" button.
+

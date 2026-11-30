@@ -41,7 +41,7 @@ describe("[ES-1] the kinds are one table", () => {
       approve: [true, true, false], "to-confirm": [true, true, false], suggestion: [true, true, false], update: [true, true, false],
       reconnect: [true, true, false], ready: [true, true, false], "method-version": [true, false, false],
       question: [true, true, true], problem: [true, true, true], review: [true, true, true], "both-changed": [true, true, true],
-      credit: [true, true, true], "edited-elsewhere": [true, true, true],
+      credit: [true, true, true], "edited-elsewhere": [true, true, true], "unsaved-changes": [true, true, true],
     };
     for (const k of NEEDS_YOU_KINDS) {
       const got = [];
@@ -223,12 +223,14 @@ describe("[ES-5] the migration upgrades a database that already has items", () =
     let old = await freshDatabase({ before: "0099" });
     const o = await seedUser(old, "upo");
     const p = await seedPackage(old, { owner: o });
-    for (const k of NEEDS_YOU_KINDS) {
+    // The kinds that existed before 0099 (kinds added as rows later, e.g. 0107's unsaved-changes, didn't).
+    const BEFORE_0099 = NEEDS_YOU_KINDS.filter((k) => k.id !== "unsaved-changes");
+    for (const k of BEFORE_0099) {
       await asRole(old, "service_role", () => old.query(`select public.needs_you_raise($1, $2, 'platform', $3, '{}'::jsonb)`, [p, k.id, `old-${k.id}`]));
     }
     old = await applyMigrationsFrom(old, "0099");
     try {
-      expect((await old.query<{ n: number }>(`select count(*)::int as n from public.needs_you where package_id = $1`, [p])).rows[0]!.n).toBe(NEEDS_YOU_KINDS.length);
+      expect((await old.query<{ n: number }>(`select count(*)::int as n from public.needs_you where package_id = $1`, [p])).rows[0]!.n).toBe(BEFORE_0099.length);
       const defs = (await old.query<{ d: string }>(`select pg_get_constraintdef(oid) as d from pg_constraint where conrelid = 'public.needs_you'::regclass`)).rows.map((r) => r.d);
       expect(defs.some((d) => /FOREIGN KEY \(kind\) REFERENCES (public\.)?needs_you_kinds\(id\)/.test(d))).toBe(true);
       expect(defs.some((d) => /'method-version'/.test(d))).toBe(false); // the CHECK list is gone

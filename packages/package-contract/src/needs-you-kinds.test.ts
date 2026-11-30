@@ -1,5 +1,5 @@
 /** The Needs-you kind registry (extension-seams-v3 §1). The database side is bound by apps/web extension-seams.sql.test.ts. */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,7 +13,8 @@ describe("[ES-1] the Needs-you kind registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
     const sql = readFileSync(resolve(__dirname, "../../../supabase/migrations/0040_v3_needs_you.sql"), "utf8");
     const listed = /kind\s+text not null check \(kind in \(([^)]*)\)\)/.exec(sql)![1]!.match(/'[^']+'/g)!.map((s) => s.slice(1, -1));
-    expect([...ids].sort()).toEqual([...listed].sort());
+    // Every kind of 0040 is in the registry; a kind added later is a row added by its own migration ([ES-1g]).
+    for (const k of listed) expect(ids).toContain(k);
     for (const k of NEEDS_YOU_KINDS) {
       expect(k.label.length, k.id).toBeGreaterThan(0);
       expect(k.pushWords.length, k.id).toBeGreaterThan(0);
@@ -22,9 +23,15 @@ describe("[ES-1] the Needs-you kind registry", () => {
   });
 
   it("[ES-1g] the seed in migration 0099 is the registry (id, label, rank, decider)", () => {
-    const sql = readFileSync(resolve(__dirname, "../../../supabase/migrations/0099_v3_extension_seams.sql"), "utf8");
-    const seeded = [...sql.matchAll(/\('([a-z-]+)',\s*'([^']+)',\s*(\d),\s*'(member|lead|owner)'\)/g)].map((m) => ({ id: m[1], label: m[2], rank: Number(m[3]), decider: m[4] }));
-    expect(seeded).toEqual(NEEDS_YOU_KINDS.map((k) => ({ id: k.id, label: k.label, rank: k.rank, decider: k.decider })));
+    // 0099's seed, then each later migration's own row (0107: unsaved-changes), as `insert into public.needs_you_kinds`.
+    const dir = resolve(__dirname, "../../../supabase/migrations");
+    const seeded = readdirSync(dir).filter((f) => f.endsWith(".sql") && f >= "0099").sort().flatMap((f) => {
+      const sql = readFileSync(resolve(dir, f), "utf8");
+      return [...sql.matchAll(/insert into public\.needs_you_kinds[^;]*;/g)].flatMap((ins) =>
+        [...ins[0].matchAll(/\('([a-z-]+)',\s*'([^']+)',\s*(\d),\s*'(member|lead|owner)'(?:,\s*(?:true|false))?\)/g)].map((m) => ({ id: m[1], label: m[2], rank: Number(m[3]), decider: m[4] })));
+    });
+    const byId = (a: { id?: string }, b: { id?: string }) => String(a.id).localeCompare(String(b.id));
+    expect(seeded.sort(byId)).toEqual(NEEDS_YOU_KINDS.map((k) => ({ id: k.id, label: k.label, rank: k.rank, decider: k.decider })).sort(byId));
   });
 
   it("[ES-1h] deciders agree with the matrix where it has a row: suggestions and updates are the owner's or deputy's", () => {

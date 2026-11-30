@@ -1,0 +1,332 @@
+/**
+ * The sandbox side of a conversation with the course assistant (assistant-sessions-v3 §4, §7, §14.2, §14.3): pure
+ * string builders and parsers, no IO. Running them on a box is phase 2; the relay itself
+ * (`/usr/local/lib/alembic/relay.mjs`) is phase 2 too.
+ *
+ * - the harness version check at prepare (G-3) against the pin in `@alembic/ai-assist`;
+ * - the long-running harness's argv and quiet environment;
+ * - the stream-json control lines the relay writes on the harness's stdin (a message, Stop, a model change);
+ * - the conversation's launch (fresh home, no rc file, `relay.json` + `run.sh` written as the course user);
+ * - the kill of the harness's process group(s) before a `--resume` restart.
+ *
+ * The security rules are agent-orchestrator.ts's (`launchScript`, `killScript`): root never writes through a path the
+ * course user controls, everything in the home is written as the user, secrets arrive on stdin and live only in
+ * mode-600 files (never a command line, never `relay.json`), and the home is fresh. Stop is never a signal.
+ */
+import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS } from "@alembic/ai-assist";
+import { AGENT_COMMANDS, agentAllowedTools, agentGuide, type AgentCommand } from "./agent-commands";
+import { killScript, RELEASE_GUIDE, releaseScript } from "./agent-orchestrator";
+
+const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/** A course user (`courseUser`) and a job id (0069's CHECK): checked before either reaches a script. */
+const COURSE_USER = /^c[0-9a-f]{12}$/;
+const JOB_ID = /^aj-[a-z0-9]{12}$/;
+/** The harness's session id (a UUID), for `--resume`. */
+export const HARNESS_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A control request's id (the relay's own: short, no spaces or quotes). */
+export const CONTROL_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function checkUser(user: string): void {
+  if (!COURSE_USER.test(user)) throw new Error(`not a course user: ${JSON.stringify(user.slice(0, 40))}`);
+}
+function checkJob(job: string): void {
+  if (!JOB_ID.test(job)) throw new Error(`not a job id: ${JSON.stringify(job.slice(0, 40))}`);
+}
+function checkModel(model: string): void {
+  if (!ASSISTANT_MODELS.includes(model)) throw new Error(`not an assistant model: ${JSON.stringify(String(model).slice(0, 60))}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness version (G-3)
+
+/**
+ * Run at prepare (by the box's login user, which has sudo): prints exactly one line, `HARNESS <version>` or
+ * `HARNESS none`, from `claude --version` (`2.1.288 (Claude Code)`). Never fails the script it is part of (also under
+ * `set -euo pipefail`), never waits more than 20 s, and the harness can't update itself or call home while answering.
+ */
+export function harnessVersionScript(): string {
+  return `ALEMBIC_HV=$( (command -v claude >/dev/null 2>&1 && DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 timeout 20 claude --version </dev/null 2>/dev/null) | head -c 200 | head -n 1 | grep -oE '^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}' || true)
+echo "HARNESS \${ALEMBIC_HV:-none}"
+unset ALEMBIC_HV`;
+}
+
+const VERSION_LINE = /^(?:HARNESS )?([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6})(?: \(Claude Code\))?$/;
+
+/**
+ * The harness's version from `harnessVersionScript`'s output (its `HARNESS` line, among prepare's other lines) or from
+ * `claude --version` itself; null for `HARNESS none`, garbage or nothing. Bounded: only the first 8 KB and 64 lines are
+ * looked at, and only lines of at most 120 characters.
+ */
+export function parseHarnessVersion(stdout: string): string | null {
+  if (typeof stdout !== "string") return null;
+  const lines = stdout.slice(0, 8192).split(/\r?\n/, 64).filter((l) => l.length <= 120).map((l) => l.trim()).filter((l) => l.length > 0);
+  const tagged = lines.filter((l) => l.startsWith("HARNESS "));
+  for (const l of tagged.length ? tagged : lines.slice(0, 1)) {
+    const m = VERSION_LINE.exec(l);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/** The box's harness is the pinned one (exactly; no version found is never ok). */
+export function harnessVersionOk(found: string | null, pin: string = ASSISTANT_HARNESS_VERSION): boolean {
+  return found !== null && found === pin;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness: argv and environment
+
+/**
+ * The long-running harness of a conversation (§4): stream-json both ways, partial messages (text deltas), no
+ * permission prompts (nothing waits on the host), and always an explicit `--model` (without it the harness picks its
+ * own default, which the gateway refuses: §14.2). `resume`: the restart after a crash or a rest, same session.
+ */
+export function harnessArgv(o: { model: string; allowedTools: string; resume?: string }): string[] {
+  checkModel(o.model);
+  const tools = o.allowedTools;
+  if (typeof tools !== "string" || !tools.length || tools.length > 4000 || tools.startsWith("-") || /[\u0000-\u001f\u007f]/.test(tools)) {
+    throw new Error("the harness's allowed tools are not a plain list");
+  }
+  if (o.resume !== undefined && !HARNESS_SESSION_ID.test(o.resume)) throw new Error("not a harness session id");
+  return [
+    "claude", "-p",
+    "--input-format", "stream-json",
+    "--output-format", "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--allowedTools", tools,
+    "--permission-prompts", "none",
+    "--model", o.model,
+    ...(o.resume !== undefined ? ["--resume", o.resume] : []),
+  ];
+}
+
+/**
+ * The harness's quiet environment (§4, §14.3): required, not cosmetic. Without `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
+ * the harness sends betas the gateway refuses; `DISABLE_AUTOUPDATER` keeps the pinned version (G-3); `SHELL=/bin/bash`
+ * with no rc file keeps a Stop during the first command fast. The Bash time limits are `launchScript`'s.
+ */
+export const HARNESS_ENV: Readonly<Record<string, string>> = Object.freeze({
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  DISABLE_TELEMETRY: "1",
+  DISABLE_ERROR_REPORTING: "1",
+  CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+  DISABLE_AUTOUPDATER: "1",
+  SHELL: "/bin/bash",
+  CLAUDE_CODE_MAX_OUTPUT_TOKENS: "8000",
+  BASH_DEFAULT_TIMEOUT_MS: "1200000",
+  BASH_MAX_TIMEOUT_MS: "1200000",
+});
+
+/** Unset for the relay and the harness: no file is read by a non-interactive shell (no rc file, §14.3). */
+export const HARNESS_ENV_UNSET: readonly string[] = Object.freeze(["BASH_ENV", "ENV"]);
+
+/** The quiet environment plus the models (named in `@alembic/ai-assist`): the conversation's model, the small one for side calls. */
+export function harnessEnv(model: string): Record<string, string> {
+  checkModel(model);
+  return { ...HARNESS_ENV, ANTHROPIC_MODEL: model, ANTHROPIC_SMALL_FAST_MODEL: ASSISTANT_MODEL };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The relay's control lines (stream-json on the harness's stdin)
+
+/**
+ * Stop is ONLY the `interrupt` control message on the harness's stdin (`interruptLine`), never a signal. SIGINT ends
+ * the harness (exit 0 after about 80 ms, no `result` line, the conversation lost: §14.2 (c)); the interrupt ends only
+ * the turn (29–115 ms), and the process and its session stay. Signals are for ending a conversation or a restart, and
+ * then always SIGKILL to the harness's whole process group (`harnessGroupKillScript`), or SIGTERM from `timeout`.
+ */
+export const RELAY_STOP_RULE =
+  "Stop is only the interrupt control message on the harness's stdin, never a signal: SIGINT ends the harness and loses the conversation.";
+
+const MAX_MESSAGE_CHARS = 200_000;
+
+/**
+ * A person's message to the harness: the shape phase 0 drove the harness with (assistant-sessions-spike/drive-harness.ts,
+ * verified on 2.1.288 and 2.1.330): `content` a string, `parent_tool_use_id` null, `session_id` the session's id (""
+ * before the harness has said it). One line (JSON escapes every line break).
+ */
+export function userMessageLine(text: string, sessionId = ""): string {
+  if (typeof text !== "string" || !text.trim().length) throw new Error("an empty message");
+  if (text.length > MAX_MESSAGE_CHARS) throw new Error("the message is too long");
+  if (sessionId !== "" && !HARNESS_SESSION_ID.test(sessionId)) throw new Error("not a harness session id");
+  return JSON.stringify({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId });
+}
+
+function checkRequestId(requestId: string): void {
+  if (typeof requestId !== "string" || !CONTROL_REQUEST_ID.test(requestId)) throw new Error("not a control request id");
+}
+
+/** Stop the running turn (the only Stop: `RELAY_STOP_RULE`). */
+export function interruptLine(requestId: string): string {
+  checkRequestId(requestId);
+  return JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "interrupt" } });
+}
+
+/** Switch the model for the next call ("more careful", §8), between turns, no restart. */
+export function setModelLine(requestId: string, model: string): string {
+  checkRequestId(requestId);
+  checkModel(model);
+  return JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "set_model", model } });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The conversation's launch
+
+/** The files a login shell (the harness's first Bash snapshot) would read from the home: never there (§14.3). */
+export const RC_FILES: readonly string[] = Object.freeze([".bashrc", ".bash_profile", ".profile", ".bash_login", ".bash_logout"]);
+
+/** The relay, installed at prepare like `sync.mjs` (phase 2). */
+export const RELAY_PATH = "/usr/local/lib/alembic/relay.mjs";
+
+/** `run.sh`'s own limit beyond the warm limit: the gateway key's lifetime is the warm limit + 10 minutes (§7). */
+export const CONVERSATION_TIMEOUT_MARGIN_MINUTES = 10;
+
+/** What `relay.json` holds: nothing secret (the job's secret and headers stay in `.alembic-env` / `.alembic-curl`). */
+export interface RelayConfig {
+  version: 1;
+  job: string;
+  /** The harness's working folder. */
+  cwd: string;
+  /** The harness's command (`harnessArgv`); the relay spawns it in its own process group. */
+  argv: string[];
+  /** Set for the harness, over the relay's own environment. */
+  env: Record<string, string>;
+  /** Removed from the harness's environment. */
+  unsetEnv: string[];
+}
+
+/** The folder of a conversation in the course user's home. */
+export const conversationDir = (user: string, job: string) => `/home/${user}/conv/${job}`;
+
+export function relayConfig(user: string, job: string, o: { model: string; allowedTools: string }): RelayConfig {
+  checkUser(user);
+  checkJob(job);
+  return {
+    version: 1,
+    job,
+    cwd: conversationDir(user, job),
+    argv: harnessArgv({ model: o.model, allowedTools: o.allowedTools }),
+    env: harnessEnv(o.model),
+    unsetEnv: [...HARNESS_ENV_UNSET],
+  };
+}
+
+
+/**
+ * Start a conversation (§2.1 warm-up, §4): like `launchScript`, with the conversation's differences.
+ *
+ * Run by the box's login user with `ALEMBIC_HOST_URL` exported before it; stdin is ONE line, the job's secret. Kills
+ * everything the course user runs first, wipes the home, removes any rc file and refuses to go on if one is still
+ * there (none is ever created). Every file is created by the course user, never by root: `~/conv/<job>/`, the 600
+ * files `.alembic-env` and `.alembic-curl` (the only places the secret lives), the release link, `CLAUDE.md`,
+ * `relay.json` (600; the harness's argv and non-secret environment) and `run.sh`. `run.sh` is started with `setsid`
+ * (its own session and process group) and runs the relay under `timeout` (the warm limit plus a margin), then writes
+ * `exit.code`. The relay spawns the harness itself, in the harness's own process group. Prints `started`.
+ */
+export function conversationLaunchScript(
+  user: string,
+  job: string,
+  opts: { model: string; release: { sha256: string; bytes: number } | null; cmds?: readonly AgentCommand[]; warmMinutes: number },
+): string {
+  checkUser(user);
+  checkJob(job);
+  checkModel(opts.model);
+  if (!Number.isFinite(opts.warmMinutes) || opts.warmMinutes <= 0 || opts.warmMinutes > 24 * 60) throw new Error("a warm limit between 0 and 24 hours");
+  if (opts.release && (!/^[0-9a-f]{64}$/.test(opts.release.sha256) || !Number.isSafeInteger(opts.release.bytes) || opts.release.bytes <= 0)) {
+    throw new Error("not a release");
+  }
+  const cmds = opts.cmds ?? AGENT_COMMANDS;
+  const release = opts.release;
+  const home = `/home/${user}`;
+  const dir = conversationDir(user, job);
+  const asUser = `sudo -u ${user} -H`;
+  const relay = relayConfig(user, job, { model: opts.model, allowedTools: agentAllowedTools(cmds, release !== null) });
+  const seconds = Math.round((opts.warmMinutes + CONVERSATION_TIMEOUT_MARGIN_MINUTES) * 60);
+  const exports = Object.entries(relay.env).map(([k, v]) => `${k}=${q(v)}`).join(" ");
+  return `set -euo pipefail
+${killScript(user)}
+# A fresh home for every conversation: nothing a previous one left (settings, hooks, files) runs in this one (attack round 2, H2).
+sudo find ${home} -mindepth 1 -delete
+sudo chown ${user}:${user} ${home} && sudo chmod 700 ${home}
+# No rc file (assistant-sessions §14.3): the harness's first Bash call snapshots the login shell, and a Stop waits for it.
+# Never created; removed if anything put one back (rm doesn't follow links), and the start refused if one is still there.
+sudo rm -f --${RC_FILES.map((f) => ` ${home}/${f}`).join("")}
+for f in${RC_FILES.map((f) => ` ${f}`).join("")}; do if sudo test -e "${home}/$f" -o -L "${home}/$f"; then echo "an rc file is in the course user's home" >&2; exit 6; fi; done
+# Created by the user, never by root (round 3, H1: root following a link the user raced in).
+${asUser} mkdir -m 700 ${home}/conv ${dir} ${home}/tmp
+. /run/instabox/secrets/env
+# The job's secret arrives as the only line of stdin: never in a command (attack round 2, H1).
+IFS= read -r ALEMBIC_JOB_SECRET_VALUE
+printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
+printf 'header = "x-alembic-sandbox: %s"\\nheader = "x-alembic-job: %s"\\nheader = "x-alembic-job-secret: %s"\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-curl'
+${release ? releaseScript(release, job, dir, asUser) /* the course type's release as `assistant/` (agent-runtime §20), the job's own block */ : ""}
+unset ALEMBIC_JOB_SECRET_VALUE
+${asUser} sh -c 'cat > ${dir}/CLAUDE.md' <<'GUIDE_EOF'
+${agentGuide(cmds)}${release ? RELEASE_GUIDE : ""}GUIDE_EOF
+# The harness's command and its non-secret environment, for the relay (no key, no secret: those stay in the 600 files).
+${asUser} sh -c 'umask 077; cat > ${dir}/relay.json' <<'RELAY_EOF'
+${JSON.stringify(relay)}
+RELAY_EOF
+${asUser} sh -c 'cat > ${dir}/run.sh' <<'RUN_EOF'
+#!/bin/bash
+cd "$(dirname "$0")"
+# Hard limits the user can't raise: processes, file size (round 3, M2, M1).
+ulimit -Hu 512 -Su 512; ulimit -Hf 2097152 -Sf 2097152
+unset ${HARNESS_ENV_UNSET.join(" ")}
+export TMPDIR="$HOME/tmp"
+[ -f /etc/ssl/certs/ca-certificates.crt ] && export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+. "$HOME/.alembic-env"
+export ANTHROPIC_BASE_URL="$ALEMBIC_HOST/api/agent/ai" ANTHROPIC_API_KEY=sandbox
+export ANTHROPIC_CUSTOM_HEADERS="x-alembic-sandbox: $ALEMBIC_SANDBOX
+x-alembic-job: $ALEMBIC_JOB
+x-alembic-job-secret: $ALEMBIC_JOB_SECRET"
+# The quiet settings and the models (also in relay.json; named in packages/ai-assist).
+export ${exports}
+# The relay talks to Alembic and drives the harness, which it starts in its own process group. Stop is a control
+# message on the harness's stdin, never a signal. Past the warm limit (and its margin), timeout ends the relay.
+timeout -k 30 ${seconds} node ${RELAY_PATH} relay.json > relay.log 2>&1 < /dev/null
+echo $? > exit.code
+RUN_EOF
+${asUser} chmod 700 ${dir}/run.sh
+${asUser} env -u BASH_ENV -u ENV setsid nohup bash ${dir}/run.sh >/dev/null 2>&1 < /dev/null &
+echo started`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness's process group(s)
+
+/**
+ * End the harness of a conversation, and everything its tools started, before a `--resume` restart (§4, §7; phase 0:
+ * a killed harness left its running tool command alive). The relay runs in `run.sh`'s session and starts the harness
+ * detached (a session and process group of its own), so every process group of the course user outside the relay's
+ * session is the harness's or a tool's: each gets SIGKILL to its negative pgid, sent AS the course user (it can only
+ * reach the user's own processes, whatever it lists). No relay to keep (or more than one relay-looking session), a
+ * group that survives, or `ps` failing: the
+ * fallback is `killScript`'s `kill -9 -1` as the user (everything ends; the conversation restarts from its launch).
+ * Never SIGINT. Prints `KILLED <n>` or `KILLED ALL`.
+ */
+export function harnessGroupKillScript(user: string): string {
+  checkUser(user);
+  const relayPattern = `^node ${RELAY_PATH.replace(/\./g, "\\.")} `;
+  return `set -euo pipefail
+# The relay's session: exactly one. None, or relay-looking processes in more than one session (one a tool could
+# fake), and nothing is kept: the fallback ends everything.
+RS=$(for p in $(sudo pgrep -u ${user} -f ${q(relayPattern)} 2>/dev/null || true); do sudo ps -o sid= -p "$p" 2>/dev/null || true; done | tr -d ' ' | sort -u)
+case "$RS" in ''|*[!0-9]*) RS= ;; esac
+groups_out() { sudo ps -u ${user} -o pgid=,sid= 2>/dev/null | awk -v rs="$RS" '$2 != rs && $1 > 1 { print $1 }' | sort -un; }
+ALL=1
+if [ -n "$RS" ] && [ "$RS" -gt 1 ] 2>/dev/null; then
+  G=$(groups_out || true)
+  N=0
+  for g in $G; do case "$g" in ''|*[!0-9]*) continue ;; esac; sudo -u ${user} /bin/bash -c 'kill -9 -- "-$1"' _ "$g" 2>/dev/null || true; N=$((N+1)); done
+  for i in 1 2 3 4 5 6; do [ -z "$(groups_out || true)" ] && { ALL=0; break; }; sleep 0.5; done
+fi
+if [ "$ALL" = 1 ]; then
+${killScript(user)}
+echo "KILLED ALL"
+else
+echo "KILLED $N"
+fi`;
+}

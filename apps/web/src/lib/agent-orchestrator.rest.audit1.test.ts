@@ -130,7 +130,8 @@ describe("audit1: ending a waiting request during a rest", () => {
     await job("aj-audit0000005", 150); // asked 2.5 hours ago: past the bound
     await db.query(`update public.agent_sandboxes set resting_until = now() + interval '30 minutes', rest_attempts = 1, rest_started_at = now() where ref = $1`, [REF]);
     hook = async (text) => {
-      if (text.includes("j.status = 'starting' and (s.sandbox_ref is null or s.sandbox_ref = $1) and s.state not like 'paused%'")) {
+      // The pass's read of the waiting list (a session bound to this box, none, or a retired one: PLACEABLE_HERE).
+      if (text.includes("j.status = 'starting' and (s.sandbox_ref is null or s.sandbox_ref = $1 or not exists") && text.includes("s.state not like 'paused%'")) {
         hook = null; // the person presses Stop right after the pass read the waiting list
         await db.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), settled_at = now(), spent_credits = 0, summary = 'Stopped before it started.' where id = 'aj-audit0000005'`);
       }

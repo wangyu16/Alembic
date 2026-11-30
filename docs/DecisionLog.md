@@ -6,6 +6,22 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-11-30 — Assistant sessions phase 1: how a Stop is charged (G-1), the harness pin (G-3), and the phase's design choices
+
+Owner approved G-1 and G-3. **G-1:** a reply the person stops is cancelled upstream at once; the gateway charges the
+exact input from message_start and an upper-leaning estimate of the output it read (passed on or not): ASCII at 3
+characters a token, other text at its UTF-8 bytes (tokens never exceed bytes), at least one token per delta, hidden
+thinking by its time at 250 tokens/s, +20 % and +32 tokens, never above max_tokens; recorded `gateway_usage.estimated`.
+A deliberate disconnect therefore pays for everything it could have received. Other early ends keep the max_tokens
+rule. **G-3:** `ASSISTANT_HARNESS_VERSION = "2.1.288"` (the version the gateway's beta list came from; phase 0 verified
+the protocol on it), checked at prepare for conversations only so a box on another version can't stop background jobs
+on deploy. **Choices** (design §16.2): the busy queue derived from jobs (no stored copy); a 2 s quick pass instead of
+NOTIFY; questions in a conversation stay in the conversation (Needs-you rows are member-readable); Keep idempotent per
+draft id through a `keeping` status; turn credits windowed to the next turn's start; the unsaved-changes item carries
+no file names. **Open for the owner:** the hand-out is still refused while a conversation is warm.
+
+---
+
 ## 2026-11-24 — A1 keeps accounts: what the cut-over reset carries into the v3 schema
 
 The switch (runbook §The switch, step 5.3) resets the existing production Supabase project to the v3 schema "keeping

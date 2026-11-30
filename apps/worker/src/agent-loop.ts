@@ -42,7 +42,35 @@ export function agentKeysFromEnv(v: string | undefined): AgentKey[] {
   });
 }
 
+/**
+ * One orchestrator pass at a time in this worker (the lease keeps other workers out): the 15-second pass and the quick
+ * one never run together (two claims at once could both see the box free).
+ */
+let passing: Promise<void> | null = null;
+
 export async function agentPass(d: { sql: SqlClient; sandbox: SandboxExec; keys: AgentKey[]; host: string; holder: string; log: (m: string) => void }): Promise<void> {
+  while (passing) await passing.catch(() => {});
+  const run = onePass(d);
+  passing = run.finally(() => { passing = null; });
+  return run;
+}
+
+async function onePass(d: Parameters<typeof agentPass>[0]): Promise<void> {
   await promotePending(d.sql);
   await orchestratorPass({ sql: d.sql, sandbox: d.sandbox, keys: d.keys, host: d.host, holder: d.holder, models: [...ASSISTANT_MODELS], maxMinutes: 30, assistantPins: process.env["ALEMBIC_ASSISTANT_PINS"], fetchLimits: fetchLimitsFromEnv(process.env["ALEMBIC_FETCH_LIMITS"]), log: d.log });
+}
+
+/**
+ * A conversation waiting for a free box starts within seconds, not at the next 15-second pass (assistant-sessions-v3
+ * §9 "cold start"): every 2 s, a pass runs only when a conversation waits AND nothing runs in the sandbox (so the
+ * sandbox isn't asked about running jobs every 2 s). Everything else stays on the 15-second pass.
+ */
+export async function agentQuickPass(d: Parameters<typeof agentPass>[0]): Promise<void> {
+  const { rows } = await d.sql.query<{ go: boolean }>(
+    `select exists (select 1 from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
+                     where j.status = 'starting' and j.kind = 'conversation' and (s.sandbox_ref is null or s.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = s.sandbox_ref and ob.retired_at is null)) and s.state not like 'paused%')
+        and not exists (select 1 from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
+                         where j.status in ('running', 'cancelled') and j.ended_at is null and s.sandbox_ref = $1)
+        and not exists (select 1 from public.agent_sandboxes b where b.ref = $1 and b.resting_until > now()) as go`, [d.sandbox.ref]);
+  if (rows[0]?.go && !passing) await agentPass(d);
 }

@@ -18,7 +18,7 @@ import { releaseAgentLeases } from "@alembic/package-ops";
 import { doorCPass, doorCSweep } from "./door-c-loop";
 import { publishPass } from "./publish-loop";
 import { siteBuildPass } from "./site-build-loop";
-import { agentKeysFromEnv, agentPass, instaboxSandbox } from "./agent-loop";
+import { agentKeysFromEnv, agentPass, agentQuickPass, instaboxSandbox } from "./agent-loop";
 import { handoutLogPass } from "./handout-loop";
 import { childProcessBuilder } from "./orz-site-builder";
 import { monitorSchedules } from "./monitor-job";
@@ -120,7 +120,9 @@ if (databaseUrl && appId && appKey) {
       { name: "handout-log", everyMs: 60_000, run: () => handoutLogPass({ sql, appId, privateKey: appKey, log }) },
       // The course assistant (C4): on only where a sandbox, the agent keys and the public host are set.
       ...(agentSandbox && agentKeys.length && agentHost
-        ? [{ name: "agent", everyMs: 15_000, run: () => agentPass({ sql, sandbox: agentSandbox, keys: agentKeys, host: agentHost, holder, log }) }]
+        ? [{ name: "agent", everyMs: 15_000, run: () => agentPass({ sql, sandbox: agentSandbox, keys: agentKeys, host: agentHost, holder, log }) },
+           // A conversation waiting for a free box starts within about 2 s (assistant-sessions-v3 §9).
+           { name: "agent-quick", everyMs: 2_000, run: () => agentQuickPass({ sql, sandbox: agentSandbox, keys: agentKeys, host: agentHost, holder, log }) }]
         : []),
     ],
     log,

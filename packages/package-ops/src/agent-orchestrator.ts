@@ -10,7 +10,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { assistantReleaseFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, type FetchLimits } from "@alembic/package-contract";
-import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
+import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentCommandsFor, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
 import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
@@ -18,6 +18,8 @@ import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
+import { CONVERSATION_LIMITS, closeConversation, conversationDue, modelFor, overdueTurns, purgeUnkeptDrafts, someoneWaiting, type EndReason } from "./agent-conversations";
+import { conversationLaunchScript, harnessVersionOk, harnessVersionScript, parseHarnessVersion } from "./agent-conversation-scripts";
 
 /**
  * The sandbox can't take commands yet but says when it can (its provider cooling it down: instabox's 409
@@ -153,7 +155,7 @@ This course type has its own instructions and scripts in the folder \`assistant/
  * job's own headers (from a config file, never a command line), checked against its pinned checksum, unpacked as root
  * into a read-only cache, and linked into the job folder as \`assistant/\`. Anything wrong stops the job from starting.
  */
-function releaseScript(release: { sha256: string; bytes: number }, job: string, dir: string, asUser: string): string {
+export function releaseScript(release: { sha256: string; bytes: number }, job: string, dir: string, asUser: string): string {
   const cache = `/opt/alembic/assistant/${release.sha256}`;
   return `C=${cache}
 if [ ! -f "$C/.complete" ]; then
@@ -222,7 +224,12 @@ ${asUser} setsid nohup bash ${dir}/run.sh >/dev/null 2>&1 < /dev/null &
 echo started`;
 }
 
-type JobRow = { id: string; session_id: string; package_id: string; invoker_id: string; task: string; budget_credits: string; payer: string; started_at: string; ai_job_id: string | null; course_user: string | null };
+type JobRow = { id: string; session_id: string; package_id: string; invoker_id: string; task: string; budget_credits: string; payer: string; started_at: string; ai_job_id: string | null; course_user: string | null; kind?: string; conversation_id?: string | null };
+
+/** A conversation's job keeps its keys for the warm limit and one turn more (§7), plus the gateway's 10 minutes. */
+const CONVERSATION_KEY_MINUTES = CONVERSATION_LIMITS.warmMinutes + CONVERSATION_LIMITS.turnMinutes + 10;
+/** A conversation that hasn't finished warming (its relay never asked for work) after this ends (its start failed). */
+const WARMING_MINUTES = 5;
 
 /** Plain sentences for the person (attack round L5); the details go to the worker's log only. */
 const PLAIN = {
@@ -235,7 +242,15 @@ const PLAIN = {
   lost: "The assistant couldn't start this time. Please try again in a few minutes.",
   restedTooLong: "The assistant's computer couldn't start in time, so your request didn't run. Nothing was charged. Please ask again later.",
   restedRunning: "Stopped: the assistant's computer stayed unavailable. What it already handed in is saved.",
+  harness: "The assistant can't start conversations right now. The people who run Alembic have been told. Nothing was charged.",
+  conversationEnded: "Conversation ended.",
+  retired: "Stopped: the assistant's computer was replaced. What it already handed in is saved; please ask again.",
+  conversationCrashed: "The conversation ended unexpectedly. Changes you haven't kept wait for you in Needs you.",
 };
+
+/** Why a conversation ended, from how its job ended. */
+const endReasonFor = (status: "done" | "failed" | "cancelled", summary: string): EndReason =>
+  summary === PLAIN.removed ? "role" : summary === PLAIN.restedRunning || summary === PLAIN.restedTooLong ? "rest" : status === "cancelled" ? "person" : summary === PLAIN.harness || summary === PLAIN.start || summary === PLAIN.credit || summary === PLAIN.lost ? "start" : "failed";
 
 /** How long a request may wait for a resting sandbox, and how many tries meet it still resting, before it ends. */
 export const REST_LIMITS = { waitMs: 2 * 60 * 60_000, attempts: 6 } as const;
@@ -246,7 +261,17 @@ export const restBackoffSeconds = (attempts: number, hasUntil: boolean) => (atte
  * End a job. The key is revoked at once (no further AI call can start); the hold is released later, by `settle`,
  * after any call already in flight has been charged (attack round M4: an early release turned that call into debt).
  */
-async function finishJob(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id" | "ai_job_id">, status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>, only?: { from: "starting" | "running" | "cancelled"; cleanupLater?: boolean }): Promise<boolean> {
+async function finishJob(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id" | "ai_job_id">, status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>, only?: { from: "starting" | "running" | "cancelled"; cleanupLater?: boolean }, why?: EndReason): Promise<boolean> {
+  const done = await finishJobRow(c, j, status, summary, note, only);
+  // A conversation ends with its job, whatever ended it (its draft stays for the starter: §6, Q7).
+  if (done) {
+    const conv = (await c.sql.query<{ id: string }>(`select conversation_id as id from public.agent_jobs where id = $1 and kind = 'conversation' and conversation_id is not null`, [j.id])).rows[0];
+    if (conv) await closeConversation(c.sql, conv.id, why ?? endReasonFor(status, summary));
+  }
+  return done;
+}
+
+async function finishJobRow(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id" | "ai_job_id">, status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>, only?: { from: "starting" | "running" | "cancelled"; cleanupLater?: boolean }): Promise<boolean> {
   const { sql } = c;
   if (only) {
     // Only from the state it was read in (audit L1): a Stop meanwhile, or another sandbox's claim, is never overwritten.
@@ -295,6 +320,13 @@ async function settle(c: OrchestratorConfig): Promise<void> {
   }
 }
 
+/**
+ * Where a waiting job may start (live 2026-11-30): its session isn't bound to a box, is bound to this one, or is bound
+ * to a box that is retired or unknown (a session never stays bound to a box that will never take its work: it is
+ * rebound here when its next job starts). `a`: the sessions' alias; `$1`: this box.
+ */
+export const PLACEABLE_HERE = (a: string) => `(${a}.sandbox_ref is null or ${a}.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = ${a}.sandbox_ref and ob.retired_at is null))`;
+
 /** Claim and start one waiting job, if the sandbox has room. */
 async function startOne(c: OrchestratorConfig): Promise<string | null> {
   const { sql, sandbox } = c;
@@ -306,13 +338,13 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
          from public.agent_sandboxes b where b.ref = $1 and b.retired_at is null)
      , claimed as (
      update public.agent_jobs j set status = 'running', started_at = now()
-       from (select j2.id, j2.started_at as queued from public.agent_jobs j2 join public.agent_sessions s2 on s2.id = j2.session_id
-              where j2.status = 'starting' and (s2.sandbox_ref is null or s2.sandbox_ref = $1)
+       from (select j2.id, j2.started_at as queued, s2.sandbox_ref as was_ref from public.agent_jobs j2 join public.agent_sessions s2 on s2.id = j2.session_id
+              where j2.status = 'starting' and (s2.sandbox_ref is null or s2.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = s2.sandbox_ref and ob.retired_at is null))
                 and s2.state not like 'paused%'
                 and (select free from room) > 0
               order by j2.started_at limit 1 for update of j2 skip locked) old
       where j.id = old.id
-      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, j.tools, old.queued::text as queued)
+      returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, j.tools, j.kind, j.conversation_id, old.queued::text as queued, old.was_ref)
      -- The session's sandbox is set in the same statement: a crash can't leave a claim recovery doesn't see (round 2, M1).
      , sess as (update public.agent_sessions s set sandbox_ref = $1, updated_at = now(),
                         state = case when s.state like 'paused%' then s.state else 'running' end
@@ -320,8 +352,16 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
      select * from claimed`,
     [sandbox.ref],
   );
-  const j = claimed.rows[0];
+  const j = claimed.rows[0] as (typeof claimed.rows)[number] & { was_ref?: string | null };
   if (!j) return null;
+  if (j.was_ref && j.was_ref !== sandbox.ref) {
+    // Its course was last on a box that is retired (or gone): moved here, and said so (never a silent wait).
+    c.log?.(`agent job ${j.id}: its course's session was bound to ${j.was_ref} (retired or unknown); moved to ${sandbox.ref}`);
+    await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', '{"text":"The assistant moved to a new computer; your request starts there."}'::jsonb)`, [j.session_id, j.id]);
+  }
+  const conversation = j.kind === "conversation" && j.conversation_id ? j.conversation_id : null;
+  // A conversation warms up from here (§2.1): the box is its own until it ends.
+  if (conversation) await sql.query(`update public.agent_conversations set state = 'warming' where id = $1 and state <> 'ended'`, [conversation]);
   try {
     if (j.payer !== "invoker") throw Object.assign(new Error("automatic jobs paid by the course come later"), { plain: PLAIN.start });
     const role = (await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [j.package_id, j.invoker_id])).rows[0]?.r;
@@ -334,6 +374,15 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const user0 = courseUser(j.package_id);
     const prep = await sandbox.exec({ cmd: prepareScript(user0, c.host), timeoutSeconds: 300 });
     if (prep.exitCode !== 0) throw new Error(`prepare: ${prep.stderr.slice(-300)}`);
+    // The harness's version, pinned in packages/ai-assist (G-3): recorded for every job; a conversation (the stream-json
+    // protocol phase 0 verified) refuses a version that isn't the pin, and the operators hear of it.
+    const hv = parseHarnessVersion((await sandbox.exec({ cmd: harnessVersionScript(), timeoutSeconds: 60 })).stdout);
+    await sql.query(`update public.agent_sessions set harness = 'claude-code', harness_version = $2 where id = $1`, [j.session_id, hv]);
+    if (conversation && !harnessVersionOk(hv, ASSISTANT_HARNESS_VERSION)) {
+      await sql.query(`select public.setup_problem_record('assistant_harness', $1)`, [`the sandbox ${sandbox.ref} has Claude Code ${hv ?? "(none)"}, pinned ${ASSISTANT_HARNESS_VERSION}`]).catch(() => {});
+      throw Object.assign(new Error(`harness ${hv ?? "none"} is not the pinned ${ASSISTANT_HARNESS_VERSION}`), { plain: PLAIN.harness });
+    }
+    if (conversation) await sql.query(`select public.setup_problem_resolve('assistant_harness')`).catch(() => {});
     const acct = (await sql.query<{ a: string }>(`select public.ledger_user_account($1::uuid)::text as a`, [j.invoker_id])).rows[0]!.a;
     const ai = (await sql.query<{ id: string }>(
       `insert into public.ai_jobs (package_id, payer_account_id, invoker_id, kind) values ($1, $2::uuid, $3::uuid, 'request') returning id::text`,
@@ -343,7 +392,8 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     j.ai_job_id = ai;
     await sql.query(`select public.ledger_hold($1::uuid, $2::uuid, $3::numeric)`, [j.invoker_id, ai, j.budget_credits]);
     const key = c.keys[0]!;
-    const gw = await mintGatewayKey(sql, ai, c.models, (c.maxMinutes ?? 30) + 10);
+    const keyMinutes = conversation ? CONVERSATION_KEY_MINUTES : (c.maxMinutes ?? 30) + 10;
+    const gw = await mintGatewayKey(sql, ai, c.models, keyMinutes);
     const secret = randomBytes(32).toString("base64url");
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
       [j.id, sealForJob(gw, j.id, key), key.kid, createHash("sha256").update(secret).digest("hex")]);
@@ -354,14 +404,22 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     // data now, sealed for the server like the gateway key.
     if (cmds.some((x) => x.id === "fetch")) {
       const policy = await fetchPolicyForJob(sql, { packageId: j.package_id, invokerId: j.invoker_id, siteTypeKey: typeKey, alembicHost: c.host, ...(c.fetchLimits ? { limits: c.fetchLimits } : {}) });
-      const fk = await mintFetchKey(sql, j.id, policy, (c.maxMinutes ?? 30) + 10);
+      const fk = await mintFetchKey(sql, j.id, policy, keyMinutes);
       await sql.query(`update public.agent_jobs set fetch_key_sealed = $2 where id = $1`, [j.id, sealForJob(fk, fetchSealId(j.id), key)]);
     }
     // The task arrives on stdin; the script reads it into the user's task file (never on a command line).
     // The course type's own release, if it has one (agent-runtime §20).
     const release = assistantReleaseFor(typeKey, c.assistantPins);
-    const script = launchScript(user, j.id, c.maxMinutes ?? 30, release, cmds);
-    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
+    let script: string;
+    if (conversation) {
+      // The relay and the long-running harness (§4, §14.3): the model the person chose, no task on stdin (messages
+      // come through the inbox), alive for the warm limit and one turn more.
+      const careful = (await sql.query<{ careful: boolean }>(`select careful from public.agent_conversations where id = $1`, [conversation])).rows[0]?.careful === true;
+      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: CONVERSATION_LIMITS.warmMinutes + CONVERSATION_LIMITS.turnMinutes });
+    } else {
+      script = launchScript(user, j.id, c.maxMinutes ?? 30, release, cmds);
+    }
+    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: conversation ? `${secret}\n` : `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);
     await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', '{"text":"The assistant started."}'::jsonb)`, [j.session_id, j.id]);
     c.log?.(`agent job ${j.id} started for ${j.package_id}`);
@@ -395,19 +453,22 @@ async function unclaim(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id
     `update public.agent_jobs set status = 'starting', started_at = $2::timestamptz, ai_job_id = null, course_user = null, gateway_key_sealed = null, fetch_key_sealed = null, signing_kid = null, job_secret_hash = null
       where id = $1 and status = 'running'`, [j.id, j.queued]); // its place in the queue and its wait so far kept
   await sql.query(`update public.agent_sessions set state = 'idle', updated_at = now() where id = $1 and state = 'running'`, [j.session_id]);
+  await sql.query(`update public.agent_conversations set state = 'waiting' where job_id = $1 and state <> 'ended'`, [j.id]);
 }
 
 /** Look at the jobs of this sandbox: settle stopped ones, record finished ones, stop overdue or orphaned ones. */
 async function checkRunning(c: OrchestratorConfig): Promise<number> {
   const { sql, sandbox } = c;
   const running = await sql.query<JobRow & { minutes: number; status: string; role: string | null }>(
-    `select j.id, j.session_id, j.package_id, j.ai_job_id::text, j.course_user, j.status, extract(epoch from now() - j.started_at) / 60 as minutes,
+    `select j.id, j.session_id, j.package_id, j.ai_job_id::text, j.course_user, j.status, j.kind, j.conversation_id, extract(epoch from now() - j.started_at) / 60 as minutes,
             public.course_role_of(j.package_id, j.invoker_id) as role
        from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
       where (s.sandbox_ref = $1 or s.sandbox_ref is null) and (j.status = 'running' or (j.status = 'cancelled' and j.ended_at is null))`,
     [sandbox.ref],
   );
   let finished = 0;
+  // Someone waiting for the box shortens a conversation's idle window and warm limit (owner, Q1).
+  const waiting = running.rows.some((r) => r.kind === "conversation") ? await someoneWaiting(sql, sandbox.ref) : false;
   for (const j of running.rows) {
     // A claim that never got its sandbox user (a crash or a database error mid-start): failed after 5 minutes, so it
     // never holds the sandbox for every course (attack round H3).
@@ -415,18 +476,28 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
       if (j.status === "cancelled" || Number(j.minutes) > 5) { await finishJob(c, j, j.status === "cancelled" ? "cancelled" : "failed", j.status === "cancelled" ? PLAIN.stopped : PLAIN.lost); finished++; }
       continue;
     }
-    const end = async (status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>) => {
+    const end = async (status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>, why?: EndReason) => {
       // Nothing outlives its job (H1): its processes, schedules, temporary files and home (round 3, M1).
       await sandbox.exec({ cmd: `set -e\n${killScript(j.course_user!)}\nsudo find /home/${j.course_user} -mindepth 1 -delete`, timeoutSeconds: 60 });
-      await finishJob(c, j, status, summary, note);
+      await finishJob(c, j, status, summary, note, undefined, why);
       finished++;
     };
     try {
-    if (j.status === "cancelled") { await end("cancelled", PLAIN.stopped); continue; }
+    if (j.status === "cancelled") { await end("cancelled", j.kind === "conversation" ? PLAIN.conversationEnded : PLAIN.stopped); continue; }
     if (j.role !== "owner" && j.role !== "deputy" && j.role !== "co-author") { await end("cancelled", PLAIN.removed); continue; }
-    // Past its time limit, a job ends whatever its files say (round 2, H1: a file that never reads can't keep it alive).
-    if (Number(j.minutes) > (c.maxMinutes ?? 30) + 5) { await end("failed", PLAIN.overdue); continue; }
-    const dir = `/home/${j.course_user}/jobs/${j.id}`;
+    if (j.kind === "conversation") {
+      // A conversation's own clocks (§2.1): its turns' limits, then idle, warm limit, a hand-out, a start that never
+      // finished warming. Its relay's end is its exit code, below.
+      await overdueTurns(sql, j.id);
+      const due = await conversationDue(sql, j.id, waiting);
+      if (due) { await end("done", PLAIN.conversationEnded, undefined, due.reason); continue; }
+      const warming = (await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_conversations where job_id = $1 and state = 'warming'`, [j.id])).rows[0]?.n ?? 0;
+      if (warming > 0 && Number(j.minutes) > WARMING_MINUTES) { await end("failed", PLAIN.start, undefined, "start"); continue; }
+    } else if (Number(j.minutes) > (c.maxMinutes ?? 30) + 5) {
+      // Past its time limit, a job ends whatever its files say (round 2, H1: a file that never reads can't keep it alive).
+      await end("failed", PLAIN.overdue); continue;
+    }
+    const dir = j.kind === "conversation" ? `/home/${j.course_user}/conv/${j.id}` : `/home/${j.course_user}/jobs/${j.id}`;
     // Only regular files, read with a time limit, as the user (never through a link, a pipe or a device).
     const read = (f: string, how: string) => `timeout 10 sudo -u ${j.course_user} sh -c '[ -f ${dir}/${f} ] && [ ! -L ${dir}/${f} ] && ${how} ${dir}/${f} < /dev/null' 2>/dev/null`;
     const look = await sandbox.exec({ cmd: `echo BEGIN; ${read("exit.code", "head -c 16")} || echo running; echo ---; ${read("result.json", "head -c 200000")}; echo; echo ---; ${read("harness.err", "tail -c 2000")}; echo; echo END`, timeoutSeconds: 60 });
@@ -434,6 +505,8 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
     if (look.exitCode !== 0 || !look.stdout.startsWith("BEGIN\n") || !look.stdout.trimEnd().endsWith("END")) continue;
     const [code, result, err] = look.stdout.slice(6).split("\n---\n");
     if ((code ?? "").trim() === "running") continue;
+    // A conversation's relay ended on its own (crashed, or its own time limit): the conversation ends with it.
+    if (j.kind === "conversation") { c.log?.(`conversation job ${j.id} ended: relay exit ${(code ?? "").trim()} ${(err ?? "").slice(-300)}`); await end("failed", PLAIN.conversationCrashed, undefined, "failed"); continue; }
     let parsed: { result?: string; is_error?: boolean; num_turns?: number; subtype?: string } = {};
     try { parsed = JSON.parse((result ?? "").trim() || "{}"); } catch { /* the harness wrote no result */ }
     const ok = (code ?? "").trim() === "0" && parsed.is_error !== true && typeof parsed.result === "string";
@@ -492,22 +565,34 @@ async function shiftClocks(c: OrchestratorConfig): Promise<void> {
   // audit M4). The spend caps are the hold's and don't change.
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null),
-          u as (select j.ai_job_id, j.started_at + (now() - b.t) as ns from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
+          u as (select j.ai_job_id, j.started_at + (now() - b.t) as ns, case when j.kind = 'conversation' then $3::int else $2::int end as cap
+                  from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
                  where s.sandbox_ref = $1 and j.status = 'running' and j.ai_job_id is not null)
-     update public.gateway_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => $2))
-       from u, b where k.job_id = u.ai_job_id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10]);
+     update public.gateway_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => u.cap))
+       from u, b where k.job_id = u.ai_job_id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10, CONVERSATION_KEY_MINUTES]);
   // The fetch keys the same way (C6).
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null),
-          u as (select j.id, j.started_at + (now() - b.t) as ns from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
+          u as (select j.id, j.started_at + (now() - b.t) as ns, case when j.kind = 'conversation' then $3::int else $2::int end as cap
+                  from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
                  where s.sandbox_ref = $1 and j.status = 'running')
-     update public.fetch_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => $2))
-       from u, b where k.job_id = u.id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10]);
+     update public.fetch_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => u.cap))
+       from u, b where k.job_id = u.id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10, CONVERSATION_KEY_MINUTES]);
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null)
      update public.agent_jobs j set started_at = j.started_at + (now() - b.t)
        from b, public.agent_sessions s
       where s.id = j.session_id and s.sandbox_ref = $1 and j.status = 'running'`, [c.sandbox.ref]);
+  // A conversation's idle clocks wait too, and it is ready (or working) again (§2.1 "resting: the clocks wait").
+  await c.sql.query(
+    `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null)
+     update public.agent_conversations cv set last_turn_at = cv.last_turn_at + (now() - b.t), ready_at = cv.ready_at + (now() - b.t),
+            panel_seen_at = cv.panel_seen_at + (now() - b.t),
+            state = case when cv.state <> 'resting' then cv.state
+                         when exists (select 1 from public.agent_turns t where t.conversation_id = cv.id and t.status = 'working') then 'working'
+                         when cv.ready_at is null then 'warming' else 'ready' end
+       from b, public.agent_jobs j, public.agent_sessions s
+      where cv.job_id = j.id and s.id = j.session_id and s.sandbox_ref = $1 and j.status = 'running' and cv.state <> 'ended'`, [c.sandbox.ref]);
   await c.sql.query(`update public.agent_sandboxes set rest_started_at = null where ref = $1`, [c.sandbox.ref]);
 }
 
@@ -567,8 +652,12 @@ async function whileResting(c: OrchestratorConfig, rest: Rest): Promise<number> 
   const { rows } = await sql.query<{ id: string; session_id: string; ai_job_id: string | null; invoker_id: string | null; status: string; queued: string }>(
     `select j.id, j.session_id, j.ai_job_id::text, j.invoker_id::text, j.status, j.started_at::text as queued
        from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
-      where ((j.status = 'starting' and (s.sandbox_ref is null or s.sandbox_ref = $1) and s.state not like 'paused%')
+      where ((j.status = 'starting' and (s.sandbox_ref is null or s.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = s.sandbox_ref and ob.retired_at is null)) and s.state not like 'paused%')
           or (j.status = 'running' and s.sandbox_ref = $1))`, [c.sandbox.ref]);
+  // A running conversation rests with its box (§2.1): nothing charged, its clocks wait (shiftClocks moves them on).
+  await sql.query(
+    `update public.agent_conversations cv set state = 'resting' from public.agent_jobs j, public.agent_sessions s
+      where cv.job_id = j.id and s.id = j.session_id and s.sandbox_ref = $1 and j.status = 'running' and cv.state in ('warming', 'ready', 'working')`, [c.sandbox.ref]);
   // The bounds count from when this rest began for the request (its normal wait in the queue isn't the rest's; L2).
   const restBegan = (rest.since ?? rest.startedAt ?? new Date()).getTime();
   for (const j of rows) {
@@ -611,9 +700,32 @@ async function cleanUpAfterRest(c: OrchestratorConfig): Promise<void> {
   }
 }
 
+/**
+ * Jobs (and conversations) left running or stopping on a box that is now retired or unknown: no box will ever look at
+ * them, so they end here, in plain words, with their keys revoked (their credit settles as usual). Nothing can be sent
+ * to the old box; its course users' files go with it.
+ */
+async function endOrphans(c: OrchestratorConfig): Promise<number> {
+  const { rows } = await c.sql.query<{ id: string; session_id: string; ai_job_id: string | null; status: string; ref: string }>(
+    `select j.id, j.session_id, j.ai_job_id::text, j.status, s.sandbox_ref as ref from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
+      where (j.status = 'running' or (j.status = 'cancelled' and j.ended_at is null)) and s.sandbox_ref is not null and s.sandbox_ref <> $1
+        and not exists (select 1 from public.agent_sandboxes b where b.ref = s.sandbox_ref and b.retired_at is null)`, [c.sandbox.ref]);
+  let n = 0;
+  for (const j of rows) {
+    const from = j.status === "cancelled" ? "cancelled" : "running";
+    if (await finishJob(c, j, j.status === "cancelled" ? "cancelled" : "failed", j.status === "cancelled" ? PLAIN.stopped : PLAIN.retired, undefined, { from })) {
+      c.log?.(`agent job ${j.id} ended: its box ${j.ref} is retired`);
+      n++;
+    }
+  }
+  return n;
+}
+
 /** One pass of the orchestrator. */
 export async function orchestratorPass(c: OrchestratorConfig): Promise<{ started: string | null; finished: number }> {
   if (!(await lease(c))) return { started: null, finished: 0 };
+  // Work stranded on a retired box ends, wherever this box stands (no call to any box).
+  const orphans = await endOrphans(c);
   const rest = await restOf(c);
   // Resting: nothing is sent to the sandbox until it may wake (no tries every few seconds).
   if (rest.until && rest.until.getTime() > Date.now()) return { started: null, finished: await whileResting(c, rest) };
@@ -624,10 +736,12 @@ export async function orchestratorPass(c: OrchestratorConfig): Promise<{ started
     await cleanUpAfterRest(cc);
     const finished = await checkRunning(cc);
     await settle(cc);
+    // Unkept drafts of conversations ended 7 days ago go (owner, Q7); never a sandbox call.
+    await purgeUnkeptDrafts(cc.sql).catch((e: unknown) => cc.log?.(`unkept drafts: ${e instanceof Error ? e.message : String(e)}`));
     const started = await startOne(cc);
     // Answered, or nothing to try it with: the rest is over either way (a later rest starts its count afresh; M3).
     if (rest.until) await clearRest(c);
-    return { started, finished };
+    return { started, finished: finished + orphans };
   } catch (e) {
     if (!(e instanceof SandboxResting)) throw e;
     const now = await markResting(c, e);

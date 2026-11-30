@@ -41,6 +41,10 @@ export const NEEDS_YOU_KINDS = [
   { id: "reconnect", label: "Reconnect your GitHub account", rank: 1, pushWords: "please reconnect your GitHub account", decider: "lead", answers: [] },
   { id: "credit", label: "AI credit running low", rank: 1, pushWords: "AI credit running low", decider: "member", answers: [] },
   { id: "question", label: "Question from the assistant", rank: 2, pushWords: "a question from the assistant", decider: "member", answers: ["text", "answers"] },
+  // A conversation with the assistant ended with changes nobody kept (assistant-sessions-v3 §6, owner Q7): for its
+  // starter only (addressed_to); decided by Keep or Discard (the conversation's own actions), else discarded after 7
+  // days. The item names no file: every member reads Needs you, the draft is the starter's alone.
+  { id: "unsaved-changes", label: "Unsaved changes from the assistant", rank: 2, pushWords: "unsaved changes from the assistant", decider: "member", answers: [] },
   { id: "review", label: "Ready for your review", rank: 2, pushWords: "something ready for your review", decider: "member", answers: ["checked"] },
   // A co-author decides it only for a materials page (payload.materials, permissions-v3 amendment 2026-10-27).
   { id: "edited-elsewhere", label: "Changed outside Alembic", rank: 3, pushWords: "a page changed outside Alembic", decider: "member", answers: ["kept"] },
