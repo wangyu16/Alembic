@@ -242,3 +242,11 @@ describe("every deploy script calls the guard before anything is built or sent (
     expect(readFileSync(join(REPO, "ops/check-migrations.ts"), "utf8")).toMatch(/from "\.\.\/apps\/backup\/src\/migration-guard"/);
   });
 });
+
+describe("records written as NNNN_name (testing's early migrations)", () => {
+  it("count as that version", () => {
+    const files = [{ file: "0001_init.sql", version: "0001", name: "init" }, { file: "0002_x.sql", version: "0002", name: "x" }];
+    expect(pendingMigrations(files, ["0001_init", "0002"])).toEqual([]);
+    expect(pendingMigrations(files, ["0001_init"]).map((p) => p.version)).toEqual(["0002"]);
+  });
+});

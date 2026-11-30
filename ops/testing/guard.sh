@@ -77,6 +77,6 @@ migration_guard() {
   tsx="$root/node_modules/.bin/tsx"
   [[ -x "$tsx" ]] || { echo "the migration check needs tsx ($tsx); run pnpm install; refusing"; exit 1; }
   "$tsx" "$root/ops/check-migrations.ts" --migrations "$root/supabase/migrations" --address-from DATABASE_URL_POOLER \
-    --target testing "${allow[@]}" || exit 1
+    --target testing ${allow[@]+"${allow[@]}"} || exit 1
   if [[ "$TESTING_DRY_RUN" == 1 ]]; then echo "dry run: the guard and the migration check pass; nothing built or sent"; exit 0; fi
 }

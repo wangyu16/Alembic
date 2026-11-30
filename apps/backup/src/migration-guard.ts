@@ -58,7 +58,9 @@ export interface PendingVersion {
 
 /** The versions not recorded, in file order. */
 export function pendingMigrations(files: readonly MigrationFile[], recorded: Iterable<string>): PendingVersion[] {
-  const have = new Set([...recorded].map((v) => String(v).trim()));
+  // A record's version is the file's number, or (testing's early records) the number with its name ("0001_init"):
+  // the leading four digits decide.
+  const have = new Set([...recorded].map((v) => { const t = String(v).trim(); return /^\d{4}(?:_|$)/.test(t) ? t.slice(0, 4) : t; }));
   const byVersion = new Map<string, PendingVersion>();
   for (const f of files) {
     if (have.has(f.version)) continue;
