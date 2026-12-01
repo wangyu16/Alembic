@@ -64,6 +64,7 @@ export * from "./agent-seal";
 export * from "./agent-orchestrator";
 export * from "./agent-pending";
 export * from "./agent-conversations";
+export * from "./job-credit";
 export * from "./agent-drafts";
 export * from "./agent-conversation-scripts";
 export * from "./agent-sync";

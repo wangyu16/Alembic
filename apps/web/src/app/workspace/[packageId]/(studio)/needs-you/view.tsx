@@ -20,10 +20,7 @@ import { DigestItem, ProposalItem } from "./assistant-items";
 import { AnswerForm } from "./answer-form";
 import { SubmitButton } from "../../../submit-button";
 import { startAssistantAction, startTaskAction } from "../assistant/actions";
-import { JOB_SIZES } from "../assistant/sizes";
-
-/** What the course type's update usually costs, by its size (the hold is the ceiling). */
-const updateCost = (size: string | undefined) => { const s = JOB_SIZES.find((x) => x.id === size); return s ? `${s.usually}; at most ${s.hold} credits` : ""; };
+import { jobCreditFor } from "@/lib/job-credit";
 
 /** Suggestions from other teachers sit with the owner's own decisions, not at the bottom (blind round A M3). */
 const rankOf = (i: { kind: string; payload: { from?: string } | null }) => (i.kind === "suggestion" && i.payload?.from === "adopter" ? needsYouKind("approve").rank : needsYouKind(i.kind).rank);
@@ -32,7 +29,7 @@ const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.le
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed", "edited-elsewhere"]);
 
-interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; size?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Array<{ id: string; text: string; detail?: string; ref?: string }>; more: number } }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Array<{ id: string; text: string; detail?: string; ref?: string }>; more: number } }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -63,6 +60,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
     .filter((i) => !(i.kind === "update" && i.payload?.from === "course-type") || i === offers[0])
     .filter((i) => i.addressed_to.length === 0 || i.addressed_to.includes(user.id))
     .sort((a, b) => rankOf(a) - rankOf(b) || a.created_at.localeCompare(b.created_at));
+  // What an assistant job started from here may use (one line, the same as the assistant's; owner 2026-12-01). Read
+  // only when an item offers one.
+  const offersJob = items.some((i) => (i.kind === "review" && i.payload?.from === "handback-late") || (i.kind === "update" && i.payload?.from === "course-type"));
+  const credit = offersJob ? await jobCreditFor(supabase, user.id) : null;
   // Question sets answered in full since the assistant last started (G9 critic 4): still listed, folded and not counted,
   // so "Send answers" visibly lands; they leave once the assistant has started again and taken them.
   const { data: lastJob } = await supabase.from("agent_jobs").select("started_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(1).maybeSingle();
@@ -162,7 +163,6 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
         // the assistant's check in one click, its cost shown first.
         (() => {
           const ps = i.payload!.paths!;
-          const size = JOB_SIZES.find((x) => x.id === (ps.length === 1 ? "small" : "chapter")) ?? JOB_SIZES[0];
           const names = ps.map((p) => `${pageName(p, chapters)} (${p})`);
           const task = `Check ${ps.length === 1 ? "this page, which" : "these pages, which"} came back from my computer after I took the course back, against the rest of the course: ${names.join("; ")}. Fix only clear mistakes; ask me about anything else.`;
           return (
@@ -175,11 +175,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                 <form action={startAssistantAction}>
                   <input type="hidden" name="packageId" value={packageId} />
                   <input type="hidden" name="task" value={task.slice(0, 3900)} />
-                  <input type="hidden" name="size" value={size.id} />
                   <input type="hidden" name="scope" value="course" />
                   <SubmitButton className="btn btn-primary btn-sm" pending="Starting…">{ps.length === 1 ? "Let the assistant check it" : "Let the assistant check them"}</SubmitButton>
                 </form>
-                <span className="text-xs text-muted">{size.usually}; at most {size.hold} credits</span>
+                <span className="text-xs text-muted">{credit?.line}</span>
                 <AnswerForm action={answerItemAction}>
                   <input type="hidden" name="packageId" value={packageId} />
                   <input type="hidden" name="id" value={i.id} />
@@ -247,10 +246,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             <Link className="link-action" href={`/workspace/${packageId}/assistant`}>The update has been started: see the assistant</Link>
           ) : i.kind === "update" && i.payload?.from === "course-type" && i.payload.task ? (
             <>
-              {/* The course type's update (D5): one button; the cost is that of its size, shown before it starts. */}
+              {/* The course type's update (D5): one button; the cost line shown before it starts, as for any job. */}
               <input type="hidden" name="task" value={i.payload.task} />
               <SubmitButton className="btn btn-primary btn-sm" pending="Getting ready…" name="start" formAction={startTaskAction}>Start the update</SubmitButton>
-              <span className="text-xs text-muted">{updateCost(i.payload.size)}</span>
+              <span className="text-xs text-muted">{credit?.line}</span>
               <button className="link-action" title="It comes back with the next release.">Not now</button>
             </>
           ) : (

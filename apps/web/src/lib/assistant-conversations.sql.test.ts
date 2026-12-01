@@ -490,6 +490,8 @@ describe("[AS.3] turns: one message in flight, Stop, per-turn metering, the budg
 
   it("[AS.3e] [AS.6] the budget: reached → the turn says so with a one-click raise; the raise holds more (once for a double click); a balance that can't cover it raises nothing", async () => {
     const t = (await turns(c)).find((x) => x.status === "working")!;
+    // The operator's ceiling for one job above these numbers (one meter, one rule, 0109; its own limits: job-ceiling.sql.test.ts).
+    await db.query(`insert into public.credit_settings (max_job_credits) values (2000)`);
     // Spend nearly all of the hold.
     await db.query(`select public.ledger_capture($1::uuid, 'call-big', 199)`, [(a as unknown as { ai: string }).ai]);
     await streamBatch(sql, a, { events: [{ kind: "error", turnId: t.id }] });
@@ -664,6 +666,19 @@ describe("[AS.5] background jobs are unchanged (owner Q4)", () => {
     expect(h.body).toMatchObject({ status: "queued" });
     // A request job has no conversation inbox.
     expect((await inboxPoll(sql, { jobId: JOB, sessionId: sess, packageId: pkg, invokerId: ben }, 0)).status).toBe(409);
+  });
+
+  it("[OM.1] a job queued before the operator lowered the ceiling holds no more than the ceiling in force when it starts", async () => {
+    await clearBox();
+    const JOB = "aj-bgjob0000002";
+    const sess = (await db.query<{ id: string }>(`select id from public.agent_sessions where package_id = $1`, [pkg])).rows[0]!.id;
+    await db.query(`insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits) values ($1, $2, $3, $4, 'invoker', '- check chapter 7', 'starting', 300)`, [JOB, sess, pkg, ben]);
+    await db.query(`insert into public.credit_settings (max_job_credits) values (50)`);
+    await pass();
+    const j = (await db.query<{ status: string; budget: string; drawn: string }>(
+      `select j.status, j.budget_credits::text as budget, h.drawn::text as drawn from public.agent_jobs j join public.holds h on h.job_id = j.ai_job_id where j.id = $1`, [JOB])).rows[0]!;
+    expect({ status: j.status, budget: Number(j.budget), drawn: Number(j.drawn) }).toEqual({ status: "running", budget: 50, drawn: 50 });
+    await db.query(`insert into public.credit_settings (max_job_credits) values (2000)`);
   });
 });
 

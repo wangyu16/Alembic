@@ -8,7 +8,6 @@
  * applies it.
  */
 import { z } from "zod";
-import { TASK_SIZE_IDS } from "../task-sizes";
 import { AGENT_TOOL_IDS } from "../agent-tools";
 
 export const SITE_TYPE_SCHEMA = "alembic.site-type/1";
@@ -70,8 +69,11 @@ const TaskDef = z.object({
   title: Label,
   summary: z.string().min(1).max(200),
   instruction: z.string().min(1).max(4000),
-  // One size table for every task (task-sizes.ts, extension-seams-v3 §2).
-  size: z.enum(TASK_SIZE_IDS),
+  /**
+   * Retired (owner 2026-12-01: credit is metered and regulated only by Alembic, one ceiling per job). A definition
+   * written before may still name a size: accepted whatever it says, and ignored. Alembic never reads it.
+   */
+  size: z.unknown().optional(),
   /** Who may start it: any editor (the default) or the owner and deputy. */
   who: z.enum(["editor", "lead"]).optional(),
   offer: z.boolean().optional(),

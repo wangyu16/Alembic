@@ -15,6 +15,7 @@ import { openHandout } from "@/lib/handout";
 import { Since } from "../handout-banner";
 import { afterReportLine, jobChanges, type ChangeRow } from "@/lib/assistant-changes";
 import { liveProgress } from "@/lib/assistant-progress";
+import { jobCreditFor } from "@/lib/job-credit";
 
 type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
 const STATUS: Record<string, string> = {
@@ -54,6 +55,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     const now = Date.now();
     balance = (lots ?? []).filter((l) => !l.expires_at || new Date(l.expires_at).getTime() > now).reduce((n, l) => n + Number(l.remaining), 0) - Number(account.debt ?? 0);
   }
+  // The most a job may use now (one ceiling, or the free credit when lower), said the same way everywhere.
+  const credit = await jobCreditFor(supabase, user.id, balance);
   const { data: changeRows } = jobs.length
     ? await supabase.from("agent_changesets").select("job_id, status, queue_row_id").in("job_id", jobs.map((j) => j.id))
     : { data: [] as ChangeRow[] };
@@ -151,8 +154,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         </section>
       ) : mayAsk ? (
         <div className="mt-6">
-          <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} balance={balance} compact={panel} />
-          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} balance={balance} />
+          <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} credit={credit} />
+          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} credit={credit} />
         </div>
       ) : (
         <p className="notice mt-6">Only the course’s editors can ask the assistant.</p>

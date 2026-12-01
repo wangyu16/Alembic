@@ -354,7 +354,8 @@ anonymous client, each reading conversation rows, draft payloads and the Broadca
 ## 8. Cost and credits
 
 - **The hold is the conversation's budget** (owner, Q5): default **200 credits**, with a one-click raise in the
-  panel. It is held at warm-up, after prepare (so a resting box holds nothing, as today).
+  panel. Since 2026-12-01 (one meter, one rule; agent-runtime §24) the default is the lower of 200, the operator's
+  ceiling for one job and the person's free credit, and a raise stops at the ceiling (no raise is offered there). It is held at warm-up, after prepare (so a resting box holds nothing, as today).
 - **A stopped reply** is charged for what the model produced before the Stop, never for the whole reply it would
   have written (§14.3, G-1).
 - **Model (owner, Q10).** The default model, with the assistant choosing the stronger one when a task needs it (as

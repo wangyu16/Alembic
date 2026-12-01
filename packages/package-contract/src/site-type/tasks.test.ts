@@ -17,7 +17,9 @@ describe("the course type's tasks (contract draft 14)", () => {
     expect(problems([check, check])).toContain("a task id is used twice");
     expect(problems([upgrade, { ...upgrade, id: "other" }])).toContain("only one task can be offered");
     expect(problems([{ ...upgrade, who: undefined }]).join()).toMatch(/only the owner and deputy start it/);
-    expect(problems([{ ...check, size: "huge" }]).length).toBeGreaterThan(0);
+    // A task's size is retired (owner 2026-12-01): accepted whatever it says, or absent, and ignored.
+    expect(problems([{ ...check, size: "huge" }])).toEqual([]);
+    expect(problems([{ ...check, size: undefined }])).toEqual([]);
     expect(problems([{ ...check, extra: 1 }]).length).toBeGreaterThan(0);
   });
 

@@ -1,11 +1,11 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { can, tasksFor, taskRequest, taskSize, typeTaskIdentity, type Role } from "@alembic/package-contract";
+import { can, tasksFor, taskRequest, typeTaskIdentity, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseDefinition } from "@/lib/course-type";
-import { MAX_TASK } from "./sizes";
+import { MAX_TASK } from "./limits";
 import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
@@ -25,15 +25,15 @@ async function editor(packageId: string) {
   return { user, role: (role ?? "none") as Role, ok: can((role ?? "none") as Role, "agent.talk"), supabase };
 }
 
-/** Ask the assistant (C4): a waiting job the orchestrator starts; paid by the person who asks, at most the size's hold. */
+/**
+ * Ask the assistant (C4): a waiting job the orchestrator starts; paid by the person who asks, at most the one ceiling
+ * for a job (or their free credit when lower; owner 2026-12-01). A `size` an older form still sends is ignored.
+ */
 export async function startAssistantAction(formData: FormData): Promise<void> {
   const packageId = String(formData.get("packageId") ?? "");
   const task = String(formData.get("task") ?? "").trim();
-  const size = taskSize(formData.get("size"));
   const { user, ok } = await editor(packageId);
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
-  // An unknown size is refused, never read as the smallest (extension-seams-v3 §2).
-  if (!size) return back(packageId, "Choose a size for the request.");
   if (!task) return back(packageId, "Say what the assistant should do.");
   if (task.length > MAX_TASK) return back(packageId, `Please keep the request under ${MAX_TASK} characters.`);
   // The scope chip (workspace UI v3 §5): the request carries where it may work, in words and with the page's file.
@@ -45,7 +45,7 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
     ? `Scope: only this passage of ${pageName(path)} (${path}); change nothing else:\n«${passage}»\n\n${task}`
     : path ? `Scope: only the page ${pageName(path)} (${path}); change no other page.\n\n${task}`
     : task;
-  const refused = await queueJob(packageId, user.id, scoped, size.hold);
+  const refused = await queueJob(packageId, user.id, scoped);
   if (refused) return back(packageId, refused);
   revalidatePath(`/workspace/${packageId}/assistant`);
   back(packageId, undefined, String(formData.get("from") ?? "") || null);
@@ -56,7 +56,7 @@ const queueJob = queueAssistantJob;
 
 /**
  * Start one of the course type's tasks (D5/D6): the person picks it by name; the job gets the definition's
- * instruction at the task's size. The update task also answers the course's update offer.
+ * instruction, under the same one ceiling as any request (a task's own `size`, if it names one, is never read). The update task also answers the course's update offer.
  */
 export async function startTaskAction(formData: FormData): Promise<void> {
   const packageId = String(formData.get("packageId") ?? "");
@@ -67,10 +67,8 @@ export async function startTaskAction(formData: FormData): Promise<void> {
   const def = await courseDefinition(packageId);
   const task = def ? tasksFor(role, def).find((t) => t.id === formData.get("task")) : undefined;
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
-  const size = taskSize(task.size);
-  if (!size) return back(packageId, "That task's size isn't one Alembic knows, so it wasn't started.", from);
   // The job records which task it is (agent_jobs.task_id/task_source), so it is named by the task, not by its text.
-  const refused = await queueJob(packageId, user.id, taskRequest(task), size.hold, typeTaskIdentity(task));
+  const refused = await queueJob(packageId, user.id, taskRequest(task), typeTaskIdentity(task));
   if (refused) return back(packageId, refused, from);
   // The update's offer stays until the course records the release (it then goes by itself); while the job waits or
   // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).

@@ -2,7 +2,6 @@ import Link from "next/link";
 import { PendingLink } from "@/components/pending-link";
 import { redirect } from "next/navigation";
 import { can, type Role } from "@alembic/package-contract";
-import { combineSize } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -15,7 +14,7 @@ import { chapterTitles } from "@/lib/chapter-titles";
 import { CompareLines, ReadableText } from "../compare-lines";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { SubmitButton } from "../../../submit-button";
-import { JOB_SIZES } from "../assistant/sizes";
+import { jobCreditFor } from "@/lib/job-credit";
 import { addChapterAction, decideUpdateAction, sendSuggestionAction, withdrawSuggestionAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -67,7 +66,8 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
   const changed = pending.filter((r) => r.change === "changed");
   const removed = pending.filter((r) => r.change === "removed");
   const takeable = [...changed.filter((r) => !r.is_binary), ...addable];
-  const size = JOB_SIZES.find((s) => s.id === combineSize(takeable.length)) ?? JOB_SIZES[0];
+  // Combining is an assistant job like any other: the one cost line (owner 2026-12-01), read only when it is offered.
+  const credit = takeable.length && decides ? await jobCreditFor(supabase, user!.id) : null;
   const offered = link && decides && suggest ? await suggestable(packageId, link) : null;
   const sql = directDb();
   // Every page being taken, pages being added included (blind round 4 LOW).
@@ -162,10 +162,11 @@ async function CourseSharing({ params, searchParams }: { params: Promise<{ packa
                       {takeable.length ? <SubmitButton name="take" className="btn btn-primary btn-sm" formAction={decideUpdateAction.bind(null, packageId, "take")} pending="Taking…">Take the original’s text</SubmitButton> : null}
                       <SubmitButton name="keep" className="btn btn-ghost btn-sm" pending="Saving…">Keep mine</SubmitButton>
                       {takeable.length ? (
-                        <span title={`${size.usually}; at most ${size.hold} credits set aside, paid by you`}>
-                          <SubmitButton name="assistant" className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…">
-                            Let the assistant combine ({size.usually}; at most {size.hold} credits)
+                        <span className="flex flex-wrap items-center gap-2">
+                          <SubmitButton name="assistant" className="btn btn-ghost btn-sm" formAction={decideUpdateAction.bind(null, packageId, "assistant")} pending="Starting…" disabled={!credit || credit.limit === null}>
+                            Let the assistant combine
                           </SubmitButton>
+                          {credit ? <span className="text-xs text-muted">{credit.line}</span> : null}
                         </span>
                       ) : null}
                     </div>

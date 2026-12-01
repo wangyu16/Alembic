@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { can, normalizePath, type Role } from "@alembic/package-contract";
 import type { SqlClient } from "./sql-queue-store";
+import { CONVERSATION_DEFAULT_BUDGET, conversationDefaultBudget, jobCeiling, jobLimit, notEnoughCreditLine } from "./job-credit";
 
 /** The fixed task text of a conversation's job (members read `task`; the first message never goes there). */
 export const CONVERSATION_TASK = "Conversation with the assistant";
@@ -36,10 +37,12 @@ export const CONVERSATION_LIMITS = {
   turnMinutes: 30,
   /** A Stop the relay never answered: the turn is ended by the server after this (a dead relay). */
   stopGraceSeconds: 60,
-  /** The default budget (Q5), one click raises it by this much, at most to maxBudget. */
-  budget: 200,
+  /**
+   * The default budget (Q5), one click raises it by this much. Both are bounded by the operator's ceiling for one job
+   * (job-credit.ts, owner 2026-12-01): the default is the lower of the two, a raise never goes past the ceiling.
+   */
+  budget: CONVERSATION_DEFAULT_BUDGET,
   raiseStep: 200,
-  maxBudget: 2000,
   messageChars: 8000,
   /** Messages waiting behind the one being answered. */
   queuedTurns: 5,
@@ -131,8 +134,10 @@ async function balanceOf(sql: SqlClient, userId: string): Promise<number> {
 export async function startConversation(sql: SqlClient, i: { packageId: string; userId: string; tools: readonly string[]; scope?: Record<string, unknown>; budget?: number }): Promise<Outcome<{ conversationId: string; state: ConversationState; existing: boolean }>> {
   const role = await roleOf(sql, i.packageId, i.userId);
   if (!can(role, "agent.talk")) return no(403, "Only the course's editors can talk with the assistant.");
-  const budget = i.budget ?? CONVERSATION_LIMITS.budget;
-  if (!Number.isInteger(budget) || budget < 1 || budget > CONVERSATION_LIMITS.maxBudget) return no(400, `A conversation's budget is between 1 and ${CONVERSATION_LIMITS.maxBudget} credits.`);
+  // One ceiling for every job (owner 2026-12-01): a budget asked for is at most the ceiling; none asked for is the
+  // default under the ceiling, or the person's free credit when that is lower (checked below, with the balance).
+  const ceiling = await jobCeiling(sql);
+  if (i.budget !== undefined && (!Number.isInteger(i.budget) || i.budget < 1 || i.budget > ceiling)) return no(400, `A conversation's budget is between 1 and ${ceiling} credits.`);
   const scope = scopeOf(i.scope);
   await sql.query(`insert into public.agent_sessions (id, package_id) values ($1, $2) on conflict (package_id) do nothing`, [newSessionId(), i.packageId]);
   const live = async (): Promise<Outcome<{ conversationId: string; state: ConversationState; existing: boolean }> | null> => {
@@ -150,7 +155,15 @@ export async function startConversation(sql: SqlClient, i: { packageId: string; 
   const st = (await sql.query<{ state: string }>(`select state from public.agent_sessions where package_id = $1`, [i.packageId])).rows[0]?.state ?? "idle";
   if (st.startsWith("paused")) return no(409, pausedWords(st));
   const balance = await balanceOf(sql, i.userId);
-  if (balance < budget) return no(402, `A conversation sets aside up to ${budget} credits, and you have ${Math.floor(balance)}. Add credit on the credit page, then try again.`);
+  let budget: number;
+  if (i.budget !== undefined) {
+    budget = i.budget;
+    if (balance < budget) return no(402, `A conversation sets aside up to ${budget} credits, and you have ${Math.floor(balance)}. Add credit on the credit page, then try again.`);
+  } else {
+    const limit = jobLimit(conversationDefaultBudget(ceiling), balance);
+    if (limit === null) return no(402, notEnoughCreditLine(balance));
+    budget = limit;
+  }
   const conversationId = newConversationId();
   const jobId = newJobId();
   try {
@@ -256,7 +269,7 @@ export async function markSeen(sql: SqlClient, i: { conversationId: string; user
 }
 
 /**
- * Raise the budget (§8): one click, by `raiseStep`, at most `maxBudget`. The hold grows by the difference
+ * Raise the budget (§8): one click, by `raiseStep`, at most the ceiling for one job. The hold grows by the difference
  * (ledger_extend, idempotent per target), so a double click raises once. A balance that can't cover it raises nothing.
  */
 export async function raiseBudget(sql: SqlClient, i: { conversationId: string; userId: string; to: number }): Promise<Outcome<{ budget: number }>> {
@@ -264,7 +277,8 @@ export async function raiseBudget(sql: SqlClient, i: { conversationId: string; u
   if (!m.ok) return m;
   if (m.conv.state === "ended") return no(409, "This conversation has ended.");
   const to = i.to;
-  if (!Number.isInteger(to) || to > CONVERSATION_LIMITS.maxBudget) return no(400, `A conversation's budget is at most ${CONVERSATION_LIMITS.maxBudget} credits.`);
+  const ceiling = await jobCeiling(sql);
+  if (!Number.isInteger(to) || to > ceiling) return no(400, `A conversation's budget is at most ${ceiling} credits.`);
   // Claim the raise on the row first (from the value read), so two different raises can't both extend the hold.
   const claimed = await sql.query<{ old: string }>(
     `with old as (select budget_credits from public.agent_conversations where id = $1 for update)
@@ -621,10 +635,12 @@ export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "sessio
   const c = await turnCredits(sql, turnId);
   await sql.query(`update public.agent_turns set credits = $2, credits_estimated = $3 where id = $1`, [turnId, c.credits, c.estimated]);
   const total = await conversationCredits(sql, conv.id);
+  // One click up to the ceiling; at the ceiling there is nothing to raise (a new conversation starts afresh).
+  const raiseTo = endReason === "budget" ? Math.min(total.budget + CONVERSATION_LIMITS.raiseStep, await jobCeiling(sql)) : 0;
   const kind = status === "done" ? "done" : status === "stopped" ? "stopped" : "error";
   const words = endReason === "budget" ? END_WORDS.budget : endReason === "limit" ? "This reply ran past its time limit." : END_WORDS[kind === "error" ? "error" : kind];
   await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, $5, $6::text::jsonb)`,
-    [conv.session_id, conv.job_id, conv.id, turnId, kind, JSON.stringify({ reason: endReason, ...(words ? { text: words } : {}), ...(endReason === "budget" ? { raiseTo: Math.min(total.budget + CONVERSATION_LIMITS.raiseStep, CONVERSATION_LIMITS.maxBudget) } : {}) })]);
+    [conv.session_id, conv.job_id, conv.id, turnId, kind, JSON.stringify({ reason: endReason, ...(words ? { text: words } : {}), ...(endReason === "budget" && raiseTo > total.budget ? { raiseTo } : {}) })]);
   await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, 'cost', $5::text::jsonb)`,
     [conv.session_id, conv.job_id, conv.id, turnId, JSON.stringify({ credits: c.credits, about: true, conversation: total.credits, budget: total.budget })]);
   return true;

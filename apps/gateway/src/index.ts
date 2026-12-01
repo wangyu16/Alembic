@@ -46,9 +46,10 @@ const deps: GatewayDeps = {
   },
   upstream: (body, headers, signal) =>
     fetch("https://api.anthropic.com/v1/messages", { method: "POST", body, headers: { ...headers, "x-api-key": master }, ...(signal ? { signal } : {}) }),
-  async countTokens(body) {
+  async countTokens(body, betas) {
+    // `betas`: the call's own (the allowed, billing-neutral list), when the count is refused without them.
     const r = await fetch("https://api.anthropic.com/v1/messages/count_tokens", {
-      method: "POST", body, headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": master }, signal: AbortSignal.timeout(10_000),
+      method: "POST", body, headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": master, ...(betas?.length ? { "anthropic-beta": betas.join(",") } : {}) }, signal: AbortSignal.timeout(10_000),
     });
     if (!r.ok) return null;
     const n = Number(((await r.json()) as { input_tokens?: unknown }).input_tokens);

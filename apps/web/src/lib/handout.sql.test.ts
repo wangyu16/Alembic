@@ -62,7 +62,7 @@ describe("handing out (H.1–H.4)", () => {
     expect(b).toMatchObject({ id: a.id, existing: true });
     // A request while the course is out is refused, never queued to run (and be charged) later (blind round H, 6).
     const jobsBefore = (await db.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where package_id = $1`, [pkg])).rows[0]!.n;
-    expect(await queueAssistantJob(pkg, co, "Check chapter 1", 40)).toMatch(/on its owner's computer.*Nothing was started or charged/);
+    expect(await queueAssistantJob(pkg, co, "Check chapter 1")).toMatch(/on its owner's computer.*Nothing was started or charged/);
     expect((await db.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where package_id = $1`, [pkg])).rows[0]!.n).toBe(jobsBefore);
   });
 

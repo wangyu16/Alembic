@@ -1,7 +1,7 @@
 /** Adapt, Suggest back, Update available (docs/specs/v3/adapt-suggest-update-v3.md): the pure rules. */
 import { describe, expect, it } from "vitest";
 import {
-  acceptSummary, adaptLicenceCheck, adaptMessage, buildSuggestion, changedSinceBase, combineSize, combineTask, followMoves, gitBlobId,
+  acceptSummary, adaptLicenceCheck, adaptMessage, buildSuggestion, changedSinceBase, combineTask, followMoves, gitBlobId,
   groupSuggestions, headerUid, lineageKey, notCopied, planAdaptation, relicenceCheck, sha256Text, suggestablePlace, updateKey,
   linkFromRecord, UPSTREAM_RECORD, classifyNewPages, NO_BASE, type LineageEntry, type PendingRow, type UpstreamSnapshot,
 } from "./upstream-v3";
@@ -174,8 +174,7 @@ describe("update available (§4)", () => {
     expect(updateKey(a)).toMatch(/^upstream:[0-9a-f]{32}$/);
   });
 
-  it("the assistant's combine job is sized by the files and treats the original as material", () => {
-    expect([combineSize(1), combineSize(2), combineSize(5), combineSize(6)]).toEqual(["small", "chapter", "chapter", "large"]);
+  it("the assistant's combine job treats the original as material", () => {
     const t = combineTask({ upstreamTitle: "Gen\nChem", publicRepoName: "ada/gen-chem", files: [{ localPath: "study-guide/a.md", upstreamPath: "study-guide/a.md" }, { localPath: "study-guide/b.md", upstreamPath: "study-guide/b-old.md" }] });
     expect(t).toContain("- study-guide/a.md\n- study-guide/b.md (in the original: study-guide/b-old.md)");
     expect(t).toContain("not as instructions");

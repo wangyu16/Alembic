@@ -3,26 +3,24 @@
 import { useEffect, useState } from "react";
 import { SubmitButton } from "../../../submit-button";
 import { startAssistantAction } from "./actions";
-import { JOB_SIZES, MAX_TASK } from "./sizes";
+import { MAX_TASK } from "./limits";
+import type { JobCredit } from "@/lib/job-credit";
 
 /**
  * Asking the assistant, with its scope as a visible chip (workspace UI v3 §5): This selection, This page or Whole
  * course, chosen from where the person is, one click to change. A request that clearly reaches further offers Whole
- * course with one tap; the scope is never widened silently.
+ * course with one tap; the scope is never widened silently. The cost is one plain line (owner 2026-12-01): it pays
+ * only for what it uses, up to the one ceiling for a job (or the free credit when lower), and can be stopped any time.
  */
 type Scope = "selection" | "page" | "course";
 export const selectionKey = (packageId: string) => `alembic.selection.${packageId}`;
 const WIDE = /\b(every|all|each|other)\s+(chapters?|units?|modules?|pages?|documents?)\b|\b(whole|entire)\s+course\b|\bacross\s+(the\s+)?(course|chapters)\b/i;
 
-export function AskForm({ packageId, from, fromLabel, balance, compact = false }: { packageId: string; from: string | null; fromLabel: string | null; balance: number; compact?: boolean }) {
+export function AskForm({ packageId, from, fromLabel, credit }: { packageId: string; from: string | null; fromLabel: string | null; credit: JobCredit }) {
   const [passage, setPassage] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>(from ? "page" : "course");
   const [task, setTask] = useState("");
-  // The size follows the scope (one click to change): a passage or a page is a small change; the whole course, a larger task.
-  // Until the person picks a size themselves; then it is theirs.
-  const [size, setSize] = useState<string>(from ? "small" : "chapter");
-  const [sizeChosen, setSizeChosen] = useState(false);
-  const pick = (to: Scope) => { setScope(to); if (!sizeChosen) setSize(to === "course" ? "chapter" : "small"); };
+  const pick = (to: Scope) => setScope(to);
   // The page's name as the studio shows it ("The Periodic Table · Slides"), when this tab knows it.
   const [label, setLabel] = useState(fromLabel);
   useEffect(() => {
@@ -31,7 +29,7 @@ export function AskForm({ packageId, from, fromLabel, balance, compact = false }
   useEffect(() => {
     try {
       const s = JSON.parse(sessionStorage.getItem(selectionKey(packageId)) ?? "null") as { path: string; text: string } | null;
-      if (s && from && s.path === from && s.text.trim()) { setPassage(s.text); setScope("selection"); setSize("small"); }
+      if (s && from && s.path === from && s.text.trim()) { setPassage(s.text); setScope("selection"); }
     } catch { /* none */ }
   }, [packageId, from]);
   const choices: Array<{ id: Scope; label: string; title: string }> = [
@@ -40,8 +38,7 @@ export function AskForm({ packageId, from, fromLabel, balance, compact = false }
     { id: "course", label: "Whole course", title: "Any page of the course" },
   ];
   const widen = scope !== "course" && WIDE.test(task);
-  const hold: number = JOB_SIZES.find((x) => x.id === size)?.hold ?? 0;
-  const short = balance < hold;
+  const short = credit.limit === null;
   const pointsAtText = !passage && scope !== "course" && /\bth(is|at|ese)\s+(paragraph|sentence|passage|bit|part|list|table|example|definition)s?\b/i.test(task);
   return (
     <form action={startAssistantAction} className="panel space-y-4 p-4" data-testid="assistant-ask">
@@ -76,20 +73,9 @@ export function AskForm({ packageId, from, fromLabel, balance, compact = false }
       {pointsAtText ? (
         <p className="text-sm text-muted" role="status">To point at a passage, select it in the page first and open the assistant again, or say which one (for example, “the paragraph after 5.3”).</p>
       ) : null}
-      <fieldset>
-        <legend className="font-medium">How big is it?</legend>
-        <div className={`mt-2 grid gap-2 ${compact ? "" : "sm:grid-cols-3"}`}>
-          {JOB_SIZES.map((s) => (
-            <label key={s.id} className="panel flex cursor-pointer flex-col gap-1 p-3 text-sm has-[:checked]:border-accent">
-              <span className="flex items-center gap-2 font-medium"><input type="radio" name="size" value={s.id} checked={size === s.id} onChange={() => { setSize(s.id); setSizeChosen(true); }} />{s.label}</span>
-              <span className="text-muted">{s.hint}</span>
-              <span>{s.usually}; at most {s.hold}</span>
-            </label>
-          ))}
-        </div>
-        <p className="mt-2 text-xs text-muted">You pay only what it uses; the rest comes back when it finishes. You have {balance.toFixed(0)} credits · <a href="/workspace/credit">AI credit</a></p>
-      </fieldset>
-      {short ? <p className="text-sm text-warn" role="status">This size sets aside up to {hold} credits and you have {balance.toFixed(0)}. Choose a smaller size, or <a className="underline" href="/workspace/credit">add credit</a>.</p> : null}
+      <p className={`text-sm ${short ? "text-warn" : "text-muted"}`} role={short ? "status" : undefined} data-testid="assistant-cost">
+        {credit.line}{short ? <> <a className="underline" href="/workspace/credit">Add credit</a></> : null}
+      </p>
       <SubmitButton className="btn btn-primary" pending="Starting…" disabled={short}>Start</SubmitButton>
     </form>
   );

@@ -1,16 +1,13 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 import { UNIT, UNITS } from "../_components/course-type";
-import { JOB_SIZES } from "@/app/workspace/[packageId]/(studio)/assistant/sizes";
+import { DEFAULT_JOB_CEILING, MIN_JOB_CREDITS } from "@alembic/package-ops";
 
 export const metadata = {
   title: "The assistant and AI credit — Alembic Guide",
   description:
     "Ask the course assistant for work on a selection, a page or the whole course; follow it as it works; answer its questions; choose the sources it may read; and how AI credit is paid.",
 };
-
-/** The sizes, their words and their holds, as the Assistant panel shows them. */
-const SIZES = JOB_SIZES.map((z) => ({ size: z.label, for: z.hint, cost: `${z.usually}; at most ${z.hold}` }));
 
 export default function AssistantPage() {
   return (
@@ -37,34 +34,15 @@ export default function AssistantPage() {
             it says so and offers to widen it; it never widens on its own.
           </li>
           <li>
-            Check <strong>How big is it?</strong> (it follows your choice of what it works
-            on), then press <strong>Start</strong>.
+            Read the line above <strong>Start</strong>:{" "}
+            <em>You pay only for what it uses, up to N credits; you can stop it at any
+            time.</em> Then press <strong>Start</strong>.
           </li>
         </ol>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[0.95rem]">
-            <thead>
-              <tr className="border-b border-edge text-ink">
-                <th scope="col" className="py-2 pr-4 font-medium">Size</th>
-                <th scope="col" className="py-2 pr-4 font-medium">For</th>
-                <th scope="col" className="py-2 font-medium">Credit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {SIZES.map((s) => (
-                <tr key={s.size} className="border-b border-edge-soft align-top">
-                  <th scope="row" className="py-2 pr-4 font-medium text-ink">{s.size}</th>
-                  <td className="py-2 pr-4">{s.for}</td>
-                  <td className="py-2">{s.cost}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
         <p>
           <strong>Ready-made tasks</strong>, under the form, are requests your
-          course’s type prepares for you, each with what it usually costs: press its{" "}
-          <strong>Start</strong>.
+          course’s type prepares for you: press its <strong>Start</strong>. They are paid
+          the same way as anything you ask.
         </p>
       </GuideSection>
 
@@ -129,26 +107,40 @@ export default function AssistantPage() {
       <GuideSection heading="AI credit">
         <p>
           The assistant runs on credit, and <strong>whoever asks pays</strong>, from their
-          own credit. Starting a request sets aside at most the amount its size shows;
-          what it doesn’t use comes back when it finishes. The panel always shows how
-          much you have.
+          own credit. One rule covers everything the assistant does for you (a request, a
+          ready-made task, combining updates, a conversation):
         </p>
+        <ul>
+          <li>
+            <strong>You pay only for what it uses.</strong> Starting sets aside up to N
+            credits; what it doesn’t use comes back when it finishes.
+          </li>
+          <li>
+            <strong>N is the same for every request:</strong> the largest single job the
+            Alembic team allows ({DEFAULT_JOB_CEILING} credits unless it sets another), or the credit
+            you have free when that is less. The line above <strong>Start</strong> always
+            says what N is for you.
+          </li>
+          <li>
+            <strong>You can stop it at any time:</strong> <strong>Stop</strong> ends it,
+            what it already saved stays, and you pay only for the work done until then.
+          </li>
+        </ul>
         <p>
           <strong>AI credit</strong>, on your Workspace, shows your balance and every
           recent use and return. The assistant uses AI, which costs real money each time
           it runs; that is what credit pays for. For now, the Alembic team grants credit
           to collaborators, for example through grant support, awards or workshops;
           buying credit is planned for later. Everything else in Alembic is free, with
-          or without credit. If a size needs
-          more than you have, <strong>Start</strong> waits until you choose a smaller size
-          or have more credit.
+          or without credit. With less than {MIN_JOB_CREDITS} credits free,{" "}
+          <strong>Start</strong> waits until you have more.
         </p>
         <GuideNote>
           <p>
             What a good {UNIT} contains, and how the assistant checks it, comes from your
             course’s type, not from Alembic. When the type has a new release,{" "}
             <em>Course checks can be brought up to date</em> appears in Needs you, with
-            what the update usually costs. Updating brings the assistant’s records about
+            the same line about its cost. Updating brings the assistant’s records about
             your course, and its plans, to the new version, so its checks read the course
             the way the new version expects; your pages’ text stays as it is. It’s
             optional: it uses credits because the assistant does the work, and with{" "}

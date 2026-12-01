@@ -7,6 +7,7 @@ import { cookies } from "next/headers";
 import { isGithubLogin } from "@/lib/invitations";
 import { newWorkshopCode, normalizeWorkshopCode, workshopCodeHash } from "@/lib/try/workshop";
 import { NEW_WORKSHOP_COOKIE, type AdminCreditMessage } from "./messages";
+import { MIN_JOB_CREDITS } from "@alembic/package-ops";
 
 // Only fixed message codes travel in the URL, so a crafted link can't show a false status.
 const back = (msg: AdminCreditMessage) => redirect(`/admin/credit?msg=${msg}`);
@@ -90,6 +91,19 @@ export async function setPriceAction(formData: FormData): Promise<void> {
   const { error } = await service!.from("credit_prices").insert({ usd_per_credit: usd });
   revalidatePath("/admin/credit");
   back(error ? failure(error) : "price-set");
+}
+
+/**
+ * The largest single assistant job (owner 2026-12-01, one meter, one rule; migration 0109): every assistant job sets
+ * aside at most this, or the person's free credit when lower. Versioned like the price: a new row, newest in force.
+ */
+export async function setJobCeilingAction(formData: FormData): Promise<void> {
+  const { userId, service } = await requireAdmin();
+  const n = Number(formData.get("credits"));
+  if (!service || !Number.isInteger(n) || n < MIN_JOB_CREDITS || n > 100_000) back("bad-ceiling");
+  const { error } = await service!.from("credit_settings").insert({ max_job_credits: n, set_by: userId });
+  revalidatePath("/admin/credit");
+  back(error ? failure(error) : "ceiling-set");
 }
 
 /** Create a workshop code for try mode, with its own credit (design §11.5). */

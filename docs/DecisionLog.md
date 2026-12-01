@@ -6,6 +6,22 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-01 — One meter, one rule: credit is regulated only by Alembic
+
+Owner decision after a production ready-made task ran out of headroom on its size's 40-credit hold. The type package
+says nothing about cost; Alembic sets one ceiling per assistant job (operator setting, default 300) and holds that or
+the person's free credit when lower; the person pays only what is used and can stop at any time. Chosen: the setting
+lives in a versioned `credit_settings` table like `credit_prices` (newest row in force), not an env var, so the
+operator changes it on Admin → Credit without a deploy; a minimum of 5 free credits to start (below it the first call
+could not be paid); conversations keep the owner's 200 default under the ceiling. The gateway's per-call bound stays
+an upper bound but stops pricing every token as a 1-hour cache write: it proves what the job's previous call cached
+(hash-compared prefix, Anthropic's own numbers, 4-minute trust, 15-block look-back) and prices the rest at the rate
+the request's markers allow. Accepted residual: a best-effort cache miss can overrun one call (charged exactly, debt
+per ledger L.5). Rejected: a fixed bytes-per-token ratio (a crafted dense request could under-reserve) and trusting
+a cache discount without comparing the prefix.
+
+---
+
 ## 2026-11-30 — Assistant sessions phase 1: how a Stop is charged (G-1), the harness pin (G-3), and the phase's design choices
 
 Owner approved G-1 and G-3. **G-1:** a reply the person stops is cancelled upstream at once; the gateway charges the

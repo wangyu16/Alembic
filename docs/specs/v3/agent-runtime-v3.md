@@ -447,6 +447,7 @@ gateway's Sonnet 5 rates against the invoice). Rules for the orchestrator (step 
    tools and prompt) is bounded at ≈ 50–75 credits while actually costing ≈ 1–12. A job's hold must exceed one call's
    bound (≥ 100 credits for Claude Code); the estimate shown to the person (R.25) should be the realistic one.
    Open: a tighter bound (count_tokens before the call, or a measured bytes-per-token ratio for the harness's prompt).
+   **Resolved 2026-12-01 (§24):** the realistic bound; and the hold is now one ceiling for every job, not a size.
 5. **Secrets per course user.** instabox's placeholder file is readable only by the sandbox's own user; the
    orchestrator copies the two placeholders into the course user's mode-600 env file. On the shared free-plan VM
    the proxy swaps a placeholder for any local user (accepted for testing, O22; production: one sandbox per course).
@@ -756,3 +757,46 @@ Audit round 2 (2026-11-16; probes in the audit's `oom.ts`, `mem.ts`, `stage.ts`,
   names are now looked up in a table without a prototype, so it stays as written. An entity split by a tag
   (`&amp<b>;`) is no longer joined across the tag (a browser doesn't either). Otherwise the text is the same as round
   1's (200 000 random pages compared).
+
+## 24. One meter, one rule; the realistic per-call bound (owner 2026-12-01)
+
+**Why.** A "Quick check (publishable now)" ready-made task on production ran with the 40-credit hold of its size
+`small` and stopped after 39 turns and 23.9 credits: the gateway refused the next call ("could cost up to 17.6358
+credits; 16.1356 are left"), whose real cost was about 1 credit. Two causes: the hold came from the type package's
+task `size`, and the per-call bound priced every prompt token as if written to the 1-hour cache at Haiku 5.5's dearer
+tier (§17.4, §19), while a harness step reads almost all of its prompt from the cache.
+
+**One meter, one rule.** Credit is metered and regulated only by Alembic. Every assistant job (a typed request, a
+ready-made task, combining updates, a conversation) sets aside at most one operator-set ceiling, **Largest single
+assistant job** (Admin → Credit; `credit_settings` / `max_job_credits()`, migration 0109; default 300), never more
+than the person's free credit (rounded down), and is charged only what it uses; below 5 credits free nothing starts.
+A conversation's default budget is the lower of 200 and the ceiling; its one-click raise stops at the ceiling. The
+orchestrator lowers a waiting job's hold to the ceiling in force when it starts. A type package's task `size` is
+retired: accepted if present (any value), never read. Code: `packages/package-ops/src/job-credit.ts`,
+`apps/web/src/lib/assistant-jobs.ts`, `apps/web/src/lib/job-credit.ts`. Every place that starts a job shows one line:
+"You pay only for what it uses, up to N credits; you can stop it at any time."
+
+**The realistic per-call bound** (`apps/gateway/src/bound.ts`, replacing §17.4 for the calls it can prove smaller).
+The input tokens N are the smallest of three upper bounds: the byte bound (as before); Anthropic's `count_tokens` of
+the request, +2 %, kept per identical request and asked again with the call's own (allowed) betas when refused
+without them; and the **prefix bound**: when the request extends the job's previous request (same model, tools,
+system, tool choice and thinking settings; the same messages, cache markers aside, compared by a hash chain), the
+previous prompt's exact size from Anthropic's usage plus every byte added (each added image at its ceiling). The
+counted and prefix bounds also add the bytes of the request's other fields (an output format's schema is prompt too). A
+request adding less than 16 KB to its previous one is not counted at all. N is priced at the dearest rate the request
+can trigger: the tier by N; input written to the cache only if the request marks something for caching, at the
+1-hour rate only if a marker asks for one hour, otherwise the plain input rate; and a **verified cached prefix** at
+the cache-read rate: the job's previous call, sent under 4 minutes ago, read or wrote C tokens up to its last marker in
+the messages, and this request extends it with its own last marker at most 15 content blocks later. All of
+max_tokens at the tier's output rate. The production step is now bounded at about 3 credits.
+
+**What stays.** The person is charged exactly what Anthropic reports (or the G-1 estimate for a stopped call), never
+less than used; a key runs one call at a time; a call whose bound exceeds what is left of the hold is refused (402);
+usage is recorded before it is charged. **Residual, accepted:** Anthropic's prompt cache is best effort; on a miss
+inside its lifetime a call costs up to C × (write − read rate) more than its bound. It is still charged exactly; the
+excess beyond the hold and its margin is an overrun (ledger L.5); at most one call per job can overrun, because the
+next call is checked against what is left. A crafted request can't claim a cached prefix it doesn't share (the prefix
+is compared, never trusted). The gateway remembers only hashes and Anthropic's numbers per job, never text, for 10
+minutes. Claims GB-1…GB-8 (`apps/gateway/src/bound.test.ts`), JC-1…4 (`packages/package-ops/src/job-credit.test.ts`),
+JC-S1…S5 (`apps/web/src/lib/job-ceiling.sql.test.ts`).
+

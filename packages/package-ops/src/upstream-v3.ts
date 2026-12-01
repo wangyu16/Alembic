@@ -371,11 +371,6 @@ export function updateKey(pending: readonly PendingRow[], newPages: readonly New
   return `upstream:${h.digest("hex").slice(0, 32)}`;
 }
 
-/** The assistant job size for combining `n` files (the cost is shown first, by size). */
-export function combineSize(n: number): "small" | "chapter" | "large" {
-  return n <= 1 ? "small" : n <= 5 ? "chapter" : "large";
-}
-
 /** The request the assistant gets to combine the original's updates into this course's own versions. */
 export function combineTask(i: { upstreamTitle: string; publicRepoName: string | null; files: ReadonlyArray<{ localPath: string; upstreamPath: string }> }): string {
   const list = i.files.slice(0, 40).map((f) => f.localPath === f.upstreamPath ? `- ${f.localPath}` : `- ${f.localPath} (in the original: ${f.upstreamPath})`).join("\n");

@@ -10,7 +10,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { can, LicenseSchema, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import {
-  acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineSize, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
+  acceptSummary, adaptLicenceCheck, buildSuggestion, planAccept, type AcceptPlan, MAX_SYNC_BYTES, MAX_SYNC_FILES, changedSinceBase, combineTask, enqueueSync, followMoves, linkFromRecord, notCopied,
   relicenceCheck, sha256Text, takeSummary, updateKey, NO_BASE, resolvePassages, pageName, addChapters, isStartingText, headerUid, SqlQueueStore, type Passage, classifyNewPages, combineThreeWay, lineageKey, ownSiteFile, type NewPageRow, UPSTREAM_RECORD, type LineageEntry, type PendingRow, type RowFile, type SuggestionFile,
   type UpstreamSnapshot,
 } from "@alembic/package-ops";
@@ -976,10 +976,11 @@ export async function keepMine(packageId: string, actorId: string, keys: readonl
 }
 
 /**
- * Let the assistant combine: one job for the chosen files, at the size's hold (the cost was shown on the button).
+ * Let the assistant combine: one job for the chosen files, under the one ceiling for a job (the cost line was shown
+ * by the button; owner 2026-12-01).
  * Once queued, the original's versions become the files' bases, so Take isn't offered again for them (audit r1 M5).
  */
-export async function combineWithAssistant(packageId: string, actorId: string, keys: readonly string[], hold: (size: ReturnType<typeof combineSize>) => number): Promise<Decision> {
+export async function combineWithAssistant(packageId: string, actorId: string, keys: readonly string[]): Promise<Decision> {
   const sql = directDb();
   if (!sql) return { ok: false, message: "This course can't be reached right now." };
   const role = await roleOf(sql, packageId, actorId);
@@ -994,7 +995,7 @@ export async function combineWithAssistant(packageId: string, actorId: string, k
   if (!chosen.length) return { ok: false, message: "Choose updated documents for the assistant." };
   const side = await publicSide(link.upstreamId, reader);
   const task = combineTask({ upstreamTitle: link.title, publicRepoName: side ? `${side.coords.owner}/${side.coords.repo}` : null, files: chosen.map((r) => ({ localPath: r.local_path, upstreamPath: r.upstream_path })) });
-  const refusedJob = await queueAssistantJob(packageId, actorId, task, hold(combineSize(chosen.length)));
+  const refusedJob = await queueAssistantJob(packageId, actorId, task);
   if (refusedJob) return { ok: false, message: refusedJob };
   const blobOf = await publishedBlobs(sql, packageId, chosen.map((r) => r.upstream_path));
   await sql.query(`select public.upstream_baseline_set($1, $2, $3::text::jsonb)`, [packageId, actorId, JSON.stringify(chosen.map((r) => ({ key: r.file_key, upstreamVersion: r.upstream_version, ...(blobOf.get(r.upstream_path)?.version === r.upstream_version ? { upstreamBlob: blobOf.get(r.upstream_path)!.blob } : {}) })))]);

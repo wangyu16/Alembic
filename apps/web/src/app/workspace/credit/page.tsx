@@ -123,8 +123,9 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
         </div>
       </dl>
       <p className="mt-3 max-w-prose text-sm text-muted">
-        Credit pays for the course assistant. Whoever asks pays from their own credit: a request sets aside at most the
-        amount its size shows, and what it doesn’t use comes back when it finishes.
+        Credit pays for the course assistant. Whoever asks pays from their own credit, only for what it uses: a request
+        sets aside up to the amount shown before it starts, what it doesn’t use comes back when it finishes, and you can
+        stop it at any time.
       </p>
       {debt > 0 ? (
         <p className="notice notice-warn mt-3">
@@ -196,7 +197,7 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
               </p>
             ) : null}
             <p className="mt-2 text-xs text-muted">
-              A task sets aside at most the amount its size shows when it starts; what it doesn’t use comes back when it finishes.
+              A task sets aside up to the amount shown before it starts; what it doesn’t use comes back when it finishes.
             </p>
           </>
         )}

@@ -1,0 +1,34 @@
+# One meter, one rule (owner 2026-12-01): credit is metered and regulated only by Alembic. One ceiling per
+# assistant job (ledger-v3 §4.2, migration 0109) and the gateway's realistic per-call bound (agent-runtime-v3 §24).
+
+[[claim]]
+id = "OM.1"
+claim = "Every assistant job (a typed request, a ready-made task, combining updates, a conversation) sets aside the operator's one ceiling (Admin, Credit: Largest single assistant job; default 300) or the person's free credit when lower, never more; under 5 credits free nothing starts; a conversation's default is min(200, ceiling) and its raise stops at the ceiling; only the service role writes the setting."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/job-credit.test.ts :: [JC-1] a job holds the ceiling, or the person's free credit when lower (whole credits, never above either)",
+  "packages/package-ops/src/job-credit.test.ts :: [JC-2] a conversation's default is 200, or the ceiling when lower",
+  "packages/package-ops/src/job-credit.test.ts :: [JC-3] the ceiling is the operator's; a database without it (or a bad value) reads the default",
+  "packages/package-ops/src/job-credit.test.ts :: [JC-4] one plain line: pay what it uses, up to N, stop any time",
+  "apps/web/src/lib/job-ceiling.sql.test.ts :: [JC-S1] with no setting, a job holds 300 (the default ceiling)",
+  "apps/web/src/lib/job-ceiling.sql.test.ts :: [JC-S2] the operator's newest setting is the ceiling for every job, typed or ready-made",
+  "apps/web/src/lib/job-ceiling.sql.test.ts :: [JC-S3] never more than the person's free credit (rounded down); below 5 nothing starts",
+  "apps/web/src/lib/job-ceiling.sql.test.ts :: [JC-S4] a conversation's default is 200 under a higher ceiling, the ceiling under a lower one; its raise stops at the ceiling",
+  "apps/web/src/lib/job-ceiling.sql.test.ts :: [JC-S5] anyone signed in reads the setting; nobody but the service role writes it",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a job queued before the operator lowered the ceiling holds no more than the ceiling in force when it starts",
+]
+
+[[claim]]
+id = "OM.2"
+claim = "The gateway's per-call bound is an upper bound built from the request, Anthropic's count and the same job's previous call (compared by hash, never trusted from the caller), priced at the rates the request can trigger: the production step with 16.1 credits left is allowed at about 3 credits; a crafted request gets no cached-prefix discount; the cache is trusted only while it lives and within Anthropic's look-back."
+oracle = "conformance"
+bound_to = [
+  "apps/gateway/src/bound.test.ts :: [GB-1] the production case: a job with 16.1356 credits left is allowed its next call, bounded at about 3 credits, whose real cost is about 1",
+  "apps/gateway/src/bound.test.ts :: [GB-2] a first call (nothing cached to prove) is priced at the rate its markers allow: 5-minute markers fit 16 credits, a 1-hour marker doesn't",
+  "apps/gateway/src/bound.test.ts :: [GB-3] SECURITY: a crafted request can't claim the previous call's cache: a changed earlier message, model, system or tools gets no discount and no prefix bound",
+  "apps/gateway/src/bound.test.ts :: [GB-4] the cache is trusted only while it lives (4 of its 5 minutes) and only within Anthropic's look-back",
+  "apps/gateway/src/bound.test.ts :: [GB-5] moving the cache marker (as the harness does every step) doesn't break the prefix",
+  "apps/gateway/src/bound.test.ts :: [GB-6] the input bound is the smallest of the upper bounds; a count never raises it above the bytes",
+  "apps/gateway/src/bound.test.ts :: [GB-7] count_tokens: once per identical request; asked again with the call's betas when refused without them; skipped when the previous call bounds the request closely",
+  "apps/gateway/src/bound.test.ts :: [GB-8] without any count, a request extending the previous call is bounded by its exact prompt plus every byte added",
+]

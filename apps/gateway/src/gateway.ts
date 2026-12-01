@@ -5,8 +5,9 @@
  * 2. only known request fields pass (no server tools, fast mode, regions,
  *    containers, MCP, fallbacks or betas: things billed outside the token
  *    counts); `max_tokens` is required and capped;
- * 3. the call's worst-case cost must fit what is left of the hold, and a key
- *    runs one call at a time, so a job can't spend past its hold;
+ * 3. the call's most possible cost (bound.ts: its input counted, priced at the
+ *    rates it can trigger; agent-runtime §24) must fit what is left of the hold,
+ *    and a key runs one call at a time, so a job can't spend past its hold;
  * 4. the request goes to Anthropic with the master key, the answer streams
  *    back unchanged;
  * 5. usage (Anthropic's own fields; an estimate if a stream ends early) is
@@ -35,7 +36,8 @@
  * Prompts and answers are never logged or stored.
  */
 import { createHash } from "node:crypto";
-import { costUsd, knownModel, worstInputRate, worstOutputRate, type Usage } from "./pricing";
+import { costUsd, knownModel, type Usage } from "./pricing";
+import { boundUsd, COUNTED_FIELDS, CountCache, extraBytes, inputBound, prefixBound, prevFrom, shapeOf, verifiedCached, type PrevCall, type Shape } from "./bound";
 import { chargeableUsage, stoppedOutputTokens, StreamUsage } from "./usage";
 
 /** A call's usage that couldn't be written yet (numbers only). */
@@ -67,13 +69,15 @@ export interface GatewayDeps {
    * Anthropic's own count of a request's input tokens (the free count_tokens endpoint), or null if it can't be had.
    * Used to bound a large call's worst case by its real input instead of one token per byte (C4 §17.4).
    */
-  countTokens?(body: string): Promise<number | null>;
+  countTokens?(body: string, betas?: readonly string[]): Promise<number | null>;
   log?(m: string): void;
   /** Waits between quick tries of recordUsage (default 250 ms, 1 s, 3 s). */
   retryDelaysMs?: number[];
   /** After the quick tries fail: how often the background retry runs (default 30 s). */
   pendingRetryMs?: number;
   journal?: UsageJournal;
+  /** Wall-clock milliseconds, for how old the job's last call is (the realistic bound; default Date.now). */
+  wallNow?(): number;
   /** A clock in milliseconds, for the thinking-time bound (G-1; default performance.now). */
   now?(): number;
   /** G-1 waits, for tests: MESSAGE_START_WAIT_MS and STOP_SETTLE_WAIT_MS by default. */
@@ -117,6 +121,13 @@ export const keyHash = (token: string) => createHash("sha256").update(token, "ut
 
 const json = (status: number, message: string) =>
   new Response(JSON.stringify({ type: "error", error: { type: status === 402 ? "budget_exhausted" : "gateway_error", message } }), { status, headers: { "content-type": "application/json" } });
+
+/** Each job's last call (shape hashes and Anthropic's numbers only), for the realistic bound of the next (bound.ts). */
+const lastCall = new Map<string, PrevCall>();
+/** count_tokens answers per identical request. */
+const counts = new CountCache();
+/** Forget calls whose cache can't be trusted any more (a job's memory lasts minutes, never its text). */
+const forgetOld = (now: number) => { for (const [k, v] of lastCall) if (now - v.at > 10 * 60_000) lastCall.delete(k); };
 
 /** Calls in flight, per job (one gateway instance on testing; several instances would need a shared lock). */
 const inFlight = new Set<string>();
@@ -320,32 +331,53 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
     }
     // What is sent is exactly what was checked (review r2 M3: no duplicate-key games).
     const outBody = JSON.stringify(parsed);
-    // Worst case: every UTF-8 byte of text a token (byte-fallback tokens can't exceed bytes), each image at its ceiling,
-    // the hidden tool prompt, all of max_tokens — against the credit left now, read under the lock.
+    // The call's most possible cost (bound.ts, agent-runtime §24): its input tokens bounded by the smallest of the
+    // byte bound, Anthropic's own count and the job's previous call, priced at the rates this request can trigger;
+    // all of max_tokens — against the credit left now, read under the lock.
     const fresh = await deps.checkKey(keyHash(token));
     if (!fresh || fresh.jobId !== key.jobId) return json(401, "this key is not valid now");
     const perCredit = await deps.usdPerCredit();
     const textBytes = Buffer.byteLength(outBody, "utf8") - content.base64Bytes;
-    let inputTokens = textBytes + content.images * IMAGE_TOKEN_CEILING + HIDDEN_PROMPT_TOKENS;
-    // A large request: bound it by Anthropic's own count of its input (never above the byte bound; any failure keeps it).
-    if (deps.countTokens && textBytes > COUNT_ABOVE_BYTES) {
+    const bytesBound = textBytes + content.images * IMAGE_TOKEN_CEILING + HIDDEN_PROMPT_TOKENS;
+    const shape = shapeOf(parsed);
+    const clock = deps.wallNow?.() ?? Date.now();
+    forgetOld(clock);
+    const prev = lastCall.get(jobId);
+    const prefix = prefixBound(shape, prev, IMAGE_TOKEN_CEILING);
+    let counted: number | null = null;
+    // A large request the previous call doesn't already bound closely (it adds more than 16 KB to it): Anthropic's
+    // count (free), once per identical request; with the harness's betas when it is refused without them. Any failure
+    // keeps the other bounds. Most of a harness's steps add a short tool result, so most calls need no count.
+    const closeByPrefix = prefix !== null && prev !== undefined && prefix - prev.promptTokens <= COUNT_ABOVE_BYTES;
+    if (deps.countTokens && textBytes > COUNT_ABOVE_BYTES && !closeByPrefix) {
       const forCount: Record<string, unknown> = {};
-      for (const k of ["model", "messages", "system", "tools", "tool_choice", "thinking"]) if (k in parsed) forCount[k] = parsed[k];
-      const counted = await deps.countTokens(JSON.stringify(forCount)).catch(() => null);
-      if (typeof counted === "number" && counted > 0) inputTokens = Math.min(inputTokens, counted + HIDDEN_PROMPT_TOKENS);
+      for (const k of COUNTED_FIELDS) if (k in parsed) forCount[k] = parsed[k];
+      const countBody = JSON.stringify(forCount);
+      const ck = counts.key(countBody);
+      counted = counts.get(ck) ?? null;
+      if (counted === null) {
+        counted = await deps.countTokens(countBody).catch(() => null);
+        if ((typeof counted !== "number" || counted <= 0) && betas.length) counted = await deps.countTokens(countBody, betas).catch(() => null);
+        if (typeof counted === "number" && counted > 0) counts.set(ck, counted); else counted = null;
+      }
     }
-    const worstCredits = (inputTokens * worstInputRate(model) + maxTokens * worstOutputRate(model)) / perCredit;
+    const inputTokens = inputBound(bytesBound, counted, prefix, HIDDEN_PROMPT_TOKENS, extraBytes(parsed));
+    const cached = verifiedCached(shape, prev, clock);
+    const worstCredits = boundUsd(model, shape, inputTokens, cached, maxTokens) / perCredit;
     if (worstCredits > fresh.remaining) {
       return json(402, `this call could cost up to ${worstCredits.toFixed(4)} credits; ${Math.max(0, fresh.remaining).toFixed(4)} are left for this job (lower max_tokens or shorten the request)`);
     }
     handedOff = true;
-    return await forward(outBody, parsed, model, perCredit, { input_tokens: inputTokens, output_tokens: maxTokens });
+    return await forward(outBody, parsed, model, perCredit, { input_tokens: inputTokens, output_tokens: maxTokens }, shape, clock);
   } finally {
     if (!handedOff) release();
   }
 
-  async function forward(outBody: string, parsed: Record<string, unknown>, model: string, perCredit: number, worst: Usage): Promise<Response> {
+  async function forward(outBody: string, parsed: Record<string, unknown>, model: string, perCredit: number, worst: Usage, shape: Shape, sentAt: number): Promise<Response> {
   const charge = async (usage: Usage, callId: string, estimated: boolean) => {
+    // Remembered for the next call's bound only when Anthropic gave the input numbers (message_start or the answer).
+    const p = usage === worst ? null : prevFrom(shape, usage, sentAt);
+    if (p) lastCall.set(jobId, p);
     const usd = costUsd(model, usage);
     // Write the usage first, then charge it (settleUsage); a failed charge stays recorded for the worker's retry.
     await settleUsage(deps, { jobId, callId, model, usage, usd, credits: creditsFor(usd, perCredit), estimated }, release);

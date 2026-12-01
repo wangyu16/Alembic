@@ -644,14 +644,7 @@
             "minLength": 1,
             "maxLength": 4000
           },
-          "size": {
-            "type": "string",
-            "enum": [
-              "small",
-              "chapter",
-              "large"
-            ]
-          },
+          "size": {},
           "who": {
             "type": "string",
             "enum": [
@@ -696,8 +689,7 @@
           "id",
           "title",
           "summary",
-          "instruction",
-          "size"
+          "instruction"
         ],
         "additionalProperties": false
       }

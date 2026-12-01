@@ -4,7 +4,8 @@ import { requireAdmin } from "@/lib/admin";
 import { ADMIN_CREDIT_MESSAGES, NEW_WORKSHOP_COOKIE } from "./messages";
 import { TRY_HOLD_CREDITS } from "@/lib/try/notice";
 import { cookies } from "next/headers";
-import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setPriceAction } from "./actions";
+import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setJobCeilingAction, setPriceAction } from "./actions";
+import { DEFAULT_JOB_CEILING, MIN_JOB_CREDITS } from "@alembic/package-ops";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,9 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
   // A code just created, shown this once (the cookie expires in two minutes).
   const fresh = code === "workshop-created" ? (await cookies()).get(NEW_WORKSHOP_COOKIE)?.value?.split("|") : undefined;
   const { data: workshops } = await service.rpc("workshop_list", { p_actor: userId });
-  const [{ data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
+  const [{ data: ceiling }, { data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
+    // One ceiling for every assistant job (0109); none set: the default.
+    service.from("credit_settings").select("max_job_credits, valid_from").order("valid_from", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle(),
     service.from("credit_prices").select("usd_per_credit, valid_from").order("valid_from", { ascending: false }).limit(1).maybeSingle(),
     service.from("cohorts").select("id, name, created_at").order("created_at", { ascending: false }),
     service.from("credit_grants").select("id, user_id, cohort_id, amount, expires_at, ended_at, note, created_at").order("created_at", { ascending: false }).limit(100),
@@ -163,6 +166,18 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
             </ul>
           </details>
         ) : null}
+      </section>
+
+      <section>
+        <h2 className="text-lg font-medium">Largest single assistant job</h2>
+        <p className="mt-1 text-sm" data-testid="job-ceiling">
+          {ceiling ? <>{Number(ceiling.max_job_credits)} credits since <LocalDate at={ceiling.valid_from as string} /></> : <>{DEFAULT_JOB_CEILING} credits (the default; never set)</>}
+        </p>
+        <p className="mt-1 text-sm text-gray-600">Every assistant job (a request, a ready-made task, combining updates, a conversation) sets aside at most this much, or the person’s free credit when that is lower, and is charged only what it uses. People see “You pay only for what it uses, up to N credits; you can stop it at any time.” Jobs already running keep what they set aside.</p>
+        <form action={setJobCeilingAction} className="mt-2 flex gap-2 text-sm">
+          <input name="credits" required type="number" min={MIN_JOB_CREDITS} max="100000" step="1" placeholder="credits" className={input} />
+          <button className={btn}>Set</button>
+        </form>
       </section>
 
       <section>

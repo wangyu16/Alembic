@@ -216,6 +216,16 @@ is lives on the job (`agent_jobs.task_id`, `task_source`, migration 0099;
 extension-seams-v3 §2). A new billing class is a ledger change (new payer
 rules, new claims here), never a side effect of a new task.
 
+### 4.2 One meter, one rule: one ceiling per assistant job (owner 2026-12-01)
+
+Credit is metered and regulated only by Alembic. A `request` job (typed, ready-made, combine, conversation) holds
+`min(max_job_credits(), floor(free credit))` (0109; operator setting "Largest single assistant job", default 300);
+under 5 credits free nothing starts. A conversation's default is `min(200, ceiling)`, its raise at most the ceiling;
+the orchestrator lowers a waiting job's hold to the ceiling in force at start. A type package's task says nothing about
+cost (its old `size` is ignored). The person is charged only what is used; Stop ends a job at any time. Quick asks
+(§11) and try mode (§6) keep their own per-call holds. Details and the gateway's realistic per-call bound:
+agent-runtime-v3 §24.
+
 ## 5. Units (A-4)
 
 One credit has a price in USD (`credit_prices(version, usd_per_credit,
@@ -260,6 +270,8 @@ per-network limits of design §11.5.
 | L.27 | a refund of a call's overrun gives back what is still owed as less debt and what a later lot already paid as a paid lot; only the rest returns to the hold's lots (G8 round 2 L-A) |
 | L.28 | the gateway logs and journals unrecorded usage (local file, synced) before its first retry; at startup it replays the journal through the same record + charge path, before serving, without charging twice (G8 round 2 L-B) |
 | L.29–L.32 | quick asks on the ledger: see §11 |
+| L.33 | every assistant job holds the one ceiling or the person's free credit, whichever is lower, never more; under 5 free nothing starts; a conversation's default is min(200, ceiling) and its raise stops at the ceiling; only the service role writes the setting (§4.2; JC-1…4, JC-S1…S5) |
+| L.34 | the gateway's per-call bound is an upper bound built only from the request itself, Anthropic's count and the same job's previous call (compared by hash, never trusted from the caller); the production step (16.1 credits left) is allowed at ≈ 3 credits; a crafted request gets no cached-prefix discount (agent-runtime §24; GB-1…GB-8) |
 
 ## 8. Review resolutions (G7 round 1)
 

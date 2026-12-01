@@ -95,8 +95,9 @@ describe("handleMessages", () => {
     expect((await handleMessages(req(big), counted)).status).toBe(200);
     const lying = deps({ countTokens: async () => 10_000_000 }, undefined, 200, 10_000); // a count above the byte bound never raises it
     expect((await handleMessages(req(big), lying)).status).toBe(200);
+    // (A count is kept per identical request, whichever job sent it: a request never counted before.)
     const failing = deps({ countTokens: async () => { throw new Error("down"); } }, undefined, 200, 10);
-    expect((await handleMessages(req(big), failing)).status).toBe(402);
+    expect((await handleMessages(req({ ...big, messages: [{ role: "user", content: "y".repeat(170_000) }] }), failing)).status).toBe(402);
   });
 
   it("refuses a call whose worst case exceeds what is left of the hold (review H1)", async () => {

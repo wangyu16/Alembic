@@ -35,7 +35,7 @@ describe("the definition's cross-field rules (contract §5 Validation)", () => {
     expect(problems((x) => { x.figures = x.assets; }).join()).toMatch(/name one/);
   });
   it("[ES-14a] reserves `tools` on tasks (ids Alembic knows) and `rules` (refused while declared), schema id unchanged (contract draft 15)", () => {
-    const withTask = (t: Record<string, unknown>) => (d: any) => { d.tasks = [{ id: "t", title: "T", summary: "S", instruction: "I", size: "small", ...t }]; };
+    const withTask = (t: Record<string, unknown>) => (d: any) => { d.tasks = [{ id: "t", title: "T", summary: "S", instruction: "I", ...t }]; };
     expect(problems(withTask({ tools: ["fetch", "read"] }))).toEqual([]);
     expect(problems(withTask({ tools: ["shell"] })).join()).toMatch(/tasks\.0\.tools\.0/);
     expect(problems(withTask({ rules: [] }))).toEqual([]);

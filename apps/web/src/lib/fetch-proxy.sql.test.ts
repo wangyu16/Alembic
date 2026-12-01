@@ -204,11 +204,11 @@ describe("the fetch proxy's keys, policy and log (C6)", () => {
 
   it("[ES-17c] a queued job records its grant: a ready-made task's `tools` (the core commands plus those named), none given: every command (today's default, with fetch)", async () => {
     await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where status in ('running', 'cancelled', 'starting')`);
-    expect(await queueAssistantJob(pkg2, co, "check chapter 1", 5, { taskId: "check", source: "type", tools: [] })).toBeNull();
+    expect(await queueAssistantJob(pkg2, co, "check chapter 1", { taskId: "check", source: "type", tools: [] })).toBeNull();
     const t1 = (await db.query<{ tools: string[] }>(`select tools from public.agent_jobs where package_id = $1 and status = 'starting'`, [pkg2])).rows[0]!.tools;
     expect(t1).toEqual([...CORE_AGENT_TOOLS]);
     await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where package_id = $1 and status = 'starting'`, [pkg2]);
-    expect(await queueAssistantJob(pkg2, co, "read about gases", 5)).toBeNull();
+    expect(await queueAssistantJob(pkg2, co, "read about gases")).toBeNull();
     const t2 = (await db.query<{ tools: string[] }>(`select tools from public.agent_jobs where package_id = $1 and status = 'starting'`, [pkg2])).rows[0]!.tools;
     expect(t2).toEqual([...AGENT_TOOL_IDS]);
     await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where package_id = $1 and status = 'starting'`, [pkg2]);

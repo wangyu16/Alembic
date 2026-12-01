@@ -87,9 +87,9 @@ describe("Take and the assistant's combine (§4)", () => {
   it("[M1] refused when the copy's licence isn't one the original's allows (or can't be read)", async () => {
     course("CC-BY-SA-4.0");
     expect((await takeUpdates("pkg-copy", "me", ["uid:doc-a-0001"])).ok).toBe(false);
-    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"], () => 40)).ok).toBe(false);
+    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"])).ok).toBe(false);
     course("ALL-RIGHTS-RESERVED");
-    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"], () => 40)).ok).toBe(false);
+    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"])).ok).toBe(false);
     course();
     copyManifest = "not json";
     expect((await takeUpdates("pkg-copy", "me", ["uid:doc-a-0001"])).ok).toBe(false);
@@ -110,10 +110,10 @@ describe("Take and the assistant's combine (§4)", () => {
   it("[M5] after the assistant is asked, the original's versions become the bases (Take isn't offered again); a refused job records nothing", async () => {
     course();
     jobRefusal = "This needs up to 40 credits set aside, and you have 0.";
-    expect(await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"], () => 40)).toEqual({ ok: false, message: jobRefusal });
+    expect(await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"])).toEqual({ ok: false, message: jobRefusal });
     expect(baselineSets()).toEqual([]);
     jobRefusal = null;
-    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"], () => 40)).ok).toBe(true);
+    expect((await combineWithAssistant("pkg-copy", "me", ["uid:doc-a-0001"])).ok).toBe(true);
     expect(baselineSets()).toEqual([[{ key: "uid:doc-a-0001", upstreamVersion: sha256Text(NEW), upstreamBlob: "b".repeat(40) }]]); // with its blob: Take's next base (P2)
   });
 });

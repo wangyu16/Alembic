@@ -62,10 +62,10 @@ makes each of them a table.
 - **Title:** `jobTaskTitle(job)` names the task from its id (the definition's title); a job from before 0099 falls
   back to reading the request (`readyTaskTitle`, kept only for that). The assistant panel and Needs you ("the update
   has been started") use it.
-- **Sizes:** one table, `TASK_SIZES` in `packages/package-contract/src/task-sizes.ts` (ids `TASK_SIZE_IDS`). The type
-  package's task schema (`site-type/schema.ts`) takes its ids from it; the web's `assistant/sizes.ts` re-exports it.
-  An unknown size is refused (`taskSize()` returns null): the request form says "Choose a size", a task with an
-  unknown size isn't started or offered, and the combine path throws. Before, it silently became `small`.
+- **Sizes: retired (owner 2026-12-01, one meter, one rule).** Credit is metered and regulated only by Alembic: every
+  job holds one operator-set ceiling or the person's free credit when lower (`packages/package-ops/src/job-credit.ts`,
+  ledger-v3 §4.2, agent-runtime-v3 §24). `TASK_SIZES` is removed; a task's `size` is accepted whatever it says (or
+  absent) and never read, so old definitions and releases keep loading. (Until then: one table, unknown sizes refused.)
 - Not changed: the hand-in still recognises the offered task by its composed request
   (`agent-endpoint.ts` `harnessFor`), which the server writes; switching it to `task_id` is a later, separate change.
 
@@ -214,8 +214,8 @@ before its fix.
 | ES-5a 0099 upgrades a database with items of every kind; CHECK list replaced by the reference | same |
 | ES-6a–d generic answers in the server action; refusals said, never silent | `needs-you/actions.test.ts` |
 | ES-7 event kinds = the database's; newer kinds kept as progress; a question event raises no item | `packages/package-ops/src/agent-api.test.ts`, `apps/web/src/lib/agent-endpoint.sql.test.ts` (K1.41) |
-| ES-8a/b one size table; unknown sizes refused (schema and lookup) | `packages/package-contract/src/task-sizes.test.ts` |
-| ES-8c/d jobs hold their size's amount; unknown or missing size refused | `assistant/actions.test.ts` |
+| ES-8a/b (retired 2026-12-01) a task's `size` is accepted whatever it says, or absent, and ignored | `site-type/tasks.test.ts` |
+| ES-8c/d requests carry no size and no amount; a size an older form sends is ignored (the hold is the one ceiling, JC-S) | `assistant/actions.test.ts`, `apps/web/src/lib/job-ceiling.sql.test.ts` |
 | ES-9a/b task title from the recorded identity, old rows by their request; the job records it | `site-type/tasks.test.ts`, `assistant/actions.test.ts` |
 | ES-10a/b email and push fallbacks never say "undefined" | `packages/notify/src/notify.test.ts`, `push.test.ts` |
 

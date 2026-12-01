@@ -18,6 +18,7 @@ import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
+import { jobCeiling } from "./job-credit";
 import { CONVERSATION_LIMITS, closeConversation, conversationDue, modelFor, overdueTurns, purgeUnkeptDrafts, someoneWaiting, type EndReason } from "./agent-conversations";
 import { conversationLaunchScript, harnessVersionOk, harnessVersionScript, parseHarnessVersion } from "./agent-conversation-scripts";
 
@@ -390,6 +391,13 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const user = courseUser(j.package_id);
     await sql.query(`update public.agent_jobs set ai_job_id = $2::uuid, course_user = $3 where id = $1`, [j.id, ai, user]);
     j.ai_job_id = ai;
+    // One ceiling for every job (owner 2026-12-01): a job queued before the operator lowered it holds no more than it.
+    const ceiling = await jobCeiling(sql, (m) => c.log?.(m));
+    if (Number(j.budget_credits) > ceiling) {
+      j.budget_credits = String(ceiling);
+      await sql.query(`update public.agent_jobs set budget_credits = $2 where id = $1`, [j.id, ceiling]);
+      if (conversation) await sql.query(`update public.agent_conversations set budget_credits = least(budget_credits, $2) where id = $1`, [conversation, ceiling]);
+    }
     await sql.query(`select public.ledger_hold($1::uuid, $2::uuid, $3::numeric)`, [j.invoker_id, ai, j.budget_credits]);
     const key = c.keys[0]!;
     const keyMinutes = conversation ? CONVERSATION_KEY_MINUTES : (c.maxMinutes ?? 30) + 10;
