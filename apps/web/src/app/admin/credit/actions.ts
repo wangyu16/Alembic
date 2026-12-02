@@ -7,7 +7,7 @@ import { cookies } from "next/headers";
 import { isGithubLogin } from "@/lib/invitations";
 import { newWorkshopCode, normalizeWorkshopCode, workshopCodeHash } from "@/lib/try/workshop";
 import { NEW_WORKSHOP_COOKIE, type AdminCreditMessage } from "./messages";
-import { MIN_JOB_CREDITS } from "@alembic/package-ops";
+import { MAX_JOB_MINUTES, MIN_JOB_CREDITS, MIN_JOB_MINUTES } from "@alembic/package-ops";
 
 // Only fixed message codes travel in the URL, so a crafted link can't show a false status.
 const back = (msg: AdminCreditMessage) => redirect(`/admin/credit?msg=${msg}`);
@@ -104,6 +104,20 @@ export async function setJobCeilingAction(formData: FormData): Promise<void> {
   const { error } = await service!.from("credit_settings").insert({ max_job_credits: n, set_by: userId });
   revalidatePath("/admin/credit");
   back(error ? failure(error) : "ceiling-set");
+}
+
+/**
+ * The longest single assistant job, in minutes (owner 2026-12-01; migration 0110): a job is stopped past it (its
+ * launch's timeout and the orchestrator's overdue rule); conversations keep their own limits, each capped by it. A new
+ * row that sets only the time: the newest row that sets each setting is in force.
+ */
+export async function setJobMinutesAction(formData: FormData): Promise<void> {
+  const { userId, service } = await requireAdmin();
+  const n = Number(formData.get("minutes"));
+  if (!service || !Number.isInteger(n) || n < MIN_JOB_MINUTES || n > MAX_JOB_MINUTES) back("bad-minutes");
+  const { error } = await service!.from("credit_settings").insert({ max_job_minutes: n, set_by: userId });
+  revalidatePath("/admin/credit");
+  back(error ? failure(error) : "minutes-set");
 }
 
 /** Create a workshop code for try mode, with its own credit (design §11.5). */

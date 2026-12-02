@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { can, tasksFor, taskRequest, typeTaskIdentity, type Role } from "@alembic/package-contract";
+import { can, tasksFor, taskRequest, taskScopes, typeTaskIdentity, type Role, type TaskScope } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseDefinition } from "@/lib/course-type";
@@ -9,6 +9,7 @@ import { MAX_TASK } from "./limits";
 import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
+import { chapterTitles } from "@/lib/chapter-titles";
 
 const back = (packageId: string, m?: string, from?: string | null) => {
   const q = new URLSearchParams();
@@ -67,13 +68,31 @@ export async function startTaskAction(formData: FormData): Promise<void> {
   const def = await courseDefinition(packageId);
   const task = def ? tasksFor(role, def).find((t) => t.id === formData.get("task")) : undefined;
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
+  // Where it runs (owner 2026-12-01): one of the task's scopes; a chapter must be one of the course's own.
+  const scope = await taskScopeFrom(packageId, taskScopes(task), formData);
+  if (typeof scope === "string") return back(packageId, scope, from);
   // The job records which task it is (agent_jobs.task_id/task_source), so it is named by the task, not by its text.
-  const refused = await queueJob(packageId, user.id, taskRequest(task), typeTaskIdentity(task));
+  const refused = await queueJob(packageId, user.id, taskRequest(task, scope), typeTaskIdentity(task));
   if (refused) return back(packageId, refused, from);
   // The update's offer stays until the course records the release (it then goes by itself); while the job waits or
   // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).
   revalidatePath(`/workspace/${packageId}/assistant`);
   back(packageId, undefined, from);
+}
+
+/**
+ * The scope a task start asks for, checked: one the task allows (none sent: the whole course when it allows that, as
+ * before scopes; else a chapter must be picked) and, for a chapter, one of the course's chapters by its slug. A string:
+ * why it can't start.
+ */
+async function taskScopeFrom(packageId: string, allowed: ReadonlyArray<"chapter" | "course">, formData: FormData): Promise<TaskScope | string> {
+  const asked = String(formData.get("scope") ?? "") || (allowed.includes("course") ? "course" : "chapter");
+  if (asked !== "course" && asked !== "chapter") return "That task can't run there.";
+  if (!allowed.includes(asked)) return asked === "course" ? "That task runs on one chapter at a time: pick one." : "That task runs on the whole course.";
+  if (asked === "course") return { kind: "course" };
+  const slug = String(formData.get("chapter") ?? "");
+  const chapter = (await chapterTitles(packageId)).find((c) => c.slug === slug);
+  return chapter ? { kind: "chapter", slug: chapter.slug, title: chapter.title } : "Pick one of the course's chapters for that task.";
 }
 
 /** Stop the course's current job: a waiting one never starts; a running one is stopped and its credit settled. */

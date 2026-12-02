@@ -15,6 +15,8 @@ export const ADMIN_CREDIT_MESSAGES = {
   "price-set": "New price in force for new purchases.",
   "bad-ceiling": "Give the largest single assistant job in whole credits (at least 5, at most 100000).",
   "ceiling-set": "New ceiling in force for assistant jobs that start from now on.",
+  "bad-minutes": "Give the longest single assistant job in whole minutes (at least 5, at most 240).",
+  "minutes-set": "New time limit in force for assistant jobs that start from now on; jobs already running keep theirs.",
   "bad-workshop": "Give the workshop a name, credit above 0, and 1–90 days.",
   "workshop-created": "Workshop code created. Copy it now: it is shown here for two minutes only, and never again.",
   "workshop-ended": "Workshop code ended; it no longer works.",

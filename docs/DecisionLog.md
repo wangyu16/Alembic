@@ -6,6 +6,27 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-01 — The job time limit is the operator's; a job's credits are the meter's; task scopes; progress lines
+
+Owner decisions the same day. (1) The fixed 30-minute kill becomes **Longest single assistant job** on Admin → Credit
+(default 90, 5–240), stored in the same versioned `credit_settings` (a row may set only the time; newest row that sets
+each wins) rather than a second table or an env var. A job records the limit it started with, so lowering the setting
+never cuts a running job short; conversations keep their own idle/warm/turn rules, each capped by it. (2) A job that
+used 30.02 credits in 66 calls showed 0. Cause found in the code: `spent_credits` was written in one place only, at
+settle, from the hold's captured amount at that moment, and nothing else ever corrected it; calls the meter had
+recorded but whose charge was still pending (the gateway's charge failed, waiting for the 5-minute retry) were left
+out of the figure and then charged after the release as overruns into debt. Chosen: settle charges those calls first,
+then writes the meter's sum, and the page reads the meter itself (so rows already settled at 0 show what they used).
+Testing's rows for that job were not read (no database access in this session), so whether every one of its 66
+charges was pending at settle is unconfirmed; the fix covers it either way. (3) Ready-made tasks may declare
+content-neutral `scopes` (`chapter`, `course`); Alembic shows the picker and writes one fixed scope line into the
+request; what the task does with it is Coursewerk's instruction. Unknown scope ids are accepted (forward-compatible).
+(4) `alembic progress "<text>"`: a dedicated route with its own bounds (200 characters, 12 a minute, 500 a job),
+stored as a marked `progress` event, so no new event kind (no migration of the kind list) and the phase-1 read rules
+apply unchanged.
+
+---
+
 ## 2026-12-01 — One meter, one rule: credit is regulated only by Alembic
 
 Owner decision after a production ready-made task ran out of headroom on its size's 40-credit hold. The type package

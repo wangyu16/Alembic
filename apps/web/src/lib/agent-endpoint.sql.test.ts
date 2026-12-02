@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { sandboxKeyHash, sealForJob, signAgentToken, SqlQueueStore } from "@alembic/package-ops";
-import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
+import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/rate-limit-server", () => ({ checkUserRateLimit: async () => ({ ok: true }), checkPackageRateLimit: async () => ({ ok: true }) }));
@@ -27,7 +27,7 @@ vi.mock("@/lib/course-v3", () => ({
 
 const KEY = { kid: "t1", secret: new Uint8Array(32).fill(3) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
-const { agentAuth, handIn, changesetStatus, postEvent, catchUp, sandboxGatewayKey } = await import("./agent-endpoint");
+const { agentAuth, handIn, changesetStatus, postEvent, postProgress, catchUp, sandboxGatewayKey } = await import("./agent-endpoint");
 const { recordDigestAnswers } = await import("./digest-answers");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
@@ -285,5 +285,40 @@ describe("a hand-in waits while a person types (agent-runtime §4.1, §14.5)", (
     expect(q.rows.map((r) => r.idem_key)).toEqual(["changeset:cs-typing-01", "changeset:cs-typing-02"]);
     expect(q.rows[1]!.depends_on).toBe(q.rows[0]!.id);
     expect(await changesetStatus(c, "cs-typing-01")).toMatchObject({ body: { status: "queued" } });
+  });
+});
+
+describe("progress lines from the job (`alembic progress`, owner 2026-12-01)", () => {
+  it("[OM.7] [PL-2] one plain, bounded line per call, only from the running job, rate-limited; the course's members read them, others don't", async () => {
+    const JOB2 = "aj-progress0001";
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where id = $1`, [JOB]);
+    await db.query(`update public.agent_sessions set state = 'running' where id = $1`, [SESSION]);
+    await db.query(`update public.agent_session_events set at = now() - interval '2 minutes' where session_id = $1`, [SESSION]); // the earlier test's burst
+    await db.query(`insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits) values ($1, $2, $3, $4, 'invoker', 'Check the course', 'running', 5)`, [JOB2, SESSION, pkg, co]);
+    const c = await ctx(token({ job: JOB2 }));
+    const lines = async () => (await db.query<{ payload: { text: string; line?: boolean } }>(`select payload from public.agent_session_events where job_id = $1 and kind = 'progress' order by seq`, [JOB2])).rows.map((r) => r.payload);
+    expect((await postProgress(c, { text: "Chapter 5 Gases:\n checked\u202e" })).status).toBe(201);
+    expect(await lines()).toEqual([{ text: "Chapter 5 Gases: checked", line: true }]);
+    // Bounded: cut to 200 characters; a very long one or one that isn't text is refused.
+    expect((await postProgress(c, { text: "x".repeat(500) })).status).toBe(201);
+    expect([...(await lines()).at(-1)!.text]).toHaveLength(200);
+    expect((await postProgress(c, { text: "x".repeat(5000) })).status).toBe(400);
+    expect((await postProgress(c, { text: "  \n " })).status).toBe(400);
+    expect((await postProgress(c, { text: 5 })).status).toBe(400);
+    // The general events route can't make a line (no bypass of these bounds).
+    expect((await postEvent(c, { kind: "progress", payload: { text: "sneaky", line: true } })).status).toBe(201);
+    expect((await lines()).filter((l) => l.line === true)).toHaveLength(2);
+    // At most 12 a minute.
+    for (let i = 0; i < 10; i++) expect((await postProgress(c, { text: `Chapter ${i}: checked` })).status).toBe(201);
+    expect((await postProgress(c, { text: "one too many" })).status).toBe(429);
+    await db.query(`update public.agent_session_events set at = now() - interval '2 minutes' where job_id = $1`, [JOB2]);
+    expect((await postProgress(c, { text: "the next minute" })).status).toBe(201);
+    // Only the running job: once it ended, its token gets nothing in.
+    await db.query(`update public.agent_jobs set status = 'done', ended_at = now() where id = $1`, [JOB2]);
+    expect((await agentAuth(req(token({ job: JOB2 })))).ok).toBe(false);
+    // Read as the events are read: a member of the course yes, anyone else no.
+    const read = (uid: string) => asRole(db, "authenticated", async () => (await db.query<{ n: number }>(`select count(*)::int as n from public.agent_session_events where job_id = $1 and payload->>'line' = 'true'`, [JOB2])).rows[0]!.n, uid);
+    expect(await read(owner)).toBe(13);
+    expect(await read(await seedUser(db, "stranger"))).toBe(0);
   });
 });

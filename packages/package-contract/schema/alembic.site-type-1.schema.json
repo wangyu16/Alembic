@@ -655,6 +655,16 @@
           "offer": {
             "type": "boolean"
           },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
           "tools": {
             "maxItems": 20,
             "type": "array",
@@ -669,7 +679,8 @@
                 "push",
                 "event",
                 "fetch",
-                "changes"
+                "changes",
+                "progress"
               ]
             }
           },

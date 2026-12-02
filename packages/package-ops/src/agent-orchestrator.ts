@@ -18,8 +18,8 @@ import { fetchPolicyForJob, fetchSealId, mintFetchKey } from "./fetch-keys";
 import { sealForJob } from "./agent-seal";
 import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
-import { jobCeiling } from "./job-credit";
-import { CONVERSATION_LIMITS, closeConversation, conversationDue, modelFor, overdueTurns, purgeUnkeptDrafts, someoneWaiting, type EndReason } from "./agent-conversations";
+import { jobCeiling, jobMinutes } from "./job-credit";
+import { CONVERSATION_LIMITS, closeConversation, conversationDue, conversationLimitsUnder, modelFor, overdueTurns, purgeUnkeptDrafts, someoneWaiting, type EndReason } from "./agent-conversations";
 import { conversationLaunchScript, harnessVersionOk, harnessVersionScript, parseHarnessVersion } from "./agent-conversation-scripts";
 
 /**
@@ -69,7 +69,10 @@ export interface OrchestratorConfig {
   host: string;
   /** The harness's models (the gateway key allows only these). */
   models: string[];
-  /** Wall-clock limit per job. */
+  /**
+   * Wall-clock limit per job, in minutes. Unset (the worker): the operator's "Longest single assistant job"
+   * (`max_job_minutes()`, migration 0110), read each pass; a job keeps the limit it started with (agent_jobs.max_minutes).
+   */
   maxMinutes?: number;
   /** This worker (the sandbox lease: one worker acts on a sandbox at a time). */
   holder?: string;
@@ -225,10 +228,15 @@ ${asUser} setsid nohup bash ${dir}/run.sh >/dev/null 2>&1 < /dev/null &
 echo started`;
 }
 
-type JobRow = { id: string; session_id: string; package_id: string; invoker_id: string; task: string; budget_credits: string; payer: string; started_at: string; ai_job_id: string | null; course_user: string | null; kind?: string; conversation_id?: string | null };
+type JobRow = { id: string; session_id: string; package_id: string; invoker_id: string; task: string; budget_credits: string; payer: string; started_at: string; ai_job_id: string | null; course_user: string | null; kind?: string; conversation_id?: string | null; max_minutes?: number | null };
 
-/** A conversation's job keeps its keys for the warm limit and one turn more (§7), plus the gateway's 10 minutes. */
-const CONVERSATION_KEY_MINUTES = CONVERSATION_LIMITS.warmMinutes + CONVERSATION_LIMITS.turnMinutes + 10;
+/**
+ * A conversation's job keeps its keys for the warm limit and one turn more (§7), plus the gateway's 10 minutes; under
+ * the operator's longest single job (`cap`), each of the two at most that.
+ */
+const conversationKeyMinutes = (cap?: number | null) => { const L = conversationLimitsUnder(cap); return L.warmMinutes + L.turnMinutes + 10; };
+/** The job's time limit: the one it started with, else (a job started before 0110) the one in force. */
+const limitOf = (c: OrchestratorConfig, j: { max_minutes?: number | null }) => Number(j.max_minutes) > 0 ? Number(j.max_minutes) : (c.maxMinutes ?? 30);
 /** A conversation that hasn't finished warming (its relay never asked for work) after this ends (its start failed). */
 const WARMING_MINUTES = 5;
 
@@ -314,10 +322,31 @@ async function settle(c: OrchestratorConfig): Promise<void> {
       where status in ('done', 'failed', 'cancelled') and settled_at is null and ended_at < now() - interval '${SETTLE_AFTER_MINUTES} minutes' limit 20`);
   for (const j of due.rows) {
     if (j.ai_job_id) {
+      // What the meter recorded and the ledger hasn't charged yet (the gateway's charge failed and waits for the worker's
+      // retry) is charged to the hold first, so the release gives back only what wasn't used (never a later overrun).
+      await chargeMetered(c, j.ai_job_id);
       await sql.query(`update public.ai_jobs set status = 'done' where id = $1::uuid and status = 'running'`, [j.ai_job_id]);
       await sql.query(`select public.ledger_release($1::uuid) where exists (select 1 from public.holds where job_id = $1::uuid and status = 'open')`, [j.ai_job_id]);
     }
-    await sql.query(`update public.agent_jobs set settled_at = now(), spent_credits = coalesce((select captured from public.holds h where h.job_id = agent_jobs.ai_job_id), 0) where id = $1`, [j.id]);
+    // What the job used is what the meter recorded for it (gateway_usage, one row per AI call), whatever ended it.
+    await sql.query(`update public.agent_jobs set settled_at = now(), spent_credits = ${METERED_SQL} where id = $1`, [j.id]);
+  }
+}
+
+/** A job's metered use (alias `agent_jobs`): the sum of its AI calls' credits as the gateway recorded them. */
+const METERED_SQL = `coalesce((select sum(u.credits) from public.gateway_usage u where u.job_id = agent_jobs.ai_job_id), 0)`;
+
+/** Charge a job's recorded, uncharged calls now (idempotent per call, as the gateway's own charge and the retry). */
+async function chargeMetered(c: OrchestratorConfig, aiJob: string): Promise<void> {
+  const { rows } = await c.sql.query<{ call_id: string; credits: string }>(
+    `select call_id, credits::text from public.gateway_usage where job_id = $1::uuid and not captured order by created_at`, [aiJob]);
+  for (const u of rows) {
+    try {
+      await c.sql.query(`select public.ledger_capture($1::uuid, $2, $3::numeric)`, [aiJob, u.call_id, u.credits]);
+      await c.sql.query(`update public.gateway_usage set captured = true where job_id = $1::uuid and call_id = $2`, [aiJob, u.call_id]);
+    } catch (e) {
+      c.log?.(`settle: charging call ${u.call_id} of ${aiJob}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 }
 
@@ -389,7 +418,9 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
       `insert into public.ai_jobs (package_id, payer_account_id, invoker_id, kind) values ($1, $2::uuid, $3::uuid, 'request') returning id::text`,
       [j.package_id, acct, j.invoker_id])).rows[0]!.id;
     const user = courseUser(j.package_id);
-    await sql.query(`update public.agent_jobs set ai_job_id = $2::uuid, course_user = $3 where id = $1`, [j.id, ai, user]);
+    // The time limit it starts with stays its own (the operator may change the setting while it runs).
+    const minutes = c.maxMinutes ?? 30;
+    await sql.query(`update public.agent_jobs set ai_job_id = $2::uuid, course_user = $3, max_minutes = $4 where id = $1`, [j.id, ai, user, minutes]);
     j.ai_job_id = ai;
     // One ceiling for every job (owner 2026-12-01): a job queued before the operator lowered it holds no more than it.
     const ceiling = await jobCeiling(sql, (m) => c.log?.(m));
@@ -400,7 +431,7 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     }
     await sql.query(`select public.ledger_hold($1::uuid, $2::uuid, $3::numeric)`, [j.invoker_id, ai, j.budget_credits]);
     const key = c.keys[0]!;
-    const keyMinutes = conversation ? CONVERSATION_KEY_MINUTES : (c.maxMinutes ?? 30) + 10;
+    const keyMinutes = conversation ? conversationKeyMinutes(minutes) : minutes + 10;
     const gw = await mintGatewayKey(sql, ai, c.models, keyMinutes);
     const secret = randomBytes(32).toString("base64url");
     await sql.query(`update public.agent_jobs set gateway_key_sealed = $2, signing_kid = $3, job_secret_hash = $4 where id = $1`,
@@ -423,9 +454,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
       // The relay and the long-running harness (§4, §14.3): the model the person chose, no task on stdin (messages
       // come through the inbox), alive for the warm limit and one turn more.
       const careful = (await sql.query<{ careful: boolean }>(`select careful from public.agent_conversations where id = $1`, [conversation])).rows[0]?.careful === true;
-      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: CONVERSATION_LIMITS.warmMinutes + CONVERSATION_LIMITS.turnMinutes });
+      const L = conversationLimitsUnder(minutes);
+      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: L.warmMinutes + L.turnMinutes });
     } else {
-      script = launchScript(user, j.id, c.maxMinutes ?? 30, release, cmds);
+      script = launchScript(user, j.id, minutes, release, cmds);
     }
     const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: conversation ? `${secret}\n` : `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);
@@ -468,7 +500,7 @@ async function unclaim(c: OrchestratorConfig, j: Pick<JobRow, "id" | "session_id
 async function checkRunning(c: OrchestratorConfig): Promise<number> {
   const { sql, sandbox } = c;
   const running = await sql.query<JobRow & { minutes: number; status: string; role: string | null }>(
-    `select j.id, j.session_id, j.package_id, j.ai_job_id::text, j.course_user, j.status, j.kind, j.conversation_id, extract(epoch from now() - j.started_at) / 60 as minutes,
+    `select j.id, j.session_id, j.package_id, j.ai_job_id::text, j.course_user, j.status, j.kind, j.conversation_id, j.max_minutes, extract(epoch from now() - j.started_at) / 60 as minutes,
             public.course_role_of(j.package_id, j.invoker_id) as role
        from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
       where (s.sandbox_ref = $1 or s.sandbox_ref is null) and (j.status = 'running' or (j.status = 'cancelled' and j.ended_at is null))`,
@@ -496,12 +528,12 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
     if (j.kind === "conversation") {
       // A conversation's own clocks (§2.1): its turns' limits, then idle, warm limit, a hand-out, a start that never
       // finished warming. Its relay's end is its exit code, below.
-      await overdueTurns(sql, j.id);
-      const due = await conversationDue(sql, j.id, waiting);
+      await overdueTurns(sql, j.id, j.max_minutes ?? undefined);
+      const due = await conversationDue(sql, j.id, waiting, j.max_minutes ?? undefined);
       if (due) { await end("done", PLAIN.conversationEnded, undefined, due.reason); continue; }
       const warming = (await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_conversations where job_id = $1 and state = 'warming'`, [j.id])).rows[0]?.n ?? 0;
       if (warming > 0 && Number(j.minutes) > WARMING_MINUTES) { await end("failed", PLAIN.start, undefined, "start"); continue; }
-    } else if (Number(j.minutes) > (c.maxMinutes ?? 30) + 5) {
+    } else if (Number(j.minutes) > limitOf(c, j) + 5) {
       // Past its time limit, a job ends whatever its files say (round 2, H1: a file that never reads can't keep it alive).
       await end("failed", PLAIN.overdue); continue;
     }
@@ -567,25 +599,33 @@ async function clearRest(c: OrchestratorConfig): Promise<void> {
   await c.sql.query(`update public.agent_sandboxes set resting_until = null, rest_started_at = null, rest_since = null, rest_attempts = 0 where ref = $1`, [c.sandbox.ref]);
 }
 
+/**
+ * A running job's key lifetime in SQL (alias `j`; `$2`: the limit in force, for jobs started before 0110): its own limit
+ * + 10 minutes; a conversation's warm limit and one turn, each capped by its recorded limit, + 10 (as minted).
+ */
+const CAP_SQL = `case when j.kind = 'conversation'
+  then least(${CONVERSATION_LIMITS.warmMinutes}, coalesce(j.max_minutes, ${CONVERSATION_LIMITS.warmMinutes})) + least(${CONVERSATION_LIMITS.turnMinutes}, coalesce(j.max_minutes, ${CONVERSATION_LIMITS.turnMinutes})) + 10
+  else coalesce(j.max_minutes, $2::int) + 10 end`;
+
 /** Running jobs' time limits move on by the rest so far (their clocks didn't run while the sandbox rested). */
 async function shiftClocks(c: OrchestratorConfig): Promise<void> {
   // Their AI keys too, by the same rest, never past the job's own limit from its moved start (+10 minutes, as minted;
   // audit M4). The spend caps are the hold's and don't change.
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null),
-          u as (select j.ai_job_id, j.started_at + (now() - b.t) as ns, case when j.kind = 'conversation' then $3::int else $2::int end as cap
+          u as (select j.ai_job_id, j.started_at + (now() - b.t) as ns, ${CAP_SQL} as cap
                   from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
                  where s.sandbox_ref = $1 and j.status = 'running' and j.ai_job_id is not null)
      update public.gateway_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => u.cap))
-       from u, b where k.job_id = u.ai_job_id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10, CONVERSATION_KEY_MINUTES]);
+       from u, b where k.job_id = u.ai_job_id and k.revoked_at is null`, [c.sandbox.ref, c.maxMinutes ?? 30]);
   // The fetch keys the same way (C6).
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null),
-          u as (select j.id, j.started_at + (now() - b.t) as ns, case when j.kind = 'conversation' then $3::int else $2::int end as cap
+          u as (select j.id, j.started_at + (now() - b.t) as ns, ${CAP_SQL} as cap
                   from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id, b
                  where s.sandbox_ref = $1 and j.status = 'running')
      update public.fetch_keys k set expires_at = least(k.expires_at + (now() - b.t), u.ns + make_interval(mins => u.cap))
-       from u, b where k.job_id = u.id and k.revoked_at is null`, [c.sandbox.ref, (c.maxMinutes ?? 30) + 10, CONVERSATION_KEY_MINUTES]);
+       from u, b where k.job_id = u.id and k.revoked_at is null`, [c.sandbox.ref, c.maxMinutes ?? 30]);
   await c.sql.query(
     `with b as (select rest_started_at as t from public.agent_sandboxes where ref = $1 and rest_started_at is not null)
      update public.agent_jobs j set started_at = j.started_at + (now() - b.t)
@@ -730,8 +770,11 @@ async function endOrphans(c: OrchestratorConfig): Promise<number> {
 }
 
 /** One pass of the orchestrator. */
-export async function orchestratorPass(c: OrchestratorConfig): Promise<{ started: string | null; finished: number }> {
-  if (!(await lease(c))) return { started: null, finished: 0 };
+export async function orchestratorPass(c0: OrchestratorConfig): Promise<{ started: string | null; finished: number }> {
+  if (!(await lease(c0))) return { started: null, finished: 0 };
+  // The time limit in force (the operator's setting unless the caller fixes one), for jobs that start in this pass and
+  // for those started before 0110 recorded theirs.
+  const c: OrchestratorConfig = c0.maxMinutes !== undefined ? c0 : { ...c0, maxMinutes: await jobMinutes(c0.sql, (m) => c0.log?.(m)) };
   // Work stranded on a retired box ends, wherever this box stands (no call to any box).
   const orphans = await endOrphans(c);
   const rest = await restOf(c);

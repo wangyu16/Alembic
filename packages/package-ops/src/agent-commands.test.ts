@@ -55,10 +55,24 @@ describe("the assistant's commands are one table (extension-seams-v3 §5)", () =
     expect(launchScript("cx", "aj-abcdefghijkl", 30, { sha256: "a".repeat(64), bytes: 3 })).toContain(`--allowedTools "${TODAY_TOOLS.replace(",Write", ",Bash(node:*),Write")}"`);
   });
 
-  it("[ES-11f] with no grant the helper is byte-identical to the one before the table, its case arms and usage line in their old order (audit L5)", () => {
-    expect(agentHelper()).toBe(HELPER_BEFORE);
-    expect(agentHelper(agentCommandsFor())).toBe(HELPER_BEFORE);
-    expect(prepareScript("cx", "https://alembic.example")).toContain(HELPER_BEFORE);
+  it("[ES-11f] with no grant the helper is byte-identical to the one before the table, its case arms and usage line in their old order (audit L5), with only `progress` appended (2026-12-01)", () => {
+    const progressArm = `  # One short progress line the person sees in a growing list (owner 2026-12-01): plain text, bounded, rate-limited.
+  progress) jq -nc --arg t "$2" '{text:$t}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/progress" ;;`;
+    const now = HELPER_BEFORE
+      .replace(`"$ALEMBIC_HOST/api/agent/events" ;;\n`, `"$ALEMBIC_HOST/api/agent/events" ;;\n${progressArm}\n`)
+      .replace("<progress|message|handover-note> <text>\"", "<progress|message|handover-note> <text> | progress <text>\"");
+    expect(now).not.toBe(HELPER_BEFORE);
+    expect(agentHelper()).toBe(now);
+    expect(agentHelper(agentCommandsFor())).toBe(now);
+    expect(prepareScript("cx", "https://alembic.example")).toContain(now);
+  });
+
+  it("[OM.7] [PL-1] alembic progress <text> is a core command: one JSON {text} to /api/agent/progress, granted to every job", () => {
+    expect(CORE_AGENT_TOOLS).toContain("progress");
+    expect(agentCommandsFor([]).map((c) => c.id)).toContain("progress");
+    expect(agentHelper()).toContain(`progress) jq -nc --arg t "$2" '{text:$t}'`);
+    expect(HARNESS_GUIDE).toContain('`alembic progress "<text>"`');
+    expect(agentAllowedTools(agentCommandsFor([]))).toContain("Bash(alembic progress:*)");
   });
 
   it("[ES-11d] a grant selects rows: the core commands always, the others only when named; unknown names add nothing", () => {

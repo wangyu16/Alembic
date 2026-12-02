@@ -800,3 +800,58 @@ is compared, never trusted). The gateway remembers only hashes and Anthropic's n
 minutes. Claims GB-1…GB-8 (`apps/gateway/src/bound.test.ts`), JC-1…4 (`packages/package-ops/src/job-credit.test.ts`),
 JC-S1…S5 (`apps/web/src/lib/job-ceiling.sql.test.ts`).
 
+
+## 25. The job time limit, the metered figure, task scopes and progress lines (owner 2026-12-01)
+
+**The longest single assistant job** (Admin → Credit, next to the credit ceiling; `credit_settings.max_job_minutes`,
+`max_job_minutes()`, migration 0110; 5–240 minutes, **90** while none is set; a row may set the time, the credit
+ceiling or both, and the newest row that sets each is in force). It replaces the fixed 30 minutes. The worker's pass
+reads it (`jobMinutes`, `packages/package-ops/src/job-credit.ts`; the orchestrator's `maxMinutes` is only a caller's
+override, e.g. tests); a job **starts with** the limit in force and records it (`agent_jobs.max_minutes`): its
+launch's `timeout <limit × 60> claude …`, its gateway and fetch keys (limit + 10 minutes, moved on by a rest as
+before), and the overdue rule (stopped past limit + 5 minutes, "Stopped: the job ran past its time limit."). Lowering
+the setting never cuts short a job already running. Jobs started before 0110 (no recorded limit) use the setting in
+force. A **conversation** keeps its own rules (assistant-sessions-v3 §2.1: 10 idle minutes, the 2-hour warm limit, 60
+when someone waits, 30 per turn), each capped by its recorded limit (`conversationLimitsUnder`): its relay's warm
+time, its keys and its turns. People see "at most N min" beside a running job and on the credit page.
+
+**The metered figure.** A job's credits are the meter's: the sum of its calls in `gateway_usage`, the same rows the
+ledger charges. At settle (11 minutes after the job ends, as before) the orchestrator first charges the job's recorded
+calls whose charge is still pending (the gateway's own `ledger_capture` failed and was waiting for the worker's
+5-minute retry; idempotent per call), then releases the hold and writes `spent_credits` = the metered sum, for every
+end (done, failed, stopped, past its time). Before, `spent_credits` was written once, from `holds.captured` at that
+moment: a call still waiting for its charge was left out of the figure and then charged after the release as an
+overrun (debt). The Assistant page reads the meter for the jobs it lists (`apps/web/src/lib/job-meter.ts`, service
+connection, the course's own jobs only): "N credits used so far" while a job runs, "N credits so far (settling)"
+after it ends, "N credits" once settled (the larger of the meter's and the settled figure), so a job settled before
+this change with 0 shows what it used.
+
+**Task scopes** (SITE-TYPE-CONTRACT tasks; package-contract `TaskDef.scopes`, `taskScopes`, `taskRequest`): a task
+may declare `scopes`, content-neutral ids, of which Alembic knows `chapter` (one of the course's units, picked by the
+person) and `course` (the whole course). Absent (or only unknown ids): the whole course, as before. The server
+accepts only a scope the task allows and a chapter in the course's own list (`alembic.json` units), and writes the
+scope into the job's request in one documented line between the task's title and its instruction:
+
+```
+Task from the course type: <title>.
+
+Scope: chapter <slug> (<title as the course writes it>)      or      Scope: the whole course
+
+<the task's instruction>
+```
+
+A task that declares no `scopes` gets the request it always got (no scope line). The starter (Assistant page, ready-
+made tasks) offers a chapter picker (from a chapter's page, that chapter is picked) and, when a task allows a chapter,
+starting it on the whole course first shows the owner's reminder with Start / Cancel: "This checks the chapters one by
+one and can take a while (up to about an hour for a large course). Chapters already checked and unchanged are skipped.
+You can stop at any time; what's done is kept." The finished job is named "<title> on chapter “<title>”" or "… on the
+whole course".
+
+**Progress lines.** `alembic progress "<text>"` (a core command, extension-seams-v3 §5) posts `{text}` to
+`POST /api/agent/progress`: only from the job's running session (the usual agent checks), plain text on one line
+(control and invisible formatting characters out, spaces collapsed), at most 200 characters (longer is cut with "…";
+over 2,000 is refused), at most 12 a minute and 500 per job. Stored as a `progress` event with `payload.line = true`
+(the events route strips `line`, so these bounds can't be bypassed). The Assistant page shows the job's lines as a
+growing list ("Chapter 5 Gases: checked", …) under the running job (open) and the just-finished one (folded), with
+its 4-second refresh. Read as any event of the job is (members of the course; a conversation's, only its starter:
+the 0107 trigger and read policy). Claims OM.3–OM.7 (`docs/claims/one-meter.toml`).

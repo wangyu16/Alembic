@@ -8,7 +8,7 @@ import "server-only";
  */
 import { createHash } from "node:crypto";
 import {
-  appliedAppend, DRAFT_LIMITS, fetchSealId, saveToDraft, openForJob, parseEvent, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
+  appliedAppend, DRAFT_LIMITS, fetchSealId, saveToDraft, openForJob, parseEvent, parseProgressLine, PROGRESS_LIMITS, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
   type PullFile,
   type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
@@ -372,6 +372,26 @@ export async function postEvent(ctx: AgentCtx, raw: unknown): Promise<Reply> {
     `insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, $3, $4::text::jsonb) returning seq::text`,
     [ctx.claims.session_id, ctx.claims.job_id, e.value.kind, JSON.stringify(e.value.payload)],
   );
+  return { status: 201, body: { seq: Number(ins.rows[0]!.seq) } };
+}
+
+/**
+ * `POST /api/agent/progress` (`alembic progress "<text>"`, owner 2026-12-01): one plain line for the person's growing
+ * progress list, only from the running job (agentAuth), at most PROGRESS_LIMITS a minute and per job. Stored as a
+ * `progress` event with `line: true`; who may read it is the events' own rule (a job's lines: the course's members; a
+ * conversation's: only its starter, assistant-sessions-v3 §16).
+ */
+export async function postProgress(ctx: AgentCtx, raw: unknown): Promise<Reply> {
+  const p = parseProgressLine(raw);
+  if (!p.ok) return fail(400, p.reason);
+  const { rows } = await ctx.sql.query<{ minute: number; all: number }>(
+    `select count(*) filter (where at > now() - interval '1 minute')::int as minute, count(*)::int as all
+       from public.agent_session_events where job_id = $1 and kind = 'progress' and payload->>'line' = 'true'`, [ctx.claims.job_id]);
+  if ((rows[0]?.minute ?? 0) >= PROGRESS_LIMITS.perMinute) return fail(429, `at most ${PROGRESS_LIMITS.perMinute} progress lines a minute`);
+  if ((rows[0]?.all ?? 0) >= PROGRESS_LIMITS.perJob) return fail(429, `at most ${PROGRESS_LIMITS.perJob} progress lines in one job`);
+  const ins = await ctx.sql.query<{ seq: string }>(
+    `insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', $3::text::jsonb) returning seq::text`,
+    [ctx.claims.session_id, ctx.claims.job_id, JSON.stringify({ text: p.value.text, line: true })]);
   return { status: 201, body: { seq: Number(ins.rows[0]!.seq) } };
 }
 

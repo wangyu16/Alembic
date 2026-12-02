@@ -77,6 +77,12 @@ const TaskDef = z.object({
   /** Who may start it: any editor (the default) or the owner and deputy. */
   who: z.enum(["editor", "lead"]).optional(),
   offer: z.boolean().optional(),
+  /**
+   * Where the task may be started (owner 2026-12-01; content-neutral): `course` (the whole course) and/or `chapter`
+   * (one of the course's units, picked by the person). Absent: the whole course only, as before. Forward-compatible:
+   * a scope this Alembic doesn't know yet (a lowercase id) is accepted and not offered (`taskScopes`).
+   */
+  scopes: z.array(Id).min(1).max(10).optional(),
   /** Reserved (contract draft 15): the assistant commands the job is granted, by ids Alembic knows. No behaviour yet. */
   tools: z.array(z.enum(AGENT_TOOL_IDS)).max(20).optional(),
   /** Reserved for task regulations (contract draft 15): a definition declaring any is refused until their shape is defined. */

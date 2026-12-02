@@ -26,6 +26,29 @@ export async function jobCeiling(sql: SqlClient, log: (m: string) => void = (m) 
 }
 
 /**
+ * The longest single assistant job (owner 2026-12-01; Admin → Credit; `public.max_job_minutes()`, 0110): a job's
+ * wall-clock limit (its launch's timeout, its keys, the overdue rule). Conversations keep their own idle and warm
+ * limits, each capped by this.
+ */
+export const DEFAULT_JOB_MINUTES = 90;
+export const MIN_JOB_MINUTES = 5;
+export const MAX_JOB_MINUTES = 240;
+
+/** The time limit in force (whole minutes, MIN…MAX). A database without 0110 reads the default (and logs it). */
+export async function jobMinutes(sql: SqlClient, log: (m: string) => void = (m) => console.warn(m)): Promise<number> {
+  try {
+    const { rows } = await sql.query<{ m: string | null }>(`select public.max_job_minutes()::text as m`);
+    return clampJobMinutes(Number(rows[0]?.m));
+  } catch (e) {
+    log(`job time limit: ${(e as Error).message}; using ${DEFAULT_JOB_MINUTES} minutes`);
+    return DEFAULT_JOB_MINUTES;
+  }
+}
+
+/** A limit read from anywhere, as a whole number of minutes within the bounds (not a number: the default). */
+export const clampJobMinutes = (n: number) => (Number.isFinite(n) && n > 0 ? Math.min(MAX_JOB_MINUTES, Math.max(MIN_JOB_MINUTES, Math.floor(n))) : DEFAULT_JOB_MINUTES);
+
+/**
  * How much a job may set aside: the ceiling, or the person's free credit when that is lower (whole credits, rounded
  * down, so the hold never exceeds what is there). Null when the free credit is below MIN_JOB_CREDITS.
  */

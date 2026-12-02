@@ -66,6 +66,10 @@ makes each of them a table.
   job holds one operator-set ceiling or the person's free credit when lower (`packages/package-ops/src/job-credit.ts`,
   ledger-v3 §4.2, agent-runtime-v3 §24). `TASK_SIZES` is removed; a task's `size` is accepted whatever it says (or
   absent) and never read, so old definitions and releases keep loading. (Until then: one table, unknown sizes refused.)
+- **Scopes (owner 2026-12-01):** a task may declare `scopes` (content-neutral ids; Alembic knows `chapter` and
+  `course`; absent: the whole course only; an unknown id is accepted and not offered, so a newer type package loads).
+  The person picks one when a task allows several; the job's request carries one line, `Scope: chapter <slug>
+  (<title>)` or `Scope: the whole course` (agent-runtime-v3 §25). A task without `scopes` gets its old request.
 - Not changed: the hand-in still recognises the offered task by its composed request
   (`agent-endpoint.ts` `harnessFor`), which the server writes; switching it to `task_id` is a later, separate change.
 
@@ -75,7 +79,8 @@ makes each of them a table.
 (`agent_session_events.kind`, 0069): `message`, `tool`, `progress`, `question`, `handover-note`. A posted `question`
 is a log line and raises no item (the assistant asks through a hand-in's digest, agent-runtime §14.1). A kind a newer
 assistant sends (lowercase letters, digits, hyphens, at most 40) is stored as `progress` with `payload.kind`, never
-refused and never stored under a kind the database lacks.
+refused and never stored under a kind the database lacks. `payload.line = true` marks a line of `alembic progress`
+(its own route and bounds, agent-runtime-v3 §25); the events route strips it.
 
 ## §4 Billing classes
 
@@ -86,7 +91,8 @@ billing class; see ledger-v3 §4.1.
 
 - **One table:** `AGENT_COMMANDS` (`packages/package-ops/src/agent-commands.ts`), one row per command
   `{ id, usage, helper, guide? }`: `read`, `handin`, `figure`, `status`, `pull`, `push`, `event`, `fetch` (C6),
-  `changes`. It generates the sandbox's `alembic` helper (`agentHelper`, installed by `prepareScript`), the harness
+  `changes`, `progress` (2026-12-01: one short line for the person's progress list, agent-runtime-v3 §25; a core
+  command, its arm and usage appended after the old ones). It generates the sandbox's `alembic` helper (`agentHelper`, installed by `prepareScript`), the harness
   guide (`agentGuide`, `HARNESS_GUIDE`) and `--allowedTools` (`agentAllowedTools`). The ids are package-contract's
   `AGENT_TOOL_IDS` (a test keeps them equal). A new command is one row and its id.
 - **Grants:** `agentCommandsFor(tools)` selects rows for a task's or add-on's `tools` (§9, reserved). No grant: every

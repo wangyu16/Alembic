@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 import { UNIT, UNITS } from "../_components/course-type";
-import { DEFAULT_JOB_CEILING, MIN_JOB_CREDITS } from "@alembic/package-ops";
+import { DEFAULT_JOB_CEILING, DEFAULT_JOB_MINUTES, MIN_JOB_CREDITS } from "@alembic/package-ops";
+import { WHOLE_COURSE_REMINDER } from "../../workspace/[packageId]/(studio)/assistant/reminder";
 
 export const metadata = {
   title: "The assistant and AI credit — Alembic Guide",
@@ -44,12 +45,23 @@ export default function AssistantPage() {
           course’s type prepares for you: press its <strong>Start</strong>. They are paid
           the same way as anything you ask.
         </p>
+        <p>
+          Some tasks can run on <strong>one {UNIT}</strong> or on{" "}
+          <strong>the whole course</strong>: pick which under the task, and choose the{" "}
+          {UNIT} from the list. Opened from a {UNIT}’s page, that {UNIT} is already
+          picked. When you start such a task on the whole course, it first tells you:{" "}
+          <em>{WHOLE_COURSE_REMINDER}</em> Press <strong>Start</strong> to go on, or{" "}
+          <strong>Cancel</strong> to pick one {UNIT} instead.
+        </p>
       </GuideSection>
 
       <GuideSection heading="While it works">
         <p>
           The panel shows <em>Getting ready…</em>, then <em>Working…</em>, with the credit
-          set aside and a line for each step. You can keep writing meanwhile, or close the
+          used so far, the most it may use and how long it may run, and a line for each step.
+          A longer task adds to its <strong>Progress</strong> list as it goes (for example{" "}
+          <em>{UNIT.charAt(0).toUpperCase() + UNIT.slice(1)} 5 Gases: checked</em>); the list grows while you watch, and stays
+          with the finished task. You can keep writing meanwhile, or close the
           panel: the work goes on. If the assistant is busy, it says{" "}
           <em>Waiting its turn…</em>; nothing is spent while it waits.
         </p>
@@ -124,6 +136,17 @@ export default function AssistantPage() {
           <li>
             <strong>You can stop it at any time:</strong> <strong>Stop</strong> ends it,
             what it already saved stays, and you pay only for the work done until then.
+          </li>
+          <li>
+            <strong>One job runs at most a set time:</strong> the longest single job the
+            Alembic team allows ({DEFAULT_JOB_MINUTES} minutes unless it sets another). A job still
+            working then is stopped, and what it already saved stays. A conversation keeps
+            its own limits, never longer than that.
+          </li>
+          <li>
+            <strong>What a finished job shows is what it used:</strong> the credit the
+            assistant’s AI calls were measured at, however the job ended (finished,
+            stopped, or past its time).
           </li>
         </ul>
         <p>

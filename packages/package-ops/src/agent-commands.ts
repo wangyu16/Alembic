@@ -72,6 +72,13 @@ export const AGENT_COMMANDS: readonly AgentCommand[] = [
     usage: "changes [<commit>]",
     helper: `  changes) curl "\${A[@]}" --get --data-urlencode "since=$2" "$ALEMBIC_HOST/api/agent/changes" ;;`,
   },
+  {
+    id: "progress",
+    usage: "progress <text>",
+    helper: `  # One short progress line the person sees in a growing list (owner 2026-12-01): plain text, bounded, rate-limited.
+  progress) jq -nc --arg t "$2" '{text:$t}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/progress" ;;`,
+    guide: '- `alembic progress "<text>"` adds one short line to the progress list the person watches (plain words, at most 200 characters, e.g. "Chapter 5 Gases: checked"); use it after each step of a long task, not more than a few times a minute',
+  },
 ];
 
 /** The commands a grant selects (no grant: every one, as today), in the table's order. */
@@ -82,10 +89,11 @@ export function agentCommandsFor(tools?: readonly string[] | null): AgentCommand
 
 /**
  * The order of the helper's case arms and of its usage line, as the helper was written before the table, so it stays
- * byte-identical (audit round 1 L5). A command missing from a list goes last, in the table's order.
+ * byte-identical (audit round 1 L5) but for the commands added since (`progress`, 2026-12-01), each appended. A command
+ * missing from a list goes last, in the table's order.
  */
-const HELPER_ARM_ORDER: readonly string[] = ["read", "handin", "figure", "status", "fetch", "changes", "pull", "push", "event"];
-const HELPER_USAGE_ORDER: readonly string[] = ["read", "fetch", "pull", "push", "handin", "figure", "status", "changes", "event"];
+const HELPER_ARM_ORDER: readonly string[] = ["read", "handin", "figure", "status", "fetch", "changes", "pull", "push", "event", "progress"];
+const HELPER_USAGE_ORDER: readonly string[] = ["read", "fetch", "pull", "push", "handin", "figure", "status", "changes", "event", "progress"];
 const inOrder = (cmds: readonly AgentCommand[], order: readonly string[]): AgentCommand[] => {
   const at = (c: AgentCommand) => { const i = order.indexOf(c.id); return i < 0 ? order.length : i; };
   return [...cmds].sort((a, b) => at(a) - at(b));

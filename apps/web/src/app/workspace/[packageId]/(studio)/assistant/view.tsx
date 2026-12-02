@@ -1,7 +1,8 @@
 import { ReportText } from "@/components/report-text";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { assistantReleaseFor, can, jobTaskTitle, siteTypeKeyOf, SITE_TYPES, tasksFor, type Role, type SiteType } from "@alembic/package-contract";
+import { assistantReleaseFor, can, jobTaskTitle, siteTypeKeyOf, SITE_TYPES, taskScopeOf, tasksFor, type Role, type SiteType } from "@alembic/package-contract";
+import { chapterOfPage } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -14,10 +15,12 @@ import { pageName } from "@/lib/page-name";
 import { openHandout } from "@/lib/handout";
 import { Since } from "../handout-banner";
 import { afterReportLine, jobChanges, type ChangeRow } from "@/lib/assistant-changes";
-import { liveProgress } from "@/lib/assistant-progress";
+import { jobCreditsText, liveProgress, progressLines } from "@/lib/assistant-progress";
+import { meteredCredits } from "@/lib/job-meter";
+import { chapterTitles } from "@/lib/chapter-titles";
 import { jobCreditFor } from "@/lib/job-credit";
 
-type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null };
+type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null; max_minutes?: number | null };
 const STATUS: Record<string, string> = {
   starting: "Getting ready…", running: "Working…", done: "Finished", failed: "Didn't finish", cancelled: "Stopped", paused: "Paused",
 };
@@ -36,7 +39,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const mayAsk = can(role as Role, "agent.talk");
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
     supabase.from("packages").select("title, type:manifest->>type").eq("id", packageId).maybeSingle(),
-    supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
+    supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at, max_minutes").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
   const jobs = (jobRows ?? []) as Job[];
@@ -49,6 +52,16 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const { data: events } = live
     ? await supabase.from("agent_session_events").select("seq, kind, payload, at").eq("job_id", live.id).order("seq", { ascending: false }).limit(12)
     : { data: [] as Array<{ seq: number; kind: string; payload: { text?: string }; at: string }> };
+  // The job's own progress lines (`alembic progress`, owner 2026-12-01): the whole growing list, for the job in view
+  // (running, or just finished). Read as any of its events are (members of the course; a conversation's: its starter).
+  const shownJob = live ?? recent;
+  const { data: lineRows } = shownJob
+    ? await supabase.from("agent_session_events").select("seq, kind, payload").eq("job_id", shownJob.id).eq("kind", "progress").eq("payload->>line", "true").order("seq", { ascending: true }).limit(500)
+    : { data: [] as Array<{ seq: number; kind: string; payload: unknown }> };
+  const lines = progressLines(lineRows ?? []);
+  // What each job has used, from the meter (owner 2026-12-01: the shown figure is the metered one, however it ended).
+  const metered = await meteredCredits(packageId, jobs.map((j) => j.id)).catch(() => new Map<string, number>());
+  const creditsOf = (j: Job) => jobCreditsText(j, metered.get(j.id));
   let balance = 0;
   if (account) {
     const { data: lots } = await supabase.from("credit_lots").select("remaining, expires_at").eq("account_id", account.id).gt("remaining", 0);
@@ -90,6 +103,9 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     : { data: [] as Array<{ state: string }> };
   const stale = (offerRows ?? []).length > 0;
   const shortcuts = def ? tasksFor(role as Role, def).filter((t) => !t.offer || stale) : [];
+  // The course's chapters, for a task that may run on one; from a chapter's page, that chapter is picked already.
+  const chapters = shortcuts.some((t) => t.scopes?.includes("chapter")) ? await chapterTitles(packageId) : [];
+  const here = chapterOfPage(from, chapters, course as { type?: unknown } | null);
   // A job waits its turn when the assistant is busy with another course's work (round U, 5).
   // Waiting = the assistant is busy with another course's job right now (one runs at a time).
   let waiting = false;
@@ -110,10 +126,11 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         <section className="panel mt-4 border-accent/40 p-4" data-testid="assistant-finished" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className={`font-medium ${recent.status === "done" ? "text-ok" : "text-muted"}`}>{STATUS[recent.status] ?? recent.status}</h2>
-            <span className="text-xs text-muted"><LocalTime at={recent.ended_at!} />{recent.settled_at ? ` · ${Number(recent.spent_credits).toFixed(1)} credits` : " · credit being settled"}{landed(recent.id) ? ` · ${landed(recent.id)} change${landed(recent.id) === 1 ? "" : "s"} saved` : ""}</span>
+            <span className="text-xs text-muted" data-testid="assistant-job-credits"><LocalTime at={recent.ended_at!} /> · {creditsOf(recent)}{landed(recent.id) ? ` · ${landed(recent.id)} change${landed(recent.id) === 1 ? "" : "s"} saved` : ""}</span>
           </div>
           <p className="mt-1 line-clamp-2 text-sm text-muted">{shownTask(recent, def)}</p>
           {recent.summary ? <ReportText className="mt-2 text-sm" text={recent.summary} /> : null}
+          {lines.length ? <ProgressList lines={lines} open={false} /> : null}
           <AfterReport line={afterReportLine(changesOf(recent.id), recent.summary)} />
         </section>
       ) : null}
@@ -121,7 +138,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         <section className="panel mt-6 p-4" data-testid="assistant-live" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-medium">{waiting ? "Waiting its turn…" : STATUS[live.status] ?? live.status}{progress && live.status === "running" ? <span className="font-normal text-muted" data-testid="assistant-elapsed"> · {progress.working}</span> : null}</h2>
-            <span className="text-xs text-muted">up to {Number(live.budget_credits).toFixed(0)} credits set aside · started <LocalTime at={live.started_at} /></span>
+            <span className="text-xs text-muted">{live.status === "running" && creditsOf(live) ? <span data-testid="assistant-job-credits">{creditsOf(live)} · </span> : null}up to {Number(live.budget_credits).toFixed(0)} credits set aside{live.max_minutes ? ` · at most ${live.max_minutes} min` : ""} · started <LocalTime at={live.started_at} /></span>
           </div>
           <p className="mt-2 whitespace-pre-wrap text-sm">{shownTask(live, def)}</p>
           {waiting ? <p className="mt-1 text-sm text-muted">The assistant is finishing other work first; this starts as soon as it is free. Nothing is spent while it waits.</p> : null}
@@ -139,6 +156,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
                 ) : null}
               </div>
           ) : null}
+          {lines.length ? <ProgressList lines={lines} open /> : null}
           {mayAsk && live.status !== "cancelled" ? (
             <form action={stopAssistantAction} className="mt-4">
               <input type="hidden" name="packageId" value={packageId} />
@@ -155,7 +173,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       ) : mayAsk ? (
         <div className="mt-6">
           <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} credit={credit} />
-          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} credit={credit} />
+          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} credit={credit} chapters={chapters} here={here} unit={(def?.names.unit ?? "chapter").toLowerCase()} />
         </div>
       ) : (
         <p className="notice mt-6">Only the course’s editors can ask the assistant.</p>
@@ -169,7 +187,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
               <li key={j.id} className="p-4 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
-                  <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {j.settled_at ? `${Number(j.spent_credits).toFixed(1)} credits` : "credit being settled (a few minutes)"}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
+                  <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {creditsOf(j)}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
                 </div>
                 <p className="mt-1 line-clamp-2 text-muted">{shownTask(j, def)}</p>
                 {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
@@ -184,6 +202,18 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   );
 }
 
+/** The job's own progress lines, oldest first, as a growing list (owner 2026-12-01). */
+function ProgressList({ lines, open }: { lines: Array<{ seq: number; text: string }>; open: boolean }) {
+  return (
+    <details className="mt-3 text-sm" open={open} data-testid="assistant-progress-lines">
+      <summary className="cursor-pointer text-xs text-muted">Progress ({lines.length})</summary>
+      <ol className="mt-1 max-h-64 space-y-0.5 overflow-auto">
+        {lines.map((l) => <li key={l.seq}>{l.text}</li>)}
+      </ol>
+    </details>
+  );
+}
+
 /** Alembic's own line under a report: where its changes are now (the report above is the assistant's words). */
 function AfterReport({ line }: { line: ReturnType<typeof afterReportLine> }) {
   if (!line) return null;
@@ -193,4 +223,11 @@ function AfterReport({ line }: { line: ReturnType<typeof afterReportLine> }) {
 /** A request as the person wrote it, with its scope line in words (the page's file stays for the assistant only). */
 // A ready-made task shows its title (its instruction is the course type's, not the person's words: round U, 1).
 /** A ready-made task by its recorded identity (extension-seams-v3 §2; older jobs by their request), else the request. */
-const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">, def: SiteType | null) => { const title = def ? jobTaskTitle(j, def) : jobTaskTitle({ task: j.task }); return title ? `${title} (a ready-made task)` : j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1"); };
+// A ready-made task started on one chapter or on the whole course says where (its request's scope line).
+const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">, def: SiteType | null) => {
+  const title = def ? jobTaskTitle(j, def) : jobTaskTitle({ task: j.task });
+  if (!title) return j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1");
+  const scope = taskScopeOf(j.task);
+  const where = scope?.kind === "chapter" ? ` on ${(def?.names.unit ?? "chapter").toLowerCase()} “${scope.title}”` : scope ? " on the whole course" : "";
+  return `${title}${where} (a ready-made task)`;
+};

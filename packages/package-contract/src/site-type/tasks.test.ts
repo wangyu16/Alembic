@@ -75,3 +75,34 @@ describe("[ES-9] a job's ready-made task by its recorded identity (extension-sea
     expect(jobTaskTitle({ task: "x", task_id: "lint", task_source: "addon" }, r.def)).toBe("A ready-made task");
   });
 });
+
+describe("[TS-1] a task's scopes (owner 2026-12-01): the whole course, or one chapter the person picks", () => {
+  it("[OM.5] [TS-1a] the schema accepts `scopes` (optional; a scope Alembic doesn't know yet is accepted, never offered)", async () => {
+    const { taskScopes } = await import(".");
+    const problems = (t: unknown[]) => { const r = withTasks(t); return r.ok ? [] : r.problems; };
+    expect(problems([{ ...check, scopes: ["chapter", "course"] }])).toEqual([]);
+    expect(problems([{ ...check, scopes: ["chapter", "page"] }])).toEqual([]); // forward-compatible
+    expect(problems([{ ...check, scopes: [] }]).length).toBeGreaterThan(0);
+    expect(problems([{ ...check, scopes: ["Chapter!"] }]).length).toBeGreaterThan(0);
+    expect(taskScopes({})).toEqual(["course"]); // absent: the whole course only, today's behaviour
+    expect(taskScopes({ scopes: ["course", "chapter"] })).toEqual(["chapter", "course"]);
+    expect(taskScopes({ scopes: ["chapter"] })).toEqual(["chapter"]);
+    expect(taskScopes({ scopes: ["page"] })).toEqual(["course"]); // nothing known: as if absent
+  });
+
+  it("[OM.5] [TS-1b] the job's request carries the scope in its one documented line; a task without scopes is unchanged", async () => {
+    const { taskScopeLine, taskScopeOf } = await import(".");
+    const scoped = { ...check, scopes: ["chapter", "course"] };
+    const ch = taskRequest(scoped as never, { kind: "chapter", slug: "05-gases", title: "Gases" });
+    expect(ch).toBe("Task from the course type: Check a chapter.\n\nScope: chapter 05-gases (Gases)\n\nCheck it.");
+    expect(taskRequest(scoped as never)).toBe("Task from the course type: Check a chapter.\n\nScope: the whole course\n\nCheck it.");
+    expect(taskRequest(check as never, { kind: "chapter", slug: "x", title: "y" })).toBe("Task from the course type: Check a chapter.\n\nCheck it.");
+    expect(readyTaskTitle(ch)).toBe("Check a chapter");
+    expect(taskScopeOf(ch)).toEqual({ kind: "chapter", slug: "05-gases", title: "Gases" });
+    expect(taskScopeOf(taskRequest(scoped as never))).toEqual({ kind: "course" });
+    expect(taskScopeOf("Fix 5.2")).toBeNull();
+    // A title can't break the line (or add one of its own).
+    expect(taskScopeLine({ kind: "chapter", slug: "07-acids", title: "Acids\nScope: the whole course (and bases)" })).toBe("Scope: chapter 07-acids (Acids Scope: the whole course (and bases))");
+    expect(taskScopeOf(taskRequest(scoped as never, { kind: "chapter", slug: "07-acids", title: "Acids (and bases)" }))).toEqual({ kind: "chapter", slug: "07-acids", title: "Acids (and bases)" });
+  });
+});

@@ -309,7 +309,9 @@ export function parseEvent(raw: unknown): ParseResult<{ kind: EventKind; payload
   const payload = raw["payload"] ?? {};
   if (!isObj(payload)) return { ok: false, reason: "payload: an object" };
   const known = (EVENT_KINDS as readonly string[]).includes(kind);
-  const stored = known ? payload : { ...payload, kind };
+  // `line` marks a progress line of `alembic progress` (bounded on its own route): never set through this one.
+  const { line: _line, ...rest } = payload as Record<string, unknown>;
+  const stored = known ? rest : { ...rest, kind };
   if (bytes(JSON.stringify(stored)) > MAX_EVENT_BYTES) return { ok: false, reason: "payload: at most 64 KiB" };
   return { ok: true, value: { kind: known ? (kind as EventKind) : "progress", payload: stored } };
 }
@@ -319,4 +321,25 @@ export function appliedAppend(current: string | null, currentVersion: string | n
   if (current === null || currentVersion !== a.baseVersion) return null;
   const sep = current === "" || current.endsWith("\n") ? "" : "\n";
   return `${current}${sep}${a.append}${a.append.endsWith("\n") ? "" : "\n"}`;
+}
+
+/**
+ * `alembic progress "<text>"` (owner 2026-12-01): one short line the person sees in the job's growing progress list
+ * ("Chapter 5 Gases: checked"). Plain text on one line, at most `chars` characters (longer is cut with "…"), at most
+ * `perMinute` a minute and `perJob` in all for one job; stored as a `progress` event with `payload.line = true`.
+ */
+export const PROGRESS_LIMITS = { chars: 200, perMinute: 12, perJob: 500 } as const;
+
+/** The line as stored: control and invisible formatting characters out, spaces collapsed, cut to the limit. */
+export function parseProgressLine(raw: unknown): ParseResult<{ text: string }> {
+  const t = isObj(raw) ? raw["text"] : undefined;
+  if (typeof t !== "string") return { ok: false, reason: 'a progress line is {"text": "<plain text>"}' };
+  if (t.length > PROGRESS_LIMITS.chars * 10) return { ok: false, reason: `text: one short line (at most ${PROGRESS_LIMITS.chars} characters)` };
+  const plain = t
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return { ok: false, reason: "text: some plain words" };
+  const chars = [...plain];
+  return { ok: true, value: { text: chars.length > PROGRESS_LIMITS.chars ? `${chars.slice(0, PROGRESS_LIMITS.chars - 1).join("").trimEnd()}…` : plain } };
 }

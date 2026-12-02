@@ -12,6 +12,12 @@ vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () =
 vi.mock("@/lib/db", () => ({ directDb: () => null }));
 const queued: unknown[][] = [];
 vi.mock("@/lib/assistant-jobs", () => ({ queueAssistantJob: async (...a: unknown[]) => { queued.push(a); return null; } }));
+let defOverride: unknown = null;
+vi.mock("@/lib/course-type", async () => {
+  const { siteType, DEFAULT_SITE_TYPE } = await import("@alembic/package-contract");
+  return { courseDefinition: async () => defOverride ?? siteType(DEFAULT_SITE_TYPE).definition };
+});
+vi.mock("@/lib/chapter-titles", () => ({ chapterTitles: async () => [{ slug: "05-gases", title: "Gases" }, { slug: "06-thermo", title: "Thermochemistry" }] }));
 const { startAssistantAction, startTaskAction } = await import("./actions");
 const { tasksFor, taskRequest } = await import("@alembic/package-contract");
 
@@ -38,5 +44,39 @@ describe("[ES-9] a ready-made task is recorded by id", () => {
     await expect(startTaskAction(form({ task: t.id }))).rejects.toThrow(/redirect/);
     expect(queued).toHaveLength(1);
     expect(queued[0]!.slice(2)).toEqual([taskRequest(t), { taskId: t.id, source: "type" }]);
+  });
+});
+
+describe("[TS-2] a ready-made task on a chapter or the whole course (owner 2026-12-01)", () => {
+  const both = { id: "check", title: "Check", summary: "Checks.", instruction: "Check the scope.", scopes: ["chapter", "course"] };
+  const chapterOnly = { id: "one", title: "One", summary: "One.", instruction: "Do one.", scopes: ["chapter"] };
+  const plain = { id: "plain", title: "Plain", summary: "Plain.", instruction: "Do it." };
+  beforeEach(async () => {
+    const { siteType, DEFAULT_SITE_TYPE } = await import("@alembic/package-contract");
+    defOverride = { ...siteType(DEFAULT_SITE_TYPE).definition, tasks: [both, chapterOnly, plain] };
+  });
+
+  it("[OM.5] [TS-2a] a chapter the course has: the job's request names it in the documented line", async () => {
+    await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "05-gases" }))).rejects.toThrow(/redirect \/workspace\/pkg-x\/assistant$/);
+    expect(queued[0]![2]).toBe("Task from the course type: Check.\n\nScope: chapter 05-gases (Gases)\n\nCheck the scope.");
+    expect(queued[0]![3]).toEqual({ taskId: "check", source: "type" });
+  });
+  it("[OM.5] [TS-2b] the whole course: its scope line says the whole course; none sent means the whole course when the task allows it", async () => {
+    await expect(startTaskAction(form({ task: "check", scope: "course" }))).rejects.toThrow(/redirect/);
+    await expect(startTaskAction(form({ task: "check" }))).rejects.toThrow(/redirect/);
+    expect(queued.map((q) => String(q[2]).split("\n")[2])).toEqual(["Scope: the whole course", "Scope: the whole course"]);
+  });
+  it("[OM.5] [TS-2c] refused, nothing queued: a chapter the course doesn't have, a scope the task doesn't allow", async () => {
+    await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "99-nope" }))).rejects.toThrow(/Pick one of the course's chapters/);
+    await expect(startTaskAction(form({ task: "check", scope: "chapter" }))).rejects.toThrow(/Pick one of the course's chapters/);
+    await expect(startTaskAction(form({ task: "one", scope: "course" }))).rejects.toThrow(/one chapter at a time/);
+    await expect(startTaskAction(form({ task: "one" }))).rejects.toThrow(/Pick one of the course's chapters/);
+    await expect(startTaskAction(form({ task: "plain", scope: "chapter", chapter: "05-gases" }))).rejects.toThrow(/runs on the whole course/);
+    await expect(startTaskAction(form({ task: "check", scope: "page" }))).rejects.toThrow(/can't run there/);
+    expect(queued).toEqual([]);
+  });
+  it("[OM.5] [TS-2d] a task without scopes gets the request it always got", async () => {
+    await expect(startTaskAction(form({ task: "plain" }))).rejects.toThrow(/redirect/);
+    expect(queued[0]![2]).toBe("Task from the course type: Plain.\n\nDo it.");
   });
 });

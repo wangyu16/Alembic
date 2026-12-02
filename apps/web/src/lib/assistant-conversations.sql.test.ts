@@ -264,7 +264,9 @@ describe("[AS.2] the conversation's life (§2.1) through the orchestrator", () =
     expect((await conv(s.conversationId))["state"]).toBe("warming");
     expect(Number((await db.query<{ drawn: string }>(`select drawn from public.holds where job_id = $1`, [j["ai_job_id"]])).rows[0]!.drawn)).toBe(200);
     const key = (await db.query<{ m: number }>(`select extract(epoch from expires_at - now()) / 60 as m from public.gateway_keys where job_id = $1`, [j["ai_job_id"]])).rows[0]!;
-    expect(Number(key.m)).toBeGreaterThan(150);
+    // Its warm limit and one turn, each capped by the longest single job (this pass's 30 minutes; owner 2026-12-01), + 10.
+    expect(Math.round(Number(key.m))).toBe(30 + 30 + 10);
+    expect((await db.query<{ m: number }>(`select max_minutes as m from public.agent_jobs where id = $1`, [j["id"]])).rows[0]!.m).toBe(30);
     expect((await db.query<{ v: string }>(`select harness_version as v from public.agent_sessions where id = $1`, [j["session_id"]])).rows[0]!.v).toBe(ASSISTANT_HARNESS_VERSION);
     const launch = ran.filter((x) => x.includes("echo started")).at(-1)!;
     expect(launch).toContain(`/home/${courseUser(pkg)}/conv/${j["id"]}`);

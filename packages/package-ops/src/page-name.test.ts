@@ -1,6 +1,6 @@
 /** Pages are named by title in messages, History and Needs you (blind round 3 P5). */
 import { describe, expect, it } from "vitest";
-import { namePaths, pageName } from "./page-name";
+import { chapterOfPage, namePaths, pageName } from "./page-name";
 
 describe("pageName", () => {
   it("names a site document by its label, never its file", () => {
@@ -22,5 +22,12 @@ describe("pageName", () => {
     expect(namePaths("README.md was changed")).toBe("About this course was changed");
     expect(namePaths("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays")).toBe("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays");
   });
+  it("[OM.5] [TS-3] the chapter a page belongs to, for starting a task on it from its page", () => {
+    const ch = [{ slug: "gases", title: "Gases" }];
+    expect(chapterOfPage("study-guide/gases.md", ch)).toBe("gases");
+    expect(chapterOfPage("study-guide/other.md", ch)).toBeNull(); // not in the course's list
+    expect(chapterOfPage("README.md", ch)).toBeNull();
+    expect(chapterOfPage("notes/gases.md", ch)).toBeNull(); // not one of the unit's documents
+    expect(chapterOfPage(null, ch)).toBeNull();
+  });
 });
-

@@ -36,3 +36,14 @@ export function namePaths(text: string, chapters?: ChapterTitles | null, course?
   return text.replace(/(?<![\w@/.-])(?:[\w-]+\/)*[\w-]+\.(?:slides\.md|paged\.md|md|png|jpe?g|gif|svg|webp|pdf)(?![\w/-])/gi, (m) => pageName(m, chapters, course));
 }
 
+
+/**
+ * The chapter a course page belongs to (a unit part's file named by the chapter's slug), or null: a course-wide page,
+ * a file of no chapter in the list, or a type this Alembic doesn't carry. For "start on this chapter" from its page.
+ */
+export function chapterOfPage(path: string | null | undefined, chapters: ChapterTitles, course?: { type?: unknown } | null): string | null {
+  if (!path || !SITE_TYPES.has(siteTypeKeyOf(course))) return null;
+  const base = (path.split("/").pop() ?? path).replace(/\.(slides|paged)\.md$/i, "").replace(/\.md$/i, "");
+  if (!chapters.some((c) => c.slug === base)) return null;
+  return profileFor(course).unitParts.some((p) => p.path(base) === path) ? base : null;
+}

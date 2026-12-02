@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { TOPUP_AMOUNTS_CENTS } from "@/lib/stripe-topups";
 import { LocalDate, LocalTime } from "@/lib/local-time";
 import { creditActivity, entrySign, finishedLine, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
-import { SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
+import { clampJobMinutes, SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
 import { buyCreditAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -57,13 +57,16 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
 
   const { data: account } = await supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle();
   const now = new Date();
-  const [{ data: lots }, { data: price }, history] = await Promise.all([
+  const [{ data: lots }, { data: price }, history, { data: minutesSet }] = await Promise.all([
     account
       ? supabase.from("credit_lots").select("credit_kind, remaining, expires_at").eq("account_id", account.id).gt("remaining", 0)
       : Promise.resolve({ data: [] as Array<{ credit_kind: string; remaining: number; expires_at: string | null }> }),
     supabase.from("credit_prices").select("usd_per_credit").lte("valid_from", now.toISOString()).order("valid_from", { ascending: false }).limit(1).maybeSingle(),
     account ? allEntries(supabase, account.id) : Promise.resolve([] as EntryRow[]),
+    // The longest single assistant job (Admin → Credit, 0110): said beside "stop it at any time".
+    supabase.rpc("max_job_minutes"),
   ]);
+  const jobMinutes = clampJobMinutes(Number(minutesSet));
   const live = (lots ?? []).filter((l) => !l.expires_at || new Date(l.expires_at) > now);
   const granted = live.filter((l) => l.credit_kind === "granted").reduce((n, l) => n + Number(l.remaining), 0);
   const paid = live.filter((l) => l.credit_kind !== "granted").reduce((n, l) => n + Number(l.remaining), 0);
@@ -125,7 +128,8 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
       <p className="mt-3 max-w-prose text-sm text-muted">
         Credit pays for the course assistant. Whoever asks pays from their own credit, only for what it uses: a request
         sets aside up to the amount shown before it starts, what it doesn’t use comes back when it finishes, and you can
-        stop it at any time.
+        stop it at any time. One request runs at most {jobMinutes} minutes; one still working then is stopped, and
+        what it already saved stays.
       </p>
       {debt > 0 ? (
         <p className="notice notice-warn mt-3">

@@ -32,3 +32,60 @@ bound_to = [
   "apps/gateway/src/bound.test.ts :: [GB-7] count_tokens: once per identical request; asked again with the call's betas when refused without them; skipped when the previous call bounds the request closely",
   "apps/gateway/src/bound.test.ts :: [GB-8] without any count, a request extending the previous call is bounded by its exact prompt plus every byte added",
 ]
+
+# Owner decisions 2026-12-01 (second batch): the time limit, the metered figure, task scopes, progress lines.
+
+[[claim]]
+id = "OM.3"
+claim = "The longest single assistant job is the operator's setting (Admin, Credit; credit_settings.max_job_minutes, 0110; 5 to 240 minutes, 90 while none is set; newest row wins, set apart from the credit ceiling): a job starts with it (its launch's timeout, its keys, agent_jobs.max_minutes), keeps it when the setting changes, and is stopped past it; a conversation keeps its own limits, each capped by it."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/job-time-and-meter.sql.test.ts :: [JT-1] 90 minutes while none is set; the newest setting is in force; the time and the credit ceiling are set apart",
+  "apps/web/src/lib/job-time-and-meter.sql.test.ts :: [JT-2] a job starts with the limit in force: its launch's timeout, its key's life and its recorded limit",
+  "apps/web/src/lib/job-time-and-meter.sql.test.ts :: [JT-3] lowering the setting never cuts short a job already running; past its own limit (+5) it is stopped",
+  "apps/web/src/lib/job-time-and-meter.sql.test.ts :: [JT-4] a conversation keeps its own limits, each capped by the longest single job",
+]
+
+[[claim]]
+id = "OM.4"
+claim = "A job's credits are the meter's (the gateway's recorded calls) for every end (done, failed, stopped, past its time): at settle its recorded but uncharged calls are charged to its hold before the rest is given back (no overrun into debt), spent_credits is the metered sum, and the Assistant page shows the metered figure (used so far while it runs or settles)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/job-time-and-meter.sql.test.ts :: [JM-1] done, failed (its own timeout), stopped, past its time: spent = the metered 30.02 credits (66 calls), all of it charged, the rest given back, no debt",
+  "apps/web/src/lib/assistant-progress.test.ts :: [JM-2a] settled: the meter's figure, even where the settled column says 0 (the 66-call job)",
+  "apps/web/src/lib/assistant-progress.test.ts :: [JM-2b] ended, not settled yet: what it used so far; running: used so far",
+]
+
+[[claim]]
+id = "OM.5"
+claim = "A site type's task may declare content-neutral scopes (chapter, course; absent: the whole course only; an unknown scope is accepted and not offered); the starter lets the person pick a chapter (from a chapter's page, that chapter) or the whole course; the server accepts only an allowed scope and one of the course's chapters, and the job's request carries one documented line, Scope: chapter <slug> (<title>) or Scope: the whole course; a task without scopes gets its request unchanged."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/site-type/tasks.test.ts :: [TS-1a] the schema accepts `scopes` (optional; a scope Alembic doesn't know yet is accepted, never offered)",
+  "packages/package-contract/src/site-type/tasks.test.ts :: [TS-1b] the job's request carries the scope in its one documented line; a task without scopes is unchanged",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/actions.test.ts :: [TS-2a] a chapter the course has: the job's request names it in the documented line",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/actions.test.ts :: [TS-2b] the whole course: its scope line says the whole course; none sent means the whole course when the task allows it",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/actions.test.ts :: [TS-2c] refused, nothing queued: a chapter the course doesn't have, a scope the task doesn't allow",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/actions.test.ts :: [TS-2d] a task without scopes gets the request it always got",
+  "packages/package-ops/src/page-name.test.ts :: [TS-3] the chapter a page belongs to, for starting a task on it from its page",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/task-starter.test.tsx :: [TS-4b] from a chapter's page: that chapter, picked, and Start starts it (no reminder)",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/task-starter.test.tsx :: [TS-4c] a task without scopes: the whole course, a plain Start, nothing to pick; a chapter-only task with no chapters can't start",
+]
+
+[[claim]]
+id = "OM.6"
+claim = "Starting on the whole course a task that allows a chapter scope first shows the owner's reminder (chapters one by one, up to about an hour, unchanged chapters skipped, stop any time, what's done is kept) with Start and Cancel."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/task-starter.test.tsx :: [TS-4a] a task that allows both: the whole course by default, with a chapter picker; its Start asks first (the reminder)",
+]
+
+[[claim]]
+id = "OM.7"
+claim = "alembic progress \"<text>\" posts one plain line (control and invisible characters out, at most 200 characters, longer cut, very long refused) from the running job only, at most 12 a minute and 500 a job, stored as a progress event with line = true (never settable through the events route); the Assistant page shows the job's lines as a growing list, read as the job's events are (members of the course; a conversation's, only its starter)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-commands.test.ts :: [PL-1] alembic progress <text> is a core command: one JSON {text} to /api/agent/progress, granted to every job",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: [PL-2] one plain, bounded line per call, only from the running job, rate-limited; the course's members read them, others don't",
+  "apps/web/src/lib/assistant-progress.test.ts :: [PL-3] the job's own progress lines, oldest first; other events and lines from elsewhere are not in the list",
+]

@@ -35,9 +35,51 @@ export function updateOffer(recorded: Harness | undefined, release: AssistantRel
   return recorded && recorded.name === now.name && recorded.version === now.version ? null : task;
 }
 
-/** The job's request for a task: what the person picked, then the definition's instruction. */
-export function taskRequest(task: TaskDefinition): string {
-  return `Task from the course type: ${task.title}.\n\n${task.instruction}`;
+/**
+ * Where a ready-made task can be started (owner 2026-12-01): the whole course, or one chapter (a unit of the course)
+ * the person picks. Alembic's words for a scope are fixed and content-neutral; what a task does with it is the type
+ * package's instruction.
+ */
+export const TASK_SCOPES = ["chapter", "course"] as const;
+export type TaskScopeId = (typeof TASK_SCOPES)[number];
+/** The scope a job was started on. `title`: the chapter's title as the course writes it. */
+export type TaskScope = { kind: "course" } | { kind: "chapter"; slug: string; title: string };
+
+/**
+ * The scopes Alembic offers for a task, in its own fixed order (chapter first): the declared ones it knows; none
+ * declared (or none known yet): the whole course only, as before `scopes` existed.
+ */
+export function taskScopes(task: Pick<TaskDefinition, "scopes">): TaskScopeId[] {
+  const known = TASK_SCOPES.filter((s) => task.scopes?.includes(s));
+  return known.length ? known : ["course"];
+}
+
+/** A slug or title written into one line of the job's request: no line breaks, no runs of spaces, bounded. */
+const oneLine = (s: string, max: number) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
+ * The job's scope line, in the one documented form a type package's instruction reads (SITE-TYPE-CONTRACT, tasks):
+ * `Scope: chapter <slug> (<title>)` or `Scope: the whole course`.
+ */
+export function taskScopeLine(scope: TaskScope): string {
+  return scope.kind === "chapter" ? `Scope: chapter ${oneLine(scope.slug, 120).replace(/\s/g, "-")} (${oneLine(scope.title, 200)})` : "Scope: the whole course";
+}
+
+/** The scope a job's request names (the line `taskScopeLine` wrote), or null when it names none. */
+export function taskScopeOf(request: string): TaskScope | null {
+  const m = /^Scope: (?:chapter (\S+) \((.*)\)|(the whole course))$/m.exec(request);
+  if (!m) return null;
+  return m[3] ? { kind: "course" } : { kind: "chapter", slug: m[1]!, title: m[2]! };
+}
+
+/**
+ * The job's request for a task: what the person picked, then the definition's instruction. A task that declares
+ * `scopes` gets its scope line between the two (the whole course when none is given); a task that declares none gets
+ * the request it always got.
+ */
+export function taskRequest(task: TaskDefinition, scope?: TaskScope): string {
+  if (!task.scopes) return `Task from the course type: ${task.title}.\n\n${task.instruction}`;
+  return `Task from the course type: ${task.title}.\n\n${taskScopeLine(scope ?? { kind: "course" })}\n\n${task.instruction}`;
 }
 
 /**

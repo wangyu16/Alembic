@@ -33,7 +33,7 @@ export const CONVERSATION_LIMITS = {
   warmMinutes: 120,
   /** … when someone waits (Q1). */
   warmWaitingMinutes: 60,
-  /** One turn's limit (the job's 30 minutes today, §7). */
+  /** One turn's limit (§7); capped by the operator's longest single job (`conversationLimitsUnder`). */
   turnMinutes: 30,
   /** A Stop the relay never answered: the turn is ended by the server after this (a dead relay). */
   stopGraceSeconds: 60,
@@ -659,13 +659,28 @@ export async function someoneWaiting(sql: SqlClient, sandboxRef: string): Promis
 }
 
 /**
+ * A conversation's clocks under the operator's longest single job (owner 2026-12-01, `max_job_minutes()`): its own
+ * warm limits and one turn's limit, each at most that many minutes. No cap: its own (§2.1).
+ */
+export function conversationLimitsUnder(capMinutes?: number | null): Record<keyof typeof CONVERSATION_LIMITS, number> {
+  if (capMinutes === undefined || capMinutes === null || !Number.isFinite(capMinutes) || capMinutes <= 0) return CONVERSATION_LIMITS;
+  const cap = Math.floor(capMinutes);
+  return {
+    ...CONVERSATION_LIMITS,
+    warmMinutes: Math.min(CONVERSATION_LIMITS.warmMinutes, cap),
+    warmWaitingMinutes: Math.min(CONVERSATION_LIMITS.warmWaitingMinutes, cap),
+    turnMinutes: Math.min(CONVERSATION_LIMITS.turnMinutes, cap),
+  };
+}
+
+/**
  * Why a running conversation should end now, or null (§2.1): the idle window (10 minutes after the last turn and the
  * panel's last sign of life; 2 when someone waits; 2 for a warmed conversation nobody wrote in), the warm limit
  * (2 hours; 60 minutes when someone waits; a turn in progress finishes first), a hand-out. Role loss and the person's
  * End are the job's own rules (checkRunning).
  */
-export async function conversationDue(sql: SqlClient, jobId: string, waiting: boolean): Promise<{ conversationId: string; reason: EndReason } | null> {
-  const L = CONVERSATION_LIMITS;
+export async function conversationDue(sql: SqlClient, jobId: string, waiting: boolean, capMinutes?: number): Promise<{ conversationId: string; reason: EndReason } | null> {
+  const L = conversationLimitsUnder(capMinutes);
   const { rows } = await sql.query<{ id: string; minutes: number; idle: number | null; turns: number; working: number; queued: number; session_state: string; state: string }>(
     `select c.id, extract(epoch from now() - j.started_at) / 60 as minutes,
             extract(epoch from now() - greatest(coalesce(c.last_turn_at, c.ready_at, j.started_at), case when $2 then null else c.panel_seen_at end)) / 60 as idle,
@@ -696,8 +711,8 @@ export async function conversationDue(sql: SqlClient, jobId: string, waiting: bo
  * Turns that outlived their limits (§7): a turn working past 30 minutes is told to stop; a Stop the relay didn't
  * answer within a minute (a dead relay) ends the turn as stopped. Returns how many were ended.
  */
-export async function overdueTurns(sql: SqlClient, jobId: string): Promise<number> {
-  const L = CONVERSATION_LIMITS;
+export async function overdueTurns(sql: SqlClient, jobId: string, capMinutes?: number): Promise<number> {
+  const L = conversationLimitsUnder(capMinutes);
   const conv = (await sql.query<ConvRow>(
     `select ${CONV_COLS} from public.agent_jobs j join public.agent_conversations c on c.id = j.conversation_id join public.agent_sessions s on s.id = c.session_id where j.id = $1`, [jobId])).rows[0];
   if (!conv) return 0;
