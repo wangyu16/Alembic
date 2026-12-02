@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.5",
+      "version": "1.0.0-dev.6",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -308,8 +308,12 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
         {
           "id": "quick-check",
           "title": "Quick check (publishable now)",
-          "summary": "Checks the course quickly so it can go to students now: copyright to settle, files in order, and a quick read for obvious slips. Copyright items come to you as questions; nothing stops you publishing.",
-          "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). Run the light check level for this job (gate.mjs --level light); starting this changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md. Then, in this order:\n1. Index (inside the one units session the job steps describe), then run: node assistant/scripts/coursewerk.mjs status --root work.\n2. Fix what is yours and mechanical: study-guide sections without block ids (node assistant/scripts/block_ids.mjs --root work --mint), a stale ATTRIBUTION.md (node assistant/scripts/generate_attribution.mjs --root work), slides whose formulas differ from their study-guide blocks (recopy them), placeholder or starter text you wrote. Change no sentence's meaning.\n3. Read a sample for obvious slips: node assistant/scripts/verify.mjs glance --root work.\n4. Run the light check and write its report: node assistant/scripts/gate.mjs --root work --level light --report.\n5. Finish as the job steps say (the export hands the copyright items and the quick read's notes to the instructor as questions).\n\nIn your last message, start with the report's headline (private/coursewerk/checks/LATEST.md), then what you fixed, the copyright items waiting for the instructor, and what the thorough check still owes. Never run a command in the background, and never end your turn while one is running."
+          "summary": "Checks one chapter, or the whole course chapter by chapter, so it can go to students now: copyright to settle, files in order, a quick read for obvious slips. Nothing stops you publishing.",
+          "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). The request's Scope line says what to check: \"Scope: chapter <slug> (<title>)\" is that one chapter; \"Scope: the whole course\", or no Scope line, is the whole course. This is the light check level for this job; it changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md, but skip coursewerk.mjs status in step 2: the quick check says what it finds. Then, in this order:\n1. Index (inside the one units session the job steps describe).\n2. Fix what is yours and mechanical: study-guide sections without block ids (node assistant/scripts/block_ids.mjs --root work --mint) and a stale ATTRIBUTION.md (node assistant/scripts/generate_attribution.mjs --root work). For one chapter, also in that chapter: slides whose formulas differ from their study-guide blocks (recopy them), placeholder or starter text you wrote. Change no sentence's meaning.\n3. Check. One chapter: node assistant/scripts/quick_check.mjs --root work --chapter <slug>. The whole course: node assistant/scripts/quick_check.mjs --root work --course; it skips every chapter already checked and unchanged since, checks the others one by one, says each one as it is done, then checks what concerns the whole course and writes the report. If it stops before the end (complete: false), run it again only when its output says again: true; otherwise do not start it again in this job: what it checked is kept, and the next quick check continues from there.\n4. Finish as the job steps say (the export hands the copyright items and the quick read's notes to the instructor as questions).\n\nIn your last message, start with the headline the quick check printed, then what you fixed, the copyright items waiting for the instructor, and, for the whole course, how many chapters were checked and how many are left. Never run a command in the background, and never end your turn while one is running.",
+          "scopes": [
+            "chapter",
+            "course"
+          ]
         },
         {
           "id": "thorough-check",
@@ -340,11 +344,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.1.1",
-      "commit": "68edb5a",
-      "version": "1.0.0-dev.5",
-      "copiedAt": "2026-12-01T19:51:40.176Z",
-      "checksum": "44b1b89adcedf616585bcf6c092049a07506d17ce76ca2ff36e8541fea7dabaa"
+      "tag": "v1.2.0",
+      "commit": "c3ff0d8",
+      "version": "1.0.0-dev.6",
+      "copiedAt": "2026-12-02T13:43:36.788Z",
+      "checksum": "adaa62eb51a116143d912414c57e6c4c67a487c2154b5d1af1875bf1eed5e3db"
     }
   }
 };

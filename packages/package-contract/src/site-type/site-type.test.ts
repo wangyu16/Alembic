@@ -13,7 +13,7 @@ describe("the vendored site types", () => {
     expect([...SITE_TYPES.keys()]).toEqual(["oer-course@1"]);
     expect(course.definition.schema).toBe("alembic.site-type/1");
     // Coursewerk's tagged release, copied by scripts/type-packages.ts (family SITE-TYPE-CONTRACT §3, FD-11).
-    expect(course.vendor).toMatchObject({ source: "type-package", repo: "orz-coursewerk", tag: "v1.1.1" });
+    expect(course.vendor).toMatchObject({ source: "type-package", repo: "orz-coursewerk", tag: "v1.2.0" });
   });
 
   it("[K1.21] the bundle and the JSON Schema are up to date with the vendored folders", () => {
