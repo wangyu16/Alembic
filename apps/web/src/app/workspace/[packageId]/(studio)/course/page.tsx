@@ -26,6 +26,7 @@ import { lastHandout, openHandout } from "@/lib/handout";
 import { HANDOUT_LIMITS } from "@alembic/package-ops";
 import { HandoutPanel } from "./handout-panel";
 import { ChaptersHead, CourseHead, type Tool } from "./course-tools";
+import { FilesTabs } from "./files-tabs";
 import { takeBackAction } from "./handout-actions";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
 import { CourseDetailsForm } from "./course-details-form";
@@ -403,69 +404,85 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           </section>
         );
       })()}
-      {/* The documents for the whole course first, open (owner 2026-11-26): above the chapters. */}
-      {o.course.length ? (
-        <details className="panel mt-6 p-4" data-testid="course-wide-files" open>
-          <summary className="cursor-pointer font-medium">Course-wide files ({o.course.length})</summary>
-          {list(o.course)}
-        </details>
-      ) : null}
-      {o.instructor.length ? (
-        <details className="panel mt-4 p-4" data-testid="instructor-only">
-          <summary className="cursor-pointer font-medium">Instructor only ({o.instructor.length})</summary>
-          {list(o.instructor)}
-        </details>
-      ) : null}
-      {site.on ? (
-        <section className="panel mt-4 p-4" data-testid="this-semester">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-medium">This semester{currentTerm ? `: ${currentTerm.title}` : ""}</h2>
-            {docs.includes(HOME_PAGE) ? <a className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</a> : null}
-            {mayAddChapters && site.terms.length > 1 ? (
-              <form action={setCurrentTermAction.bind(null, packageId)} className="ml-auto flex items-center gap-2 text-sm">
-                <select name="term" defaultValue={site.current ?? ""} className="input py-1">{site.terms.map((t) => <option key={t.slug} value={t.slug}>{t.title}</option>)}</select>
-                <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Make current</SubmitButton>
-              </form>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-muted">Anything for this term only: add any page here. Only the current term’s pages are on the website.</p>
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
-            {termDocs.map((d) => <a key={d} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</a>)}
-            {currentTerm ? missingStarters.map((x) => (
-              <form key={x.id} action={startTermPageAction.bind(null, packageId, "term", x.id, null)}>
-                <SubmitButton className="part part-missing" pending={`Starting ${x.label}…`}>{`Start ${x.label.toLowerCase()}`}</SubmitButton>
-              </form>
-            )) : null}
-          </div>
-          {currentTerm ? (
-            <form action={startTermPageAction.bind(null, packageId, "term", null)} className="mt-3 flex gap-2 text-sm">
-              <input name="name" required maxLength={100} placeholder="Another page, e.g. Lab safety" className="input flex-1" />
-              <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add page</SubmitButton>
-            </form>
-          ) : null}
-          {mayAddChapters ? (
-            <details className="mt-3 text-sm">
-              <summary className="cursor-pointer text-muted">New term</summary>
-              <form action={addTermAction.bind(null, packageId, site.current)} className="mt-2 flex flex-wrap items-center gap-2">
-                <input name="title" required maxLength={100} placeholder="Spring 2027" className="input" />
-                {currentTerm ? <label className="flex items-center gap-1"><input type="checkbox" name="copy" defaultChecked /> start from {currentTerm.title}’s pages</label> : null}
-                <label className="flex items-center gap-1"><input type="checkbox" name="current" defaultChecked /> make it current</label>
-                <SubmitButton className="btn btn-ghost btn-sm" pending="Adding…">Add term</SubmitButton>
-              </form>
-            </details>
-          ) : null}
-          <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
-            <h3 className="font-medium">Exams <span className="text-xs font-normal text-muted">(instructor only, never published)</span></h3>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {examDocs.map((d) => <a key={d} className="part" href={href(d)}>{pageName(d)}</a>)}
-              <form action={startTermPageAction.bind(null, packageId, "exams", null)} className="flex gap-2">
-                <input name="name" required maxLength={100} placeholder="Midterm 1" className="input py-1" />
-                <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add exam page</SubmitButton>
-              </form>
-            </div>
-          </div>
-        </section>
-      ) : null}
+      {/* The course's files in one box with tabs (owner 2026-12-03), where Course-wide files was: above the chapters. */}
+      <FilesTabs tabs={[
+        {
+          id: "course-wide", label: "Course-wide files", count: o.course.length, testId: "course-wide-files",
+          panel: (
+            <>
+              <p className="text-sm text-muted">Documents for the whole course rather than one chapter.</p>
+              {o.course.length ? list(o.course) : <p className="mt-3 text-sm text-muted" data-testid="course-wide-empty">No course-wide files yet.</p>}
+            </>
+          ),
+        },
+        {
+          id: "private", label: "Private", count: o.private.length, testId: "instructor-only",
+          panel: (
+            <>
+              <p className="text-sm text-muted">For the people working on this course; never published.</p>
+              {o.private.length ? list(o.private) : <p className="mt-3 text-sm text-muted" data-testid="private-empty">No private pages yet.</p>}
+            </>
+          ),
+        },
+        ...(site.on ? [{
+          id: "this-semester" as const, label: "This semester", count: termDocs.length + examDocs.length + (docs.includes(HOME_PAGE) ? 1 : 0), testId: "this-semester",
+          panel: (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="font-medium">{currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"}</h3>
+                {docs.includes(HOME_PAGE) ? <a className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</a> : null}
+                {mayAddChapters && site.terms.length > 1 ? (
+                  <form action={setCurrentTermAction.bind(null, packageId)} className="flex flex-wrap items-center gap-2 text-sm sm:ml-auto">
+                    <label className="sr-only" htmlFor="current-term">Current term</label>
+                    <select id="current-term" name="term" defaultValue={site.current ?? ""} className="input py-1">{site.terms.map((t) => <option key={t.slug} value={t.slug}>{t.title}</option>)}</select>
+                    <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Make current</SubmitButton>
+                  </form>
+                ) : null}
+              </div>
+              <p className="mt-1 text-sm text-muted">Anything for this term only: add any page here. Only the current term’s pages are on the website.</p>
+              {currentTerm && !termDocs.length && !missingStarters.length ? <p className="mt-3 text-sm text-muted" data-testid="term-empty">No pages for this term yet.</p> : null}
+              {!currentTerm ? <p className="mt-3 text-sm text-muted" data-testid="term-empty">{!mayAddChapters ? "No term yet." : site.terms.length > 1 ? "Make one of the terms current, or add one under New term." : "Add a term under New term to start its pages."}</p> : null}
+              {termDocs.length || (currentTerm && missingStarters.length) ? (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
+                  {termDocs.map((d) => <a key={d} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</a>)}
+                  {currentTerm ? missingStarters.map((x) => (
+                    <form key={x.id} action={startTermPageAction.bind(null, packageId, "term", x.id, null)}>
+                      <SubmitButton className="part part-missing" pending={`Starting ${x.label}…`}>{`Start ${x.label.toLowerCase()}`}</SubmitButton>
+                    </form>
+                  )) : null}
+                </div>
+              ) : null}
+              {currentTerm ? (
+                <form action={startTermPageAction.bind(null, packageId, "term", null)} className="mt-3 flex flex-wrap gap-2 text-sm">
+                  <input name="name" required maxLength={100} placeholder="Another page, e.g. Lab safety" aria-label="Name of another page for this term" className="input min-w-0 flex-1" />
+                  <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add page</SubmitButton>
+                </form>
+              ) : null}
+              {mayAddChapters ? (
+                <details className="mt-3 text-sm">
+                  <summary className="cursor-pointer text-muted">New term</summary>
+                  <form action={addTermAction.bind(null, packageId, site.current)} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input name="title" required maxLength={100} placeholder="Spring 2027" aria-label="Name of the new term" className="input" />
+                    {currentTerm ? <label className="flex items-center gap-1"><input type="checkbox" name="copy" defaultChecked /> start from {currentTerm.title}’s pages</label> : null}
+                    <label className="flex items-center gap-1"><input type="checkbox" name="current" defaultChecked /> make it current</label>
+                    <SubmitButton className="btn btn-ghost btn-sm" pending="Adding…">Add term</SubmitButton>
+                  </form>
+                </details>
+              ) : null}
+              <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
+                <h3 className="font-medium">Exams <span className="text-xs font-normal text-muted">(private, never published)</span></h3>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {examDocs.map((d) => <a key={d} className="part" href={href(d)}>{pageName(d)}</a>)}
+                  <form action={startTermPageAction.bind(null, packageId, "exams", null)} className="flex flex-wrap gap-2">
+                    <input name="name" required maxLength={100} placeholder="Midterm 1" aria-label="Name of the exam page" className="input min-w-0 py-1" />
+                    <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add exam page</SubmitButton>
+                  </form>
+                </div>
+              </div>
+            </>
+          ),
+        }] : []),
+      ]} />
       {/* The chapters under their own heading, adding them a button beside it (owner 2026-11-27). */}
       {o.chapters.length || addChapters ? (
         <ChaptersHead tool={addChapters} initial={o.chapters.length <= 1 || openChapters === "1" || !!chapterOutcome}>

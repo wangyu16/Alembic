@@ -83,7 +83,7 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
     course: [...on.flatMap((a) => a.outline(settings, docs).course.map((x) => item(x.label, x.path))), ...o.course.map((x) => item(x.label, x.path))],
     semester: wsOutline ? { title: wsOutline.section.title, items: wsOutline.section.paths.map((p) => item(nice(p), p)) } : null,
     assets,
-    private: o.instructor.map((x) => item(x.label, x.path)),
+    private: o.private.map((x) => item(x.label, x.path)),
     ...(harness ? { harness } : {}),
     typeKey,
   };

@@ -36,7 +36,8 @@ export default function ComingLaterPage() {
           <strong>Meanwhile:</strong> with semester pages turned on, the private{" "}
           <strong>Exams</strong> folder takes exam pages (see{" "}
           <Link href="/guide/courses">Courses and chapters</Link>). Pages your course’s
-          type keeps private are listed under <strong>Instructor only</strong>.
+          type keeps private are listed under <strong>Private</strong>, a tab of the
+          course overview’s files.
         </p>
       </GuideSection>
 

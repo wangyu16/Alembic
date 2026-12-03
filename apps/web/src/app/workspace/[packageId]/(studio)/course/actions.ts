@@ -16,10 +16,13 @@ import { carrierThemes } from "@/lib/carrier-themes";
 import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
 import { CHAPTERS_TAG } from "@/lib/chapter-outcome";
 
-const back = (packageId: string, msg?: string) => {
+const back = (packageId: string, msg?: string, at?: string) => {
   revalidatePath(`/workspace/${packageId}/course`);
-  return redirect(`/workspace/${packageId}/course${msg ? `?m=${encodeURIComponent(msg)}` : ""}`);
+  return redirect(`/workspace/${packageId}/course${msg ? `?m=${encodeURIComponent(msg)}` : ""}${at ? `#${at}` : ""}`);
 };
+
+/** Back to the overview with the files box's This semester tab selected (a term's pages, its exams). */
+const backToSemester = (packageId: string, msg?: string) => back(packageId, msg, "this-semester");
 
 /** Back to the overview with the Chapters panel open (its line says how the action went; `msg`: why nothing was sent). */
 const backToChapters = (packageId: string, msg?: string) => {
@@ -211,21 +214,21 @@ export async function setCourseWebsiteAction(packageId: string, on: boolean): Pr
 /** Add a term, optionally from the current term's pages (owner or deputy; course-website-addon §2). */
 export async function addTermAction(packageId: string, copyFrom: string | null, form: FormData): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy adds terms.");
+  if (!can(role, "edit.course-files")) backToSemester(packageId, "Only the owner or deputy adds terms.");
   const title = String(form.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
-  if (!title) back(packageId, "Give the term a name, for example “Spring 2027”.");
+  if (!title) backToSemester(packageId, "Give the term a name, for example “Spring 2027”.");
   const copy = form.get("copy") === "on" && copyFrom ? copyFrom : undefined;
-  if (!(await queueCourseOp(packageId, user.id, { op: "addTerm", title, makeCurrent: form.get("current") === "on", ...(copy ? { copyFrom: copy } : {}) }, "term"))) back(packageId, "That can't be changed right now; try again.");
-  back(packageId, `Adding “${title}”${copy ? " with copies of this term's pages (as drafts)" : ""}.`);
+  if (!(await queueCourseOp(packageId, user.id, { op: "addTerm", title, makeCurrent: form.get("current") === "on", ...(copy ? { copyFrom: copy } : {}) }, "term"))) backToSemester(packageId, "That can't be changed right now; try again.");
+  backToSemester(packageId, `Adding “${title}”${copy ? " with copies of this term's pages (as drafts)" : ""}.`);
 }
 
 export async function setCurrentTermAction(packageId: string, form: FormData): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the current term.");
+  if (!can(role, "edit.course-files")) backToSemester(packageId, "Only the owner or deputy changes the current term.");
   const slug = String(form.get("term") ?? "");
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) back(packageId, "Choose a term.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setCurrentTerm", slug }, "term"))) back(packageId, "That can't be changed right now; try again.");
-  back(packageId, "Changed the current term; the website shows it after the next Publish.");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) backToSemester(packageId, "Choose a term.");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setCurrentTerm", slug }, "term"))) backToSemester(packageId, "That can't be changed right now; try again.");
+  backToSemester(packageId, "Changed the current term; the website shows it after the next Publish.");
 }
 
 /**
@@ -237,25 +240,25 @@ export async function startTermPageAction(packageId: string, where: "term" | "ex
     const { user } = await member(packageId);
     const sql = directDb();
     const c = await courseRepo(packageId);
-    if (!sql || !c) back(packageId, "That can't be done right now.");
+    if (!sql || !c) backToSemester(packageId, "That can't be done right now.");
     const head = await c!.repo.head();
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
     const term = m.terms?.find((t) => t.slug === m.currentTerm);
-    if (where === "term" && !term) back(packageId, "Add a term first.");
+    if (where === "term" && !term) backToSemester(packageId, "Add a term first.");
     // The course website add-on's starters (its row in the add-on registry).
     const rec = starter ? addonDef(COURSE_WEBSITE)?.starters.find((s) => s.id === starter) : undefined;
     const name = rec ? rec.file : `${termSlug(String(form?.get("name") ?? "")) || "page"}.md`;
     const label = rec ? rec.label : String(form?.get("name") ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || "Page";
     const folder = where === "term" ? termFolder(term!.slug) : `${EXAMS_FOLDER}/`;
     const path = `${folder}${name}`;
-    if ((await c!.repo.readFile(head, path)) !== null) back(packageId, `${label} is already there.`);
+    if ((await c!.repo.readFile(head, path)) !== null) backToSemester(packageId, `${label} is already there.`);
     const text = termPageStarter(label, where === "term" ? term!.title : "Exams", newDocId(), rec?.body ?? "");
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files: [{ path, baseVersion: null, text }], fromOpenEditor: false });
     } catch (e) {
-      back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
+      backToSemester(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
     }
-    back(packageId, `${label} is being started; it appears here in a few seconds.`);
+    backToSemester(packageId, `${label} is being started; it appears here in a few seconds.`);
   });
 }
 

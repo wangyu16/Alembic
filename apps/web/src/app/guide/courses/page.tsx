@@ -161,10 +161,11 @@ export default function CoursesPage() {
             <strong>Assistant</strong> (<strong>Ask about the whole course</strong>).
           </li>
           <li>
-            <strong>Course-wide files</strong>, open: the documents for the whole course.
-            Then <strong>Instructor only</strong>, when the course has private pages (in
-            its <em>Private</em> part), and <strong>This semester</strong> when semester
-            pages are on.
+            The course’s files in one box with tabs: <strong>Course-wide files</strong>{" "}
+            (shown first: the documents for the whole course), <strong>Private</strong>{" "}
+            (the course’s private pages, never published) and, when semester pages are on,{" "}
+            <strong>This semester</strong>. Each tab says how many pages it holds, for
+            example <em>Private (1)</em>; an empty one says so.
           </li>
           <li>
             <strong>Chapters</strong>, with the <strong>Edit chapters</strong> button (a
@@ -360,7 +361,7 @@ export default function CoursesPage() {
 
       <GuideSection heading="Semester pages">
         <p>
-          With semester pages on, the overview has a <strong>This semester</strong> panel:
+          With semester pages on, the overview’s files box has a <strong>This semester</strong> tab:
         </p>
         <ul>
           <li>
@@ -374,7 +375,7 @@ export default function CoursesPage() {
             switches the term the website shows, from the next Publish.
           </li>
           <li>
-            <strong>Exams (instructor only, never published)</strong>: <strong>Add exam
+            <strong>Exams (private, never published)</strong>: <strong>Add exam
             page</strong> starts a private page for an exam.
           </li>
         </ul>

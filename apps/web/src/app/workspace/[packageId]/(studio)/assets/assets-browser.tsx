@@ -138,7 +138,7 @@ function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }:
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {item.url ? <img src={item.url} alt={form.shows ?? ""} className="max-h-full max-w-full object-contain" /> : <ImageOff aria-hidden className="size-8 text-faint" />}
           </div>
-          <p className="truncate text-xs text-muted" title={item.file}>{item.file}{item.private ? " · instructor only" : ""}</p>
+          <p className="truncate text-xs text-muted" title={item.file}>{item.file}{item.private ? " · private" : ""}</p>
           <div className="text-sm">
             <p className="font-medium text-ink">Where it is used</p>
             {item.usedBy.length ? (
