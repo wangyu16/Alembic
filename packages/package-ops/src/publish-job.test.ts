@@ -456,3 +456,19 @@ describe("G3 round 1 (regression)", () => {
     expect((await runPublish(input(), working(W), pub, st)).status).toBe("committed");
   });
 });
+
+describe("the course's private files never leave (owner 2026-12-03)", () => {
+  it("[PF.4] files of any kind under private/files/, even marked completed in the settings, are never in any public commit", async () => {
+    const priv = {
+      "private/files/answer-key.pdf": "%PDF-1.4 ANSWERS", "private/files/grades.csv": "name,grade\nA,95\n", "private/files/notes.md": "# Notes\nANSWERS",
+      "private/files/index.html": "<script>alert(1)</script>", "private/files/Report (2).docx": "PK docx", "private/files/pic.png": "\x89PNG",
+    };
+    const status = { ...ALL, ...completed(Object.keys(priv)) };
+    const pub = new FakePublic(); const st = new FakeStore();
+    const out = await runPublish(input(), working({ ...W, ...priv, "alembic.json": manifest(CH, status) }), pub, st);
+    expect(out.status).toBe("committed");
+    for (const c of pub.commits) for (const p of c.files.keys()) expect(p.startsWith("private/"), p).toBe(false);
+    expect(st.files.some((f) => f.path.startsWith("private/"))).toBe(false);
+    expect(pub.file("alembic.json")).not.toContain("private/files");
+  });
+});

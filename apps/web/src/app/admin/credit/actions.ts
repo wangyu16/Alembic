@@ -8,6 +8,7 @@ import { isGithubLogin } from "@/lib/invitations";
 import { newWorkshopCode, normalizeWorkshopCode, workshopCodeHash } from "@/lib/try/workshop";
 import { NEW_WORKSHOP_COOKIE, type AdminCreditMessage } from "./messages";
 import { MAX_JOB_MINUTES, MIN_JOB_CREDITS, MIN_JOB_MINUTES } from "@alembic/package-ops";
+import { PRIVATE_FILE_HARD_MAX_MB } from "@alembic/package-contract";
 
 // Only fixed message codes travel in the URL, so a crafted link can't show a false status.
 const back = (msg: AdminCreditMessage) => redirect(`/admin/credit?msg=${msg}`);
@@ -118,6 +119,19 @@ export async function setJobMinutesAction(formData: FormData): Promise<void> {
   const { error } = await service!.from("credit_settings").insert({ max_job_minutes: n, set_by: userId });
   revalidatePath("/admin/credit");
   back(error ? failure(error) : "minutes-set");
+}
+
+/**
+ * The largest private file, in MB (owner 2026-12-03; migration 0111): the most one file added in a course's Private tab
+ * may be (1–95; GitHub refuses a file over 100 MB). A new row that sets only it, as the time limit.
+ */
+export async function setPrivateFileMbAction(formData: FormData): Promise<void> {
+  const { userId, service } = await requireAdmin();
+  const n = Number(formData.get("mb"));
+  if (!service || !Number.isInteger(n) || n < 1 || n > PRIVATE_FILE_HARD_MAX_MB) back("bad-file-size");
+  const { error } = await service!.from("credit_settings").insert({ max_private_file_mb: n, set_by: userId });
+  revalidatePath("/admin/credit");
+  back(error ? failure(error) : "file-size-set");
 }
 
 /** Create a workshop code for try mode, with its own credit (design §11.5). */

@@ -13,6 +13,7 @@ export * from "./addons";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
 export { starterTemplateFor, stillStarter } from "./starter-check";
 export { isPageOfKind, pageKindOf, pagesOfKind } from "./page-kinds";
+export { privatePageKinds, privatePagePath, privatePageSlug, privatePagesFolder, privatePageText, type PageFormat, type PrivatePageKind } from "./private-pages";
 export * from "./assistant-releases";
 import { editsFor } from "./edits";
 export { editsFor, type Edits } from "./edits";

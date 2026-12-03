@@ -3,8 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, canWritePath, fileKind, MAX_UPLOAD_BYTES, normalizePath, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
-import { combineThreeWay, pageName, SqlQueueStore } from "@alembic/package-ops";
+import { can, canWritePath, fileKind, isPrivateFilesPath, MB, MAX_UPLOAD_BYTES, normalizePath, profileFor, SITE_TYPES, siteTypeKeyOf, unitPartForPath, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { combineThreeWay, pageName, privateFileLimitBytes, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -58,7 +58,9 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
     const was = then.entries.find((e) => e.path === path);
     const blob = was?.sha;
     if (!blob) back(to, "This figure didn't exist at that point.");
-    if ((was?.size ?? 0) > MAX_UPLOAD_BYTES) back(to, "That version is larger than 4 MB, the most a course file may be."); // audit r1 L-2
+    // A private file may be as large as "Largest private file" (owner 2026-12-03); any other file, 4 MB.
+    const limit = isPrivateFilesPath(path) ? await privateFileLimitBytes(sql!) : MAX_UPLOAD_BYTES;
+    if ((was?.size ?? 0) > limit) back(to, isPrivateFilesPath(path) ? `That version is larger than ${limit / MB} MB, the most a private file may be now.` : "That version is larger than 4 MB, the most a course file may be."); // audit r1 L-2
     const current = now.entries.find((e) => e.path === path)?.sha ?? null;
     if (current === null) await mayRestoreRemoved(c!, head, path, to);
     file = { path, baseVersion: null, text: null, blob: { sha: blob!, size: 0 }, baseBlob: seen ?? current, restoreOf: sha };

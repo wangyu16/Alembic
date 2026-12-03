@@ -6,7 +6,7 @@ import "server-only";
  */
 import { zipSync, type Zippable } from "fflate";
 import { treeReader } from "@alembic/github-bridge";
-import { fileKind } from "@alembic/package-contract";
+import { fileKind, isPrivateFilesPath } from "@alembic/package-contract";
 import { handoutMarker, HANDOUT_LIMITS, HANDOUT_MARKER, planBundle } from "@alembic/package-ops";
 import { directDb } from "@/lib/db";
 import { courseRepo, freshHead } from "@/lib/course-v3";
@@ -56,7 +56,8 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
     if (open?.state === "returning") return { ok: false, status: 409, message: "The course is being brought back from the computer now. Wait a minute." };
     const head = open?.head_sha ?? (await freshHead(packageId, c));
     const listing = await c.client.listTreeEntries(coords, head);
-    const blobs = listing.entries.filter((e) => e.type === "blob" && !e.path.startsWith(".github/") && !e.path.startsWith(".alembic/"));
+    // The private files stay in Alembic (planBundle leaves them out): never read, counted or zipped here.
+    const blobs = listing.entries.filter((e) => e.type === "blob" && !e.path.startsWith(".github/") && !e.path.startsWith(".alembic/") && !isPrivateFilesPath(e.path));
     if (!open && (listing.truncated || blobs.length > HANDOUT_LIMITS.files)) {
       return { ok: false, status: 413, message: `This course has more than ${HANDOUT_LIMITS.files.toLocaleString("en-US")} files, too many to hand to a computer and bring back.` };
     }
@@ -66,7 +67,7 @@ export async function handOut(packageId: string, userId: string): Promise<{ ok: 
       return { ok: false, status: 413, message: `This course is ${mb(unpacked)} in all; at most ${mb(HANDOUT_LIMITS.unpacked)} can be brought back, so it can't be handed to a computer.` };
     }
     // One archive of the course at that version, never file by file past a few hundred (as the assistant's pull).
-    const read = treeReader(c.client, coords, { archiveMaxBytes: 300 * 1024 * 1024, blobReadsMax: 400 });
+    const read = treeReader(c.client, coords, { archiveMaxBytes: 300 * 1024 * 1024, blobReadsMax: 400, skip: isPrivateFilesPath });
     const tree: Array<{ path: string; bytes: Uint8Array }> = [];
     for (const e of blobs) {
       const bytes = await read(head, e.path);

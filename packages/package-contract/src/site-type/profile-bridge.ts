@@ -89,7 +89,7 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   ];
 
   const fixedPrivateFiles = (def.private ?? []).filter((p) => p.who === "fixed" && /\.[a-z0-9]+$/i.test(p.path)).map((p) => p.path);
-  const privateSubfolders = new Set<string>(["sources"]); // private/sources/ is Alembic's own (contract §4)
+  const privateSubfolders = new Set<string>(["sources", "files"]); // private/sources/ and private/files/ are Alembic's own (contract §4)
   for (const p of def.private ?? []) if (!fixedPrivateFiles.includes(p.path)) privateSubfolders.add(p.path.split("/")[1]!);
   if (def.records) privateSubfolders.add(def.records.private.split("/")[1]!);
   if (def.assets) privateSubfolders.add(def.assets.private.split("/")[1]!);
@@ -137,6 +137,8 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
     },
     pathClass(path: string, space: string): PathClass {
       if (path === "alembic.json") return "settings";
+      // The course's private files (Alembic's own place, owner 2026-12-03): members who edit private pages add them.
+      if (space === "private" && path.startsWith("private/files/")) return "private-editable";
       // The add-ons' places (the course website's: editors write them, course-website-addon §1).
       const addon = addonPathClass(path);
       if (addon) return addon;

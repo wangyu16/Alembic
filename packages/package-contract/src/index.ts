@@ -24,6 +24,7 @@ export * from "./access";
 export * from "./fetch-policy";
 export * from "./profile";
 export * from "./files";
+export * from "./private-files";
 export * from "./site-type";
 export * from "./asset-about";
 export * from "./needs-you-kinds";

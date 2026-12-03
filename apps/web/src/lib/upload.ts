@@ -25,7 +25,8 @@ export function checkUpload(i: { path: string; size: number; role: Role; counts:
   // A private document's figures stay private (round 1 audit H2).
   if (i.fromDoc?.startsWith("private/") && !path.startsWith("private/")) return { ok: false, status: 403, message: "A figure for an instructor-only document stays instructor-only." };
   const kind = fileKind(path);
-  if (!kind || kind === "text") return { ok: false, status: 415, message: "This kind of file can't be added to a course (pictures: PNG, JPEG, GIF, WebP, SVG)." };
+  // Pictures only here; any other file goes to the Private tab's own upload (private-file-upload.ts).
+  if (!kind || kind === "text" || kind === "file") return { ok: false, status: 415, message: "This kind of file can't be added to a course (pictures: PNG, JPEG, GIF, WebP, SVG)." };
   if (!(i.mayWrite ? i.mayWrite(path) : canWritePath(i.role, path))) return { ok: false, status: 403, message: "You can't add files there." };
   if (i.size <= 0) return { ok: false, status: 400, message: "The file is empty." };
   if (i.size > MAX_UPLOAD_BYTES) return { ok: false, status: 413, message: "The file is larger than 4 MB. Make it smaller (for example, save the picture at a lower resolution) and try again." };

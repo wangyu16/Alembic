@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { pagesOfKind, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { pagesOfKind, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -533,7 +533,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       if ("refused" in special) return { status: "refused", reason: special.refused };
       for (const file of row.payload.files) {
         if (file.blob || file.movedFrom) continue; // decided above
-        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && fileKind(file.path) && fileKind(file.path) !== "text") continue; // a picture's removal: decided above
+        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || (isPrivateFilesPath(file.path) && file.baseBlob))) continue; // a picture's (or a private file's) removal: decided above
         const currentText = await repo.readFile(head, file.path);
         // A Door C undo restores exactly the last accepted state; no version rule (system rows only).
         if (row.kind === "system" && row.payload.force === true) {
@@ -764,7 +764,10 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
       if (current?.sha !== f.blob.sha) out.top.push({ path: f.path, blobSha: f.blob.sha, mode: current?.mode === "100755" ? "100755" : "100644" });
       out.outcomes.push({ path: f.path, outcome: "landed" });
     } else if (f.blob) {
-      const kind = fileKind(f.path);
+      // A private file (private/files/, owner 2026-12-03) is any file, kept by its blob whatever its kind, text too;
+      // its upload ledger row says "file". Everywhere else a blob is a picture of the kind its name says.
+      const privateFile = isPrivateFilesPath(f.path);
+      const kind = privateFile ? "file" : fileKind(f.path);
       if (!kind || kind === "text") return { refused: `${f.path}: not a kind of file this course can hold` };
       if (row.kind === "restore") {
         // The second source of blobs (history-v3 §3): this path's own blob at the commit restored from, and its
@@ -806,10 +809,11 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
     } else if (f.text === null && byPeople) {
       const why = await mayDelete(f.path);
       if (why) return { refused: why };
-      // A picture (or any file not kept as text) goes by its blob, never through the text rule: it is removed only
-      // when it is still the version the person saw (`baseBlob`); otherwise nothing changes and they're told.
+      // A picture (or any file not kept as text, and every private file) goes by its blob, never through the text
+      // rule: it is removed only when it is still the version the person saw (`baseBlob`); otherwise nothing changes
+      // and they're told.
       const kind = fileKind(f.path);
-      if (kind && kind !== "text") {
+      if ((kind && kind !== "text") || (isPrivateFilesPath(f.path) && f.baseBlob)) {
         const current = tree.get(f.path);
         if (!current) { out.outcomes.push({ path: f.path, outcome: "landed" }); continue; }
         if ((f.baseBlob ?? null) !== current.sha) return { refused: `${f.path}: it changed meanwhile; look again before removing it` };

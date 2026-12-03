@@ -4,7 +4,8 @@ import { requireAdmin } from "@/lib/admin";
 import { ADMIN_CREDIT_MESSAGES, NEW_WORKSHOP_COOKIE } from "./messages";
 import { TRY_HOLD_CREDITS } from "@/lib/try/notice";
 import { cookies } from "next/headers";
-import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setJobCeilingAction, setJobMinutesAction, setPriceAction } from "./actions";
+import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setJobCeilingAction, setJobMinutesAction, setPriceAction, setPrivateFileMbAction } from "./actions";
+import { PRIVATE_FILE_DEFAULT_MB, PRIVATE_FILE_HARD_MAX_MB } from "@alembic/package-contract";
 import { DEFAULT_JOB_CEILING, DEFAULT_JOB_MINUTES, MAX_JOB_MINUTES, MIN_JOB_CREDITS, MIN_JOB_MINUTES } from "@alembic/package-ops";
 
 export const dynamic = "force-dynamic";
@@ -20,11 +21,13 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
   // A code just created, shown this once (the cookie expires in two minutes).
   const fresh = code === "workshop-created" ? (await cookies()).get(NEW_WORKSHOP_COOKIE)?.value?.split("|") : undefined;
   const { data: workshops } = await service.rpc("workshop_list", { p_actor: userId });
-  const [{ data: ceiling }, { data: limit }, { data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
+  const [{ data: ceiling }, { data: limit }, { data: fileMb }, { data: price }, { data: cohorts }, { data: grants }, { data: problems }, { data: ledgerProblems }] = await Promise.all([
     // One ceiling for every assistant job (0109); none set: the default. A row may set only the time (0110).
     service.from("credit_settings").select("max_job_credits, valid_from").not("max_job_credits", "is", null).order("valid_from", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle(),
     // The longest single assistant job (0110); none set: the default.
     service.from("credit_settings").select("max_job_minutes, valid_from").not("max_job_minutes", "is", null).order("valid_from", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle(),
+    // The largest private file (0111); none set: the default.
+    service.from("credit_settings").select("max_private_file_mb, valid_from").not("max_private_file_mb", "is", null).order("valid_from", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle(),
     service.from("credit_prices").select("usd_per_credit, valid_from").order("valid_from", { ascending: false }).limit(1).maybeSingle(),
     service.from("cohorts").select("id, name, created_at").order("created_at", { ascending: false }),
     service.from("credit_grants").select("id, user_id, cohort_id, amount, expires_at, ended_at, note, created_at").order("created_at", { ascending: false }).limit(100),
@@ -190,6 +193,18 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm text-gray-600">An assistant job (a request, a ready-made task, combining updates) that is still working after this long is stopped; what it already handed in is kept. A conversation keeps its own limits (it ends after 10 quiet minutes, or 2 hours at most), never longer than this. Jobs already running keep the limit they started with.</p>
         <form action={setJobMinutesAction} className="mt-2 flex gap-2 text-sm">
           <input name="minutes" required type="number" min={MIN_JOB_MINUTES} max={MAX_JOB_MINUTES} step="1" placeholder="minutes" aria-label="Minutes" className={input} />
+          <button className={btn}>Set</button>
+        </form>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-medium">Largest private file</h2>
+        <p className="mt-1 text-sm" data-testid="private-file-mb">
+          {fileMb ? <>{Number(fileMb.max_private_file_mb)} MB since <LocalDate at={fileMb.valid_from as string} /></> : <>{PRIVATE_FILE_DEFAULT_MB} MB (the default; never set)</>}
+        </p>
+        <p className="mt-1 text-sm text-gray-600">The most one file added in a course’s Private tab may be (any kind: PDF, Word, Excel, data, archives …). Kept in the course’s private repository on its owner’s GitHub, never in Alembic’s database. At most {PRIVATE_FILE_HARD_MAX_MB} MB: GitHub refuses a file over 100 MB. Files already in courses stay as they are.</p>
+        <form action={setPrivateFileMbAction} className="mt-2 flex gap-2 text-sm">
+          <input name="mb" required type="number" min="1" max={PRIVATE_FILE_HARD_MAX_MB} step="1" placeholder="MB" aria-label="Largest private file in MB" className={input} />
           <button className={btn}>Set</button>
         </form>
       </section>

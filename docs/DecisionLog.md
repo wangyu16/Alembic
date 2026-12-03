@@ -6,6 +6,26 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-03 — The Private tab takes any file, and starts private pages
+
+Owner request. Decisions: (1) **Where:** `private/files/<name>`, Alembic's own place (in `ALEMBIC_PATHS` beside
+`private/sources/`), not a Coursewerk folder: "a place to keep any file" is mechanism, and a file is private by where
+it is. Coursewerk must accept `private/files/**` (any name, any kind) without flagging it. (2) **Bytes:** the figures'
+path, unchanged in shape — the server streams the body (an `/api` route, past the middleware's 10 MB buffer), creates
+the GitHub blob in the private working repo, records it in `course_blobs` (kind `file`, 0111) and queues a blob
+reference; the committer accepts it only from the ledger and only at a `private/files/` path. Rejected: a staging
+bucket (a second copy, a cleanup job, Supabase's 50 MB object limit) and base64 in the queue (the 0104 bloat). (3)
+**Limit:** "Largest private file" next to the other operator settings in `credit_settings` (25 MB default, hard 95 MB
+because GitHub refuses >100 MB); the whole 95 MB is held in memory once per upload and sent to GitHub as base64 JSON
+(~127 MB) — fine on the VM; if GitHub's blob API ever refuses near the top, lower the setting. (4) **Never out:** not
+handed out to a computer (large, and nothing to edit there) nor taken back; not offline; not in Adapt (public-only
+already); Door C accepts them as private edits up to the limit. (5) **New private pages:** the three page formats of
+the site-type schema (Page, Slides, Printable page), each starting with its header and title only (the type's
+starters are chapter-shaped content), in the type's first `private` place with `who: editor` (Coursewerk's
+`private/instructor/`), not `private/<slug>`, which the contract refuses (§3: private files live in a subfolder).
+(6) Text files other than pages (`.csv`, `.json`, `.txt`) have no editor in Alembic (the editors are the three page
+formats): they are listed and downloaded like any file.
+
 ## 2026-12-03 — The web build carries its own fonts
 
 Owner decision: the build fetches nothing from the network for fonts (deploy builds failed intermittently when Google

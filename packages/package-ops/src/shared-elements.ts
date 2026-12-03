@@ -47,7 +47,7 @@ export function shareablesOf(pagePath: string, text: string): Shareable[] {
   const words = figureWords(pagePath, text);
   for (const target of relativeLinks(pagePath, text)) {
     const kind = fileKind(target);
-    if (!kind || kind === "text" || seen.has(target)) continue;
+    if (!kind || kind === "text" || kind === "file" || seen.has(target)) continue; // a private file is never shared
     seen.add(target);
     const caption = words.get(target);
     out.push({ kind: "figure", path: target, title: target.split("/").pop()!, ...(caption ? { caption } : {}) });
@@ -93,7 +93,7 @@ export function elementAvailable(e: { kind: "figure" | "section"; path: string; 
   publishedPaths: ReadonlySet<string>, publishedText?: string | null): boolean {
   if (e.stoppedAt) return false;
   if (!publishedPaths.has(e.path)) return false;
-  if (e.kind === "figure") return fileKind(e.path) !== null && fileKind(e.path) !== "text";
+  if (e.kind === "figure") { const k = fileKind(e.path); return k !== null && k !== "text" && k !== "file"; }
   return isPage(e.path) && !!e.anchor && typeof publishedText === "string" && sectionText(publishedText, e.anchor) !== null;
 }
 

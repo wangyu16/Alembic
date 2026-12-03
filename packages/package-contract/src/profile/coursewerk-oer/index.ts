@@ -153,7 +153,7 @@ export const coursewerkOerProfile: ContentProfile = {
   folders: FOLDERS,
   serverOnlyFiles: ["private/README.md"],
   // INTERIM (D-126 item 3): Coursewerk's `private/` is free-form.
-  privateSubfolders: ["instructor", "sources", "coursewerk", "legacy"],
+  privateSubfolders: ["instructor", "sources", "coursewerk", "legacy", "files"],
   recordsFolders: ["private/coursewerk", "provenance/coursewerk"],
   // `concepts/course.md` is the course-wide concept map.
   reservedUnitSlugs: ["course"],
@@ -182,7 +182,8 @@ export const coursewerkOerProfile: ContentProfile = {
       case "assessment-support":
         return "material";
       case "private":
-        return path.startsWith("private/instructor/") ? "private-editable" : "private-protected";
+        // private/files/ is Alembic's own place for any file (owner 2026-12-03).
+        return path.startsWith("private/instructor/") || path.startsWith("private/files/") ? "private-editable" : "private-protected";
       case "study-guide":
       case "slides":
       case "practice":

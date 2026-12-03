@@ -1,4 +1,4 @@
-import { can, normalizePath, type Role } from "@alembic/package-contract";
+import { can, isPrivateFilesPath, normalizePath, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { courseRepo } from "@/lib/course-v3";
 import { assetContentType, assetSecret, verifyAsset } from "@/lib/course-assets";
@@ -17,7 +17,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ packageI
   let path: string;
   try { path = normalizePath(parts.map(decodeURIComponent).join("/")); } catch { return new Response(null, { status: 404 }); }
   const type = assetContentType(path);
-  if (!type) return new Response(null, { status: 404 });
+  // The private files (any kind) are never shown in the browser: only downloaded (api/private-files/…/file/…).
+  if (!type || isPrivateFilesPath(path)) return new Response(null, { status: 404 });
   const url = new URL(req.url);
   const secret = assetSecret();
   const blob = url.searchParams.get("b");

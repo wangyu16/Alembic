@@ -131,7 +131,7 @@ export type DocumentDefinition = z.infer<typeof DocumentDef>;
 export type TaskDefinition = z.infer<typeof TaskDef>;
 
 /** Alembic's own paths (§4): in every site, never placed by a definition. */
-export const ALEMBIC_PATHS = ["alembic.json", ".alembic/", ".github/", ".gitignore", "private/sources/"] as const;
+export const ALEMBIC_PATHS = ["alembic.json", ".alembic/", ".github/", ".gitignore", "private/sources/", "private/files/"] as const;
 /** Reserved at the root for the website's front page (§5 website.front). */
 const RESERVED_ROOT = ["index.md", "index.html"];
 

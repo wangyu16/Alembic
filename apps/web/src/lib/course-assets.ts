@@ -7,6 +7,7 @@
  * limited time (a capability address, minted only for a member).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isPrivateFilesPath } from "@alembic/package-contract";
 const TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
   svg: "image/svg+xml", avif: "image/avif", pdf: "application/pdf",
@@ -50,7 +51,7 @@ export function verifyAsset(secret: string, packageId: string, path: string, blo
 export function assetUrlMap(packageId: string, files: ReadonlyArray<{ path: string; sha: string }>, mayReadPrivate: boolean, secret: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of files) {
-    if (!assetContentType(f.path)) continue;
+    if (!assetContentType(f.path) || isPrivateFilesPath(f.path)) continue; // private files: downloads only
     if (f.path.startsWith("private/") && !mayReadPrivate) continue;
     out.set(f.path, `${assetUrl(packageId, f.path)}?${signAsset(secret, packageId, f.path, f.sha)}`);
   }

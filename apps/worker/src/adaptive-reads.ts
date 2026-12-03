@@ -7,6 +7,7 @@
  * recently used dropped first.
  */
 import { treeReader, type GitHubClient, type RepoCoords, type WorkingRepoAdapter } from "@alembic/github-bridge";
+import { isPrivateFilesPath } from "@alembic/package-contract";
 
 export const WHOLE_AFTER = 50;
 const ARCHIVE_MAX = 300 * 1024 * 1024;
@@ -23,7 +24,7 @@ export function adaptiveReads(
   const readerFor = (ref: string) => {
     let r = readers.get(ref);
     if (r) readers.delete(ref); // moved to the end: the most recently used
-    else r = treeReader(client, coords, { archiveMaxBytes: ARCHIVE_MAX, blobReadsMax: 400 });
+    else r = treeReader(client, coords, { archiveMaxBytes: ARCHIVE_MAX, blobReadsMax: 400, skip: isPrivateFilesPath });
     readers.set(ref, r);
     // Two commits' archives at most, the least recently used dropped first: a return's merge base (the hand-out
     // commit, read by every change) stays while each change reads a new head.

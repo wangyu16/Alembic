@@ -1113,3 +1113,81 @@ bound_to = [
   "apps/web/src/lib/front-page-outcome.test.ts :: on its way; done with History's line and when it shows; refused with the reason; gone after ten minutes",
   "apps/web/src/lib/front-page-outcome.test.ts :: owner or deputy only; the shape checked on the server; saved as one setFrontPage operation; nothing else written",
 ]
+
+# The course's private files and new private pages (owner request 2026-12-03): the Private tab takes any kind of file
+# under private/files/ and starts private pages. PF tags.
+
+[[claim]]
+id = "PF.1"
+claim = "Whatever name a file had on the person's computer, an upload lands as one file directly in private/files/ under a safe name ('name (2).ext' when taken); a replacement may only name a file already directly in private/files/."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/private-files.test.ts :: every name, however hostile, becomes one safe file directly in private/files/",
+  "apps/web/src/lib/private-files.test.ts :: a new file goes directly in private/files/ under a safe, free name",
+  "apps/web/src/lib/private-files.test.ts :: a replacement must name a file directly in private/files/; anything else is refused",
+]
+
+[[claim]]
+id = "PF.2"
+claim = "A private file is in the private space by place: never public, never projectable, never writable by Publish, refused for the public repo by the commit-plan check; private/files/ is Alembic's own place no type definition may claim."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/private-files.test.ts :: never public, never projectable, never writable by Publish; always the private repo",
+  "packages/package-contract/src/private-files.test.ts :: is Alembic's own place: in every course's private subfolders, and no type definition may place anything there",
+]
+
+[[claim]]
+id = "PF.3"
+claim = "The committer puts a blob at a private/files/ path only when the upload ledger has it as a private file ('file'); a picture's ledger row, an unknown blob, or a 'file' blob anywhere else is refused."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: any kind lands in private/files/ (text kinds too) when the ledger has it as a private file",
+  "packages/package-ops/src/course-committer.test.ts :: refused: a blob the ledger has only as a picture, one it doesn't have, and a 'file' blob anywhere outside private/files/",
+  "apps/web/src/lib/private-files.test.ts :: the figures' upload never takes a private file (any kind there is the Private tab's own upload)",
+]
+
+[[claim]]
+id = "PF.4"
+claim = "No path takes a private file to the public side or another course: Publish (even with a status saying completed), Adapt, bring-in (kept private), Door C (a private edit)."
+oracle = "adversarial"
+bound_to = [
+  "packages/package-ops/src/publish-job.test.ts :: files of any kind under private/files/, even marked completed in the settings, are never in any public commit",
+  "packages/package-ops/src/private-files.leak.test.ts :: are never copied into an adapted course, whatever their kind",
+  "packages/package-ops/src/private-files.leak.test.ts :: stay private in the new course: kept only in the private part, never projectable",
+  "packages/package-ops/src/private-files.leak.test.ts :: are private edits like any private file; the names Alembic can't accept are undone",
+]
+
+[[claim]]
+id = "PF.5"
+claim = "Private files are never handed out to a computer and never taken back from one (said as left out); a returned folder without them deletes none."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/private-files.leak.test.ts :: are never in the hand-out zip (instructor pages still are)",
+  "packages/package-ops/src/private-files.leak.test.ts :: are never taken back from a folder, and a folder without them deletes none",
+]
+
+[[claim]]
+id = "PF.6"
+claim = "A private file is only ever downloaded: always Content-Disposition attachment, nosniff, a sandbox policy, no shared caching, and .html/.svg/.js/… as application/octet-stream; never in the editor's preview addresses or the course-file route."
+oracle = "adversarial"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: always an attachment, nosniff, sandboxed, not cached by others; pages and pictures that could run code are octet-stream",
+  "apps/web/src/lib/private-files.test.ts :: the editor's preview addresses never include a private file, even for people who may read private pages",
+]
+
+[[claim]]
+id = "PF.7"
+claim = "Largest private file is the operator's setting (Admin → Credit; 25 MB while none, 1–95 MB); an upload over it is refused with both sizes said."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: refuses over the limit (saying both sizes), empty files, and people who can't edit private pages",
+  "apps/web/src/lib/private-files.sql.test.ts :: Largest private file: 25 MB until set, the newest setting after, 1–95 only, alongside the other settings",
+]
+
+[[claim]]
+id = "PF.8"
+claim = "Offline: a private file is never kept on a device, pictures among them too; a page among them only when instructor-only pages are kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: offline: private files' pictures never; text pages among them only with instructor pages on",
+]

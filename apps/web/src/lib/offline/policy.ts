@@ -2,7 +2,7 @@
  * Offline courses (Door F stage 2, docs/specs/v3/offline-v3.md; design §7.7): which files of a course are kept on the
  * device, which courses stay, and when to ask for more room. Pure: no browser, no clock of its own.
  */
-import { isRecordsPath, isServerOnlyPath, normalizePath } from "@alembic/package-contract";
+import { isPrivateFilesPath, isRecordsPath, isServerOnlyPath, normalizePath } from "@alembic/package-contract";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 
 const MB = 1024 * 1024;
@@ -83,7 +83,8 @@ const PICTURE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 export function keepsPicture(path: string, o: { instructor: boolean; mayPrivate: boolean }): boolean {
   let p: string;
   try { p = normalizePath(path); } catch { return false; }
-  if (!PICTURE.test(p) || p.startsWith(".") || isServerOnlyPath(p) || isRecordsPath(p) || p.startsWith("private/sources/")) return false;
+  // The private files (any kind, up to 95 MB) are never kept offline, pictures among them too: only downloaded.
+  if (!PICTURE.test(p) || p.startsWith(".") || isServerOnlyPath(p) || isRecordsPath(p) || p.startsWith("private/sources/") || isPrivateFilesPath(p)) return false;
   if (p.startsWith("private/")) return o.instructor && o.mayPrivate;
   return true;
 }

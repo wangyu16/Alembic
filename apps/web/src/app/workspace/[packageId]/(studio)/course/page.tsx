@@ -5,11 +5,11 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { clientForCourse } from "@/lib/github";
-import { v3Enabled } from "@/lib/db";
+import { directDb, v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -27,6 +27,9 @@ import { HANDOUT_LIMITS } from "@alembic/package-ops";
 import { HandoutPanel } from "./handout-panel";
 import { ChaptersHead, CourseHead, type Tool } from "./course-tools";
 import { FilesTabs } from "./files-tabs";
+import { PrivatePanel, type PrivateFileRow } from "./private-panel";
+import { deletePrivateFileAction, startPrivatePageAction } from "./private-actions";
+import { privateFileLimitBytes } from "@alembic/package-ops";
 import { takeBackAction } from "./handout-actions";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
 import { CourseDetailsForm } from "./course-details-form";
@@ -72,7 +75,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // Right after a change lands GitHub may still report the head before it: read the worker's newer one (freshHead).
   const cr = await courseRepo(packageId);
   const head = cr ? await freshHead(packageId, cr) : (await c.client.getBranchHead(coords)).commitSha;
-  const { paths } = await c.client.listTree(coords, head);
+  // Every file with its id and size (the Private tab lists the private files' sizes): one listing, as before.
+  const tree = (await c.client.listTreeEntries(coords, head)).entries.filter((e) => e.type === "blob");
+  const paths = tree.map((e) => e.path);
   const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p)); // e.g. the template's private/README.md (contract v3 §12.1)
   let chapters: Array<{ slug: string; title: string; mode?: string }> = [];
   let status: StatusMap | undefined;
@@ -207,9 +212,31 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   // Plain links: a document page loads on its own, with its own script policy.
   const href = (p: string) => `/workspace/${packageId}/doc/${p.split("/").map(encodeURIComponent).join("/")}`;
+  const historyHref = (p: string) => `/workspace/${packageId}/history/${p.split("/").map(encodeURIComponent).join("/")}`;
+
+  // The Private tab's files (owner 2026-12-03): every file in private/files/ that isn't a page, with its size and when it
+  // was added here (the upload ledger); and the ones added here and since deleted, to bring back from History.
+  const sqlDb = directDb();
+  const ledger = sqlDb ? await sqlDb.query<{ path: string; sha: string; at: string }>(
+    `select path, sha, created_at::text as at from public.course_blobs where package_id = $1 and kind = 'file' order by created_at desc limit 500`, [packageId]).then((r) => r.rows).catch(() => []) : [];
+  const privateFiles: PrivateFileRow[] = tree.filter((e) => isPrivateFilesPath(e.path) && !kindOfPath(e.path)).sort((a, b) => a.path.localeCompare(b.path)).map((e) => {
+    const name = e.path.split("/").pop()!;
+    return {
+      path: e.path, name, sha: e.sha, size: typeof e.size === "number" ? e.size : null,
+      at: ledger.find((r) => r.path === e.path && r.sha === e.sha)?.at ?? null,
+      href: `/api/private-files/${encodeURIComponent(packageId)}/file/${encodeURIComponent(name)}`,
+      history: historyHref(e.path),
+    };
+  });
+  const inTree = new Set(paths);
+  const recentCut = Date.now() - 10 * 60_000; // an upload still on its way in isn't "deleted"
+  const deletedFiles = [...new Map(ledger.filter((r) => !inTree.has(r.path) && Date.parse(r.at) < recentCut).map((r) => [r.path, r])).values()]
+    .slice(0, 30).map((r) => ({ name: r.path.split("/").pop()!, history: historyHref(r.path) }));
+  const privateLimit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
   const list = (items: Array<{ label: string; path: string }>) => (
     <ul className="mt-3 flex flex-wrap gap-1.5 text-sm">
-      {items.map((x) => <li key={x.path}><a className="part" href={href(x.path)}>{x.label}</a></li>)}
+      {/* 44 px to tap on a touch screen (the Private tab's controls beside them are too). */}
+      {items.map((x) => <li key={x.path}><a className="part pointer-coarse:min-h-11" href={href(x.path)}>{x.label}</a></li>)}
     </ul>
   );
 
@@ -416,12 +443,13 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           ),
         },
         {
-          id: "private", label: "Private", count: o.private.length, testId: "instructor-only",
+          id: "private", label: "Private", count: o.private.length + privateFiles.length, testId: "instructor-only",
           panel: (
-            <>
-              <p className="text-sm text-muted">For the people working on this course; never published.</p>
-              {o.private.length ? list(o.private) : <p className="mt-3 text-sm text-muted" data-testid="private-empty">No private pages yet.</p>}
-            </>
+            <PrivatePanel packageId={packageId} pages={list(o.private)} hasPages={o.private.length > 0}
+              kinds={def ? privatePageKinds(def).map((k) => ({ format: k.format, label: k.label })) : []}
+              files={privateFiles} deleted={deletedFiles} limitBytes={privateLimit}
+              mayEdit={can(role as Role, "edit.private")} mayDelete={can(role as Role, "delete.private")}
+              startAction={startPrivatePageAction.bind(null, packageId)} deleteAction={deletePrivateFileAction.bind(null, packageId)} />
           ),
         },
         ...(site.on ? [{

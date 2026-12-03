@@ -98,9 +98,12 @@ private/instructor/…             answer keys, exams, notes
 private/sources/<opaque-id>.json source pointers (schema §5)
 private/coursewerk/…             Coursewerk records (FC-16 v1 decides the files)
 private/legacy/…                 content moved from retired v1 layers
+private/files/…                  the course's private files, any kind (Alembic's own, 2026-12-03; §11.7)
 ```
 
-`private/` subfolders other than these four are rejected by
+`private/files/` is Alembic's own, like `private/sources/`: listed in
+`ALEMBIC_PATHS`, so no type definition may place anything there.
+`private/` subfolders other than these (and the add-ons', e.g. `private/exams/`) are rejected by
 `assertPrivatePath(path)` (fail closed), so new private kinds are an
 explicit contract change.
 
@@ -332,6 +335,41 @@ Alembic checks mechanically:
 - The manifest and server-only files can't be deleted or moved.
 - A delete whose base isn't the current version is **both changed**, and the
   current version stays.
+
+**11.7 The course's private files (owner 2026-12-03).** The Private tab takes
+any kind of file (PDF, Word, Excel, PowerPoint, data, archives, pictures …)
+under `private/files/<name>`, directly (no folders):
+- **Kind.** `fileKind` is `"file"` for any name there except the text kinds
+  (which stay `"text"`; `.md` pages open in the editor). Nowhere else does a
+  `"file"` exist: the same name is refused in any other place. Its bytes are
+  never checked (mechanism, no content: it is never rendered, only
+  downloaded).
+- **Entry.** `POST /api/private-files/<course>/upload` (under `/api`, so the
+  body streams past the middleware's 10 MB buffer), same-site, a member with
+  `edit.private`; the name made safe (`privateFileName`: last part only, NFC,
+  no control/format characters, no `% / \ < > : " | ? *`, no leading dots, at
+  most 120 bytes; taken → "name (2).ext", letter case ignored). Then as §11.2:
+  the GitHub blob in the private working repo, the ledger row with kind
+  `file` (0111), the queued blob reference. **The committer accepts a blob at
+  a `private/files/` path only when the ledger has it as `file`**, and a
+  `file` row never places a blob anywhere else. Bytes never enter Postgres or
+  a storage bucket.
+- **Size.** "Largest private file" (Admin → Credit, `credit_settings.
+  max_private_file_mb`, 0111): 25 MB while none, 1–95 MB (GitHub refuses a
+  file over 100 MB). Checked on the declared size before the body is read,
+  while reading, and by Door C for a file pushed on GitHub (undone when
+  larger); History restores up to it. The course quota (§11.3) counts them.
+- **Out.** `GET /api/private-files/<course>/file/<name>`: a member with
+  `edit.private` only (anyone else: 404); `Content-Disposition: attachment`,
+  `nosniff`, `default-src 'none'; sandbox`, `private, no-store`; `.html`,
+  `.svg`, `.js` … as `application/octet-stream`. The course-file route
+  (`asset/…`) and the editor's preview addresses never serve one.
+- **Never leaves the private side:** not projectable (the private space),
+  never handed out to a computer nor taken back, never kept offline, never
+  copied by Adapt; brought in with a course, it stays private.
+- **Replace** is a blob change with `baseBlob` (§11.5: changed meanwhile →
+  both kept); **Delete** is by blob, `delete.private` (owner, deputy), with
+  History keeping every version.
 
 ## 12. Instructor-only documents
 

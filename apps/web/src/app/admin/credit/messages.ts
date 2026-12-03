@@ -17,6 +17,8 @@ export const ADMIN_CREDIT_MESSAGES = {
   "ceiling-set": "New ceiling in force for assistant jobs that start from now on.",
   "bad-minutes": "Give the longest single assistant job in whole minutes (at least 5, at most 240).",
   "minutes-set": "New time limit in force for assistant jobs that start from now on; jobs already running keep theirs.",
+  "bad-file-size": "Give the largest private file in whole MB (at least 1, at most 95: GitHub refuses a file over 100 MB).",
+  "file-size-set": "New largest private file in force for files added from now on; files already in courses stay.",
   "bad-workshop": "Give the workshop a name, credit above 0, and 1–90 days.",
   "workshop-created": "Workshop code created. Copy it now: it is shown here for two minutes only, and never again.",
   "workshop-ended": "Workshop code ended; it no longer works.",

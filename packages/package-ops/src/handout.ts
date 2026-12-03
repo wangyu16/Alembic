@@ -14,7 +14,7 @@
  * Coursewerk's (its own check, run from its pinned release).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { canWritePath, fileKind, isRecordsPath, isServerOnlyPath, licenceFileNames, profileFor, siteTypeKeyOf, unitPartForPath } from "@alembic/package-contract";
+import { canWritePath, fileKind, isPrivateFilesPath, isRecordsPath, isServerOnlyPath, licenceFileNames, profileFor, siteTypeKeyOf, unitPartForPath } from "@alembic/package-contract";
 import { planCourseImport } from "./course-import";
 import { pageName } from "./page-name";
 import type { RowFile } from "./course-committer";
@@ -62,7 +62,11 @@ const hidden = (p: string) => p.split("/").some((s) => s.startsWith("."));
  * A file Alembic keeps for itself, never taken back from a computer (bring-in's rule), and the licence files, which
  * follow the course's licence setting (audit round 1, item 3).
  */
-const alembicOwn = (p: string) => p === "alembic.json" || p === ".gitignore" || p.startsWith(".github/") || p.startsWith(".alembic/") || p.startsWith("private/sources/") || licenceFileNames().has(p);
+const alembicOwn = (p: string) => p === "alembic.json" || p === ".gitignore" || p.startsWith(".github/") || p.startsWith(".alembic/") || p.startsWith("private/sources/") || isPrivateFilesPath(p) || licenceFileNames().has(p);
+/** Why a file is left out of what comes back (the private files stay in Alembic: they are never handed out). */
+const ownWhy = (p: string, licenceFiles: ReadonlySet<string>) => isPrivateFilesPath(p)
+  ? "private files stay in Alembic (add or replace them in the course's Private tab)"
+  : licenceFiles.has(p) ? "follows the course's licence setting (change the licence in Alembic)" : "only Alembic changes this file";
 /** Kept as text by the committer (an uploaded SVG is a picture: it goes by its blob, as an upload does). */
 const isText = (p: string) => fileKind(p) === "text";
 
@@ -116,6 +120,8 @@ export function planBundle(tree: Iterable<{ path: string; bytes: Uint8Array }>, 
   for (const f of [...tree].sort((a, b) => a.path.localeCompare(b.path))) {
     if (f.path.startsWith(".github/") || f.path.startsWith(".alembic/") || f.path === ".gitignore") continue;
     if (isServerOnlyPath(f.path) && !f.path.startsWith("private/sources/")) continue;
+    // The private files (any kind, up to 95 MB each) stay in Alembic: never edited on a computer, never in the zip.
+    if (isPrivateFilesPath(f.path)) continue;
     const kept = f.path.startsWith("private/sources/") ? (f.path.endsWith(".json") ? pointerForOwner(f.bytes, opts.ownerId) : null) : f.bytes;
     if (!kept) continue;
     files.set(f.path, kept);
@@ -291,7 +297,7 @@ export function planHandBack(i: {
     if (was === now) { unchanged++; continue; }
     // Only what the owner could change in Alembic (records are Coursewerk's, checked by its own check).
     if (alembicOwn(f.path) || (!records && !ownerMay(f.path))) {
-      leftOut.push({ path: f.path, why: licenceFiles.has(f.path) ? "follows the course's licence setting (change the licence in Alembic)" : "only Alembic changes this file" });
+      leftOut.push({ path: f.path, why: ownWhy(f.path, licenceFiles) });
       continue;
     }
     const kind = was ? "change" : "add";

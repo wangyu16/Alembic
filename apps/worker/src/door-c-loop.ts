@@ -27,8 +27,8 @@
 import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, HeadMovedError, installationTokenSource, MoveOverturnedError, removePrivateFiles, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
-import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, READ_CONCURRENCY, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
-import { fileKind, inPrivateSpace, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders, profileFor, siteTypeKeyOf, SITE_TYPES } from "@alembic/package-contract";
+import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, privateFileLimitBytes, READ_CONCURRENCY, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
+import { fileKind, inPrivateSpace, isPrivateFilesPath, MB, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders, profileFor, siteTypeKeyOf, SITE_TYPES } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
 const MAX_PUSH_CHECKS = 50;
@@ -344,7 +344,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
   const relevant = changed.filter((c) => verdict.edits.includes(c.path) && (
     !own || c.path === "alembic.json" || own.has(c.path) ||
     c.status === "removed" || // any deleted file: a chapter part is restored, a status is dropped (round 1 audit M1)
-    isSvgPath(c.path) || fileKind(c.path) !== "text"));
+    isPrivateFilesPath(c.path) || isSvgPath(c.path) || fileKind(c.path) !== "text"));
   if (relevant.length) {
     const needManifest = relevant.some((c) => c.path === "alembic.json" || c.status === "removed");
     const [mBefore, mAfter] = needManifest
@@ -353,9 +353,17 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
     // Bounded (round 1 audit M5): a pushed file over the course limit is undone unread, and at most
     // MAX_PUSH_CHECKS files are fetched per push; the rest are checked again at Publish.
     const tooBig: string[] = [];
+    const privateTooBig: string[] = [];
     let fetched = 0;
+    // A private file (private/files/, any kind) is never read: only its size is checked, against the operator's
+    // "Largest private file" (0111), read once per push and only when one is pushed.
+    const privateLimit = relevant.some((c) => isPrivateFilesPath(c.path) && c.status !== "removed") ? await privateFileLimitBytes(sql) : 0;
     const files: PushedFile[] = await mapLimit(relevant, READ_CONCURRENCY, async (c) => {
       const sha = shaOf.get(c.path);
+      if (isPrivateFilesPath(c.path)) {
+        if (c.status !== "removed" && (sizeOf.get(c.path) ?? 0) > privateLimit) privateTooBig.push(c.path);
+        return { path: c.path, status: c.status };
+      }
       const k = fileKind(c.path);
       const wantBytes = c.status !== "removed" && sha && k !== null && (isSvgPath(c.path) || k !== "text");
       if (wantBytes && (sizeOf.get(c.path) ?? 0) > MAX_UPLOAD_BYTES) { tooBig.push(c.path); return { path: c.path, status: c.status }; }
@@ -363,6 +371,7 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
       return { path: c.path, status: c.status, ...(wantBytes ? { bytes: await client.getBlob(coords, sha!) } : {}) };
     });
     for (const p of tooBig) { verdict.undo.push({ path: p, why: "larger than 4 MB, the most a course file may be" }); verdict.edits = verdict.edits.filter((x) => x !== p); }
+    for (const p of privateTooBig) { verdict.undo.push({ path: p, why: `larger than ${privateLimit / MB} MB, the most a private file may be` }); verdict.edits = verdict.edits.filter((x) => x !== p); }
     const { rows: own } = await sql.query<{ login: string | null; id: string }>(
       `select pr.github_username as login, pr.id from public.course_members m join public.profiles pr on pr.id = m.user_id where m.package_id = $1 and m.role = 'owner'`, [course.id]);
     const owner0 = own[0];

@@ -816,3 +816,62 @@ describe("the agent's changesets: C4 entry conditions (agent-runtime §15)", () 
     expect(asked).toEqual(["f".repeat(40)]);
   });
 });
+
+describe("the course's private files (owner 2026-12-03): any kind, only in private/files/, only from the ledger as 'file'", () => {
+  const SHA = (n: number) => String(n).repeat(40).slice(0, 40);
+  const M = `${JSON.stringify({ schemaVersion: 3, packageId: P, title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-29T00:00:00Z", chapters: [{ slug: "gases", title: "Gases", mode: "package" }] })}\n`;
+  function files() {
+    const repo = new FakeRepo({ "alembic.json": M, "study-guide/gases.md": base, "private/files/old.pdf": `blob:${SHA(1)}` });
+    const q = new MemQueue() as MemQueue & { ledger: Set<string>; blobKnown(p: string, sha: string, kind: string): Promise<boolean> };
+    q.ledger = new Set([`${SHA(2)}:file`, `${SHA(3)}:file`, `${SHA(4)}:png`]);
+    q.blobKnown = async (_p, sha, kind) => q.ledger.has(`${sha}:${kind}`);
+    q.roles.set("owner", "owner");
+    q.roles.set("co", "co-author");
+    return { repo, q };
+  }
+  const row = (id: string, actor: string, f: RowFile): Omit<QueueRow, "attempts"> => ({ id, packageId: P, kind: "sync", actorId: actor, invokerId: null, payload: { files: [f], fromOpenEditor: false } });
+  const blob = (path: string, sha: string, baseBlob: string | null = null): RowFile => ({ path, baseVersion: null, text: null, blob: { sha, size: 10 }, baseBlob });
+
+  it("[PF.3] any kind lands in private/files/ (text kinds too) when the ledger has it as a private file", async () => {
+    const { repo, q } = files();
+    q.add(row("a", "co", blob("private/files/Report.docx", SHA(2))));
+    q.add(row("b", "co", blob("private/files/data.csv", SHA(3))));
+    q.add(row("c", "co", blob("private/files/run.exe", SHA(2))));
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("a"), q.status("b"), q.status("c")]).toEqual(["done", "done", "done"]);
+    expect(repo.file("private/files/Report.docx")).toBe(`blob:${SHA(2)}`);
+    expect(repo.file("private/files/data.csv")).toBe(`blob:${SHA(3)}`);
+  });
+
+  it("[PF.3] refused: a blob the ledger has only as a picture, one it doesn't have, and a 'file' blob anywhere outside private/files/", async () => {
+    const { repo, q } = files();
+    q.add(row("p", "co", blob("private/files/pic.png", SHA(4)))); // a figure upload's ledger row can't become a private file
+    q.add(row("n", "co", blob("private/files/x.pdf", SHA(9))));
+    q.add(row("o1", "co", blob("assets/gases/x.pdf", SHA(2))));
+    q.add(row("o2", "co", blob("private/instructor/x.pdf", SHA(2))));
+    q.add(row("o3", "co", blob("study-guide/x.docx", SHA(2))));
+    q.add(row("o4", "co", blob("private/filesx/x.pdf", SHA(2))));
+    await drainCourse(P, "w", q, repo);
+    expect(["p", "n", "o1", "o2", "o3", "o4"].map((id) => q.status(id))).toEqual(["refused", "refused", "refused", "refused", "refused", "refused"]);
+    for (const p of ["private/files/pic.png", "private/files/x.pdf", "assets/gases/x.pdf", "private/instructor/x.pdf", "study-guide/x.docx", "private/filesx/x.pdf"]) expect(repo.file(p)).toBeNull();
+  });
+
+  it("replaced by the version seen; replaced meanwhile keeps both; deleted by its blob, only by the owner or deputy", async () => {
+    const { repo, q } = files();
+    q.add(row("r1", "co", blob("private/files/old.pdf", SHA(2), SHA(1))));
+    q.add(row("r2", "co", blob("private/files/old.pdf", SHA(3), SHA(1))));
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("r1"), q.status("r2")]).toEqual(["done", "done"]);
+    expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(2)}`);
+    expect((q.rows.find((r) => r.id === "r2")!.result as { files: Array<{ outcome: string }> }).files[0]!.outcome).toBe("both-changed");
+    q.add(row("d1", "co", { path: "private/files/old.pdf", baseVersion: null, text: null, baseBlob: SHA(2) }));
+    q.add(row("d2", "owner", { path: "private/files/old.pdf", baseVersion: null, text: null, baseBlob: SHA(7) }));
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("d1"), q.status("d2")]).toEqual(["refused", "refused"]);
+    expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(2)}`);
+    q.add(row("d3", "owner", { path: "private/files/old.pdf", baseVersion: null, text: null, baseBlob: SHA(2) }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("d3")).toBe("done");
+    expect(repo.file("private/files/old.pdf")).toBeNull();
+  });
+});

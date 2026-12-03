@@ -45,6 +45,24 @@ describe("reading many files of one tree", () => {
   });
 });
 
+describe("files the reader skips (a course's private files, owner 2026-12-03)", () => {
+  it("[RC.18] skipped files don't count toward the archive limit, and the archive is asked to keep only the others", async () => {
+    const files: Record<string, string> = { "study-guide/a.md": "a", "private/files/huge.mp4": "x" };
+    const f = fake(files);
+    const kept: string[] = [];
+    f.client.listTreeEntries = async () => ({ entries: Object.entries(files).map(([path, t]) => ({ path, mode: "100644", type: "blob", sha: gitBlobSha(enc(t)), size: path.startsWith("private/files/") ? 900 * 1024 * 1024 : 1 })), truncated: false });
+    (f.client as { getTreeArchive: unknown }).getTreeArchive = async (_c: unknown, _r: string, _max: number, keep?: (p: string) => boolean) => {
+      f.calls.archive++;
+      for (const p of Object.keys(files)) if (keep?.(p)) kept.push(p);
+      return new Map([["study-guide/a.md", enc("a")]]);
+    };
+    const read = treeReader(f.client as never, { owner: "o", repo: "r" }, { archiveMaxBytes: 10 * 1024 * 1024, skip: (p) => p.startsWith("private/files/") });
+    expect(new TextDecoder().decode((await read("W", "study-guide/a.md"))!)).toBe("a");
+    expect(f.calls.archive).toBe(1);
+    expect(kept).toEqual(["study-guide/a.md"]);
+  });
+});
+
 describe("when the archive can't be had (audit r3 MEDIUM-5)", () => {
   it("[RC.18] a failed archive (too big unpacked, LFS, outage) falls back to blob reads, without asking for the archive again", async () => {
     const f = fake({ "study-guide/a.md": "a", "study-guide/b.md": "b" });

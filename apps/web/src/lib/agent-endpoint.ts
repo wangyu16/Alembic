@@ -12,7 +12,7 @@ import {
   type PullFile,
   type AgentClaims, type AgentKey, type DigestQuestion, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { assistantReleaseFor, canWritePath, definitionOf, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, taskScopeOf, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, canWritePath, isPrivateFilesPath, definitionOf, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, taskScopeOf, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
 import { treeReader, TreeTooManyFilesError } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
@@ -482,13 +482,15 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
   const head = await course.repo.head();
   const listing = await course.client.listTreeEntries(coords, head);
   if (listing.truncated) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
-  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null);
+  // The course's private files that aren't text (any kind, up to 95 MB each: owner 2026-12-03) are left out: the
+  // assistant reads and writes text and figures, and they would only make the course too large to pull.
+  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null && fileKind(e.path) !== "file");
   if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
   // As one archive up to the pull's own limit: past the reader's default (80 MB) it read file by file, which outlasted
   // the job's proxy (502) once General Chemistry's records grew to 84 MB (2026-11-05).
   // Never file by file past a few hundred: General Chemistry's ~8,500 record files spent the installation's hourly
   // allowance when its archive once failed, and every pull after it refused (2026-11-07).
-  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX });
+  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX, skip: isPrivateFilesPath });
   const files: PullFile[] = [];
   for (const e of wanted) {
     let bytes: Uint8Array | null;

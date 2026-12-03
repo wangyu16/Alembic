@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readTarGz } from "./tar";
+import { readTarGz, readTarGzKeeping } from "./tar";
 import { staticTokenSource, type TokenSource } from "./app-auth";
 import {
   defaultFetch,
@@ -1093,7 +1093,7 @@ export class GitHubClient {
    * served from its download host): path → bytes. Throws past `maxBytes`
    * unpacked. Counts as one request against the installation's hourly budget.
    */
-  async getTreeArchive(coords: RepoCoords, ref: string, maxBytes = 200 * 1024 * 1024): Promise<Map<string, Uint8Array>> {
+  async getTreeArchive(coords: RepoCoords, ref: string, maxBytes = 200 * 1024 * 1024, keep?: (path: string) => boolean): Promise<Map<string, Uint8Array>> {
     const get = async (token: string) => sendWithRetry(this.fetchImpl, `https://api.github.com/repos/${coords.owner}/${coords.repo}/tarball/${encodeURIComponent(ref)}`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
@@ -1103,6 +1103,15 @@ export class GitHubClient {
     if (!res.ok || !res.arrayBuffer) {
       const text = await res.text().catch(() => "");
       throw new GitHubError(`GitHub tarball ${coords.owner}/${coords.repo}@${ref} failed`, res.status, text, { rateLimited: isRateLimitResponse(res, text), retryAt: retryAtOf(res) });
+    }
+    // Only some files kept (`keep`): unpacked as it arrives, the others passed over unheld (readTarGzKeeping).
+    if (keep) {
+      const body = res.body;
+      const whole = res.arrayBuffer?.bind(res);
+      const stream: AsyncIterable<Uint8Array> = body && Symbol.asyncIterator in body
+        ? (body as AsyncIterable<Uint8Array>)
+        : (async function* () { yield new Uint8Array(await whole!()); })();
+      return readTarGzKeeping(stream, maxBytes, keep);
     }
     return readTarGz(new Uint8Array(await res.arrayBuffer()), maxBytes);
   }
@@ -1149,9 +1158,17 @@ export class TreeTooManyFilesError extends Error {
 export function treeReader(
   client: Pick<GitHubClient, "listTreeEntries" | "getTreeArchive" | "getBlob">,
   coords: RepoCoords,
-  opts: { archiveMaxBytes?: number; blobReadsMax?: number } = {},
+  opts: {
+    archiveMaxBytes?: number; blobReadsMax?: number;
+    /**
+     * Files the reader never reads (a course's private files: owner 2026-12-03): left out of the archive's size and
+     * passed over unheld while it is unpacked; read one by one if ever asked for.
+     */
+    skip?: (path: string) => boolean;
+  } = {},
 ) {
   const max = opts.archiveMaxBytes ?? 80 * 1024 * 1024;
+  const skip = opts.skip;
   const trees = new Map<string, Promise<{ entries: Map<string, { sha: string; size: number }>; archive: Promise<Map<string, Uint8Array> | null> | null }>>();
   const load = (sha: string) => {
     let t = trees.get(sha);
@@ -1159,12 +1176,12 @@ export function treeReader(
       t = (async () => {
         const listing = await client.listTreeEntries(coords, sha);
         const entries = new Map(listing.entries.filter((e) => e.type === "blob").map((e) => [e.path, { sha: e.sha, size: e.size ?? 0 }]));
-        const total = [...entries.values()].reduce((n, e) => n + e.size, 0);
+        const total = [...entries].reduce((n, [p, e]) => n + (skip?.(p) ? 0 : e.size), 0);
         // Unpacked, a tar adds a 512-byte header per entry (and folder) plus padding: allow for it (audit r3 MEDIUM-5).
         const limit = total + (listing.entries.length + 1) * 1536 + 1024 * 1024;
         // An archive that can't be had (too big unpacked, LFS, an outage) falls back to blob reads, once.
         const archive = !listing.truncated && total <= max
-          ? client.getTreeArchive(coords, sha, limit).catch((e) => { if (e instanceof GitHubError && e.rateLimited) throw e; return null; }) // a rate limit isn't worked around file by file (audit r5)
+          ? (skip ? client.getTreeArchive(coords, sha, limit, (p) => !skip(p)) : client.getTreeArchive(coords, sha, limit)).catch((e) => { if (e instanceof GitHubError && e.rateLimited) throw e; return null; }) // a rate limit isn't worked around file by file (audit r5)
           : null;
         archive?.catch(() => {}); // rethrown to each read that awaits it; never an unhandled rejection
         return { entries, archive };

@@ -163,7 +163,7 @@ export default function CoursesPage() {
           <li>
             The course’s files in one box with tabs: <strong>Course-wide files</strong>{" "}
             (shown first: the documents for the whole course), <strong>Private</strong>{" "}
-            (the course’s private pages, never published) and, when semester pages are on,{" "}
+            (the course’s private pages and files, never published; see below) and, when semester pages are on,{" "}
             <strong>This semester</strong>. Each tab says how many pages it holds, for
             example <em>Private (1)</em>; an empty one says so.
           </li>
@@ -184,6 +184,48 @@ export default function CoursesPage() {
           When you add {UNITS} or start documents, they appear after a few seconds, and
           the page refreshes by itself until they do.
         </p>
+      </GuideSection>
+
+      <GuideSection heading="The Private tab: private pages and files">
+        <p>
+          The <strong>Private</strong> tab holds what only the people working on the
+          course see: it is never published, never on the website and never copied when
+          someone adapts your course. It is kept in the course’s private part, on GitHub,
+          like everything else in the course.
+        </p>
+        <ul>
+          <li>
+            <strong>New private page</strong>: choose the kind (<em>Page</em>,{" "}
+            <em>Slides</em> or <em>Printable page</em>), give it a title and press the
+            button. The page opens in the editor a moment later, like any other page.
+          </li>
+          <li>
+            <strong>Files</strong>: drag files onto the box, or press{" "}
+            <strong>Choose files</strong>; several at once, of any kind (PDF, Word, Excel,
+            PowerPoint, data, archives, pictures …). Each is listed with its size and the
+            day it was added. A file with the same name as one already there is kept as{" "}
+            <em>name (2)</em>. Text pages you add this way (<em>.md</em>) open in the
+            editor; every other file is only downloaded, never shown in the browser.
+          </li>
+          <li>
+            Each file has <strong>Download</strong>, <strong>Replace</strong> (choose a new
+            version; the file keeps its name), <strong>Versions</strong> (its earlier
+            versions; <strong>Restore</strong> brings one back) and, for the owner and
+            deputy, <strong>Delete</strong> (it asks first). A deleted file is listed under{" "}
+            <strong>Deleted files</strong>, where it can be brought back.
+          </li>
+          <li>
+            <strong>Size:</strong> each file may be up to 25 MB (the site’s administrator
+            may set another limit, at most 95 MB; the box says the one in force). A larger
+            file is refused with both sizes said: make it smaller (split or compress it) and
+            add it again.
+          </li>
+          <li>
+            Private files are not handed to your computer with the course, and are not kept
+            on your device for working offline (private pages are, when you choose{" "}
+            <em>Also keep instructor-only pages</em>).
+          </li>
+        </ul>
       </GuideSection>
 
       <GuideSection heading="Finding your way: the bar, Go to and the outline">

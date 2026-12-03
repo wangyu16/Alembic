@@ -7,6 +7,8 @@ export interface FetchResponse {
   /** Raw bytes — used to serve binary files (images/PDFs) without UTF-8 loss.
    *  Optional so lightweight test doubles need only stub text/json. */
   arrayBuffer?(): Promise<ArrayBuffer>;
+  /** The body as a stream (the global fetch's; test doubles may omit it): read as it arrives. */
+  body?: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array> | null;
   /** Response headers (`Retry-After`, `x-ratelimit-*`). Optional so test
    *  doubles may omit them; the global fetch always provides them. */
   headers?: { get(name: string): string | null };

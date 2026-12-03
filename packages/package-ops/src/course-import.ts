@@ -163,7 +163,7 @@ export function planCourseImport(i: ImportInput): ImportResult {
     if (bytes.length > limit) { leftOut.push({ path, why: limit === MAX_UPLOAD_BYTES ? "larger than 4 MB" : "larger than 16 MB" }); continue; }
     const kind = fileKind(path);
     if (kind === null) { leftOut.push({ path, why: "a kind of file a course can't hold" }); continue; }
-    if (kind === "text" || /\.svg$/i.test(path)) {
+    if (kind === "text" || (kind !== "file" && /\.svg$/i.test(path))) {
       if (!isTextBytes(bytes)) { leftOut.push({ path, why: "isn't text" }); continue; }
       const text = new TextDecoder().decode(bytes);
       if (/\.svg$/i.test(path)) {

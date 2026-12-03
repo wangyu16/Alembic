@@ -4,6 +4,10 @@
  * the content profile's; these checks are Alembic's (FD-09). Pure.
  */
 import { activeProfile, type MediaKind } from "./profile";
+import { isPrivateFilesPath } from "./private-files";
+
+/** What a file is to the core: text, a picture the profile allows, or (only among the private files) any other file. */
+export type FileKind = "text" | MediaKind | "file";
 
 /** Largest file the web app takes in one upload (the host refuses bigger request bodies). */
 export const MAX_UPLOAD_BYTES = 4_000_000;
@@ -16,10 +20,16 @@ const TEXT_EXTENSIONS = new Set(["md", "json", "cff", "txt", "yml", "yaml", "csv
 /**
  * `"text"`, a media kind the profile allows, or null (not allowed). Editor-made
  * SVGs (`.ketcher.svg`, `.plot.svg`) are text, written by their editors, but
- * are checked as SVG like any other.
+ * are checked as SVG like any other. Under the private files (`private/files/`,
+ * owner 2026-12-03) every file is allowed: the text kinds stay text, everything
+ * else (pictures too) is `"file"`, kept as it is and only ever downloaded.
  */
-export function fileKind(path: string): "text" | MediaKind | null {
+export function fileKind(path: string): FileKind | null {
   const name = path.split("/").pop() ?? "";
+  if (isPrivateFilesPath(path)) {
+    const e = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+    return TEXT_EXTENSIONS.has(e) ? "text" : "file";
+  }
   if (/\.(ketcher|plot)\.svg$/i.test(name)) return "text";
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : name.toLowerCase();
   if (TEXT_EXTENSIONS.has(ext) || name === "LICENSE") return "text";
@@ -290,8 +300,9 @@ function readSvg(text: string): { problems: string[]; svg: string } {
 }
 
 /** Problems with bytes declared as `kind` (§11.4); empty = they are what they claim. */
-export function mediaProblems(kind: MediaKind, bytes: Uint8Array): string[] {
+export function mediaProblems(kind: MediaKind | "file", bytes: Uint8Array): string[] {
   switch (kind) {
+    case "file": return []; // a private file: any bytes (it is never rendered, only downloaded)
     case "png": return starts(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ? [] : ["it isn't a PNG picture"];
     case "jpeg": return starts(bytes, [0xff, 0xd8, 0xff]) ? [] : ["it isn't a JPEG picture"];
     case "gif": return starts(bytes, [0x47, 0x49, 0x46, 0x38]) ? [] : ["it isn't a GIF picture"];
