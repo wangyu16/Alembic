@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assistantReleaseFor, knownAssistantReleases } from "@alembic/package-contract";
-import { launchScript, RELEASE_GUIDE } from "./agent-orchestrator";
+import { deadlineEnvLine, JOB_DEADLINE_MARGIN_MINUTES, launchScript, RELEASE_GUIDE } from "./agent-orchestrator";
 
 const SHA = "a".repeat(64);
 const pins = JSON.stringify({ "oer-course@1": { version: "stand-in-1", sha256: SHA, bytes: 1234 } });
@@ -47,5 +47,25 @@ describe("long commands in a job", () => {
     const s = launchScript("cw_x", "aj-abcdefghijkl", 30, null);
     expect(s).toContain("BASH_DEFAULT_TIMEOUT_MS=1200000");
     expect(s).toContain("BASH_MAX_TIMEOUT_MS=1200000");
+  });
+});
+
+describe("the job's deadline (ALEMBIC_JOB_DEADLINE, owner 2026-12-03)", () => {
+  const D = "2026-12-03T15:27:00Z";
+  it("[DL-1] the env file the course user reads carries the deadline, next to the job's other settings; none given, no line", () => {
+    const s = launchScript("cw_x", "aj-abcdefghijkl", 30, null, undefined, D);
+    const env = s.split("\n").find((l) => l.includes(".alembic-env'"))!;
+    expect(env).toContain(`export ALEMBIC_HOST=%s\\nexport ALEMBIC_JOB_DEADLINE=${D}\\n'`);
+    expect(launchScript("cw_x", "aj-abcdefghijkl", 30, null)).not.toContain("ALEMBIC_JOB_DEADLINE");
+    // run.sh sources the env file before the harness starts, so every command of the job sees it.
+    expect(s.indexOf('. "$HOME/.alembic-env"')).toBeLessThan(s.indexOf("claude -p"));
+  });
+  it("[DL-2] only the one ISO 8601 UTC form reaches the script", () => {
+    expect(deadlineEnvLine(null)).toBe("");
+    expect(deadlineEnvLine(D)).toBe(`export ALEMBIC_JOB_DEADLINE=${D}\\n`);
+    for (const bad of ["2026-12-03 15:27:00", "2026-12-03T15:27:00+00:00", "2026-12-03T15:27:00.5Z", `${D}'; id; '`, "2026-13-45T99:99:99Z", ""]) {
+      expect(() => launchScript("cw_x", "aj-abcdefghijkl", 30, null, undefined, bad), bad).toThrow(/deadline/);
+    }
+    expect(JOB_DEADLINE_MARGIN_MINUTES).toBe(3);
   });
 });

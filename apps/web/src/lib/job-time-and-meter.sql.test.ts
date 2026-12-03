@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { conversationLimitsUnder, CONVERSATION_LIMITS, jobMinutes, orchestratorPass, type SandboxExec, type SqlClient } from "@alembic/package-ops";
+import { conversationLimitsUnder, CONVERSATION_LIMITS, JOB_DEADLINE_MARGIN_MINUTES, jobDeadline, jobMinutes, orchestratorPass, type SandboxExec, type SqlClient } from "@alembic/package-ops";
 import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 
 let db: PGlite;
@@ -104,6 +104,19 @@ describe("[JT] the longest single assistant job (0110)", () => {
     outcome.set("aj-time00000002", report("0", JSON.stringify({ result: "ok", is_error: false })));
     await orchestratorPass(cfg());
     await setMinutes(90);
+  });
+
+  it("[OM.3] [JT-5] the job is told its deadline: its start + its recorded limit - 3 minutes, ISO 8601 UTC, in the env file", async () => {
+    await job("aj-time00000003");
+    expect((await orchestratorPass(cfg())).started).toBe("aj-time00000003");
+    const j = await row("aj-time00000003");
+    const m = /export ALEMBIC_JOB_DEADLINE=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\\n/.exec(launches.at(-1)!);
+    expect(m, "the env file's deadline line").not.toBeNull();
+    const started = Number((await db.query<{ e: string }>(`select extract(epoch from started_at)::text as e from public.agent_jobs where id = 'aj-time00000003'`)).rows[0]!.e) * 1000;
+    expect(Math.floor(started / 1000) * 1000 + (Number(j["max_minutes"]) - JOB_DEADLINE_MARGIN_MINUTES) * 60_000).toBe(Date.parse(m![1]!));
+    expect(await jobDeadline(sql, "aj-time00000003", 30)).toBe(new Date(Math.floor(started / 1000) * 1000 + 27 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"));
+    outcome.set("aj-time00000003", report("0", JSON.stringify({ result: "ok", is_error: false })));
+    await orchestratorPass(cfg());
   });
 
   it("[OM.3] [JT-4] a conversation keeps its own limits, each capped by the longest single job", () => {

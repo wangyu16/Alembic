@@ -8,11 +8,11 @@ import "server-only";
  */
 import { createHash } from "node:crypto";
 import {
-  appliedAppend, DRAFT_LIMITS, fetchSealId, saveToDraft, openForJob, parseEvent, parseProgressLine, PROGRESS_LIMITS, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
+  appliedAppend, chapterSlugOf, DRAFT_LIMITS, questionsReplaced, fetchSealId, saveToDraft, openForJob, parseEvent, parseProgressLine, PROGRESS_LIMITS, someoneTyping, parseHandIn, pullArchive, sandboxKeyHash, SqlQueueStore, verifyAgentToken, HANDIN_LIMITS,
   type PullFile,
-  type AgentClaims, type AgentKey, type HandIn, type RowFile, type SqlClient,
+  type AgentClaims, type AgentKey, type DigestQuestion, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { assistantReleaseFor, canWritePath, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, canWritePath, definitionOf, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, taskScopeOf, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
 import { treeReader, TreeTooManyFilesError } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
@@ -156,10 +156,7 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
       [claims.package_id, claims.invoker_id],
     );
     if ((open.rows[0]?.n ?? 0) + 1 > HANDIN_LIMITS.openQuestions) return refuse("too many open questions for this person; wait for answers");
-    await sql.query(
-      `update public.needs_you set state = 'superseded' where package_id = $1 and kind = 'question' and origin = 'agent' and state in ('waiting','shown') and $2::uuid = any (addressed_to) and payload->>'digest' = 'true'`,
-      [claims.package_id, claims.invoker_id],
-    );
+    await replaceOpenQuestions(ctx, h);
     await sql.query(
       `select public.needs_you_raise($1, 'question', 'agent', $2, $3::text::jsonb, null, null, false, array[$4::uuid], false)`,
       [claims.package_id, `digest:${h.changesetId}`, JSON.stringify({ digest: true, changesetId: h.changesetId, jobId: claims.job_id, sessionId: claims.session_id, questions: h.questions }), claims.invoker_id],
@@ -180,6 +177,55 @@ export async function handIn(ctx: AgentCtx, raw: unknown): Promise<Reply> {
     files.push({ path: stored.path, baseVersion: null, text: null, blob: { sha: stored.sha, size: stored.size }, baseBlob: fig.baseBlob });
   }
   return landFiles(ctx, h.changesetId, { files, appends: h.appends, proposals: h.courseOps.length, dependsOn: h.dependsOn }, refuse);
+}
+
+/**
+ * The open questions a new digest replaces (owner 2026-12-03; digest-scope.ts): a job on one chapter (its request's
+ * scope line) replaces that chapter's unanswered questions, the course-wide ones and any it asks again; the other
+ * chapters' questions stay. A job on the whole course (or with no scope) replaces every unanswered question, as before.
+ * Answered questions stay, whatever the scope: a digest keeps its answered questions and the others not replaced, and is
+ * superseded once it has no unanswered question left. A question answered meanwhile is never taken out (checked in the
+ * same statement).
+ */
+async function replaceOpenQuestions(ctx: AgentCtx, h: HandIn): Promise<void> {
+  const { sql, claims } = ctx;
+  const job = (await sql.query<{ task: string | null }>(`select task from public.agent_jobs where id = $1`, [claims.job_id])).rows[0];
+  const scope = taskScopeOf(job?.task ?? "");
+  if (!scope || scope.kind !== "chapter") {
+    await sql.query(
+      `update public.needs_you set state = 'superseded' where package_id = $1 and kind = 'question' and origin = 'agent' and state in ('waiting','shown') and $2::uuid = any (addressed_to) and payload->>'digest' = 'true'`,
+      [claims.package_id, claims.invoker_id],
+    );
+    return;
+  }
+  const open = await sql.query<{ id: string; questions: DigestQuestion[] | null; answered: string[] | null }>(
+    `select id::text, payload->'questions' as questions, array(select jsonb_object_keys(coalesce(answer->'answers', '{}'::jsonb))) as answered
+       from public.needs_you where package_id = $1 and kind = 'question' and origin = 'agent' and state in ('waiting','shown') and $2::uuid = any (addressed_to) and payload->>'digest' = 'true'`,
+    [claims.package_id, claims.invoker_id],
+  );
+  if (!open.rows.length) return;
+  // The course's own type maps a path to its chapter (its layout); a type this Alembic doesn't carry: the default's.
+  const type = (await sql.query<{ type: string | null }>(`select manifest->>'type' as type from public.packages where id = $1`, [claims.package_id])).rows[0];
+  let def: ReturnType<typeof definitionOf> | undefined;
+  try { def = SITE_TYPES.has(siteTypeKeyOf(type)) ? definitionOf(type) : undefined; } catch { def = undefined; }
+  const chapterOf = (p: string) => { try { return chapterSlugOf(p, def); } catch { return null; } };
+  const rows = open.rows.map((r) => ({ id: r.id, questions: Array.isArray(r.questions) ? r.questions : [], answered: r.answered ?? [] }));
+  for (const r of questionsReplaced(rows, h.questions, scope, chapterOf)) {
+    await sql.query(
+      `update public.needs_you n
+          set payload = jsonb_set(n.payload, '{questions}', coalesce((
+                select jsonb_agg(x.q order by x.o) from jsonb_array_elements(n.payload->'questions') with ordinality x(q, o)
+                 where not (x.q->>'id' = any ($3::text[]) and not (coalesce(n.answer->'answers', '{}'::jsonb) ? (x.q->>'id')))), '[]'::jsonb))
+                || jsonb_build_object('replaced', coalesce(n.payload->'replaced', '[]'::jsonb) || coalesce((
+                select jsonb_agg(jsonb_build_object('id', x.q->>'id', 'by', $4::text)) from jsonb_array_elements(n.payload->'questions') x(q)
+                 where x.q->>'id' = any ($3::text[]) and not (coalesce(n.answer->'answers', '{}'::jsonb) ? (x.q->>'id'))), '[]'::jsonb)),
+              state = case when not exists (
+                select 1 from jsonb_array_elements(n.payload->'questions') x(q)
+                 where not (x.q->>'id' = any ($3::text[])) and not (coalesce(n.answer->'answers', '{}'::jsonb) ? (x.q->>'id'))) then 'superseded' else n.state end
+        where n.id = $1::uuid and n.package_id = $2 and n.state in ('waiting','shown')`,
+      [r.id, claims.package_id, r.replace, h.changesetId],
+    );
+  }
 }
 
 /**

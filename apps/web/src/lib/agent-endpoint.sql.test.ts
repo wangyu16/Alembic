@@ -166,6 +166,80 @@ describe("the agent endpoints (agent-runtime §2, §4, §14, §15)", () => {
     expect(mine).toEqual([expect.objectContaining({ question: "dash", answer: "Apply", exceptions: { p2: "Keep" } })]);
   });
 
+  it("[SQ-1] a chapter's hand-in replaces that chapter's and the course-wide open questions (and any it asks again); other chapters' stay; answered ones are never touched; a course hand-in replaces all", async () => {
+    const c = await ctx();
+    await db.query(`update public.needs_you set state = 'superseded' where package_id = $1 and dedupe_key like 'digest:%' and state in ('waiting','shown')`, [pkg]);
+    const q = (id: string, refs?: string[], extra: Record<string, unknown> = {}) => ({ id, text: `Question ${id}?`, ...(refs ? { refs } : {}), ...extra });
+    const G = "study-guide/gases.md", L = "study-guide/liquids.md";
+    const openOf = async (key: string) => (await db.query<{ id: string; state: string; payload: { questions: Array<{ id: string }>; replaced?: Array<{ id: string; by: string }> } }>(
+      `select id::text, state, payload from public.needs_you where package_id = $1 and dedupe_key = $2`, [pkg, `digest:${key}`])).rows[0]!;
+    const ids = (r: { payload: { questions: Array<{ id: string }> } }) => r.payload.questions.map((x) => x.id);
+    const setTask = (t: string) => db.query(`update public.agent_jobs set task = $2 where id = $1`, [JOB, t]);
+    try {
+      // A job with no scope (the whole course, as before): every kind of question.
+      await handIn(c, { changesetId: "cs-scope-01", digest: { questions: [
+        q("gas-1", [G]), q("liq-1", [L]), q("course-1"), q("both-1", [G, L]), q("gas-asset", [G, "assets/fig.png"]), q("ans-gas", [G], { choices: ["Yes", "No"] }),
+        q("grp-gas", undefined, { choices: ["Apply", "Keep"], group: { v: 1, places: [{ id: "p1", text: "Gases page 3", ref: G }], more: 0 } }),
+        q("c.fix-liq", [L], { choices: ["Keep", "Undo"] }),
+      ] } });
+      const first = await openOf("cs-scope-01");
+      expect(await recordDigestAnswers(c.sql, { id: first.id, packageId: pkg, userId: co, answers: { "ans-gas": { answer: "Yes", by: co, at: "2026-12-03T10:00:00Z" } } })).toBe(true);
+
+      // The Gases check: it hands in Gases' questions, a course-wide one, and the Liquids correction again.
+      await setTask("Task from the course type: Quick check.\n\nScope: chapter gases (Gases)\n\nCheck it.");
+      const chapterDigest = { questions: [q("gas-2", [G]), q("course-2"), q("c.fix-liq", [L], { choices: ["Keep", "Undo"] })] };
+      await handIn(c, { changesetId: "cs-scope-02", digest: chapterDigest });
+      let old = await openOf("cs-scope-01");
+      // Liquids' own question and the one about both chapters stay; the answered one stays with its answer.
+      expect(ids(old)).toEqual(["liq-1", "both-1", "ans-gas"]);
+      expect(old.state).toBe("shown");
+      expect(old.payload.replaced!.map((x) => x.id).sort()).toEqual(["c.fix-liq", "course-1", "gas-1", "gas-asset", "grp-gas"]);
+      expect(old.payload.replaced!.every((x) => x.by === "cs-scope-02")).toBe(true);
+      expect((await openOf("cs-scope-02")).state).toBe("waiting");
+
+      // The same check again: it replaces its own earlier hand-in whole; the other chapter's questions are as they were.
+      await handIn(c, { changesetId: "cs-scope-03", digest: chapterDigest });
+      expect((await openOf("cs-scope-02")).state).toBe("superseded");
+      expect(ids(await openOf("cs-scope-03"))).toEqual(["gas-2", "course-2", "c.fix-liq"]);
+      old = await openOf("cs-scope-01");
+      expect([ids(old), old.state]).toEqual([["liq-1", "both-1", "ans-gas"], "shown"]);
+
+      // A check of another chapter leaves Gases' open questions alone.
+      await setTask("Task from the course type: Quick check.\n\nScope: chapter liquids (Liquids)\n\nCheck it.");
+      await handIn(c, { changesetId: "cs-scope-04", digest: { questions: [q("liq-2", [L])] } });
+      // course-2 was course-wide and the Liquids correction is Liquids': re-stated by that check, or no longer open
+      expect(ids(await openOf("cs-scope-03"))).toEqual(["gas-2"]);
+      expect(ids(await openOf("cs-scope-01"))).toEqual(["both-1", "ans-gas"]);
+
+      // The whole course: every unanswered question is replaced; the answer still comes back.
+      await setTask("Task from the course type: Quick check.\n\nScope: the whole course\n\nCheck it.");
+      await handIn(c, { changesetId: "cs-scope-05", digest: { questions: [q("all-1")] } });
+      const live = await db.query<{ dedupe_key: string }>(`select dedupe_key from public.needs_you where package_id = $1 and dedupe_key like 'digest:cs-scope-%' and state in ('waiting','shown')`, [pkg]);
+      expect(live.rows.map((r) => r.dedupe_key)).toEqual(["digest:cs-scope-05"]);
+      expect(ids(await openOf("cs-scope-01"))).toEqual(["both-1", "ans-gas"]); // superseded as a whole, as before
+      const up = await catchUp(c, null);
+      expect((up.body["answers"] as Array<Record<string, unknown>>).filter((a) => a["changesetId"] === "cs-scope-01")).toEqual([expect.objectContaining({ question: "ans-gas", answer: "Yes" })]);
+    } finally {
+      await setTask("Check chapter 6");
+    }
+  });
+
+  it("[SQ-2] a digest left with only answered questions by a chapter's hand-in is superseded, not answered", async () => {
+    const c = await ctx();
+    await db.query(`update public.needs_you set state = 'superseded' where package_id = $1 and dedupe_key like 'digest:%' and state in ('waiting','shown')`, [pkg]);
+    try {
+      await handIn(c, { changesetId: "cs-scope-11", digest: { questions: [{ id: "g1", text: "One?", refs: ["concepts/gases.md"] }, { id: "g2", text: "Two?", choices: ["Yes", "No"], refs: ["slides/gases.slides.md"] }] } });
+      const id = (await db.query<{ id: string }>(`select id::text from public.needs_you where package_id = $1 and dedupe_key = 'digest:cs-scope-11'`, [pkg])).rows[0]!.id;
+      await recordDigestAnswers(c.sql, { id, packageId: pkg, userId: co, answers: { g2: { answer: "No", by: co, at: "2026-12-03T10:00:00Z" } } });
+      await db.query(`update public.agent_jobs set task = $2 where id = $1`, [JOB, "Scope: chapter gases (Gases)\n\nCheck it."]);
+      await handIn(c, { changesetId: "cs-scope-12", digest: { questions: [{ id: "g3", text: "Three?", refs: ["study-guide/gases.md"] }] } });
+      const r = (await db.query<{ state: string; payload: { questions: Array<{ id: string }> }; answer: { answers: Record<string, unknown> } }>(`select state, payload, answer from public.needs_you where id = $1::uuid`, [id])).rows[0]!;
+      expect([r.state, r.payload.questions.map((x) => x.id), Object.keys(r.answer.answers)]).toEqual(["superseded", ["g2"], ["g2"]]);
+    } finally {
+      await db.query(`update public.agent_jobs set task = 'Check chapter 6' where id = $1`, [JOB]);
+    }
+  });
+
   it("[K1.41] a log append lands on the version read; a stale one refuses the hand-in", async () => {
     const c = await ctx();
     files.set("private/coursewerk/LOG.jsonl", "{\"a\":1}\n");

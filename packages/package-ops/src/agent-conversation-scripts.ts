@@ -15,7 +15,7 @@
  */
 import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentGuide, type AgentCommand } from "./agent-commands";
-import { killScript, RELEASE_GUIDE, releaseScript } from "./agent-orchestrator";
+import { deadlineEnvLine, killScript, RELEASE_GUIDE, releaseScript } from "./agent-orchestrator";
 
 const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
@@ -228,11 +228,13 @@ export function relayConfig(user: string, job: string, o: { model: string; allow
 export function conversationLaunchScript(
   user: string,
   job: string,
-  opts: { model: string; release: { sha256: string; bytes: number } | null; cmds?: readonly AgentCommand[]; warmMinutes: number },
+  opts: { model: string; release: { sha256: string; bytes: number } | null; cmds?: readonly AgentCommand[]; warmMinutes: number; deadline?: string | null },
 ): string {
   checkUser(user);
   checkJob(job);
   checkModel(opts.model);
+  // When the conversation's job should be done (`ALEMBIC_JOB_DEADLINE`, its own limits less the margin): checked here.
+  const deadlineLine = deadlineEnvLine(opts.deadline);
   if (!Number.isFinite(opts.warmMinutes) || opts.warmMinutes <= 0 || opts.warmMinutes > 24 * 60) throw new Error("a warm limit between 0 and 24 hours");
   if (opts.release && (!/^[0-9a-f]{64}$/.test(opts.release.sha256) || !Number.isSafeInteger(opts.release.bytes) || opts.release.bytes <= 0)) {
     throw new Error("not a release");
@@ -259,7 +261,7 @@ ${asUser} mkdir -m 700 ${home}/conv ${dir} ${home}/tmp
 . /run/instabox/secrets/env
 # The job's secret arrives as the only line of stdin: never in a command (attack round 2, H1).
 IFS= read -r ALEMBIC_JOB_SECRET_VALUE
-printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
+printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n${deadlineLine}' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
 printf 'header = "x-alembic-sandbox: %s"\\nheader = "x-alembic-job: %s"\\nheader = "x-alembic-job-secret: %s"\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-curl'
 ${release ? releaseScript(release, job, dir, asUser) /* the course type's release as `assistant/` (agent-runtime §20), the job's own block */ : ""}
 unset ALEMBIC_JOB_SECRET_VALUE

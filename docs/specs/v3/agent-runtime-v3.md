@@ -855,3 +855,42 @@ over 2,000 is refused), at most 12 a minute and 500 per job. Stored as a `progre
 growing list ("Chapter 5 Gases: checked", …) under the running job (open) and the just-finished one (folded), with
 its 4-second refresh. Read as any event of the job is (members of the course; a conversation's, only its starter:
 the 0107 trigger and read policy). Claims OM.3–OM.7 (`docs/claims/one-meter.toml`).
+
+## 26. Scoped hand-ins and the job's deadline (owner 2026-12-03, for Coursewerk v1.3.0)
+
+**A chapter's hand-in replaces only that chapter's open questions.** Before, a hand-in's digest superseded every
+unanswered question of the asker's earlier digests (§22). A job started on one chapter (its request's
+`Scope: chapter <slug> (<title>)`, §25, read back with `taskScopeOf`) now replaces, in the asker's open digests, only
+the unanswered questions that are:
+- asked again in the new digest (the same question `id`), whatever they concern; or
+- about that chapter alone, or about no chapter (course-wide).
+
+A question's chapters come from its own course paths only: its `refs` and each grouped place's `ref`, each mapped to a
+chapter by the course type's layout (`chapterSlugOf`, the publisher's own: a unit document `concepts/<slug>.md`, a unit
+folder `study-guide/chapters/<slug>/…`). A path of no chapter (the course map, a site document, a figure in `assets/`,
+a private path) adds none; a question with no chapter is course-wide. A question that names any other chapter stays
+(other chapters' questions are never touched). Alembic reads no content: what a question is about is where it points.
+Pure rule: `packages/package-ops/src/digest-scope.ts` (`questionChapters`, `questionsReplaced`).
+
+A replaced question is taken out of its digest's `payload.questions` and listed in `payload.replaced`
+(`[{ id, by: <changesetId> }]`); answered questions always stay (a question answered while the hand-in arrives is
+never taken out: checked in the same statement). A digest left with no unanswered question is `superseded`, as before.
+A job on the whole course, or with no scope line (a typed request, a task without `scopes`), supersedes every open
+digest whole, as before. A conversation's questions are not Needs-you items (§6 of assistant-sessions-v3): unchanged.
+Tests: SQ-1–SQ-6 (`apps/web/src/lib/agent-endpoint.sql.test.ts`, `packages/package-ops/src/digest-scope.test.ts`).
+
+Known limit: a question re-worded under a new `id` about another chapter (e.g. a plan approval whose plan changed since)
+stays until a hand-in of that chapter or the whole course replaces it; the type package's apply step refuses an answer
+to a stale one on its own.
+
+**The job's deadline.** Every job's env file (`~/.alembic-env`, mode 600, sourced by `run.sh` before the harness, so
+every command of the job sees it) carries `ALEMBIC_JOB_DEADLINE=<ISO 8601 UTC, whole seconds>`: the job's recorded
+start (`agent_jobs.started_at`) plus its recorded limit (`agent_jobs.max_minutes`) **minus 3 minutes**
+(`JOB_DEADLINE_MARGIN_MINUTES`), counted by the database (`jobDeadline`). Why 3: the harness's own `timeout` is the
+limit counted from the launch (after the start), and the overdue stop is at limit + 5; three minutes leave a last
+hand-in (an export and `alembic handin`) room to finish before either. A type package's commands read it to stop in
+time (Coursewerk v1.3.0: `again: true`, finishing the check it is in). A **conversation** is told its own outer limit
+the same way: its start plus its warm limit and one turn (`conversationLimitsUnder`, as its relay's timeout and keys)
+minus 3 minutes; a turn's own 30-minute limit is not in the file (the file is written once, at warm-up). A rest that
+moves a job's start on only makes its real end later, so the deadline it was told stays safe. The value is checked
+against the one ISO form before it is written into the script (`deadlineEnvLine`). Tests: DL-1–DL-4, JT-5.

@@ -178,8 +178,31 @@ fi
 ${asUser} ln -s "$C" ${dir}/assistant`;
 }
 
-/** `cmds`: the commands this job is granted (agent-commands.ts; every one unless a grant selects fewer). */
-export function launchScript(user: string, job: string, maxMinutes: number, release: { sha256: string; bytes: number } | null = null, cmds: readonly AgentCommand[] = AGENT_COMMANDS): string {
+/**
+ * How long before its time limit a job is told to be done (owner 2026-12-03): `ALEMBIC_JOB_DEADLINE` is the job's start
+ * plus its recorded limit minus this. Three minutes leave room for a last hand-in before the harness's own timeout
+ * (the limit, counted from the launch, which is after the start) and well before the overdue stop (the limit + 5).
+ */
+export const JOB_DEADLINE_MARGIN_MINUTES = 3;
+/** The one form `ALEMBIC_JOB_DEADLINE` takes (ISO 8601, UTC, whole seconds): checked before it reaches a script. */
+export const JOB_DEADLINE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * The env file's deadline line (`export ALEMBIC_JOB_DEADLINE=…`, a type package's commands read it to stop in time),
+ * or nothing when none is given. Anything but the one ISO form is refused (it is written into a shell script).
+ */
+export function deadlineEnvLine(deadline: string | null | undefined): string {
+  if (deadline === null || deadline === undefined) return "";
+  if (!JOB_DEADLINE.test(deadline) || Number.isNaN(Date.parse(deadline))) throw new Error(`not a deadline: ${JSON.stringify(String(deadline).slice(0, 40))}`);
+  return `export ALEMBIC_JOB_DEADLINE=${deadline}\\n`;
+}
+
+/**
+ * `cmds`: the commands this job is granted (agent-commands.ts; every one unless a grant selects fewer). `deadline`:
+ * when the job should be done (`ALEMBIC_JOB_DEADLINE` in its env file; `JOB_DEADLINE_MARGIN_MINUTES`).
+ */
+export function launchScript(user: string, job: string, maxMinutes: number, release: { sha256: string; bytes: number } | null = null, cmds: readonly AgentCommand[] = AGENT_COMMANDS, deadline: string | null = null): string {
+  const deadlineLine = deadlineEnvLine(deadline);
   const home = `/home/${user}`;
   const dir = `${home}/jobs/${job}`;
   const asUser = `sudo -u ${user} -H`;
@@ -193,7 +216,7 @@ ${asUser} mkdir -m 700 ${home}/jobs ${dir} ${home}/tmp
 . /run/instabox/secrets/env
 # The job's secret arrives as the first line of stdin, the task after it: never in a command (attack round 2, H1).
 IFS= read -r ALEMBIC_JOB_SECRET_VALUE
-printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
+printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_SECRET=%s\\nexport ALEMBIC_HOST=%s\\n${deadlineLine}' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" "$ALEMBIC_HOST_URL" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-env'
 printf 'header = "x-alembic-sandbox: %s"\\nheader = "x-alembic-job: %s"\\nheader = "x-alembic-job-secret: %s"\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-curl'
 ${release ? releaseScript(release, job, dir, asUser) : ""}
 unset ALEMBIC_JOB_SECRET_VALUE
@@ -357,6 +380,22 @@ async function chargeMetered(c: OrchestratorConfig, aiJob: string): Promise<void
  */
 export const PLACEABLE_HERE = (a: string) => `(${a}.sandbox_ref is null or ${a}.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = ${a}.sandbox_ref and ob.retired_at is null))`;
 
+/**
+ * When a job should be done (`ALEMBIC_JOB_DEADLINE`): its recorded start plus `limitMinutes` (a task's own limit; a
+ * conversation's warm limit and one turn, under the longest single job) less `JOB_DEADLINE_MARGIN_MINUTES`, ISO 8601
+ * UTC to the second, from the database's clock. A start later moved on by a rest only makes the job's real end later,
+ * so the deadline it was told stays safe.
+ */
+export async function jobDeadline(sql: SqlClient, jobId: string, limitMinutes: number): Promise<string> {
+  const { rows } = await sql.query<{ d: string }>(
+    `select to_char((started_at + make_interval(secs => $2::double precision * 60)) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as d from public.agent_jobs where id = $1`,
+    [jobId, Math.max(0, limitMinutes - JOB_DEADLINE_MARGIN_MINUTES)],
+  );
+  const d = rows[0]?.d;
+  if (!d) throw new Error(`job ${jobId}: no start to count its deadline from`);
+  return d;
+}
+
 /** Claim and start one waiting job, if the sandbox has room. */
 async function startOne(c: OrchestratorConfig): Promise<string | null> {
   const { sql, sandbox } = c;
@@ -455,9 +494,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
       // come through the inbox), alive for the warm limit and one turn more.
       const careful = (await sql.query<{ careful: boolean }>(`select careful from public.agent_conversations where id = $1`, [conversation])).rows[0]?.careful === true;
       const L = conversationLimitsUnder(minutes);
-      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: L.warmMinutes + L.turnMinutes });
+      const deadline = await jobDeadline(sql, j.id, L.warmMinutes + L.turnMinutes);
+      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: L.warmMinutes + L.turnMinutes, deadline });
     } else {
-      script = launchScript(user, j.id, minutes, release, cmds);
+      script = launchScript(user, j.id, minutes, release, cmds, await jobDeadline(sql, j.id, minutes));
     }
     const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: conversation ? `${secret}\n` : `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);

@@ -271,6 +271,10 @@ describe("[AS.2] the conversation's life (§2.1) through the orchestrator", () =
     const launch = ran.filter((x) => x.includes("echo started")).at(-1)!;
     expect(launch).toContain(`/home/${courseUser(pkg)}/conv/${j["id"]}`);
     expect(launch).not.toMatch(/kill -INT|kill -2|SIGINT/);
+    // [DL-4] told its deadline from its own limits: the start + (warm limit + one turn) - 3 minutes (owner 2026-12-03).
+    const dl = /export ALEMBIC_JOB_DEADLINE=(\S+?Z)\\n/.exec(launch)?.[1];
+    const startedMs = Number((await db.query<{ e: string }>(`select extract(epoch from started_at)::text as e from public.agent_jobs where id = $1`, [j["id"]])).rows[0]!.e) * 1000;
+    expect(Date.parse(dl!)).toBe(Math.floor(startedMs / 1000) * 1000 + (30 + 30 - 3) * 60_000);
     expect(stdins.slice(before).at(-1)).toMatch(/^[A-Za-z0-9_-]{40,}\n$/); // the secret only: messages come through the inbox
     await inboxPoll(sql, await agentOf(s.conversationId), 0);
     expect((await conv(s.conversationId))["state"]).toBe("ready");

@@ -345,6 +345,13 @@ describe("the conversation's launch", () => {
     expect(() => launch({ release: { sha256: "a".repeat(64), bytes: 0 } })).toThrow();
     expect(() => harnessGroupKillScript("c0123; reboot")).toThrow();
   });
+
+  it("[DL-3] carries the conversation's deadline in its env file, as a job does; a malformed one is refused", () => {
+    const D = "2026-12-03T17:57:00Z";
+    expect(launch({ deadline: D })).toContain(`export ALEMBIC_HOST=%s\\nexport ALEMBIC_JOB_DEADLINE=${D}\\n'`);
+    expect(launch()).not.toContain("ALEMBIC_JOB_DEADLINE");
+    expect(() => launch({ deadline: "tomorrow; reboot" })).toThrow(/deadline/);
+  });
 });
 
 describe("the harness's process group kill", () => {
