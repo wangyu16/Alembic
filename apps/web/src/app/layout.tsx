@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Source_Serif_4 } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
 import { HideInStudio } from "@/components/hide-in-studio";
@@ -10,22 +10,36 @@ import { OFFLINE_SHELL_HEADER } from "@/lib/csp";
 import { OfflineGate } from "@/components/offline-gate";
 import { AppHelpers } from "@/components/app-helpers";
 
-const geistSans = Geist({
+// The site's fonts are part of the build (owner, 2026-12-03): no network fetch at build time. Files and SIL OFL
+// licences are in ./fonts. They are the files Google Fonts served before (google/fonts `ofl/geist`, `ofl/geistmono`,
+// `ofl/sourceserif4`, same font versions), so pages look the same. Pages name them only through the CSS variables
+// (next/font/local names each family after its constant here).
+// Geist and Geist Mono: the variable fonts (weights 100-900), whole character set, woff2.
+// Source Serif 4: optical size fixed at 14 (as Google serves it) and weight limited to 400-600, cut to Google's
+// latin + latin-ext ranges (fontTools: `varLib.instancer SourceSerif4[opsz,wght].ttf opsz=14 wght=400:600`, then
+// `pyftsubset --unicodes=<latin,latin-ext,U+0300-0301,U+0303,U+0309,U+0323> --layout-features='*' --flavor=woff2`).
+const geistSans = localFont({
+  src: "./fonts/Geist-Variable.woff2",
+  weight: "100 900",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/GeistMono-Variable.woff2",
+  weight: "100 900",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
 });
 
 // Serif display, pairing with Geist on a contrast axis; nods to the
 // dark-elegant rendered theme (which uses Source Serif 4 for body).
-const serif = Source_Serif_4({
+// Two faces (400, 600) on the one variable file, as before: other weights resolve to these two.
+const sourceSerif4 = localFont({
+  src: [
+    { path: "./fonts/SourceSerif4-Variable-latin.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/SourceSerif4-Variable-latin.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-serif",
-  subsets: ["latin"],
-  weight: ["400", "600"],
+  adjustFontFallback: "Times New Roman",
 });
 
 export const metadata: Metadata = {
@@ -65,7 +79,7 @@ export default async function RootLayout({
     <html
       lang="en"
       data-theme={theme}
-      className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${sourceSerif4.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         <OfflineGate />

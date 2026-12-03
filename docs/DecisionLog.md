@@ -6,6 +6,18 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-03 — The web build carries its own fonts
+
+Owner decision: the build fetches nothing from the network for fonts (deploy builds failed intermittently when Google
+Fonts could not be reached). `apps/web/src/app/layout.tsx` uses `next/font/local` with the files and their SIL OFL
+licences committed in `apps/web/src/app/fonts/`: Geist and Geist Mono (google/fonts `ofl/geist`, `ofl/geistmono`, the
+same versions Google served, 1.800 / 1.701) and Source Serif 4 (`ofl/sourceserif4`, optical size fixed at 14 and
+weight cut to 400–600 as Google serves it, latin + latin-ext). Same CSS variables, weights and `display: swap`; pages
+render pixel-identical. The `geist` npm package was not used: its fonts are a newer version (1.900) than the site
+showed. The document-page CSP keeps `fonts.googleapis.com` / `fonts.gstatic.com`: the editors' preview themes
+(renderer theme CSS, orz-paged, reveal.js themes) still load Google fonts in the browser; only the site's own
+fonts moved.
+
 ## 2026-12-01 — The job time limit is the operator's; a job's credits are the meter's; task scopes; progress lines
 
 Owner decisions the same day. (1) The fixed 30-minute kill becomes **Longest single assistant job** on Admin → Credit
