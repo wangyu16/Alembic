@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.6",
+      "version": "1.0.0-dev.7",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -309,7 +309,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "id": "quick-check",
           "title": "Quick check (publishable now)",
           "summary": "Checks one chapter, or the whole course chapter by chapter, so it can go to students now: copyright to settle, files in order, a quick read for obvious slips. Nothing stops you publishing.",
-          "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). The request's Scope line says what to check: \"Scope: chapter <slug> (<title>)\" is that one chapter; \"Scope: the whole course\", or no Scope line, is the whole course. This is the light check level for this job; it changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md, but skip coursewerk.mjs status in step 2: the quick check says what it finds. Then, in this order:\n1. Index (inside the one units session the job steps describe).\n2. Fix what is yours and mechanical: study-guide sections without block ids (node assistant/scripts/block_ids.mjs --root work --mint) and a stale ATTRIBUTION.md (node assistant/scripts/generate_attribution.mjs --root work). For one chapter, also in that chapter: slides whose formulas differ from their study-guide blocks (recopy them), placeholder or starter text you wrote. Change no sentence's meaning.\n3. Check. One chapter: node assistant/scripts/quick_check.mjs --root work --chapter <slug>. The whole course: node assistant/scripts/quick_check.mjs --root work --course; it skips every chapter already checked and unchanged since, checks the others one by one, says each one as it is done, then checks what concerns the whole course and writes the report. If it stops before the end (complete: false), run it again only when its output says again: true; otherwise do not start it again in this job: what it checked is kept, and the next quick check continues from there.\n4. Finish as the job steps say (the export hands the copyright items and the quick read's notes to the instructor as questions).\n\nIn your last message, start with the headline the quick check printed, then what you fixed, the copyright items waiting for the instructor, and, for the whole course, how many chapters were checked and how many are left. Never run a command in the background, and never end your turn while one is running.",
+          "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). This is the light check level for this job; it changes no course setting and approves nothing.\n\nThe whole job is ONE command. It does every step by itself: it gets the course, records the instructor's answers, makes the mechanical fixes that are yours, checks, saves the work, hands the questions to Needs you, and tells the person each step as it goes. Run it in the foreground and wait for it (it may take up to 20 minutes), with the request's Scope line:\n- \"Scope: chapter <slug> (<title>)\": node assistant/scripts/quick_check_job.mjs --scope chapter <slug>\n- \"Scope: the whole course\", or no Scope line: node assistant/scripts/quick_check_job.mjs --scope course\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. If its output says \"again\": true, run the same command once more; otherwise never run it a second time.\n\nThen write your last message from its output alone: a few plain sentences for the instructor, starting with its headline; then what it found (copyright items and notes, now waiting in Needs you), what it fixed, and, for the whole course, how many chapters were checked and how many are left. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files, scripts or codes.",
           "scopes": [
             "chapter",
             "course"
@@ -318,9 +318,13 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
         {
           "id": "thorough-check",
           "title": "Thorough check",
-          "summary": "Checks every fact against its sources, reviews the text blind and checks the plans' approvals: the full verification. It takes longer than the quick check.",
-          "instruction": "The instructor started this from Alembic: \"Thorough check\", with the Coursewerk release in assistant/ (assistant/VERSION). Run the thorough check level for this job (gate.mjs --level thorough); starting this changes no course setting and approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md, and work as assistant/PROCEDURE.md's work loop says: index, run the gate at the thorough level, run the verification tools on what it routes to you (verify.mjs semi, absolutes, knowledge, alignment, and condense for slides that cite their study-guide blocks), fix what is yours, and run the gate again until a run raises nothing new for you. Then write the report: node assistant/scripts/gate.mjs --root work --level thorough --report, and finish as the job steps say.\n\nIn your last message, start with the report's headline (private/coursewerk/checks/LATEST.md), then what you verified and fixed, what still blocks each chapter, and what waits for the instructor. Never run a command in the background, and never end your turn while one is running.",
-          "who": "lead"
+          "summary": "Checks one chapter, or the whole course chapter by chapter: facts against their sources, a blind review of the text, the plans' approvals. It builds on the quick check and takes longer.",
+          "instruction": "The instructor started this from Alembic: \"Thorough check\", with the Coursewerk release in assistant/ (assistant/VERSION). This is the thorough check level for this job; it changes no course setting and approves nothing.\n\nThe whole job is ONE command. It does every step by itself: it gets the course, records the instructor's answers, reuses what the quick check already found that is still valid, sends only what each chapter still owes to the blind reviewer (re-verification, absolute statements, the blind review, links to the plan and framing), skips chapters checked thoroughly and unchanged since, runs every check at the thorough level, saves the work, hands the questions to Needs you, and tells the person each step as it goes. Run it in the foreground and wait for it (it may take up to 20 minutes), with the request's Scope line:\n- \"Scope: chapter <slug> (<title>)\": node assistant/scripts/thorough_check_job.mjs --scope chapter <slug>\n- \"Scope: the whole course\", or no Scope line: node assistant/scripts/thorough_check_job.mjs --scope course\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. If its output says \"again\": true, run the same command once more; otherwise never run it a second time.\n\nThen write your last message from its output alone: a few plain sentences for the instructor, starting with its headline; then what still holds the chapter or the course (facts still needing evidence, passages to re-verify, a plan to approve), what waits in Needs you, and, for the whole course, how many chapters were checked and how many are left. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files, scripts or codes.",
+          "who": "lead",
+          "scopes": [
+            "chapter",
+            "course"
+          ]
         }
       ]
     },
@@ -344,11 +348,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.2.0",
-      "commit": "c3ff0d8",
-      "version": "1.0.0-dev.6",
-      "copiedAt": "2026-12-02T13:43:36.788Z",
-      "checksum": "adaa62eb51a116143d912414c57e6c4c67a487c2154b5d1af1875bf1eed5e3db"
+      "tag": "v1.3.0",
+      "commit": "e1db43d",
+      "version": "1.0.0-dev.7",
+      "copiedAt": "2026-12-03T14:03:04.678Z",
+      "checksum": "8e8986ade99c0069aefefa51a9426435354bb4974ef729068a4575bb0711255f"
     }
   }
 };

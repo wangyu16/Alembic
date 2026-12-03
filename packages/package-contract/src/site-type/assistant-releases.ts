@@ -17,9 +17,9 @@ export const ASSISTANT_RELEASES: Readonly<Record<string, AssistantRelease>> = {
   // questions in the instructor's words and one-click answers (the hand-in adds `digest.remaining`, additive) and every
   // answer of a digest recorded (v1.0.5's apply kept only the first of each digest). Never below v1.0.5 (compact records).
   "oer-course@1": {
-    version: "coursewerk-1.2.0",
-    sha256: "a48ea850d6a277f14a20d728c523e5b2d990d77c128ebf8e25ffc615003849d5",
-    bytes: 9218183,
+    version: "coursewerk-1.3.0",
+    sha256: "0172be41ff184a7363226dccbff52717579794edb88542dfb40115678f4dce47",
+    bytes: 9242556,
   },
 };
 
