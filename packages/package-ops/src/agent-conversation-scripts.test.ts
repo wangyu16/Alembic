@@ -131,7 +131,7 @@ describe("the harness's argv", () => {
   });
 
   it("refuses a model outside ASSISTANT_MODELS", () => {
-    for (const bad of ["claude-opus-5-5", "sonnet", "", `${ASSISTANT_MODEL} `, "claude-haiku-5-5 --dangerously-skip-permissions"]) {
+    for (const bad of ["claude-opus-5", "sonnet", "", `${ASSISTANT_MODEL} `, "claude-haiku-5-5 --dangerously-skip-permissions"]) {
       expect(() => harnessArgv({ model: bad, allowedTools: TOOLS })).toThrow(/model/);
       expect(() => setModelLine("m1", bad)).toThrow(/model/);
       expect(() => conversationLaunchScript(USER, JOB, { model: bad, release: null, warmMinutes: 120 })).toThrow(/model/);
