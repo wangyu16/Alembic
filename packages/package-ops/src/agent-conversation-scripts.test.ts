@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
+import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { agentAllowedTools, agentCommandsFor, AGENT_COMMANDS } from "./agent-commands";
 import { launchScript } from "./agent-orchestrator";
 import {
@@ -169,7 +169,7 @@ describe("the harness's environment", () => {
   });
 
   it("names the models from ai-assist", () => {
-    expect(harnessEnv(ASSISTANT_STRONG_MODEL)).toMatchObject({ ANTHROPIC_MODEL: ASSISTANT_STRONG_MODEL, ANTHROPIC_SMALL_FAST_MODEL: ASSISTANT_MODEL });
+    expect(harnessEnv(ASSISTANT_STRONG_MODEL)).toMatchObject({ ANTHROPIC_MODEL: ASSISTANT_STRONG_MODEL, ANTHROPIC_SMALL_FAST_MODEL: ASSISTANT_FAST_MODEL });
     expect(() => harnessEnv("gpt-5")).toThrow();
   });
 });

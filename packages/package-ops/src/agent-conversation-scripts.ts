@@ -13,7 +13,7 @@
  * course user controls, everything in the home is written as the user, secrets arrive on stdin and live only in
  * mode-600 files (never a command line, never `relay.json`), and the home is fresh. Stop is never a signal.
  */
-import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS } from "@alembic/ai-assist";
+import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODELS } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentGuide, type AgentCommand } from "./agent-commands";
 import { deadlineEnvLine, killScript, RELEASE_GUIDE, releaseScript } from "./agent-orchestrator";
 
@@ -125,7 +125,7 @@ export const HARNESS_ENV_UNSET: readonly string[] = Object.freeze(["BASH_ENV", "
 /** The quiet environment plus the models (named in `@alembic/ai-assist`): the conversation's model, the small one for side calls. */
 export function harnessEnv(model: string): Record<string, string> {
   checkModel(model);
-  return { ...HARNESS_ENV, ANTHROPIC_MODEL: model, ANTHROPIC_SMALL_FAST_MODEL: ASSISTANT_MODEL };
+  return { ...HARNESS_ENV, ANTHROPIC_MODEL: model, ANTHROPIC_SMALL_FAST_MODEL: ASSISTANT_FAST_MODEL };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

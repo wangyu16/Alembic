@@ -10,7 +10,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { assistantReleaseFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, type FetchLimits } from "@alembic/package-contract";
-import { ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
+import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentCommandsFor, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
 import { SYNC_SCRIPT } from "./agent-sync";
 import { mintGatewayKey } from "./gateway-keys";
@@ -237,7 +237,7 @@ export ANTHROPIC_CUSTOM_HEADERS="x-alembic-sandbox: $ALEMBIC_SANDBOX
 x-alembic-job: $ALEMBIC_JOB
 x-alembic-job-secret: $ALEMBIC_JOB_SECRET"
 # Models (owner, 2026-11-02; named in packages/ai-assist): the default; the strong one allowed when a task needs it (\`--model ${ASSISTANT_STRONG_MODEL}\`).
-export ANTHROPIC_MODEL=${ASSISTANT_MODEL} ANTHROPIC_SMALL_FAST_MODEL=${ASSISTANT_MODEL} CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000
+export ANTHROPIC_MODEL=${ASSISTANT_MODEL} ANTHROPIC_SMALL_FAST_MODEL=${ASSISTANT_FAST_MODEL} CLAUDE_CODE_MAX_OUTPUT_TOKENS=8000
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
 # A type package's tools may run for minutes (a full check of a large course): let one command run up to 20 minutes,
 # inside the job's own limit, instead of Claude Code's 2-minute default (found live: a job ended with its hand-back

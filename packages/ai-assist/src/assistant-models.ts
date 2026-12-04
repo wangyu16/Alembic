@@ -1,12 +1,15 @@
 /**
- * The course assistant's models (agent-runtime §17; owner, 2026-11-02: Haiku 5.5 by default, Sonnet 5.5 allowed when a
- * task needs it). The one place that names them (CLAUDE.md rule 6): the orchestrator's harness settings and the
- * worker's gateway-key allowance read them from here. Pure.
+ * The course assistant's models (agent-runtime §17). The one place that names them (CLAUDE.md rule 6): the
+ * orchestrator's harness settings and the worker's gateway-key allowance read them from here. Pure.
+ * Owner 2026-12-04: Sonnet 5.5 by default (was Haiku 5.5, owner 2026-11-02) — every job, conversation and Coursewerk
+ * check runs on it; Haiku 5.5 stays the harness's small fast model (its own background calls: titles, summaries).
  */
-export const ASSISTANT_MODEL = "claude-haiku-5-5";
+export const ASSISTANT_MODEL = "claude-sonnet-5-5";
 export const ASSISTANT_STRONG_MODEL = "claude-sonnet-5-5";
+/** The harness's small fast model (`ANTHROPIC_SMALL_FAST_MODEL`). */
+export const ASSISTANT_FAST_MODEL = "claude-haiku-5-5";
 /** The models a job's gateway key allows. */
-export const ASSISTANT_MODELS: readonly string[] = [ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL];
+export const ASSISTANT_MODELS: readonly string[] = [...new Set([ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL, ASSISTANT_FAST_MODEL])];
 
 /**
  * The course assistant's harness, pinned (assistant-sessions-v3 §7 "Harness version", §14.3 G-3). Claude Code 2.1.288
