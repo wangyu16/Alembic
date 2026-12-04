@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.7",
+      "version": "1.0.0-dev.8",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -26,7 +26,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "starter": "starters/concept-map.md",
           "group": "plan",
           "edits": "keep-both",
-          "website": false
+          "website": false,
+          "look": "plain"
         },
         {
           "id": "study-guide",
@@ -59,7 +60,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "starter": "starters/assessment-guide.md",
           "group": "plan",
           "edits": "keep-both",
-          "website": false
+          "website": false,
+          "look": "plain"
         },
         {
           "id": "practice",
@@ -80,7 +82,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "group": "course",
           "edits": "keep-both",
           "starter": "starters/course-map.md",
-          "website": false
+          "website": false,
+          "look": "plain"
         },
         {
           "id": "readme",
@@ -92,7 +95,8 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "who": "lead",
           "required": true,
           "starter": "starters/README.md",
-          "edits": "blocks"
+          "edits": "blocks",
+          "look": "plain"
         }
       ],
       "unitFolders": [
@@ -348,11 +352,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.3.0",
-      "commit": "e1db43d",
-      "version": "1.0.0-dev.7",
-      "copiedAt": "2026-12-03T14:03:04.678Z",
-      "checksum": "8e8986ade99c0069aefefa51a9426435354bb4974ef729068a4575bb0711255f"
+      "tag": "v1.3.2",
+      "commit": "f0d7669",
+      "version": "1.0.0-dev.8",
+      "copiedAt": "2026-12-04T23:04:17.004Z",
+      "checksum": "325f0acac8347c2f7c35f5b4c9a0d4d05d7306da7083d2a3f7d75361b66c4c98"
     }
   }
 };

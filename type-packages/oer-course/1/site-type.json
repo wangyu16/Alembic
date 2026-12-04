@@ -1,13 +1,13 @@
 {
   "schema": "alembic.site-type/1",
   "type": "oer-course",
-  "version": "1.0.0-dev.7",
+  "version": "1.0.0-dev.8",
   "names": { "site": "course", "unit": "chapter", "units": "chapters" },
   "units": { "first": "Introduction" },
   "documents": [
     { "id": "concept-map", "scope": "unit", "label": "Concept map",
       "path": "concepts/{unit}.md", "format": "md", "required": true,
-      "starter": "starters/concept-map.md", "group": "plan", "edits": "keep-both", "website": false },
+      "starter": "starters/concept-map.md", "group": "plan", "edits": "keep-both", "website": false, "look": "plain" },
     { "id": "study-guide", "scope": "unit", "label": "Study guide",
       "path": "study-guide/{unit}.md", "format": "md", "required": true,
       "starter": "starters/study-guide.md", "group": "material", "edits": "sections" },
@@ -16,16 +16,16 @@
       "starter": "starters/slides.slides.md", "group": "material", "edits": "blocks" },
     { "id": "assessment-guide", "scope": "unit", "label": "Assessment guide",
       "path": "assessment-support/{unit}.md", "format": "md", "required": true,
-      "starter": "starters/assessment-guide.md", "group": "plan", "edits": "keep-both", "website": false },
+      "starter": "starters/assessment-guide.md", "group": "plan", "edits": "keep-both", "website": false, "look": "plain" },
     { "id": "practice", "scope": "unit", "label": "Practice questions",
       "path": "practice/{unit}.md", "format": "md",
       "starter": "starters/practice.md", "group": "material", "edits": "sections" },
     { "id": "course-map", "scope": "site", "label": "Course map",
       "path": "concepts/course.md", "format": "md", "group": "course", "edits": "keep-both",
-      "starter": "starters/course-map.md", "website": false },
+      "starter": "starters/course-map.md", "website": false, "look": "plain" },
     { "id": "readme", "scope": "site", "label": "About this course",
       "path": "README.md", "format": "md", "group": "course", "who": "lead",
-      "required": true, "starter": "starters/README.md", "edits": "blocks" }
+      "required": true, "starter": "starters/README.md", "edits": "blocks", "look": "plain" }
   ],
   "unitFolders": [
     { "path": "study-guide/chapters/{unit}/", "group": "material", "edits": "sections" },
