@@ -42,6 +42,7 @@ import { ChapterList, type ChapterRow } from "./chapter-list";
 import { FrontPagePanel } from "./front-page-panel";
 import { chapterKinds, frontPageChoice } from "@alembic/package-ops/front-page";
 import { FRONT_PAGE_AFTER_PUBLISH, frontPageOutcomeLine } from "@/lib/front-page-outcome";
+import { stopwatch } from "@/lib/slow-log";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,7 @@ const ROLE_LINE: Record<string, string> = {
 
 /** A v3 course's home: its chapters and their documents, straight from the working repo (RC.14). */
 async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string; c?: string }> }) {
+  const sw = stopwatch("course home");
   const { packageId } = await params;
   const { m: message, lo: leftOutDetails, o: openOptions, c: openChapters } = await searchParams;
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
@@ -63,6 +65,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   } = await supabase.auth.getUser();
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/course`)}`);
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  sw.mark("role");
   if (!role) redirect("/workspace");
   const { data: course } = await supabase.from("packages").select("title").eq("id", packageId).maybeSingle();
   const admin = createServiceClient();
@@ -75,8 +78,10 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // Right after a change lands GitHub may still report the head before it: read the worker's newer one (freshHead).
   const cr = await courseRepo(packageId);
   const head = cr ? await freshHead(packageId, cr) : (await c.client.getBranchHead(coords)).commitSha;
+  sw.mark("head");
   // Every file with its id and size (the Private tab lists the private files' sizes): one listing, as before.
   const tree = (await c.client.listTreeEntries(coords, head)).entries.filter((e) => e.type === "blob");
+  sw.mark("tree");
   const paths = tree.map((e) => e.path);
   const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p)); // e.g. the template's private/README.md (contract v3 §12.1)
   let chapters: Array<{ slug: string; title: string; mode?: string }> = [];
@@ -105,6 +110,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     supabase.from("publish_runs").select("status, results").eq("package_id", packageId).in("status", ["committed", "site-built", "site-failed"]).order("committed_at", { ascending: false }).limit(1),
     supabase.from("publish_requests").select("finished_at").eq("package_id", packageId).eq("status", "done").order("created_at", { ascending: false }).limit(1),
   ]);
+  sw.mark("runs");
   const siteState = siteView(runRows?.[0] as { status: string; results: unknown } | undefined);
   const lastPublished = (reqRows?.[0] as { finished_at: string | null } | undefined)?.finished_at ?? null;
   const mayAddChapters = can(role as Role, "edit.course-files");
@@ -124,6 +130,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const partOf = new Map(known ? chapterParts(profileFor(settings)).map((x) => [x.label, x.part]) : []);
   const onWebsite = (p: string) => (def ? isOnWebsite(p, def) : true);
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
+  sw.mark("snapshots");
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
   // The course-website add-on's pages are shown in their own panel, not among the course-wide files.
   const termDocs = site.current ? docs.filter((d) => d.startsWith(termFolder(site.current!))).sort() : [];
@@ -137,6 +144,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const notStarted = cr && draftPages.length
     ? await untouchedStarters(cr.client, { owner: cr.owner, repo: cr.name }, settings, await blobsAt(cr.client, { owner: cr.owner, repo: cr.name }, head), draftPages).catch((e) => { if (githubBusy(e)) throw e; return new Set<string>(); })
     : new Set<string>();
+  sw.mark("starters");
   const missingStarters = (addonDef(COURSE_WEBSITE)?.starters ?? []).filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
   // The course's theme per kind of page (owner 2026-11-26): the kinds are its type's, the themes the installed editors'.
   const themeKinds: ThemeKind[] = mayAddChapters && def ? await (async () => {
@@ -174,6 +182,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       .in("payload->op->>op", ["removeChapter", "restoreChapter"]).order("finished_at", { ascending: false }).limit(100),
     supabase.from("published_files").select("path").eq("package_id", packageId),
   ]) : null;
+  sw.mark("chapterOps");
   const chapterOutcome = chapterOutcomeLine((chapterOps?.[0].data ?? null) as Parameters<typeof chapterOutcomeLine>[0]);
   const chaptersBusy = mayAddChapters && (chapterOps
     ? ((chapterOps[1].data ?? []) as Array<{ payload: { op?: { op?: string } } | null }>).some((r) => CHAPTER_OPS.has(r.payload?.op?.op ?? ""))
@@ -233,6 +242,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const deletedFiles = [...new Map(ledger.filter((r) => !inTree.has(r.path) && Date.parse(r.at) < recentCut).map((r) => [r.path, r])).values()]
     .slice(0, 30).map((r) => ({ name: r.path.split("/").pop()!, history: historyHref(r.path) }));
   const privateLimit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
+  sw.mark("privateLimit");
   const list = (items: Array<{ label: string; path: string }>) => (
     <ul className="mt-3 flex flex-wrap gap-1.5 text-sm">
       {/* 44 px to tap on a touch screen (the Private tab's controls beside them are too). */}
@@ -347,6 +357,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
     ),
   } : null;
 
+  sw.done();
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <p className="studio-hide text-sm text-muted"><Link href="/workspace">← Your courses</Link></p>

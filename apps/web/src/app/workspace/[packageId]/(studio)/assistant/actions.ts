@@ -10,6 +10,7 @@ import { normalizePath } from "@alembic/package-contract";
 import { pageName } from "@/lib/page-name";
 import { queueAssistantJob } from "@/lib/assistant-jobs";
 import { chapterTitles } from "@/lib/chapter-titles";
+import { stopwatch } from "@/lib/slow-log";
 
 const back = (packageId: string, m?: string, from?: string | null) => {
   const q = new URLSearchParams();
@@ -60,23 +61,28 @@ const queueJob = queueAssistantJob;
  * instruction, under the same one ceiling as any request (a task's own `size`, if it names one, is never read). The update task also answers the course's update offer.
  */
 export async function startTaskAction(formData: FormData): Promise<void> {
+  const sw = stopwatch("start task");
   const packageId = String(formData.get("packageId") ?? "");
   const from = String(formData.get("from") ?? "") || null;
   const { user, role, ok } = await editor(packageId);
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
   // The course's own type's tasks (a type this Alembic doesn't carry has none here).
   const def = await courseDefinition(packageId);
+  sw.mark("definition");
   const task = def ? tasksFor(role, def).find((t) => t.id === formData.get("task")) : undefined;
   if (!task) return back(packageId, "That task isn't available to you in this course.", from);
   // Where it runs (owner 2026-12-01): one of the task's scopes; a chapter must be one of the course's own.
   const scope = await taskScopeFrom(packageId, taskScopes(task), formData);
+  sw.mark("scope");
   if (typeof scope === "string") return back(packageId, scope, from);
   // The job records which task it is (agent_jobs.task_id/task_source), so it is named by the task, not by its text.
   const refused = await queueJob(packageId, user.id, taskRequest(task, scope), typeTaskIdentity(task));
+  sw.mark("queued");
   if (refused) return back(packageId, refused, from);
   // The update's offer stays until the course records the release (it then goes by itself); while the job waits or
   // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).
   revalidatePath(`/workspace/${packageId}/assistant`);
+  sw.done();
   back(packageId, undefined, from);
 }
 

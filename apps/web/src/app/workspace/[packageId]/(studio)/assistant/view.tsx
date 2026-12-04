@@ -1,4 +1,5 @@
 import { ReportText } from "@/components/report-text";
+import { stopwatch } from "@/lib/slow-log";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { assistantReleaseFor, can, jobTaskTitle, siteTypeKeyOf, SITE_TYPES, taskScopeOf, tasksFor, type Role, type SiteType } from "@alembic/package-contract";
@@ -30,11 +31,13 @@ const STATUS: Record<string, string> = {
  * studio's side panel (`panel`), where it also knows the page it was called from (`from`) for its scope.
  */
 export async function AssistantView({ packageId, message, panel = false, from = null }: { packageId: string; message?: string | undefined; panel?: boolean; from?: string | null }) {
+  const sw = stopwatch("assistant panel");
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect(`/signin?next=${encodeURIComponent(`/workspace/${packageId}/assistant`)}`);
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
+  sw.mark("role");
   if (!role) redirect("/workspace");
   const mayAsk = can(role as Role, "agent.talk");
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
@@ -42,9 +45,11 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at, max_minutes").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
+  sw.mark("jobs");
   const jobs = (jobRows ?? []) as Job[];
   // The course on its owner's computer (design §7.5 b): nothing can be asked; a request would be refused, never queued.
   const out = await openHandout(packageId).catch(() => null);
+  sw.mark("handout");
   const live = jobs.find((j) => j.status === "starting" || j.status === "running" || (j.status === "cancelled" && !j.ended_at));
   // A request that finished in the last 15 minutes shows first, with its report (the panel would otherwise reset to
   // an empty form and leave the answer below, out of sight).
@@ -61,6 +66,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const lines = progressLines(lineRows ?? []);
   // What each job has used, from the meter (owner 2026-12-01: the shown figure is the metered one, however it ended).
   const metered = await meteredCredits(packageId, jobs.map((j) => j.id)).catch(() => new Map<string, number>());
+  sw.mark("metered");
   const creditsOf = (j: Job) => jobCreditsText(j, metered.get(j.id));
   let balance = 0;
   if (account) {
@@ -70,6 +76,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   }
   // The most a job may use now (one ceiling, or the free credit when lower), said the same way everywhere.
   const credit = await jobCreditFor(supabase, user.id, balance);
+  sw.mark("credit");
   const { data: changeRows } = jobs.length
     ? await supabase.from("agent_changesets").select("job_id, status, queue_row_id").in("job_id", jobs.map((j) => j.id))
     : { data: [] as ChangeRow[] };
@@ -105,6 +112,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const shortcuts = def ? tasksFor(role as Role, def).filter((t) => !t.offer || stale) : [];
   // The course's chapters, for a task that may run on one; from a chapter's page, that chapter is picked already.
   const chapters = shortcuts.some((t) => t.scopes?.includes("chapter")) ? await chapterTitles(packageId) : [];
+  sw.mark("chapters");
   const here = chapterOfPage(from, chapters, course as { type?: unknown } | null);
   // A job waits its turn when the assistant is busy with another course's work (round U, 5).
   // Waiting = the assistant is busy with another course's job right now (one runs at a time).
@@ -114,6 +122,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     if (sql) waiting = Number((await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where status = 'running' and package_id <> $1`, [packageId])).rows[0]?.n ?? 0) > 0;
   }
 
+  sw.done();
   return (
     <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
       <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
