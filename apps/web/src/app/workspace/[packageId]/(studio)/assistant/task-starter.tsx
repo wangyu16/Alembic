@@ -14,8 +14,10 @@ export type StarterTask = { id: string; title: string; summary: string; scopes: 
 export type StarterChapter = { slug: string; title: string };
 
 
-export function TaskStarter({ packageId, from, task, chapters, here, unit, short }: {
-  packageId: string; from: string | null; task: StarterTask; chapters: readonly StarterChapter[]; here: string | null;
+export function TaskStarter({ packageId, from, task, chapters, here, unit, short, panel = false }: {
+  packageId: string; from: string | null;
+  /** In the studio's side panel: the action refreshes the screen instead of redirecting. */
+  panel?: boolean; task: StarterTask; chapters: readonly StarterChapter[]; here: string | null;
   /** The course type's word for a chapter ("chapter"), lower case. */
   unit: string; short: boolean;
 }) {
@@ -37,6 +39,7 @@ export function TaskStarter({ packageId, from, task, chapters, here, unit, short
       <input type="hidden" name="scope" value={scope} />
       {scope === "chapter" ? <input type="hidden" name="chapter" value={chapter} /> : null}
       {from ? <input type="hidden" name="from" value={from} /> : null}
+      {panel ? <input type="hidden" name="panel" value="1" /> : null}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-medium">{task.title}</p>

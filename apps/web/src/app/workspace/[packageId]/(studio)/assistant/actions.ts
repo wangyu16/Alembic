@@ -12,6 +12,17 @@ import { queueAssistantJob } from "@/lib/assistant-jobs";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { stopwatch } from "@/lib/slow-log";
 
+/**
+ * Done from the studio's side panel (`panel=1` in the form; owner 2026-12-04): refresh what is on screen instead of
+ * redirecting. A redirect from the panel went to the assistant page, which redirected again to the page under the panel,
+ * and the browser kept the button busy about a minute after the server had answered in 3.5 s. True when it handled it.
+ */
+function stayInPanel(packageId: string, formData: FormData): boolean {
+  if (formData.get("panel") !== "1") return false;
+  revalidatePath(`/workspace/${packageId}`, "layout");
+  return true;
+}
+
 const back = (packageId: string, m?: string, from?: string | null) => {
   const q = new URLSearchParams();
   if (m) q.set("m", m);
@@ -50,6 +61,7 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
   const refused = await queueJob(packageId, user.id, scoped);
   if (refused) return back(packageId, refused);
   revalidatePath(`/workspace/${packageId}/assistant`);
+  if (stayInPanel(packageId, formData)) return;
   back(packageId, undefined, String(formData.get("from") ?? "") || null);
 }
 
@@ -83,6 +95,7 @@ export async function startTaskAction(formData: FormData): Promise<void> {
   // runs, Needs you says so. Stopping it before it runs leaves the offer as it was (round U, 2).
   revalidatePath(`/workspace/${packageId}/assistant`);
   sw.done();
+  if (stayInPanel(packageId, formData)) return;
   back(packageId, undefined, from);
 }
 
@@ -115,5 +128,7 @@ export async function stopAssistantAction(formData: FormData): Promise<void> {
   // A running job: refused from now on by every endpoint; the orchestrator ends its process and settles its credit.
   await sql.query(`update public.agent_jobs set status = 'cancelled', summary = 'Stopped by a person.' where package_id = $1 and status = 'running'`, [packageId]);
   revalidatePath(`/workspace/${packageId}/assistant`);
+  // In the panel the job's own line says it was stopped (its summary), so no message is lost.
+  if (stayInPanel(packageId, formData)) return;
   back(packageId, ran ? "Stopped. What it already handed in stays; nothing else will be changed." : "Stopped before it started: nothing was changed and nothing was spent.");
 }

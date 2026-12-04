@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+const revalidated: unknown[][] = [];
+vi.mock("next/cache", () => ({ revalidatePath: (...a: unknown[]) => { revalidated.push(a); } }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`redirect ${decodeURIComponent(to.replace(/\+/g, " "))}`); } }));
 const fake = {
   rpc: async () => ({ data: "owner" }),
@@ -78,5 +79,26 @@ describe("[TS-2] a ready-made task on a chapter or the whole course (owner 2026-
   it("[OM.5] [TS-2d] a task without scopes gets the request it always got", async () => {
     await expect(startTaskAction(form({ task: "plain" }))).rejects.toThrow(/redirect/);
     expect(queued[0]![2]).toBe("Task from the course type: Plain.\n\nDo it.");
+  });
+});
+
+describe("[PN-1] from the side panel the screen refreshes, nothing redirects (owner 2026-12-04)", () => {
+  beforeEach(async () => {
+    revalidated.length = 0;
+    const { siteType, DEFAULT_SITE_TYPE } = await import("@alembic/package-contract");
+    defOverride = { ...siteType(DEFAULT_SITE_TYPE).definition, tasks: [{ id: "check", title: "Check", summary: "Checks.", instruction: "Check the scope.", scopes: ["chapter", "course"] }] };
+  });
+  it("[PN-1a] a task started in the panel is queued, the course's pages are refreshed, and it returns without a redirect", async () => {
+    await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "05-gases", panel: "1", from: "study-guide/05-gases.md" }))).resolves.toBeUndefined();
+    expect(queued).toHaveLength(1);
+    expect(revalidated).toContainEqual(["/workspace/pkg-x", "layout"]);
+  });
+  it("[PN-1b] a request asked in the panel: the same", async () => {
+    await expect(startAssistantAction(form({ task: "Fix 5.2", panel: "1" }))).resolves.toBeUndefined();
+    expect(queued).toEqual([["pkg-x", "u1", "Fix 5.2"]]);
+  });
+  it("[PN-1c] a refusal still says why (the message page), and the full page still redirects as before", async () => {
+    await expect(startTaskAction(form({ task: "nope", panel: "1" }))).rejects.toThrow(/redirect \/workspace\/pkg-x\/assistant\?m=/);
+    await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "05-gases" }))).rejects.toThrow(/redirect \/workspace\/pkg-x\/assistant$/);
   });
 });

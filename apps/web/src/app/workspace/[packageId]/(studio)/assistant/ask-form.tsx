@@ -16,7 +16,7 @@ type Scope = "selection" | "page" | "course";
 export const selectionKey = (packageId: string) => `alembic.selection.${packageId}`;
 const WIDE = /\b(every|all|each|other)\s+(chapters?|units?|modules?|pages?|documents?)\b|\b(whole|entire)\s+course\b|\bacross\s+(the\s+)?(course|chapters)\b/i;
 
-export function AskForm({ packageId, from, fromLabel, credit }: { packageId: string; from: string | null; fromLabel: string | null; credit: JobCredit }) {
+export function AskForm({ packageId, from, fromLabel, credit, panel = false }: { packageId: string; from: string | null; fromLabel: string | null; credit: JobCredit; panel?: boolean }) {
   const [passage, setPassage] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>(from ? "page" : "course");
   const [task, setTask] = useState("");
@@ -42,6 +42,7 @@ export function AskForm({ packageId, from, fromLabel, credit }: { packageId: str
   const pointsAtText = !passage && scope !== "course" && /\bth(is|at|ese)\s+(paragraph|sentence|passage|bit|part|list|table|example|definition)s?\b/i.test(task);
   return (
     <form action={startAssistantAction} className="panel space-y-4 p-4" data-testid="assistant-ask">
+      {panel ? <input type="hidden" name="panel" value="1" /> : null}
       <input type="hidden" name="packageId" value={packageId} />
       <input type="hidden" name="scope" value={scope} />
       {from ? <input type="hidden" name="from" value={from} /> : null}

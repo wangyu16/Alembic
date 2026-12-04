@@ -168,6 +168,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
           {lines.length ? <ProgressList lines={lines} open /> : null}
           {mayAsk && live.status !== "cancelled" ? (
             <form action={stopAssistantAction} className="mt-4">
+              {panel ? <input type="hidden" name="panel" value="1" /> : null}
               <input type="hidden" name="packageId" value={packageId} />
               <SubmitButton className="btn btn-ghost btn-sm" pending="Stopping…">Stop</SubmitButton>
             </form>
@@ -181,8 +182,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         </section>
       ) : mayAsk ? (
         <div className="mt-6">
-          <AskForm packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} credit={credit} />
-          <TaskShortcuts packageId={packageId} from={from} tasks={shortcuts} credit={credit} chapters={chapters} here={here} unit={(def?.names.unit ?? "chapter").toLowerCase()} />
+          <AskForm packageId={packageId} from={from} panel={panel} fromLabel={from ? pageName(from) : null} credit={credit} />
+          <TaskShortcuts packageId={packageId} from={from} panel={panel} tasks={shortcuts} credit={credit} chapters={chapters} here={here} unit={(def?.names.unit ?? "chapter").toLowerCase()} />
         </div>
       ) : (
         <p className="notice mt-6">Only the course’s editors can ask the assistant.</p>
