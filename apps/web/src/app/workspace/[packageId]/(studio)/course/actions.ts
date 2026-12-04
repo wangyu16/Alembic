@@ -124,6 +124,8 @@ export async function applyThemeAction(packageId: string, doc: string, form: For
       kind = undefined;
     }
     if (!kind) back(packageId, "This course has no such kind of page.");
+    // A plain kind (contract draft 16, owner 2026-12-04) takes no theme: its pages are shown plain.
+    if (kind!.look === "plain") back(packageId, `${kind!.label} pages are shown plain; they take no theme.`);
     const theme = String(form.get("theme") ?? "");
     const found = (await carrierThemes())[kind!.format].themes.find((t) => t.id === theme);
     if (!found) back(packageId, "Choose one of the themes in the list.");

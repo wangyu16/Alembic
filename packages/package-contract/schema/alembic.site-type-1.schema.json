@@ -126,6 +126,13 @@
           },
           "website": {
             "type": "boolean"
+          },
+          "look": {
+            "type": "string",
+            "enum": [
+              "themed",
+              "plain"
+            ]
           }
         },
         "required": [

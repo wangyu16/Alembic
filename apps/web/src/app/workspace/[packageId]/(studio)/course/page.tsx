@@ -43,6 +43,7 @@ import { FrontPagePanel } from "./front-page-panel";
 import { chapterKinds, frontPageChoice } from "@alembic/package-ops/front-page";
 import { FRONT_PAGE_AFTER_PUBLISH, frontPageOutcomeLine } from "@/lib/front-page-outcome";
 import { stopwatch } from "@/lib/slow-log";
+import { plainKindsLine } from "./plain-kinds";
 
 export const dynamic = "force-dynamic";
 
@@ -150,7 +151,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const themeKinds: ThemeKind[] = mayAddChapters && def ? await (async () => {
     const themes = await carrierThemes().catch(() => null);
     if (!themes) return [];
-    return def.documents.filter((d) => d.who !== "fixed").map((d) => {
+    // A plain kind (contract draft 16, owner 2026-12-04) is shown plain: no theme is offered for it.
+    return def.documents.filter((d) => d.who !== "fixed" && d.look !== "plain").map((d) => {
       const pages = pagesOfKind(def, d.id, docs);
       return {
         id: d.id, label: d.label, pages: pages.length, completed: pages.filter((p) => statusOf(status, p) === "completed").length,
@@ -159,6 +161,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       };
     });
   })() : [];
+  const plainKinds = mayAddChapters && def ? def.documents.filter((d) => d.who !== "fixed" && d.look === "plain").map((d) => d.label) : [];
   // What the person's last theme change did (its line in words), for ten minutes after it ends.
   const { data: themeRow } = mayAddChapters && admin
     ? await admin.from("write_queue").select("status, result, last_error, finished_at").eq("package_id", packageId).eq("kind", "courseop")
@@ -277,6 +280,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <h3 id="page-themes" className="font-medium">Themes</h3>
               <p className="text-muted">One theme for every page of a kind. Apply puts it in each of those pages, also pages that chose their own, as one change; new pages of that kind start with it. A theme changed inside one page changes only that page.</p>
               <ThemeDefaults kinds={themeKinds} editReturnsToDraft={editReturnsToDraft} />
+              {plainKinds.length ? <p className="mt-2 text-muted" data-testid="plain-kinds">{plainKindsLine(plainKinds)}</p> : null}
               {themeOutcome ? <p className={`mt-2 ${themeOutcome.tone}`} role="status" data-testid="theme-outcome">{themeOutcome.text}</p> : null}
             </section>
           ) : null}

@@ -124,3 +124,15 @@ describe("the bridge reproduces today's Coursewerk profile (only the intended ch
     expect(sg.starter("x }}\nkind: evil", "u1")).not.toMatch(/^kind: evil/m);
   });
 });
+
+describe("[LOOK-1] a document type's look (contract draft 16, owner 2026-12-04)", () => {
+  it("accepts look plain or themed, and no look; refuses anything else", async () => {
+    const { DEFAULT_SITE_TYPE } = await import("./index");
+    const base = siteType(DEFAULT_SITE_TYPE).definition;
+    const withLook = (look: unknown) => ({ ...base, documents: base.documents.map((d, i) => (i === 0 ? { ...d, look } : d)) });
+    expect(parseSiteType(withLook("plain")).ok).toBe(true);
+    expect(parseSiteType(withLook("themed")).ok).toBe(true);
+    expect(parseSiteType(base).ok).toBe(true);
+    expect(parseSiteType(withLook("fancy")).ok).toBe(false);
+  });
+});

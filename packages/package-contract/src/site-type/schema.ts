@@ -36,6 +36,9 @@ const DocumentDef = z.object({
   who: Who.optional(),
   // false: the course keeps it (not secret) but Publish never puts it on the website (contract draft 13).
   website: z.boolean().optional(),
+  // "plain": a working document shown plain, never themed; no theme is offered for its kind (contract draft 16, owner
+  // 2026-12-04). Absent or "themed": as before. Display only.
+  look: z.enum(["themed", "plain"]).optional(),
 }).strict();
 
 const UnitFolderDef = z.object({
