@@ -14,7 +14,7 @@ import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
 import { siteView } from "@/lib/publish-view";
-import { saveCourseDetailsAction, saveFrontPageAction, frontPagePreviewAction, applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startTermPageAction } from "./actions";
+import { saveCourseDetailsAction, saveFrontPageAction, frontPagePreviewAction, applyThemeAction, addChaptersAction, addTermAction, setCourseWebsiteAction, setCurrentTermAction, setEditReturnsToDraftAction, startPartsAction, startSiteDocAction, startTermPageAction } from "./actions";
 import { createSnapshotAction } from "../history/actions";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { LocalTime } from "@/lib/local-time";
@@ -128,6 +128,11 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   // The course's own type (none recorded: the default type; one this Alembic lacks: no parts or labels of another type).
   const known = SITE_TYPES.has(siteTypeKeyOf(settings));
   const def = known ? siteTypeOf(settings).definition : undefined;
+  // The type's course-wide documents the course doesn't have yet (owner 2026-12-05: a new course had no course map and
+  // no way to make one): offered to start, a lead's kind only to the owner or deputy, a fixed kind never.
+  const missingSiteDocs = def && can(role as Role, "edit.materials")
+    ? def.documents.filter((d) => d.scope === "site" && d.who !== "fixed" && !docs.includes(d.path) && (d.who !== "lead" || mayAddChapters))
+    : [];
   const partOf = new Map(known ? chapterParts(profileFor(settings)).map((x) => [x.label, x.part]) : []);
   const onWebsite = (p: string) => (def ? isOnWebsite(p, def) : true);
   const { data: snapRows } = await supabase.from("course_snapshots").select("slug, name, created_at").eq("package_id", packageId).order("created_at", { ascending: false });
@@ -457,7 +462,17 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           panel: (
             <>
               <p className="text-sm text-muted">Documents for the whole course rather than one chapter.</p>
-              {o.course.length ? list(o.course) : <p className="mt-3 text-sm text-muted" data-testid="course-wide-empty">No course-wide files yet.</p>}
+              {o.course.length ? list(o.course) : missingSiteDocs.length ? null : <p className="mt-3 text-sm text-muted" data-testid="course-wide-empty">No course-wide files yet.</p>}
+              {missingSiteDocs.length ? (
+                <div className="mt-3 flex flex-wrap gap-1.5" data-testid="course-wide-missing">
+                  <span className="sr-only">Not started:</span>
+                  {missingSiteDocs.map((d) => (
+                    <form key={d.id} action={startSiteDocAction.bind(null, packageId, d.id)}>
+                      <SubmitButton className="part part-missing font-medium text-accent" pending="Starting…">{`Start ${d.label}`}</SubmitButton>
+                    </form>
+                  ))}
+                </div>
+              ) : null}
             </>
           ),
         },

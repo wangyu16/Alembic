@@ -3,10 +3,10 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { siteTypeOf, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { parseFrontPage } from "@alembic/package-ops/front-page";
 import { frontPagePreviewFacts, type FrontPagePreviewFacts } from "@/lib/front-page-facts";
-import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
+import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, withTheme, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
 import { queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
@@ -93,6 +93,42 @@ export async function startPartsAction(packageId: string, slug: string, which: C
       back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
     }
     back(packageId, `${files.length === 1 ? "It is" : "They are"} being started; ${files.length === 1 ? "it appears" : "they appear"} here in a few seconds (up to a minute when the course is busy).`);
+  });
+}
+
+/**
+ * Start one of the course type's course-wide documents that the course doesn't have yet (owner 2026-12-05: a new
+ * course had no course map and no way to make one): from the type's starter, titled with the course, as one saved
+ * change. A kind the type keeps for the owner or deputy (`who: "lead"`) is theirs to start; a fixed kind never.
+ * Its theme: a themed kind the course's theme for it, a "front" kind the website's (contract draft 17), plain none.
+ */
+export async function startSiteDocAction(packageId: string, docId: string): Promise<void> {
+  return withGithub(packageId, async () => {
+    const { user, role } = await member(packageId);
+    const sql = directDb();
+    const c = await courseRepo(packageId);
+    if (!sql || !c) back(packageId, "That can't be started right now; try again.");
+    const head = await c!.repo.head();
+    const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
+    const type = SITE_TYPES.get(siteTypeKeyOf(m));
+    if (!type) back(packageId, "This course's type isn't one this Alembic has, so its pages can't be started here.");
+    const d = type!.definition.documents.find((x) => x.id === docId && x.scope === "site");
+    if (!d || d.who === "fixed") back(packageId, "This course has no such course-wide page to start.");
+    if (d!.who === "lead" ? !can(role, "edit.course-files") : !can(role, "edit.materials")) back(packageId, d!.who === "lead" ? `Only the owner or deputy starts the ${d!.label.toLowerCase()}.` : "Only the course's editors start its pages.");
+    const { paths } = await c!.client.listTree({ owner: c!.owner, repo: c!.name }, head);
+    if (paths.includes(d!.path)) back(packageId, `The course already has its ${d!.label.toLowerCase()}.`);
+    const starter = d!.starter ? type!.files[d!.starter] : undefined;
+    let text = starter !== undefined ? fillStarter(starter, m.title, newDocId(), "Untitled")
+      : `{{nyml\nkind: document\nformat: 1\ntitle: ${fillStarter("{{title}}", d!.label, "", "Untitled")}\nuid: ${newDocId()}\n}}\n`;
+    const look = d!.look ?? "themed";
+    const theme = look === "front" ? websiteTheme(type!.definition, m.options?.themes) : look === "themed" ? (m.options?.themes as Record<string, string> | undefined)?.[d!.id] : undefined;
+    if (theme) text = withTheme(text, theme);
+    try {
+      await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files: [{ path: d!.path, baseVersion: null, text }], fromOpenEditor: false });
+    } catch (e) {
+      back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
+    }
+    back(packageId, `The ${d!.label.toLowerCase()} is being started; it appears under Course-wide files in a few seconds.`);
   });
 }
 
