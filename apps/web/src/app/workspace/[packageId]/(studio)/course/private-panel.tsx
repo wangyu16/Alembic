@@ -58,13 +58,18 @@ const TAP = "min-h-11 sm:min-h-9 pointer-coarse:min-h-11";
  * of up to five files starts open, a bigger one closed, the only group open), Unsorted last; a new file goes to the folder chosen, and
  * "Move to…" moves one (owner or deputy).
  */
-export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction }: {
+export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams, examCount = 0, examAction, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction }: {
   packageId: string;
   /** The private pages' links (rendered by the overview). */
   pages: ReactNode;
   hasPages: boolean;
   /** How many private pages (the Pages section's count). */
   pageCount?: number;
+  /** The private exams' links (private/exams/: exams and answer keys, never published; owner 2026-12-05). */
+  exams?: ReactNode;
+  examCount?: number;
+  /** Starts an exam page (the overview's startTermPageAction for "exams"). */
+  examAction?: (form: FormData) => void | Promise<void>;
   kinds: Array<{ format: string; label: string }>;
   files: PrivateFileRow[];
   /** Files added here and since deleted: each to its History, where an earlier version can be brought back. */
@@ -191,9 +196,24 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, kinds,
       ) : null}
       </FoldSection>
 
+      {examAction || examCount ? (
+        <div className="mt-5 border-t border-edge-soft pt-4">
+          <FoldSection title="Exams" count={examCount ? (examCount === 1 ? "1 page" : `${examCount} pages`) : undefined} memory={`alembic.fold.${packageId}.private-exams`} testId="private-exams-section">
+            <p className="mt-1 text-xs text-muted">Exams, quizzes and their answer keys, while you prepare them: private, never published. To give students a past exam to review, add it under This semester → Past exams.</p>
+            {examCount ? exams : <p className="mt-2 text-sm text-muted" data-testid="private-exams-empty">No exams yet.</p>}
+            {mayEdit && examAction ? (
+              <form action={examAction} className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="new-private-exam">
+                <input name="name" required maxLength={100} placeholder="Midterm 1" aria-label="Name of the exam page" className={`input min-w-0 flex-1 basis-48 py-1 ${TAP}`} />
+                <SubmitButton className={`btn btn-ghost btn-sm ${TAP}`} pending="Starting…">New exam page</SubmitButton>
+              </form>
+            ) : null}
+          </FoldSection>
+        </div>
+      ) : null}
+
       <div className="mt-5 border-t border-edge-soft pt-4">
         <FoldSection title={<span id={`${ids}-files`}>Files</span>} count={files.length ? (files.length === 1 ? "1 file" : `${files.length} files`) : undefined} memory={`alembic.fold.${packageId}.private-files`} testId="private-files-section">
-        <p className="mt-1 text-xs text-muted" data-testid="private-rule">A page Alembic opens in its editor (.md, .slides.md, .paged.md, or their .html files) is listed under Pages, wherever you put it; any other file goes into the folder you choose.</p>
+        <p className="mt-1 text-xs text-muted" data-testid="private-rule">A page Alembic opens in its editor (a Markdown page, slides or a print page, or its .html file) is listed under Pages, wherever you put it; any other file goes into the folder you choose.</p>
         {mayEdit ? (
           <div
             onDragOver={(e) => { e.preventDefault(); if (!over) setOver(true); }}

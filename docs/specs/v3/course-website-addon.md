@@ -18,7 +18,12 @@ instructions). Frame: family `docs/SITE-TYPE-CONTRACT.md` §10.
   the recommended pages: **syllabus, schedule, announcements, assignments,
   office hours**. Nothing is required.
 - **Exams** (`private/exams/`): private, never published, for owner, deputy and
-  co-authors.
+  co-authors. Since 2026-12-05 (owner: "all private files are in one place") they
+  are listed under **Private → Exams**, not under This semester; the add-on still
+  lets editors write them. Exams, quizzes and their answer keys always go here.
+- **Past exams** (`current/<term>/past-exams/`, owner 2026-12-05): public pages
+  of the term, on the website with it, for students to review: a past exam the
+  teacher chooses to release. Listed under This semester → Past exams.
 
 ## 2. Terms
 

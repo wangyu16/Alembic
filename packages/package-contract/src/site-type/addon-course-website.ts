@@ -8,6 +8,11 @@ export const COURSE_WEBSITE = "course-website";
 export const HOME_PAGE = "home.md";
 export const TERM_ROOT = "current";
 export const EXAMS_FOLDER = "private/exams";
+/**
+ * Past exams released to students (owner 2026-12-05): public pages of a term, in its folder's \`past-exams/\`; on the
+ * website with the term. The exams themselves (and answer keys) are private: EXAMS_FOLDER, listed under Private.
+ */
+export const PAST_EXAMS_FOLDER = "past-exams";
 
 /** The recommended term pages, offered as one-click starters (nothing is required). */
 export const TERM_STARTERS: ReadonlyArray<{ id: string; label: string; file: string; body: string }> = [

@@ -12,7 +12,7 @@ import {
   type PullFile,
   type AgentClaims, type AgentKey, type DigestQuestion, type HandIn, type RowFile, type SqlClient,
 } from "@alembic/package-ops";
-import { assistantReleaseFor, canWritePath, isPrivateFilesPath, definitionOf, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, taskScopeOf, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
+import { assistantReleaseFor, canWritePath, isPrivateFilesPath, MB, PRIVATE_FILE_HARD_MAX_MB, definitionOf, fileKind, harnessFor, isRecordsPath, profileFor, SITE_TYPES, siteTypeKeyOf, taskRequest, taskScopeOf, type Harness, isServerOnlyPath, normalizePath, type Role } from "@alembic/package-contract";
 import { treeReader, TreeTooManyFilesError } from "@alembic/github-bridge";
 import { storeFigure } from "@/lib/store-figure";
 import { directDb } from "@/lib/db";
@@ -468,8 +468,8 @@ export async function readFile(ctx: AgentCtx, rawPath: string): Promise<Reply> {
 /** The most a pull may carry (the archive is built in memory). */
 const PULL_MAX_BYTES = 300 * 1024 * 1024; // owner 2026-11-07 (was 200 MB): above the records cap with room for the course itself
 /** The teacher's own files in a pull (owner 2026-12-05): each at most, and all of them at most. */
-export const PULL_PRIVATE_FILE_MAX = 40 * 1024 * 1024;
-export const PULL_PRIVATE_TOTAL_MAX = 120 * 1024 * 1024;
+export const PULL_PRIVATE_FILE_MAX = PRIVATE_FILE_HARD_MAX_MB * MB; // the largest a course can hold (owner 2026-12-05: whole textbooks)
+export const PULL_PRIVATE_TOTAL_MAX = 300 * 1024 * 1024;
 
 /** Which of the course's private files (private/files/) a pull carries: each within its limit, in order until the total's. */
 export function privateFilesForPull(entries: ReadonlyArray<{ path: string; type: string; size?: number }>): Set<string> {
@@ -503,13 +503,16 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
   // each up to PULL_PRIVATE_FILE_MAX, PULL_PRIVATE_TOTAL_MAX in all (in the listing's order past that); a push never sends
   // them back unchanged (the pull's manifest names their blobs). Other non-text files stay out, as before.
   const privateWanted = privateFilesForPull(listing.entries);
-  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null && (fileKind(e.path) !== "file" || privateWanted.has(e.path)));
+  // The private files are named in the archive, never carried: the pull fetches each on its own (privateFileForAgent),
+  // so a few textbooks never sit in this server's memory at once (owner 2026-12-05).
+  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null && fileKind(e.path) !== "file" && !privateWanted.has(e.path));
+  const later = listing.entries.filter((e) => e.type === "blob" && privateWanted.has(e.path));
   if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
   // As one archive up to the pull's own limit: past the reader's default (80 MB) it read file by file, which outlasted
   // the job's proxy (502) once General Chemistry's records grew to 84 MB (2026-11-05).
   // Never file by file past a few hundred: General Chemistry's ~8,500 record files spent the installation's hourly
   // allowance when its archive once failed, and every pull after it refused (2026-11-07).
-  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX, skip: (p: string) => isPrivateFilesPath(p) && !privateWanted.has(p) });
+  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX, skip: isPrivateFilesPath });
   const files: PullFile[] = [];
   for (const e of wanted) {
     let bytes: Uint8Array | null;
@@ -522,6 +525,7 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
     if (!bytes) continue;
     files.push(fileKind(e.path) === "text" ? { path: e.path, kind: "text", text: new TextDecoder().decode(bytes) } : { path: e.path, kind: "blob", bytes, blob: e.sha });
   }
+  for (const e of later) files.push({ path: e.path, kind: "later", blob: e.sha, size: e.size ?? 0 });
   // The course's own type's records folders (a type this Alembic doesn't carry: none) and Alembic's figure kinds.
   const key = await courseTypeKey(ctx.sql, ctx.claims.package_id);
   const profile = SITE_TYPES.has(key) ? profileFor({ type: key }) : null;
@@ -533,6 +537,25 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
     );
   }
   return { ok: true, gz: a.gz, head, files: a.fileCount };
+}
+
+/**
+ * \`GET /api/agent/private-file?path=\`: one of the teacher's private files, as its bytes, for \`alembic pull\` (owner
+ * 2026-12-05: the assistant reads textbooks, articles and the teacher's documents). Only a path under private/files/ at
+ * the head, within PULL_PRIVATE_FILE_MAX; read like a person's download (one file in memory at a time).
+ */
+export async function privateFileForAgent(ctx: AgentCtx, rawPath: string): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reply: Reply }> {
+  let path: string;
+  try { path = normalizePath(rawPath); } catch { return { ok: false, reply: fail(400, "not a path") }; }
+  if (!isPrivateFilesPath(path)) return { ok: false, reply: fail(403, "only the teacher's private files are fetched this way") };
+  const course = await courseRepo(ctx.claims.package_id);
+  if (!course) return { ok: false, reply: fail(503, "the course's files can't be reached now; try again") };
+  const coords = { owner: course.owner, repo: course.name };
+  const head = await course.repo.head();
+  const entry = (await course.client.listTreeEntries(coords, head)).entries.find((e) => e.type === "blob" && e.path === path);
+  if (!entry) return { ok: false, reply: fail(404, "no such file") };
+  if ((entry.size ?? 0) > PULL_PRIVATE_FILE_MAX) return { ok: false, reply: fail(413, "that file is too large to fetch") };
+  return { ok: true, bytes: await course.client.getBlob(coords, entry.sha) };
 }
 
 /**

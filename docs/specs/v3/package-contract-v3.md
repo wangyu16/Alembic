@@ -336,6 +336,18 @@ Alembic checks mechanically:
 - A delete whose base isn't the current version is **both changed**, and the
   current version stays.
 
+**11.6a Private: one place (owner 2026-12-05).** Everything private is under the
+Private tab, in three sections: **Pages** (private pages Alembic edits: a Markdown
+page, slides or a print page, or its .html file — listed here wherever it sits),
+**Exams** (`private/exams/`: exams, quizzes and answer keys, never published) and
+**Files** (`private/files/`: any other kind, in folders — textbooks, articles, the
+teacher's own documents). The assistant works on the whole course and reads these
+files (its pull lists them and fetches each on its own, up to the course's largest
+private file, 300 MB in all); it writes exams only under `private/exams/`. A past
+exam released to students is a public page of the term (`current/<term>/past-exams/`,
+course-website add-on). Which files are *sources* for checking facts is the course
+type's (Coursewerk) to record, never inferred from a folder by Alembic.
+
 **11.7 The course's private files (owner 2026-12-03).** The Private tab takes
 any kind of file (PDF, Word, Excel, PowerPoint, data, archives, pictures …)
 under `private/files/<name>` (Unsorted) or `private/files/<folder>/<name>`

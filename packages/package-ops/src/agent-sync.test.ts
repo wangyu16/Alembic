@@ -23,6 +23,8 @@ const course = new Map<string, string | Uint8Array>();
 const handins: Array<Record<string, unknown>> = [];
 const seenHeaders: string[] = [];
 let refuseNext: string | null = null;
+const privateFetches: string[] = [];
+let brokenPrivate: string | null = null;
 let head = 0;
 
 function reset(): void {
@@ -58,10 +60,20 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     seenHeaders.push(`${req.headers["x-alembic-sandbox"]}|${req.headers["x-alembic-job"]}|${req.headers["x-alembic-job-secret"]}`);
     if (req.method === "GET" && req.url === "/api/agent/pull") {
-      const files: PullFile[] = [...course].map(([path, v]) => (typeof v === "string" ? { path, kind: "text", text: v } : { path, kind: "blob", bytes: v, blob: blobSha(v) }));
+      const files: PullFile[] = [...course].map(([path, v]) => (typeof v === "string" ? { path, kind: "text", text: v }
+        : path.startsWith("private/files/") ? { path, kind: "later", blob: blobSha(v), size: v.length } : { path, kind: "blob", bytes: v, blob: blobSha(v) }));
       const a = pullArchive(String(head).padStart(40, "0"), files, { records: ["private/coursewerk", "provenance/coursewerk"], media: ["png", "jpg", "svg"] });
       res.writeHead(200, { "content-type": "application/gzip" });
       res.end(Buffer.from(a.gz));
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith("/api/agent/private-file?path=")) {
+      const path = decodeURIComponent(req.url.slice("/api/agent/private-file?path=".length));
+      privateFetches.push(path);
+      const v = course.get(path);
+      if (!(v instanceof Uint8Array) || path === brokenPrivate) { res.writeHead(v ? 200 : 404); res.end(v ? Buffer.from("not the file") : undefined); return; }
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      res.end(Buffer.from(v));
       return;
     }
     if (req.method === "POST" && req.url === "/api/agent/changesets") {
@@ -190,4 +202,39 @@ describe("alembic pull / push (agent-runtime §21)", () => {
     expect(r2.code).toBe(4);
     expect(r2.err).toMatch(/hand-in 2 of 2 was refused: a stale record \(the first 1 landed\)/);
   }, 90_000);
+});
+
+describe("[PF-2] the teacher's private files come in the pull, each fetched on its own (owner 2026-12-05)", () => {
+  it("[PF-2a] a private file named in the archive is fetched and written; a second pull keeps it without fetching; a push sends nothing back", async () => {
+    reset();
+    const book = new Uint8Array(Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(200_000, 7)]));
+    course.set("private/files/Textbooks/book.pdf", book);
+    privateFetches.length = 0;
+    const dir = join(home, "pf");
+    expect((await run(["pull", dir])).code).toBe(0);
+    expect(new Uint8Array(readFileSync(join(dir, "private/files/Textbooks/book.pdf")))).toEqual(book);
+    expect(privateFetches).toEqual(["private/files/Textbooks/book.pdf"]);
+    expect((await run(["pull", dir])).code).toBe(0);
+    expect(privateFetches).toHaveLength(1); // already here at the same blob: not fetched again
+    const before = handins.length;
+    const p = await run(["push", dir]);
+    expect(p.code).toBe(0);
+    expect(p.out).toContain("Nothing to hand in");
+    expect(handins.length).toBe(before);
+  });
+  it("[PF-2b] a file whose bytes don't match its blob id is left out of the pull (said so), and a push doesn't count it as removed", async () => {
+    reset();
+    course.set("private/files/broken.pdf", new Uint8Array(Buffer.from("%PDF real bytes")));
+    brokenPrivate = "private/files/broken.pdf";
+    try {
+      const dir = join(home, "pf2");
+      const r = await run(["pull", dir]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("Not fetched now");
+      expect(() => readFileSync(join(dir, "private/files/broken.pdf"))).toThrow();
+      const p = await run(["push", dir]);
+      expect(p.code).toBe(0);
+      expect(p.out).toContain("Nothing to hand in");
+    } finally { brokenPrivate = null; }
+  });
 });

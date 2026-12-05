@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, PAST_EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { parseFrontPage } from "@alembic/package-ops/front-page";
 import { frontPagePreviewFacts, type FrontPagePreviewFacts } from "@/lib/front-page-facts";
 import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, withTheme, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
@@ -271,10 +271,11 @@ export async function setCurrentTermAction(packageId: string, form: FormData): P
 }
 
 /**
- * Start a page in this term's folder or the Exams folder: a recommended one (syllabus …) or any name. It starts as a
- * draft; never over a file that is there. Anyone who may edit the course (the write path re-checks).
+ * Start a page in this term's folder, its Past exams (public, for students to review), or the private Exams folder
+ * (owner 2026-12-05: exams and answer keys are private, listed under Private): a recommended one (syllabus …) or any
+ * name. It starts as a draft; never over a file that is there. Anyone who may edit the course (the write path re-checks).
  */
-export async function startTermPageAction(packageId: string, where: "term" | "exams", starter: string | null, form: FormData | null): Promise<void> {
+export async function startTermPageAction(packageId: string, where: "term" | "past-exams" | "exams", starter: string | null, form: FormData | null): Promise<void> {
   return withGithub(packageId, async () => {
     const { user } = await member(packageId);
     const sql = directDb();
@@ -283,15 +284,15 @@ export async function startTermPageAction(packageId: string, where: "term" | "ex
     const head = await c!.repo.head();
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
     const term = m.terms?.find((t) => t.slug === m.currentTerm);
-    if (where === "term" && !term) backToSemester(packageId, "Add a term first.");
+    if (where !== "exams" && !term) backToSemester(packageId, "Add a term first.");
     // The course website add-on's starters (its row in the add-on registry).
     const rec = starter ? addonDef(COURSE_WEBSITE)?.starters.find((s) => s.id === starter) : undefined;
     const name = rec ? rec.file : `${termSlug(String(form?.get("name") ?? "")) || "page"}.md`;
     const label = rec ? rec.label : String(form?.get("name") ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || "Page";
-    const folder = where === "term" ? termFolder(term!.slug) : `${EXAMS_FOLDER}/`;
+    const folder = where === "term" ? termFolder(term!.slug) : where === "past-exams" ? `${termFolder(term!.slug)}${PAST_EXAMS_FOLDER}/` : `${EXAMS_FOLDER}/`;
     const path = `${folder}${name}`;
     if ((await c!.repo.readFile(head, path)) !== null) backToSemester(packageId, `${label} is already there.`);
-    const text = termPageStarter(label, where === "term" ? term!.title : "Exams", newDocId(), rec?.body ?? "");
+    const text = termPageStarter(label, where === "term" ? term!.title : where === "past-exams" ? `${term!.title} · Past exams` : "Exams", newDocId(), rec?.body ?? "");
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files: [{ path, baseVersion: null, text }], fromOpenEditor: false });
     } catch (e) {

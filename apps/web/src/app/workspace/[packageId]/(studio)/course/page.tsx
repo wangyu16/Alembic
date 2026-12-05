@@ -9,7 +9,7 @@ import { directDb, v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, PRIVATE_FILES_FOLDER, privateFileFolder, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, PAST_EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, PRIVATE_FILES_FOLDER, privateFileFolder, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -140,8 +140,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   sw.mark("snapshots");
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
   // The course-website add-on's pages are shown in their own panel, not among the course-wide files.
-  const termDocs = site.current ? docs.filter((d) => d.startsWith(termFolder(site.current!))).sort() : [];
-  const examDocs = docs.filter((d) => d.startsWith(`${EXAMS_FOLDER}/`)).sort();
+  const allTermDocs = site.current ? docs.filter((d) => d.startsWith(termFolder(site.current!))).sort() : [];
+  const pastExamDocs = site.current ? allTermDocs.filter((d) => d.startsWith(`${termFolder(site.current!)}${PAST_EXAMS_FOLDER}/`)) : [];
+  const termDocs = allTermDocs.filter((d) => !pastExamDocs.includes(d));
   // The add-ons the course has on (the registry) show their files in their own panels, not among the course-wide files.
   const on = addonsOn(settings);
   const o = courseOutline(Array.isArray(chapters) ? chapters : [], docs.filter((d) => !on.some((a) => a.owns(d))), settings);
@@ -271,6 +272,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const deletedFiles = [...gone.values()].filter((g) => g.old && ![...g.shas].some((x) => treeShas.has(x)))
     .slice(0, 30).map((g) => ({ name: g.path.split("/").pop()!, folder: privateFileFolder(g.path), history: historyHref(g.path) }));
   const privateLimit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
+  // Private, in one place (owner 2026-12-05): its pages, its exams (with answer keys), its files.
+  const privateExams = o.private.filter((x) => x.path.startsWith(`${EXAMS_FOLDER}/`));
+  const privatePages = o.private.filter((x) => !x.path.startsWith(`${EXAMS_FOLDER}/`));
   sw.mark("privateLimit");
   const list = (items: Array<{ label: string; path: string }>) => (
     <ul className="mt-3 flex flex-wrap gap-1.5 text-sm">
@@ -497,7 +501,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         {
           id: "private", label: "Private", count: o.private.length + privateFiles.length, testId: "instructor-only",
           panel: (
-            <PrivatePanel packageId={packageId} pages={list(o.private)} hasPages={o.private.length > 0} pageCount={o.private.length}
+            <PrivatePanel packageId={packageId} pages={list(privatePages)} hasPages={privatePages.length > 0} pageCount={privatePages.length}
+              exams={list(privateExams)} examCount={privateExams.length} examAction={startTermPageAction.bind(null, packageId, "exams", null)}
               kinds={def ? privatePageKinds(def).map((k) => ({ format: k.format, label: k.label })) : []}
               files={privateFiles} deleted={deletedFiles} limitBytes={privateLimit}
               mayEdit={can(role as Role, "edit.private")} mayDelete={can(role as Role, "delete.private")}
@@ -506,7 +511,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           ),
         },
         ...(site.on ? [{
-          id: "this-semester" as const, label: "This semester", count: termDocs.length + examDocs.length + (docs.includes(HOME_PAGE) ? 1 : 0), testId: "this-semester",
+          id: "this-semester" as const, label: "This semester", count: termDocs.length + pastExamDocs.length + (docs.includes(HOME_PAGE) ? 1 : 0), testId: "this-semester",
           panel: (
             <>
               <FoldSection title={currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"} count={termDocs.length ? (termDocs.length === 1 ? "1 page" : `${termDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.term`} testId="term-section">
@@ -552,13 +557,16 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               ) : null}
               </FoldSection>
               <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
-                <FoldSection title={<>Exams <span className="text-xs font-normal text-muted">(private, never published)</span></>} count={examDocs.length ? (examDocs.length === 1 ? "1 page" : `${examDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.exams`} testId="exams-section">
+                <FoldSection title={<>Past exams <span className="text-xs font-normal text-muted">(public: on the website for students to review)</span></>} count={pastExamDocs.length ? (pastExamDocs.length === 1 ? "1 page" : `${pastExamDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.past-exams`} testId="past-exams-section">
+                <p className="mt-1 text-xs text-muted">Exams you're preparing, and answer keys, are private: they're under Private → Exams, never published.</p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {examDocs.map((d) => <a key={d} className="part" href={href(d)}>{pageName(d)}</a>)}
-                  <form action={startTermPageAction.bind(null, packageId, "exams", null)} className="flex flex-wrap gap-2">
-                    <input name="name" required maxLength={100} placeholder="Midterm 1" aria-label="Name of the exam page" className="input min-w-0 py-1" />
-                    <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add exam page</SubmitButton>
-                  </form>
+                  {pastExamDocs.map((d) => <a key={d} className="part" href={href(d)}>{statusOf(status, d) === "completed" ? "✓ " : ""}{pageName(d)}</a>)}
+                  {currentTerm ? (
+                    <form action={startTermPageAction.bind(null, packageId, "past-exams", null)} className="flex flex-wrap gap-2">
+                      <input name="name" required maxLength={100} placeholder="Midterm 1 (2025)" aria-label="Name of the past exam page" className="input min-w-0 py-1" />
+                      <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add past exam</SubmitButton>
+                    </form>
+                  ) : null}
                 </div>
                 </FoldSection>
               </div>

@@ -161,13 +161,27 @@ async function pull(dir, force) {
     const to = join(dir, path);
     if (!to.startsWith(dir + sep)) die("an unexpected path in the course: " + path);
     mkdirSync(dirname(to), { recursive: true });
+    if (meta.files[path].later) continue; // fetched on its own below
     rmSync(to, { force: true });
     renameSync(join(tmp, "x", path), to);
+  }
+  // The teacher's own files the archive names but doesn't carry: each fetched on its own, checked against its blob id;
+  // one already here at the same blob stays; one that can't be fetched now is left out of this pull (said so).
+  const missed = [];
+  for (const path of Object.keys(meta.files).filter((p) => meta.files[p].later)) {
+    const to = join(dir, path);
+    const want = meta.files[path].blob;
+    if (existsSync(to) && blobSha(readFileSync(to)) === want) continue;
+    const r = await call("GET", "/api/agent/private-file?path=" + encodeURIComponent(path));
+    const bytes = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+    if (!bytes || blobSha(bytes) !== want) { missed.push(path); delete meta.files[path]; rmSync(to, { force: true }); continue; }
+    writeFileSync(to, bytes);
   }
   mkdirSync(join(dir, ".alembic"), { recursive: true });
   writeFileSync(join(dir, META), JSON.stringify(meta));
   rmSync(tmp, { recursive: true, force: true });
   say("Pulled " + Object.keys(meta.files).length + " files at " + meta.head.slice(0, 12) + " into " + dir);
+  if (missed.length) say("Not fetched now (try again later): " + missed.slice(0, 10).join(", ") + (missed.length > 10 ? ", ..." : ""));
 }
 
 async function push(dir, dryRun) {
@@ -226,7 +240,12 @@ export interface PullArchive {
   fileCount: number;
 }
 
-export type PullFile = { path: string; kind: "text"; text: string } | { path: string; kind: "blob"; bytes: Uint8Array; blob: string };
+/**
+ * `later`: a file the pull names but doesn't carry (a teacher's private file, possibly a whole textbook: owner
+ * 2026-12-05): \`alembic pull\` fetches it on its own afterwards (\`/api/agent/private-file\`), one at a time, checked
+ * against its blob id, so the archive (built in the web server's memory) stays small.
+ */
+export type PullFile = { path: string; kind: "text"; text: string } | { path: string; kind: "blob"; bytes: Uint8Array; blob: string } | { path: string; kind: "later"; blob: string; size: number };
 
 /**
  * The course at `head` for `alembic pull`: each text file with its version (sha256 of the text, as `alembic read`
@@ -234,7 +253,7 @@ export type PullFile = { path: string; kind: "text"; text: string } | { path: st
  * tell a record that only grew, and a picture from a text file.
  */
 export function pullArchive(head: string, files: readonly PullFile[], o: { records: readonly string[]; media: readonly string[] }): PullArchive {
-  const meta: { head: string; records: readonly string[]; media: readonly string[]; files: Record<string, { kind: "text"; version: string; length: number } | { kind: "blob"; blob: string }> } = {
+  const meta: { head: string; records: readonly string[]; media: readonly string[]; files: Record<string, { kind: "text"; version: string; length: number } | { kind: "blob"; blob: string; later?: true; size?: number }> } = {
     head, records: o.records, media: o.media, files: {},
   };
   const entries: Array<[string, Uint8Array]> = [];
@@ -247,6 +266,8 @@ export function pullArchive(head: string, files: readonly PullFile[], o: { recor
       meta.files[f.path] = { kind: "text", version, length: f.text.length };
       versions.push({ path: f.path, version });
       entries.push([f.path, enc.encode(f.text)]);
+    } else if (f.kind === "later") {
+      meta.files[f.path] = { kind: "blob", blob: f.blob, later: true, size: f.size };
     } else {
       meta.files[f.path] = { kind: "blob", blob: f.blob };
       entries.push([f.path, f.bytes]);

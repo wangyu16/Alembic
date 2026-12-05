@@ -78,7 +78,9 @@ const courseWebsite: AddonDef = {
     if (path.startsWith(`${EXAMS_FOLDER}/`)) return "private-editable";
     return null;
   },
-  owns: (path) => path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`) || path.startsWith(`${EXAMS_FOLDER}/`),
+  // Exams are private files, listed with the rest under Private (owner 2026-12-05: "all private files are in one
+  // place"); editors still write them (pathClass above). This semester has Past exams, public, in the term's folder.
+  owns: (path) => path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`),
   allowsPublish(path, m, on) {
     if (path === HOME_PAGE) return on;
     // Every term-shaped folder (current/<slug>/) is the add-on's, declared or not yet (round 2 M-A: next term prepared
@@ -96,13 +98,12 @@ const courseWebsite: AddonDef = {
     const title = `${now.getMonth() < 5 ? "Spring" : now.getMonth() < 7 ? "Summer" : "Fall"} ${now.getFullYear()}`;
     return { manifest: { terms: [{ slug: termSlug(title), title }], currentTerm: termSlug(title) }, writes };
   },
-  summary: (on) => (on ? "Turned on the course website (home page, this semester, exams)" : "Turned off the course website"),
+  summary: (on) => (on ? "Turned on the course website (home page, this semester)" : "Turned off the course website"),
   outline(m, docs) {
     const termDocs = m.currentTerm ? docs.filter((d) => d.startsWith(termFolder(m.currentTerm!))).sort() : [];
-    const examDocs = docs.filter((d) => d.startsWith(`${EXAMS_FOLDER}/`)).sort();
     return {
       course: docs.includes(HOME_PAGE) ? [{ label: "Home page", path: HOME_PAGE }] : [],
-      section: { title: m.terms?.find((t) => t.slug === m.currentTerm)?.title ?? null, paths: [...termDocs, ...examDocs] },
+      section: { title: m.terms?.find((t) => t.slug === m.currentTerm)?.title ?? null, paths: termDocs },
     };
   },
   starters: TERM_STARTERS,
