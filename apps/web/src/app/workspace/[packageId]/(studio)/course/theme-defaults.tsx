@@ -24,7 +24,9 @@ export interface ThemeKind {
 export function ThemeDefaults({ kinds, editReturnsToDraft }: { kinds: readonly ThemeKind[]; editReturnsToDraft: boolean }) {
   return (
     <ul className="mt-2 space-y-2" data-testid="theme-defaults">
-      {kinds.map((k) => <KindRow key={k.id} k={k} editReturnsToDraft={editReturnsToDraft} />)}
+      {/* Keyed by the theme in force: when an applied theme lands the row starts again from it (the choice was kept from
+          the first render, so the list showed the old theme until a reload; owner 2026-12-05). */}
+      {kinds.map((k) => <KindRow key={`${k.id}:${k.current ?? ""}`} k={k} editReturnsToDraft={editReturnsToDraft} />)}
     </ul>
   );
 }
