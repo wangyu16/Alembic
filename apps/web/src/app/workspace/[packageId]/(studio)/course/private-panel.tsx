@@ -7,6 +7,7 @@ import { ChevronDown, Folder } from "lucide-react";
 import { STARTER_PRIVATE_FOLDERS } from "@alembic/package-contract";
 import { LocalDate } from "@/lib/local-time";
 import { sizeLabel } from "@/lib/size-label";
+import { FoldSection } from "@/components/fold-section";
 import { SubmitButton } from "../../../submit-button";
 
 /** One of the course's private files (not a page): listed with its size and when it was added, to download. */
@@ -57,11 +58,13 @@ const TAP = "min-h-11 sm:min-h-9 pointer-coarse:min-h-11";
  * of up to five files starts open, a bigger one closed, the only group open), Unsorted last; a new file goes to the folder chosen, and
  * "Move to…" moves one (owner or deputy).
  */
-export function PrivatePanel({ packageId, pages, hasPages, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction }: {
+export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction }: {
   packageId: string;
   /** The private pages' links (rendered by the overview). */
   pages: ReactNode;
   hasPages: boolean;
+  /** How many private pages (the Pages section's count). */
+  pageCount?: number;
   kinds: Array<{ format: string; label: string }>;
   files: PrivateFileRow[];
   /** Files added here and since deleted: each to its History, where an earlier version can be brought back. */
@@ -174,7 +177,7 @@ export function PrivatePanel({ packageId, pages, hasPages, kinds, files, deleted
     <>
       <p className="text-sm text-muted">For the people working on this course; never published.</p>
 
-      <h3 className="mt-4 font-medium" id={`${ids}-pages`}>Pages</h3>
+      <FoldSection className="mt-4" title={<span id={`${ids}-pages`}>Pages</span>} count={pageCount ? (pageCount === 1 ? "1 page" : `${pageCount} pages`) : undefined} memory={`alembic.fold.${packageId}.private-pages`} testId="private-pages-section">
       {hasPages ? pages : <p className="mt-2 text-sm text-muted" data-testid="private-empty">No private pages yet.</p>}
       {mayEdit && kinds.length ? (
         <form action={startAction} className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="new-private-page">
@@ -186,9 +189,11 @@ export function PrivatePanel({ packageId, pages, hasPages, kinds, files, deleted
           <SubmitButton className={`btn btn-ghost btn-sm ${TAP}`} pending="Starting…">New private page</SubmitButton>
         </form>
       ) : null}
+      </FoldSection>
 
       <div className="mt-5 border-t border-edge-soft pt-4">
-        <h3 className="font-medium" id={`${ids}-files`}>Files</h3>
+        <FoldSection title={<span id={`${ids}-files`}>Files</span>} count={files.length ? (files.length === 1 ? "1 file" : `${files.length} files`) : undefined} memory={`alembic.fold.${packageId}.private-files`} testId="private-files-section">
+        <p className="mt-1 text-xs text-muted" data-testid="private-rule">A page Alembic opens in its editor (.md, .slides.md, .paged.md, or their .html files) is listed under Pages, wherever you put it; any other file goes into the folder you choose.</p>
         {mayEdit ? (
           <div
             onDragOver={(e) => { e.preventDefault(); if (!over) setOver(true); }}
@@ -283,6 +288,7 @@ export function PrivatePanel({ packageId, pages, hasPages, kinds, files, deleted
             </ul>
           </details>
         ) : null}
+        </FoldSection>
       </div>
       {asking ? <DeleteQuestion row={asking} action={deleteAction.bind(null, asking.path, asking.sha)} onKeep={() => setAsking(null)} /> : null}
       {moving ? <MoveQuestion row={moving} folders={folders} action={moveAction.bind(null, moving.path, moving.sha)} onKeep={() => setMoving(null)} /> : null}

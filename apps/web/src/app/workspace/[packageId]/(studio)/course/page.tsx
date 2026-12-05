@@ -43,6 +43,7 @@ import { FrontPagePanel } from "./front-page-panel";
 import { chapterKinds, frontPageChoice } from "@alembic/package-ops/front-page";
 import { FRONT_PAGE_AFTER_PUBLISH, frontPageOutcomeLine } from "@/lib/front-page-outcome";
 import { stopwatch } from "@/lib/slow-log";
+import { FoldSection } from "@/components/fold-section";
 import { plainKindsLine, websiteThemeLine } from "./plain-kinds";
 
 export const dynamic = "force-dynamic";
@@ -496,7 +497,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
         {
           id: "private", label: "Private", count: o.private.length + privateFiles.length, testId: "instructor-only",
           panel: (
-            <PrivatePanel packageId={packageId} pages={list(o.private)} hasPages={o.private.length > 0}
+            <PrivatePanel packageId={packageId} pages={list(o.private)} hasPages={o.private.length > 0} pageCount={o.private.length}
               kinds={def ? privatePageKinds(def).map((k) => ({ format: k.format, label: k.label })) : []}
               files={privateFiles} deleted={deletedFiles} limitBytes={privateLimit}
               mayEdit={can(role as Role, "edit.private")} mayDelete={can(role as Role, "delete.private")}
@@ -508,8 +509,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           id: "this-semester" as const, label: "This semester", count: termDocs.length + examDocs.length + (docs.includes(HOME_PAGE) ? 1 : 0), testId: "this-semester",
           panel: (
             <>
+              <FoldSection title={currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"} count={termDocs.length ? (termDocs.length === 1 ? "1 page" : `${termDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.term`} testId="term-section">
               <div className="flex flex-wrap items-center gap-3">
-                <h3 className="font-medium">{currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"}</h3>
                 {docs.includes(HOME_PAGE) ? <a className="part" href={href(HOME_PAGE)}>{statusOf(status, HOME_PAGE) === "completed" ? "✓ " : ""}Home page</a> : null}
                 {mayAddChapters && site.terms.length > 1 ? (
                   <form action={setCurrentTermAction.bind(null, packageId)} className="flex flex-wrap items-center gap-2 text-sm sm:ml-auto">
@@ -549,8 +550,9 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                   </form>
                 </details>
               ) : null}
+              </FoldSection>
               <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
-                <h3 className="font-medium">Exams <span className="text-xs font-normal text-muted">(private, never published)</span></h3>
+                <FoldSection title={<>Exams <span className="text-xs font-normal text-muted">(private, never published)</span></>} count={examDocs.length ? (examDocs.length === 1 ? "1 page" : `${examDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.exams`} testId="exams-section">
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {examDocs.map((d) => <a key={d} className="part" href={href(d)}>{pageName(d)}</a>)}
                   <form action={startTermPageAction.bind(null, packageId, "exams", null)} className="flex flex-wrap gap-2">
@@ -558,6 +560,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                     <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add exam page</SubmitButton>
                   </form>
                 </div>
+                </FoldSection>
               </div>
             </>
           ),

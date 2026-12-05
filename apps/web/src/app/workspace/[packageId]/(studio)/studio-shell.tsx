@@ -154,6 +154,20 @@ export function StudioShell(p: {
   // Focus (⌘. or the bar's Focus button): every bar steps aside; ⌘. or the corner button brings them back. Esc stays
   // the editor's.
   const [focus, setFocus] = useState(false);
+  // The bar never scrolls away (owner 2026-12-05: the header with the course name, Assistant and Publish vanished and
+  // took several reloads to come back). The studio is a screen-high box: \`overflow: hidden\` kept people from scrolling
+  // it but not code (a focus moved into the editor or a panel, scrollIntoView), which scrolled the bar off the top with
+  // nothing to scroll it back. \`overflow: clip\` can't be scrolled at all; on a browser without it, any scroll of the box
+  // is put back at once.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const back = () => { if (el.scrollTop !== 0 || el.scrollLeft !== 0) { el.scrollTop = 0; el.scrollLeft = 0; } };
+    back();
+    el.addEventListener("scroll", back, { passive: true });
+    return () => el.removeEventListener("scroll", back);
+  }, []);
   useEffect(() => {
     const onDot = (e: KeyboardEvent) => {
       if (e.key !== "." || e.shiftKey || e.altKey || !(/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey)) return;
@@ -188,7 +202,7 @@ export function StudioShell(p: {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-testid="studio" data-focus={focus ? "on" : undefined}>
+    <div ref={root} className="flex h-dvh flex-col overflow-clip bg-canvas" data-testid="studio" data-focus={focus ? "on" : undefined}>
       {focus ? (
         <button type="button" onClick={() => setFocus(false)} className="fixed bottom-3 right-3 z-50 flex items-center gap-1.5 rounded-md border border-edge bg-surface px-2 py-1 text-xs text-muted opacity-60 shadow-sm transition-opacity hover:opacity-100 focus-visible:opacity-100" title={`Show the bars again (${modKey}.)`} data-testid="studio-unfocus">
           <Minimize2 aria-hidden className="size-3.5" />Show bars
