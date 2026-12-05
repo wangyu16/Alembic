@@ -9,7 +9,7 @@ import { sendSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
 
-export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
+export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; front?: { theme: string | null }; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
   const others = usePresence(p.packageId, p.path);
   const assetMap = useMemo(() => new Map(p.assets ?? []), [p.assets]);
@@ -82,6 +82,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       baseVersion={p.version}
       isPrivate={p.isPrivate}
       plain={p.plain === true}
+      {...(p.front ? { front: p.front } : {})}
       {...(p.nonce ? { nonce: p.nonce } : {})}
       assetUrls={assetMap}
       bar={p.bar}

@@ -74,6 +74,11 @@ export interface EmbeddedEditorProps {
    * editor ignores both and shows its default). The text is never changed.
    */
   plain?: boolean;
+  /**
+   * A page that takes the website's theme (contract draft 17, owner 2026-12-05): no theme menu; shown in `theme` (the
+   * course's theme of the website's theme kind) when its header names none. The text is never changed.
+   */
+  front?: { theme: string | null };
   nonce?: string;
   assetUrls?: ReadonlyMap<string, string>;
   readCourseText(path: string): Promise<string | null>;
@@ -508,7 +513,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           chrome: "full",
           ...(c.nonce ? { nonce: c.nonce } : {}),
           fileName: c.docPath.split("/").pop() ?? "document.md",
-          ...(c.plain ? { defaultTheme: PLAIN_THEME, themePicker: false } : {}),
+          ...(c.plain ? { defaultTheme: PLAIN_THEME, themePicker: false } : c.front ? { ...(c.front.theme ? { defaultTheme: c.front.theme } : {}), themePicker: false } : {}),
           hooks: makeHooks({
             packageId: c.packageId,
             docPath: c.docPath,

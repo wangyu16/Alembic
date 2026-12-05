@@ -12,7 +12,7 @@
  *
  * Pure and client-safe: type imports only (the Front page panel runs it in the browser).
  */
-import type { FrontPageOption, SiteType } from "@alembic/package-contract";
+import { websiteTheme, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 
 /** orz-site 0.4's templates, as Course options offers them (the concept's words, owner 2026-11-28). */
 export const FRONT_TEMPLATES = [
@@ -302,7 +302,7 @@ export interface OwnerProfile { displayName?: string | null; githubName?: string
 /** What the website build (and the preview) knows about the course. */
 export interface FrontPageFacts {
   /** The public settings' title, details, units, licence and terms (what Publish put up). */
-  manifest: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; license?: unknown; terms?: unknown; currentTerm?: unknown };
+  manifest: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; license?: unknown; terms?: unknown; currentTerm?: unknown; options?: unknown };
   /** The site's input paths (the published files). */
   paths: readonly string[];
   /** A published text (the About page, the citation file, the announcements page), or null. */
@@ -319,6 +319,8 @@ export interface FrontPageFacts {
 export interface FrontPageSiteConfig {
   index?: { template: FrontTemplateId; blocks: Array<Record<string, unknown>>; data: Record<string, unknown> };
   credit: { text: string; href: string; logo: "orz" };
+  /** The website's theme (contract draft 17): the course's theme of `website.theme`, for the front page (`index.theme`). */
+  theme?: string;
 }
 
 /** The pages of the add-on's current term (`current/<term>/…`), in order, and its title. */
@@ -339,8 +341,11 @@ const pageLabel = (p: string) => (p.split("/").pop() ?? p).replace(/\.(slides|pa
  */
 export function frontPageSiteConfig(def: SiteType | undefined, stored: FrontPageOption | undefined | null, facts: FrontPageFacts): FrontPageSiteConfig {
   const credit = { ...ALEMBIC_CREDIT };
+  // The website's theme (draft 17, owner 2026-12-05): the front page wears the theme of the type's website.theme kind.
+  const themes = facts.manifest.options && typeof facts.manifest.options === "object" ? (facts.manifest.options as { themes?: Record<string, unknown> }).themes : undefined;
+  const theme = websiteTheme(def, themes);
   const choice = frontPageChoice(def, stored);
-  if (!isFrontTemplate(choice.template)) return { credit };
+  if (!isFrontTemplate(choice.template)) return { credit, ...(theme ? { theme } : {}) };
   const kinds = chapterKinds(def);
   const has = new Set(facts.paths);
   const on = (id: string) => choice.blocks.some((b) => b.id === id && b.on !== false);
@@ -431,5 +436,5 @@ export function frontPageSiteConfig(def: SiteType | undefined, stored: FrontPage
   }
   data.chapters = chapters;
 
-  return { index: { template: choice.template, blocks, data }, credit };
+  return { index: { template: choice.template, blocks, data }, credit, ...(theme ? { theme } : {}) };
 }

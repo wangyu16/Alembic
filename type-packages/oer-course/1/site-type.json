@@ -1,7 +1,7 @@
 {
   "schema": "alembic.site-type/1",
   "type": "oer-course",
-  "version": "1.0.0-dev.8",
+  "version": "1.0.0-dev.9",
   "names": { "site": "course", "unit": "chapter", "units": "chapters" },
   "units": { "first": "Introduction" },
   "documents": [
@@ -25,7 +25,7 @@
       "starter": "starters/course-map.md", "website": false, "look": "plain" },
     { "id": "readme", "scope": "site", "label": "About this course",
       "path": "README.md", "format": "md", "group": "course", "who": "lead",
-      "required": true, "starter": "starters/README.md", "edits": "blocks", "look": "plain" }
+      "required": true, "starter": "starters/README.md", "edits": "blocks", "look": "front" }
   ],
   "unitFolders": [
     { "path": "study-guide/chapters/{unit}/", "group": "material", "edits": "sections" },
@@ -81,6 +81,7 @@
   },
   "template": "template/",
   "website": {
+    "theme": "study-guide",
     "front": [
       { "show": "title" },
       { "show": "detail", "id": "description" },

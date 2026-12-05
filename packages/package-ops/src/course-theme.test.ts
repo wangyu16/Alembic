@@ -258,7 +258,7 @@ describe("in the committer (TH.6)", () => {
     expect(body(now)).toBe(body(edited));
     expect(headerOf(now)).toBe(headerOf(withTheme(before, "light-neat-3")));
   });
-  it("[TH.6] a concept map (never combined) open while the theme lands: the person's text goes in under the new settings, with no 'both changed'", async () => {
+  it("[TH.6] a concept map is shown plain since contract draft 16 (owner 2026-12-04): a theme for it is refused and a person's open edit lands as typed", async () => {
     const before = starter("starters/concept-map.md", "gases", "doc-gases0000000");
     const repo = new Repo({ "alembic.json": manifest(["gases"]), "concepts/gases.md": before });
     const q = new Queue();
@@ -267,9 +267,8 @@ describe("in the committer (TH.6)", () => {
     const edited = before.replace("## Summary", "## Summary\n\nGases expand.");
     q.add({ id: "s1", packageId: P, kind: "sync", actorId: "co", invokerId: null, payload: { files: [{ path: "concepts/gases.md", baseVersion: h(before), text: edited }], fromOpenEditor: true } });
     await drainCourse(P, "w", q, repo);
-    expect(q.rows.map((r) => r.status)).toEqual(["done", "done"]);
-    expect((q.rows[1]!.result as { files: Array<{ outcome: string }> }).files[0]!.outcome).toBe("combined");
-    expect(repo.file("concepts/gases.md")).toBe(withTheme(edited, "light-neat-3"));
+    expect(q.rows.map((r) => r.status)).toEqual(["refused", "done"]);
+    expect(repo.file("concepts/gases.md")).toBe(edited);
   });
   it("[TH.6] a person who changed the page's own settings meanwhile (their own theme) keeps their version on top; the themed one is kept aside, nothing lost", async () => {
     const before = sgStarter("gases");
@@ -322,5 +321,26 @@ describe("course options this Alembic doesn't know are kept (TH.8)", () => {
     const m = JSON.parse(repo.file("alembic.json")!);
     expect(m.status).toBeUndefined();
     expect(m.options).toEqual({ editReturnsToDraft: true, ...unknown });
+  });
+});
+
+describe("[WT-2] the website's theme reaches the About page (contract draft 17, owner 2026-12-05)", () => {
+  const readme = starter("starters/README.md", "Chem", "doc-readme000000");
+  const pages = () => [
+    { path: "study-guide/gases.md", content: sgStarter("gases") },
+    { path: "README.md", content: readme },
+  ];
+  const paths = new Set(["alembic.json", "study-guide/gases.md", "README.md", "concepts/gases.md"]);
+  it("[WT-2a] a study guide theme is put in every study guide and in About this course; a plain or front kind takes no theme of its own", () => {
+    expect(type.definition.website?.theme).toBe("study-guide");
+    const r = applyCourseOp(manifest(["gases"]), paths, { op: "applyTheme", doc: "study-guide", theme: "light-academic-1", name: "Academic" }, () => "doc-x", { pages: pages() });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.writes.map((w) => w.path).sort()).toEqual(["README.md", "alembic.json", "study-guide/gases.md"]);
+    const after = (r.writes.find((w) => w.path === "README.md") as { content: string }).content;
+    expect(readHeader(after)!.fields["theme"]).toBe("light-academic-1");
+    expect(body(after)).toBe(body(readme));
+    expect(applyCourseOp(manifest(["gases"]), paths, { op: "applyTheme", doc: "readme", theme: "light-academic-1" }, () => "doc-x", { pages: [] })).toEqual({ ok: false, reason: "pages of that kind take the website's theme" });
+    expect(applyCourseOp(manifest(["gases"]), paths, { op: "applyTheme", doc: "concept-map", theme: "light-academic-1" }, () => "doc-x", { pages: [] })).toEqual({ ok: false, reason: "pages of that kind are shown plain; they take no theme" });
   });
 });

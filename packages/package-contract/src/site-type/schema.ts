@@ -37,8 +37,9 @@ const DocumentDef = z.object({
   // false: the course keeps it (not secret) but Publish never puts it on the website (contract draft 13).
   website: z.boolean().optional(),
   // "plain": a working document shown plain, never themed; no theme is offered for its kind (contract draft 16, owner
-  // 2026-12-04). Absent or "themed": as before. Display only.
-  look: z.enum(["themed", "plain"]).optional(),
+  // 2026-12-04). "front": no theme of its own; it takes the website's theme (`website.theme`), as the front page does
+  // (draft 17, owner 2026-12-05). Absent or "themed": as before. Display only.
+  look: z.enum(["themed", "plain", "front"]).optional(),
 }).strict();
 
 const UnitFolderDef = z.object({
@@ -124,6 +125,9 @@ export const SiteTypeSchema = z.object({
   website: z.object({
     front: z.array(FrontEntry).max(30).optional(),
     unitLinks: z.array(Id).max(30).optional(),
+    // The kind of page whose course theme (Course options) is the website's: the front page and every `look: "front"`
+    // document take it (draft 17, owner 2026-12-05). A themed md document type's id.
+    theme: Id.optional(),
   }).strict().optional(),
   tasks: z.array(TaskDef).max(20).optional(),
   rules: Rules.optional(),
@@ -153,6 +157,14 @@ export function siteTypeProblems(def: SiteType): string[] {
   }
   const groupIds = new Set(def.groups.map((g) => g.id));
   if (groupIds.size !== def.groups.length) out.push("a group id is used twice");
+  // The website's theme kind (draft 17): a themed md document type.
+  const themeKind = def.website?.theme;
+  if (themeKind !== undefined) {
+    const d = def.documents.find((x) => x.id === themeKind);
+    if (!d) out.push(`website.theme names "${themeKind}", which is not a document type`);
+    else if (d.format !== "md" || (d.look ?? "themed") !== "themed") out.push(`website.theme names "${themeKind}": it must be a themed md document type`);
+  }
+  if (def.documents.some((d) => d.look === "front") && themeKind === undefined) out.push(`a document type says look "front": website.theme must say which kind's theme the website takes`);
 
   // Units: only with a unit name.
   if (!hasUnits) {

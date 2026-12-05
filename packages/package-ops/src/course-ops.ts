@@ -8,7 +8,7 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { followFiles, pagesOfKind, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
@@ -394,7 +394,11 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       if (!kind) return { ok: false, reason: "this course type has no such kind of page" };
       // A kind nobody edits (the type's `who: "fixed"`) keeps what the type gave it.
       if (kind.who === "fixed") return { ok: false, reason: "pages of that kind can't be changed" };
-      const pages = pagesOfKind(type.definition, op.doc, paths);
+      // A plain kind takes no theme; a "front" kind takes the website's (contract drafts 16, 17).
+      if (kind.look === "plain") return { ok: false, reason: "pages of that kind are shown plain; they take no theme" };
+      if (kind.look === "front") return { ok: false, reason: "pages of that kind take the website's theme" };
+      // Its own pages, and the About page when this is the website's theme kind (contract draft 17).
+      const pages = themePagesOf(type.definition, op.doc, paths);
       if (pages.length > MAX_THEME_PAGES) return { ok: false, reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
       const texts = new Map((ctx.pages ?? []).map((f) => [f.path, f.content]));
       // Every page of the kind, read at the head by the caller: one missing means the course changed meanwhile.

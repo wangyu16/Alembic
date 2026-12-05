@@ -131,7 +131,8 @@
             "type": "string",
             "enum": [
               "themed",
-              "plain"
+              "plain",
+              "front"
             ]
           }
         },
@@ -621,6 +622,11 @@
             "maxLength": 60,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           }
+        },
+        "theme": {
+          "type": "string",
+          "maxLength": 60,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
         }
       },
       "additionalProperties": false

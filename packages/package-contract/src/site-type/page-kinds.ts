@@ -28,3 +28,23 @@ export function pagesOfKind(def: SiteType, docId: string, paths: Iterable<string
   if (!def.documents.some((x) => x.id === docId)) return [];
   return [...new Set([...paths].filter((p) => pageKindOf(def, p)?.id === docId))].sort();
 }
+
+/**
+ * The pages a course theme for the kind `docId` reaches (contract draft 17, owner 2026-12-05): its own pages and, when
+ * `docId` is the website's theme kind (`website.theme`), every page of a `look: "front"` kind (the About page takes the
+ * website's theme), sorted.
+ */
+export function themePagesOf(def: SiteType, docId: string, paths: Iterable<string>): string[] {
+  const list = [...paths];
+  const own = pagesOfKind(def, docId, list);
+  if (def.website?.theme !== docId) return own;
+  const front = def.documents.filter((d) => d.look === "front").flatMap((d) => pagesOfKind(def, d.id, list));
+  return [...new Set([...own, ...front])].sort();
+}
+
+/** The theme a `look: "front"` page and the website's front page take: the course's theme of `website.theme` (draft 17). */
+export function websiteTheme(def: SiteType | undefined, themes: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  const kind = def?.website?.theme;
+  const t = kind ? themes?.[kind] : undefined;
+  return typeof t === "string" && t ? t : undefined;
+}

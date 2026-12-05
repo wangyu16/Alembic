@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.8",
+      "version": "1.0.0-dev.9",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -96,7 +96,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
           "required": true,
           "starter": "starters/README.md",
           "edits": "blocks",
-          "look": "plain"
+          "look": "front"
         }
       ],
       "unitFolders": [
@@ -278,6 +278,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
       },
       "template": "template/",
       "website": {
+        "theme": "study-guide",
         "front": [
           {
             "show": "title"
@@ -352,11 +353,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.3.2",
-      "commit": "f0d7669",
-      "version": "1.0.0-dev.8",
-      "copiedAt": "2026-12-04T23:04:17.004Z",
-      "checksum": "325f0acac8347c2f7c35f5b4c9a0d4d05d7306da7083d2a3f7d75361b66c4c98"
+      "tag": "v1.3.3",
+      "commit": "ad1a631",
+      "version": "1.0.0-dev.9",
+      "copiedAt": "2026-12-05T15:05:50.301Z",
+      "checksum": "0dd50f1831812a8fd48095a983876f579912eab2e3b7792b7169550f09010669"
     }
   }
 };

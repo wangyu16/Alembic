@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { pagesOfKind, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { themePagesOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -966,7 +966,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       if (op.op === "applyTheme") {
         let def: SiteType | undefined;
         try { def = siteTypeOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null).definition; } catch { def = undefined; }
-        const pages = def ? pagesOfKind(def, op.doc, paths) : [];
+        const pages = def ? themePagesOf(def, op.doc, paths) : [];
         if (pages.length > MAX_THEME_PAGES) return { status: "refused", reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
         ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
           .filter((f): f is { path: string; content: string } => f.content !== null);

@@ -79,6 +79,12 @@ function withFront(config: Record<string, unknown>, defaults: Record<string, unk
     const index = (config["index"] && typeof config["index"] === "object" ? config["index"] : {}) as Record<string, unknown>;
     out["index"] = { ...index, mode: "auto", template: front.index.template, blocks: front.index.blocks, data: front.index.data };
   }
+  // The website's theme (contract draft 17): the front page (or the contents page) wears it, unless the course's own
+  // orz-site.json names one.
+  if (front.theme) {
+    const index = (out["index"] && typeof out["index"] === "object" ? out["index"] : {}) as Record<string, unknown>;
+    if (index["theme"] === undefined || index["theme"] === null) out["index"] = { ...index, theme: front.theme };
+  }
   return out;
 }
 

@@ -268,3 +268,13 @@ describe("Publish offers an update when only the front page changed (FP.5)", () 
     expect(canonical({ b: 1, a: [1, { d: 2, c: 3 }] })).toBe('{"a":[1,{"c":3,"d":2}],"b":1}');
   });
 });
+
+describe("[WT-3] the front page wears the website's theme (contract draft 17, owner 2026-12-05)", () => {
+  it("[WT-3a] the course's study guide theme is the front page's, with a template or without; none chosen, none given", () => {
+    const withTheme = (themes: Record<string, string> | undefined) => facts({ manifest: { ...facts().manifest, ...(themes ? { options: { themes } } : {}) } });
+    expect(frontPageSiteConfig(def, cards(), withTheme({ "study-guide": "light-academic-1", slides: "sky" })).theme).toBe("light-academic-1");
+    expect(frontPageSiteConfig(def, undefined, withTheme({ "study-guide": "light-academic-1" }))).toEqual({ credit: ALEMBIC_CREDIT, theme: "light-academic-1" });
+    expect(frontPageSiteConfig(def, cards(), withTheme({ slides: "sky" })).theme).toBeUndefined();
+    expect(frontPageSiteConfig(def, cards(), withTheme(undefined)).theme).toBeUndefined();
+  });
+});

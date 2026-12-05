@@ -95,3 +95,12 @@ describe("the front page template and the credit reach orz-site 0.4 (FP.3, owner
     expect(siteFrontPage(files, null, { owner: null, packageId: "p1", updated: null, siteUrl: "https://x.github.io/y/" })).toEqual({ credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" } });
   });
 });
+
+describe("[WT-4] the website build gives orz-site the website's theme (contract draft 17, owner 2026-12-05)", () => {
+  const v4 = { format: 1, index: { mode: "auto", title: "Contents", theme: null, lang: "en", template: null, blocks: null, data: null }, credit: null };
+  it("[WT-4a] index.theme is the website's theme, with a front page or the contents page; a course's own index.theme wins", () => {
+    expect((siteConfig(null, "Chem", v4, { front: { credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" }, theme: "light-academic-1" } }).index as Record<string, unknown>).theme).toBe("light-academic-1");
+    expect((siteConfig({ format: 1, index: { theme: "dark-elegant-1" } }, "Chem", v4, { front: { credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" }, theme: "light-academic-1" } }).index as Record<string, unknown>).theme).toBe("dark-elegant-1");
+    expect((siteConfig(null, "Chem", v4, { front: { credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" } } }).index as Record<string, unknown>).theme).toBeNull();
+  });
+});
