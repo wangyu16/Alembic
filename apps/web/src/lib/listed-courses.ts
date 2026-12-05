@@ -194,8 +194,8 @@ export function buildCourseFeed(
       "@id": feedPageUrl(origin, page),
       name: "Alembic — openly licensed courses",
       description:
-        "Courses educators listed publicly on Alembic, as schema.org LearningResource records (LRMI). " +
-        `Page ${page} of ${lastPage}; ${result.total} courses in all. Follow the HTTP Link rel="next" header for more.`,
+        "Courses educators published on Alembic with an open licence, as schema.org LearningResource records (LRMI). " +
+        `Page ${page} of ${lastPage}; ${result.total} ${result.total === 1 ? "course" : "courses"} in all. Follow the HTTP Link rel="next" header for more.`,
       url: `${origin}/portal`,
       ...(modified ? { dateModified: modified } : {}),
       dataFeedElement: result.items.map((c) => courseLearningResource(c, origin)),

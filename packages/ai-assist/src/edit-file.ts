@@ -40,6 +40,9 @@ export async function editFile(
     system,
     prompt: `Instruction: ${input.instruction}${passageNote}\n\n----- ${label} -----\n${input.source}`,
     temperature: 0.2,
+    // The answer is the whole revised text: room for about the source's size (≤ ~2 bytes a token) plus some growth.
+    // Bounded so a metered call's hold stays near what the edit can really cost (ledger-v3 §11).
+    maxOutputTokens: Math.min(32_000, Math.ceil(new TextEncoder().encode(input.source).length / 2) + 1_024),
   });
   return { proposed: text.trim() };
 }

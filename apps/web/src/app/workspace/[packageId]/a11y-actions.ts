@@ -2,7 +2,6 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { suggestA11yFix } from "@alembic/ai-assist";
 import {
   CommitFailedError,
   CommitUnavailableError,
@@ -15,9 +14,6 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
-import { recordChange } from "@/lib/changes";
-import type { FixableRule } from "@/lib/a11y";
 import { a11yAuditSource, auditPackageA11y } from "@/lib/a11y-audit";
 import { recordPublishedA11yCheck } from "@/lib/a11y-auto-server";
 import { checkUserRateLimit } from "@/lib/rate-limit-server";
@@ -166,67 +162,5 @@ async function logChecked(
     });
   } catch {
     /* research logging never breaks an educator workflow */
-  }
-}
-
-export interface SuggestFixResult {
-  ok: boolean;
-  error?: string;
-}
-
-/**
- * Ask AI for an accessibility fix (alt text / link text) and enqueue it as a
- * Tier-2 reviewable change — the educator accepts or rejects it in the
- * "Changes & review" queue (M10). Never applied directly.
- */
-export async function suggestA11yFixAction(
-  packageId: string,
-  input: { path: string; rule: FixableRule; url: string; oldText: string; context: string },
-): Promise<SuggestFixResult> {
-  const { supabase, user } = await requireUser();
-  try {
-    const provider = governedProvider(supabase, {
-      userId: user.id,
-      packageId,
-      kind: "a11y-fix",
-    });
-    const { suggestion } = await suggestA11yFix(provider, {
-      rule: input.rule,
-      context: input.context,
-      target: input.rule === "link-text" ? `${input.url} (current text: "${input.oldText}")` : input.url,
-    });
-
-    const summary =
-      input.rule === "img-alt"
-        ? `Add image description: “${suggestion}”`
-        : `Better link text: “${suggestion}”`;
-
-    await recordChange(supabase, {
-      packageId,
-      userId: user.id,
-      tier: 2,
-      kind: "a11y-fix",
-      summary,
-      detail: {
-        path: input.path,
-        rule: input.rule,
-        url: input.url,
-        oldText: input.oldText,
-        suggestion,
-      },
-      status: "pending",
-    });
-    await supabaseEventLogger(supabase).log({
-      type: "review.queued",
-      userId: user.id,
-      packageId,
-      detail: { kind: "a11y-fix", rule: input.rule },
-      occurredAt: new Date().toISOString(),
-    });
-    revalidatePath(`/workspace/${packageId}`);
-    return { ok: true };
-  } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) return { ok: false, error: e.message };
-    return { ok: false, error: "Couldn't draft a fix. Please try again." };
   }
 }

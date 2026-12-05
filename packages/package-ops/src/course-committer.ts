@@ -1,0 +1,1554 @@
+/**
+ * The course committer (docs/specs/v3/write-path-v3.md §3, queue-and-jobs-v3
+ * §2–§3): the single consumer that turns a course's queue rows into commits
+ * on its working repo, in strict order, under a fenced lease.
+ *
+ * Pure orchestration over two seams — the queue store (Postgres functions of
+ * migration 0037) and the working repo (GitHub via @alembic/github-bridge) —
+ * so it is tested with fakes and runs unchanged on the worker.
+ */
+
+import { pagesOfKind, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
+import { decideFile, type FileDecision, type FileKind } from "./version-rule";
+import { relicenceCheck } from "./upstream-v3";
+import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
+import { mapLimit, READ_CONCURRENCY } from "./publish-job";
+
+/* -------------------------------------------------------------------------- *
+ * Seams
+ * -------------------------------------------------------------------------- */
+
+export type RowKind = "sync" | "changeset" | "outside" | "restore" | "system" | "courseop";
+export type RowStatus = "done" | "bounced" | "refused" | "failed" | "retry";
+
+export interface QueueRow {
+  id: string;
+  packageId: string;
+  kind: RowKind;
+  actorId: string | null;
+  invokerId: string | null;
+  attempts: number;
+  payload: RowPayload;
+  /** Times the row was reclaimed while 'processing' (a worker died). */
+  abandons?: number;
+  /** Commits built for this row by earlier attempts (recorded before their ref move). */
+  plannedShas?: string[];
+  /** The row waited through an outage/retry of the course before being processed. */
+  afterOutage?: boolean;
+}
+
+export interface RowFile {
+  path: string;
+  baseVersion: string | null;
+  /** null = delete (unless `blob` or `movedFrom` is set: then null and unused) */
+  text: string | null;
+  /** Restores (history-v3 §3): the commit the old version is taken from. */
+  restoreOf?: string;
+  /** A non-text file (contract v3 §11.2): a blob the upload route created and recorded in the ledger. */
+  blob?: { sha: string; size: number };
+  /** For `blob` and `movedFrom` entries: the blob id the change was made from (null = a new file). */
+  baseBlob?: string | null;
+  /** A move: this file's content and mode come from `movedFrom` at the head, which is deleted in the same commit. */
+  movedFrom?: string;
+}
+
+/**
+ * A queue row's payload. After the row finishes, write_queue_compact (migration 0104, queue-and-jobs-v3 §10) keeps only
+ * a stub: small top-level values, `op`, sync/restore file paths with each text's sha256. A new field that something
+ * reads on finished rows must be kept there too.
+ */
+export interface RowPayload {
+  files: RowFile[];
+  /** System rows only (Door C undo): write each file exactly as given, without the version rule. */
+  force?: boolean;
+  /**
+   * Door C's own rows (an undo, a restore after a rewrite): the exact head they write over (door-c-v3 §2). Built only on
+   * that head, whatever the line says (the line moves to their commit); the head moved on: refused (Door C judges the
+   * newer change). Only Door C sets it.
+   */
+  over?: string;
+  /**
+   * Door C's own rows: the line they were judged against (G5 r5; null: no line yet). Built only while the line is still
+   * that (else superseded: Door C judges anew); ending without writing moves the line to `over` only by compare-and-set
+   * from it (L-A). Absent on rows from before: neither is checked, and the line is left as it is.
+   */
+  line?: string | null;
+  /**
+   * Door C's restore after a rewrite (door-c-v3 §2): the name of the snapshot keeping the course as it was, for the
+   * owner's follow-up item when the row ends without writing (G5 r4 L2).
+   */
+  snapshot?: string;
+  fromOpenEditor?: boolean;
+  /** Paths that already have an open Both-changed item involving another person. */
+  openItemsWithOther?: string[];
+  summary?: string;
+  /**
+   * History's line when a file of this row was kept as the other version (Both changed) rather than taken: the summary
+   * then would claim something that isn't in the page (blind round A H2: "Suggestion … accepted" over a page without it).
+   */
+  keptSummary?: string;
+  /** `courseop` rows: the operation and its arguments (contract v3 §13), applied at the head. */
+  op?: unknown;
+  /** `changeset` rows of automatic jobs: the agent's rights never exceed a co-author's (agent-runtime §10.4). */
+  rightsCap?: "co-author";
+  /** `changeset` rows: the release of the type package's tools the job ran with, set by the server at hand-in (D5/D6). */
+  harness?: { name: string; version: string };
+}
+
+export interface QueueStore {
+  acquire(packageId: string, holder: string): Promise<string | null>;
+  next(packageId: string, holder: string, fence: string): Promise<QueueRow | undefined>;
+  finish(input: { id: string; holder: string; fence: string; status: RowStatus; result?: unknown; error?: string; retryAfterSeconds?: number }): Promise<void>;
+  /** The actor's role in the course now (re-check at execution). */
+  roleOf(packageId: string, userId: string): Promise<Role>;
+  /** Text of an earlier version of a file, if Alembic can still find it; undefined = unavailable. */
+  baseText(packageId: string, path: string, version: string): Promise<string | null | undefined>;
+  /** Is this attempt still the live claim on the row? (Checked right before every ref move.) */
+  claimCurrent?(rowId: string, holder: string, fence: string, attempts: number): Promise<boolean>;
+  /** Is this blob in the course's upload ledger, recorded for this kind of file? (contract v3 §11.2, K1.10) */
+  blobKnown?(packageId: string, sha: string, kind: string): Promise<boolean>;
+  /**
+   * Why an agent changeset may not run now (the course is read-only, the session is paused by the owner or for a
+   * handout), or null. Asked at execution, with the other re-checks (agent-runtime §15, M4).
+   */
+  changesetBlocked(row: QueueRow): Promise<string | null>;
+  /**
+   * For a course adapted from another (adapt-suggest-update-v3 §4): the licences a licence change must keep to, the one
+   * the course was adapted under and the original's as last acknowledged (fail-closed: each must allow the new one).
+   * Null when it wasn't adapted.
+   */
+  upstreamLicences?(packageId: string): Promise<string[] | null>;
+  /** Record the commits built for this attempt, before the ref moves. */
+  recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
+  /**
+   * The course's line (door-c-v3 §2, G5 r3): `head`, the accepted current version of the working repo (line_head;
+   * null: none recorded yet), and, only when there is none, `own`, Alembic's newest finished commit. Rows are built
+   * only on the line. Not given (or null): no check.
+   */
+  line?(packageId: string): Promise<{ head: string | null; own: string | null } | null>;
+  /** Move the line from `from` to `to` by compare-and-set (after a ref move); false when it was no longer `from`. */
+  advanceLine?(packageId: string, from: string | null, to: string): Promise<boolean>;
+  /**
+   * Write batching (write-batching-v3 rule 1): claim the row `next` would return once the rows in `claimed` are
+   * finished, but only when it is a `sync` row that is queued (or due for retry) and depends on nothing; otherwise
+   * claim nothing (the batch ends where that row stands). Claimed exactly as `next` claims a row.
+   */
+  nextInBatch?(packageId: string, holder: string, fence: string, claimed: string[]): Promise<QueueRow | undefined>;
+  /**
+   * Write batching: give back the claim on a row that was claimed but not decided (or whose decision rested on
+   * commits that did not land), as if it had not been claimed: queued again, the attempt not counted. Fenced; a
+   * claim already lost is left alone.
+   */
+  release?(rowId: string, holder: string, fence: string, attempts: number): Promise<void>;
+  /**
+   * Door C's own row (`over`, door-c-v3 §2), claimed out of order: the oldest one queued or due, claimed as `next`
+   * claims. Asked when the row at the front waits off the line, so the row that moves the line is never kept behind
+   * it (G5 r3). Not given: rows are taken in order only.
+   */
+  nextOver?(packageId: string, holder: string, fence: string): Promise<QueueRow | undefined>;
+  /**
+   * A row waiting for Door C (door-c-v3 §2, G5 r2 M-C): back to wait `retryAfterSeconds`, the attempt given back as
+   * `release` does (held cycles are not tries and don't grow the back-off), and Door C's look at the course hurried
+   * (L-C). Fenced; a claim already lost is left alone. Not given: finished as an ordinary retry.
+   */
+  hold?(input: { id: string; holder: string; fence: string; attempts: number; error: string; retryAfterSeconds: number }): Promise<void>;
+  /**
+   * Door C's row (`over`) ended without writing, refused for its own reason or failed (G5 r4 L2): the owner, told
+   * earlier that the changes were put back or undone, is told they couldn't be written back (naming the snapshot that
+   * keeps the earlier version). Never fails the row.
+   */
+  doorCNotWritten?(row: QueueRow): Promise<void>;
+}
+
+export interface WorkingRepo {
+  head(): Promise<string>;
+  readFile(ref: string, path: string): Promise<string | null>;
+  /** Every file path at `ref` (needed by course operations). */
+  listPaths?(ref: string): Promise<string[]>;
+  /** Every file at `ref` with its blob id and mode (non-text files, deletes and moves). */
+  treeAt?(ref: string): Promise<Map<string, { sha: string; mode: string }>>;
+  /** A blob's bytes (restored figures are checked like uploads). */
+  readBlob?(sha: string): Promise<Uint8Array>;
+  commitChain(input: {
+    expectedHead: string;
+    steps: Array<{ message: string; files: Array<ChainEntry> }>;
+    /** Called with the built commit SHAs after they exist and before the ref moves; throwing aborts the move. */
+    beforeMove?: (shas: string[]) => Promise<void>;
+    /** Aborted at the attempt's deadline: the ref must not move (checked again right before the update). */
+    signal?: AbortSignal;
+  }): Promise<{ commitShas: string[]; head: string }>;
+  /**
+   * Write batching: build the chain on `parent` WITHOUT moving the branch (the commits are real and readable by SHA).
+   * `parentTree` (when known) saves reading the parent commit.
+   */
+  buildChain?(input: { parent: string; parentTree?: string; steps: Array<{ message: string; files: Array<ChainEntry> }> }): Promise<{ commitShas: string[]; head: string; tree: string }>;
+  /** Write batching: move the branch from `expectedHead` to its descendant `to`, guarded as commitChain's move (throws on a moved head). */
+  moveRef?(input: { expectedHead: string; to: string; signal?: AbortSignal }): Promise<void>;
+  /** A commit's message (a landed row's outcomes are read from its trailers when it is deeper than the scan). */
+  commitMessage?(sha: string): Promise<string>;
+  /** Is `commit` the head or one of its ancestors? (A restore reads only the course's own history.) */
+  isAncestor?(commit: string, head: string): Promise<boolean>;
+  /** Newest first. `byAlembic` must be true only for commits Alembic itself wrote (its App identity). */
+  recentCommits(limit: number): Promise<Array<{ sha: string; message: string; byAlembic?: boolean }>>;
+}
+
+/** One file in a commit: text (null = delete) or an existing blob by id. */
+export type ChainEntry = { path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" };
+
+/** Errors the repo seam may throw, classified by the committer (queue-and-jobs §2.4). */
+export class RepoUnavailableError extends Error {
+  constructor(readonly kind: "outage" | "access", message: string) {
+    super(message);
+    this.name = "RepoUnavailableError";
+  }
+}
+export class AttemptSuperseded extends Error {
+  constructor() {
+    super("attempt superseded");
+    this.name = "AttemptSuperseded";
+  }
+}
+export class HeadMoved extends Error {
+  constructor() {
+    super("head moved");
+    this.name = "HeadMoved";
+  }
+}
+
+/* -------------------------------------------------------------------------- *
+ * Helpers
+ * -------------------------------------------------------------------------- */
+
+export const MAX_ATTEMPTS = 8;
+export const MAX_REDECIDE = 5;
+/** One page of the branch's history (GitHub lists at most 100 commits per call): deep enough for a whole batch. */
+export const TRAILER_SCAN = 100;
+
+/**
+ * How a file combines: from the course's own site type definition (`edits`), never from the core's own idea of
+ * folders (FD-10). No definition given: the default type's (callers with no course).
+ */
+export function kindForPath(path: string, def?: SiteType): FileKind {
+  const k = fileKind(path);
+  if (k !== null && k !== "text" && !/\.svg$/i.test(path)) return "binary";
+  if (/\.(pdf|zip|mp4|mp3|woff2?)$/i.test(path)) return "binary";
+  return def ? editsFor(def, path) : editsForPath(path);
+}
+
+/** The course's settings at a version, read once per decision: its own type key and (when valid) the parsed manifest. */
+function settingsReader(repo: WorkingRepo, head: string): () => Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> {
+  let p: Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> | null = null;
+  return () => (p ??= (async () => {
+    let raw: unknown = null;
+    try { raw = JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null"); } catch { raw = null; }
+    const parsed = WorkingManifestV3Schema.safeParse(raw);
+    return { typeKey: siteTypeKeyOf(raw as { type?: unknown } | null), manifest: parsed.success ? parsed.data : null };
+  })());
+}
+
+function trailers(row: QueueRow, extra: Record<string, string> = {}): string {
+  const lines: Record<string, string> = {
+    "Alembic-Write": row.id,
+    "Alembic-Door": row.kind,
+    ...(row.actorId ? { "Alembic-Actor": row.actorId } : {}),
+    ...(row.invokerId ? { "Alembic-On-Behalf-Of": row.invokerId } : {}),
+    ...extra,
+  };
+  return Object.entries(lines)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+}
+
+/**
+ * Did an earlier attempt of this row land? A commit counts only if it is one
+ * this row recorded before its ref move (`plannedShas`), or — for adapters
+ * that can prove it — one flagged `byAlembic`. A trailer on a pushed commit
+ * proves nothing (G2 finding 4, G2 r2 design risk).
+ */
+function rowCommits(row: QueueRow, recent: Array<{ sha: string; message: string; byAlembic?: boolean }>) {
+  const planned = new Set(row.plannedShas ?? []);
+  return recent.filter(
+    (c) =>
+      planned.has(c.sha) ||
+      (c.byAlembic === true && c.message.split("\n").some((l) => l.trim() === `Alembic-Write: ${row.id}`)),
+  );
+}
+
+const isHeadMoved = (e: unknown) => e instanceof HeadMoved || (e instanceof Error && e.name === "HeadMovedError");
+
+/**
+ * The recorded result of a row that already landed: commits and per-file outcomes from its trailers (G2 r2). Its
+ * planned commits are looked for in one page of the branch's history; one not found there is asked about directly
+ * (is it in the head's history?) when the repo can answer, so a row is recognised however far the branch has moved
+ * on since (write-batching-v3: a batch's oldest row sits up to BATCH_MAX commits deep before anyone else commits).
+ * `head` is the branch's head now; `at` the row's own newest commit. The direct question is asked only when
+ * `deep` (the attempt's first check): the later checks look for a competing holder's landing, which is recent.
+ */
+async function alreadyLanded(row: QueueRow, repo: WorkingRepo, deep = true): Promise<RowResult | null> {
+  const recent = await repo.recentCommits(TRAILER_SCAN);
+  let mine = rowCommits(row, recent);
+  const head = recent[0]?.sha;
+  if (deep && mine.length === 0 && head && row.plannedShas?.length && repo.isAncestor && repo.commitMessage) {
+    // Planned commits are recorded oldest first, one chain per attempt, and at most one attempt's chain is on the
+    // branch: walk back from the newest and stop once the landed run has ended (one question per planned commit at
+    // most; usually one per attempt).
+    const seen = new Set(recent.map((c) => c.sha));
+    const landed: string[] = [];
+    for (const sha of [...new Set(row.plannedShas)].reverse()) {
+      if (seen.has(sha)) continue;
+      if (await repo.isAncestor(sha, head)) landed.push(sha);
+      else if (landed.length) break;
+    }
+    mine = await Promise.all(landed.map(async (sha) => ({ sha, message: await repo.commitMessage!(sha) }))); // newest first
+  }
+  if (mine.length === 0) return null;
+  const files: FileOutcome[] = [];
+  for (const c of mine) {
+    for (const line of c.message.split("\n")) {
+      // Only a reason after both-changed; later lines win (the real trailers come last) (G2 r3 LOW).
+      const m = /^Alembic-File: (?:(landed|combined)|both-changed ([a-z-]+)) (.+)$/.exec(line.trim());
+      if (!m) continue;
+      const entry: FileOutcome = m[1] ? { path: m[3]!, outcome: m[1] as FileOutcome["outcome"] } : { path: m[3]!, outcome: "both-changed", reason: m[2]! };
+      const i = files.findIndex((f) => f.path === entry.path);
+      if (i >= 0) files[i] = entry;
+      else files.push(entry);
+    }
+  }
+  // A course operation's line in words is its commit's first line (a theme's counts, shown on the overview).
+  const summary = row.kind === "courseop" ? mine[0]!.message.split("\n")[0]?.trim() : undefined;
+  return { status: "done", result: { head: head ?? mine[0]!.sha, at: mine[0]!.sha, commits: mine.map((c) => c.sha).reverse(), files, recovered: true, ...(summary ? { summary } : {}) } };
+}
+
+export interface FileOutcome {
+  path: string;
+  outcome: FileDecision["outcome"];
+  reason?: string;
+}
+
+/* -------------------------------------------------------------------------- *
+ * Processing one row
+ * -------------------------------------------------------------------------- */
+
+export type RowResult =
+  | {
+      status: "done";
+      result: {
+        head: string; commits: string[]; files: FileOutcome[]; recovered?: boolean; base?: string;
+        /** A course operation's line in words, as in its commit (e.g. a theme's counts). */
+        summary?: string;
+        /**
+         * The commit holding this row's own result (its last commit, or the head it was decided on when it made
+         * none). Set for rows applied in a batch, whose `head` is the batch's new head (write-batching-v3 rule 5):
+         * versions and items are read here, never at a head later rows of the batch may have changed.
+         */
+        at?: string;
+      };
+    }
+  | { status: "refused"; reason: string }
+  | { status: "retry"; error: string; retryAfterSeconds: number; access?: boolean; held?: true }
+  | { status: "failed"; error: string };
+
+const RANK: Record<Role, number> = { owner: 3, deputy: 2, "co-author": 1, agent: 0, operator: 0, none: 0 };
+
+/** The role an agent changeset acts under: the invoker's now, capped at `rightsCap` (agent-runtime §10.4, §12 L7). */
+async function cappedInvoker(row: QueueRow, store: QueueStore): Promise<Role> {
+  if (!row.invokerId) return "none";
+  const invoker = await store.roleOf(row.packageId, row.invokerId);
+  const cap = row.payload.rightsCap;
+  return cap && RANK[invoker] > RANK[cap] ? cap : invoker;
+}
+
+/** Permission re-check at execution (queue-and-jobs §2.5; agent-runtime §15 M4). */
+async function permitted(row: QueueRow, store: QueueStore): Promise<string | null> {
+  if (row.kind === "outside" || row.kind === "system") return null;
+  if (row.kind === "changeset") {
+    if (!row.invokerId) return "no invoker";
+    const invoker = await cappedInvoker(row, store);
+    if (invoker === "none") return "the person who asked is no longer a member";
+    // Records have no edit action: they need an editor who asked, as any changeset does (the check below for content).
+    if (!["owner", "deputy", "co-author"].includes(invoker)) return "the person who asked can't edit this course";
+    const blocked = await store.changesetBlocked(row);
+    if (blocked) return blocked;
+    for (const f of row.payload.files) {
+      if (isRecordsPath(f.path)) continue; // the type package's records: only its tools write them, never combined
+      if (!canWritePath("agent", f.path, { invoker })) return `not allowed to change ${f.path}`;
+    }
+    return null;
+  }
+  if (!row.actorId) return "no actor";
+  const role = await store.roleOf(row.packageId, row.actorId);
+  if (role === "none") return "no longer a member of this course";
+  for (const f of row.payload.files) if (!canWritePath(role, f.path)) return `not allowed to change ${f.path}`;
+  return null;
+}
+
+export interface ProcessOptions {
+  /** Format validation for combined texts (e.g. the FC-18 header parses). */
+  validate?: (path: string, text: string) => boolean;
+  /** Aborted when the attempt's deadline passes: it must not commit afterwards. */
+  signal?: AbortSignal;
+  /** The claim this attempt runs under (to re-check right before the ref move). */
+  claim?: { holder: string; fence: string };
+  /** The row's deep landed check was already made in this attempt (a batch decided again): look at recent history only. */
+  landedChecked?: boolean;
+  /** The head this attempt builds on was already checked against the line, and the move sets it (a batch: once). */
+  lineChecked?: boolean;
+}
+
+/** Why a row waits while a change made on GitHub is being checked (door-c-v3 §2): plain words, the save stays "saving". */
+export const WAITING_FOR_DOOR_C = "waiting while changes made on GitHub are checked";
+
+/** Door C moved on: a row of Door C's written over a head that is no longer the branch's head. */
+export const DOOR_C_SUPERSEDED = "the course changed again on GitHub; the newer change is checked instead";
+
+/**
+ * The line (door-c-v3 §2, G5 r3): rows are built only on the course's accepted current version (line_head), read from
+ * the database (no GitHub call). The branch's head anywhere else is a change made on GitHub Door C hasn't judged yet:
+ * every row waits (system rows, Publish's, course operations too), except Door C's own row declaring the exact head it
+ * writes over (`over`). No line yet: rows go ahead unless Alembic's newest commit is missing from the head's history
+ * (then the first look judges it). Returns where the line was (the move sets it from there), a wait, or null (no line
+ * kept, or checked by the batch already).
+ */
+type LineCheck = { from: string | null } | { wait: RowResult } | null;
+async function checkLine(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, opts: ProcessOptions): Promise<LineCheck> {
+  if (opts.lineChecked || !store.line) return null;
+  const line = await store.line(row.packageId);
+  if (!line) return null;
+  const held: LineCheck = { wait: { status: "retry", error: WAITING_FOR_DOOR_C, retryAfterSeconds: 30, held: true } };
+  if (row.kind === "system" && row.payload.force === true && typeof row.payload.over === "string") {
+    // Over that exact head, and the line still the one it was judged against (G5 r5): else Door C judges anew.
+    const judged = !("line" in row.payload) || (row.payload.line ?? null) === line.head;
+    return head === row.payload.over && judged ? { from: line.head } : { wait: { status: "refused", reason: DOOR_C_SUPERSEDED } };
+  }
+  if (line.head !== null) return line.head === head ? { from: line.head } : held;
+  if (line.own && line.own !== head && repo.isAncestor && !(await repo.isAncestor(line.own, head))) return held;
+  return { from: null };
+}
+
+/** After a ref move: the line is the row's newest commit (compare-and-set; a lost race is the other writer's to judge). */
+async function moveLine(store: QueueStore, packageId: string, line: LineCheck, to: string | undefined): Promise<void> {
+  if (!line || !("from" in line) || !to || !store.advanceLine) return;
+  await writeLine(store, packageId, line.from, to);
+}
+
+/**
+ * The line's compare-and-set after a landed move: never fails the landed row, but a failed write is tried once more
+ * and then logged, never swallowed (G5 r4 M1); the line then lags Alembic's own commit, which Door C takes into it
+ * (the next push's before, Alembic's own push, the sweep) and a recovered row takes too.
+ */
+async function writeLine(store: QueueStore, packageId: string, from: string | null, to: string): Promise<boolean> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await store.advanceLine!(packageId, from, to);
+    } catch (e) {
+      if (tries >= 1) {
+        console.warn(`course ${packageId}: the line couldn't be moved to ${to.slice(0, 12)} (${e instanceof Error ? e.message : String(e)}); Door C takes it in later`);
+        return false;
+      }
+    }
+  }
+}
+
+/**
+ * A row found landed after a crash (recovered): when the line is in the history of its last commit (the crash fell
+ * between the move and the line's write), the line moves to it by compare-and-set (G5 r4 M1). One question to GitHub,
+ * only for a recovered row whose commit isn't the line.
+ */
+async function lineToRecovered(store: QueueStore, repo: WorkingRepo, row: QueueRow, r: RowResult): Promise<void> {
+  if (r.status !== "done" || r.result.recovered !== true || !store.line || !store.advanceLine) return;
+  const last = r.result.commits.at(-1);
+  if (!last) return;
+  try {
+    const l = await store.line(row.packageId);
+    if (!l?.head || l.head === last || !repo.isAncestor || !(await repo.isAncestor(l.head, last))) return;
+    await writeLine(store, row.packageId, l.head, last);
+  } catch (e) {
+    console.warn(`course ${row.packageId}: the line couldn't be checked after a recovered change (${e instanceof Error ? e.message : String(e)})`);
+  }
+}
+
+/**
+ * Did the branch take `target` although the move answered with an error (a 502, the client's own time limit after
+ * GitHub applied the update, a replay that met a push)? Read the head: `target` on it (the head or an ancestor) is
+ * `landed`; not on it is `no` (also when the repo can't be asked about ancestors and the head differs). A read that
+ * fails twice is `unknown` (round 5, E1): the caller then neither records nor classifies, it retries, and the next attempt
+ * settles it by the row's planned commits.
+ */
+type Landed = { landed: string } | "no" | "unknown";
+async function landedAnyway(repo: WorkingRepo, target: string): Promise<Landed> {
+  for (let tries = 0; tries < 2; tries++) { // a passing failure of the read is asked once more before "unknown"
+    try {
+      const head = await repo.head();
+      if (head === target) return { landed: head };
+      return repo.isAncestor && (await repo.isAncestor(target, head)) ? { landed: head } : "no";
+    } catch {
+      /* asked again, then unknown */
+    }
+  }
+  return "unknown";
+}
+const UNSURE: RowResult = { status: "retry", error: "GitHub's answer was unclear; checking again shortly", retryAfterSeconds: 60 };
+
+/** A row reclaimed this many times without landing is failed. */
+export const MAX_ABANDONS = 8;
+
+export async function processRow(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts: ProcessOptions = {}): Promise<RowResult> {
+  // A payload compacted after its row finished (0104) is never replayed; its CHECK keeps such a row finished anyway.
+  if (isCompactedStub(row.payload)) return { status: "refused", reason: COMPACTED_REFUSAL };
+  if (row.kind === "courseop") return processCourseOp(row, store, repo, opts);
+  try {
+    // 0. Every path must be a clean contract path (no dot segments etc.) and appear once (G2 r1 #8, r2 LOW).
+    const paths = row.payload.files.map((f) => f.path);
+    for (const p of paths) {
+      try {
+        normalizePath(p);
+      } catch {
+        return { status: "refused", reason: `invalid path ${JSON.stringify(p)}` };
+      }
+    }
+    if (new Set(paths).size !== paths.length) return { status: "refused", reason: "the same file appears twice in one change" };
+
+    // 1. Already landed? (crash after the ref move, or a stale holder.)
+    const landed = await alreadyLanded(row, repo, opts.landedChecked !== true);
+    if (landed) {
+      await lineToRecovered(store, repo, row, landed);
+      return landed;
+    }
+    if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
+
+    // 2. Still allowed?
+    const denied = await permitted(row, store);
+    if (denied) return { status: "refused", reason: denied };
+
+    for (let round = 0; round < MAX_REDECIDE; round++) {
+      const head = await repo.head();
+      const line = await checkLine(row, store, repo, head, opts);
+      if (line && "wait" in line) return line.wait;
+      const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
+      // The course's own type decides how its text files combine (read once, only when a text file is decided).
+      const settings = settingsReader(repo, head);
+      // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
+      const special = await decideFilesOnTree(row, store, repo, head);
+      if ("refused" in special) return { status: "refused", reason: special.refused };
+      for (const file of row.payload.files) {
+        if (file.blob || file.movedFrom) continue; // decided above
+        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || (isPrivateFilesPath(file.path) && file.baseBlob))) continue; // a picture's (or a private file's) removal: decided above
+        const currentText = await repo.readFile(head, file.path);
+        // A Door C undo restores exactly the last accepted state; no version rule (system rows only).
+        if (row.kind === "system" && row.payload.force === true) {
+          decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
+          continue;
+        }
+        // The manifest changes only by compare-and-swap (write-path §4 rule 8, W-10): a system row
+        // lands its new manifest only on exactly the version it was made from, and only a valid one.
+        if (row.kind === "system" && file.path === "alembic.json") {
+          if (file.baseVersion === null || currentText === null || (await sha256Hex(currentText)) !== file.baseVersion) {
+            return { status: "refused", reason: "alembic.json: the course settings changed meanwhile; try again" };
+          }
+          let valid = false;
+          try { valid = file.text !== null && WorkingManifestV3Schema.safeParse(JSON.parse(file.text)).success; } catch { /* not JSON */ }
+          if (!valid) return { status: "refused", reason: "alembic.json: not a valid course manifest" };
+          decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
+          continue;
+        }
+        // A restore (history-v3 §3) is never combined: it lands on the version it was made from, else both are
+        // kept with the current version on top (G0r1 B6).
+        if (row.kind === "restore") {
+          const current = currentText === null ? null : await sha256Hex(currentText);
+          if (current === file.baseVersion || currentText === file.text) {
+            decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
+          } else {
+            decisions.push({ file, d: { outcome: "both-changed", top: currentText, kept: file.text, reason: "restore-vs-edit" } });
+          }
+          continue;
+        }
+        // A log among the records (a `.jsonl` file) only grows at its end in an assistant's change: its type package
+        // anchors its history on Alembic's copy (a hash-chained log), so a rewrite is never taken (agent-runtime §21).
+        if (row.kind === "changeset" && isRecordsPath(file.path) && /\.jsonl$/i.test(file.path) && currentText !== null && file.text !== null && !file.text.startsWith(currentText)) {
+          return { status: "refused", reason: `${file.path}: a log only grows; add lines at its end (an earlier line was changed or removed)` };
+        }
+        const baseText = file.baseVersion === null ? null : await store.baseText(row.packageId, file.path, file.baseVersion);
+        const typeKey = (await settings()).typeKey;
+        const def = SITE_TYPES.get(typeKey)?.definition;
+        if (!def) return { status: "refused", reason: new UnknownCourseType(typeKey).plain };
+        const d = await decideFile({
+          path: file.path,
+          kind: kindForPath(file.path, def),
+          baseVersion: file.baseVersion,
+          baseText,
+          currentText,
+          incomingText: file.text,
+          // Only on a first attempt that didn't wait through an outage: the editor may be long gone (spec §5, §7).
+          fromOpenEditor: row.kind === "sync" && row.payload.fromOpenEditor === true && row.attempts <= 1 && row.afterOutage !== true,
+          openItemWithOther: row.payload.openItemsWithOther?.includes(file.path) ?? false,
+          allowRecords: row.kind === "changeset" || row.kind === "system",
+          ...(opts.validate ? { validate: (t: string) => opts.validate!(file.path, t) } : {}),
+        });
+        if (d.outcome === "refused") return { status: "refused", reason: `${file.path}: ${d.reason === "records-stale" ? "the record changed since it was read; read it again and send the change again" : d.reason}` };
+        decisions.push({ file, d });
+      }
+
+      // Records and content in one changeset: content lands by the version rule (a both-changed file raises the
+      // usual item); a stale record has already refused the whole changeset above (agent-runtime §15: no bounce).
+
+      // 3. Build the chain: kept versions first (only those not already in history), then the top.
+      const kept: ChainEntry[] = [...special.kept];
+      const top: ChainEntry[] = [...special.top];
+      for (const { file, d } of decisions) {
+        if (d.outcome === "landed") {
+          if (!d.noop) top.push({ path: file.path, content: d.write });
+        } else if (d.outcome === "combined") {
+          top.push({ path: file.path, content: d.write });
+        } else if (d.outcome === "both-changed") {
+          const currentOnTop = d.top !== file.text;
+          if (currentOnTop) {
+            // The incoming version is kept: commit it, then restore the current version on top.
+            kept.push({ path: file.path, content: d.kept });
+            top.push({ path: file.path, content: d.top });
+          } else {
+            // The incoming version goes on top; the current one is already the head's version.
+            top.push({ path: file.path, content: d.top });
+          }
+        }
+      }
+      // A status follows its file in the same commit (SITE-TYPE-CONTRACT §7): moves carry it, deletes drop it,
+      // a restored file gets back the status it had.
+      const statusWrite = await followStatus(row, repo, head, top);
+      if (statusWrite) top.push(statusWrite);
+      const files: FileOutcome[] = [...special.outcomes, ...decisions.map(({ file, d }) => ({
+        path: file.path,
+        outcome: d.outcome,
+        ...(d.outcome === "both-changed" ? { reason: d.reason } : {}),
+      }))];
+      if (kept.length === 0 && top.length === 0) {
+        const competing = round > 0 ? await alreadyLanded(row, repo, false) : null; // a competing attempt landed it (G2 r3)
+        // Door C's row with nothing to write: the head it was over already is what it wanted, so it is the line.
+        if (!competing && row.payload.over) await moveLine(store, row.packageId, line, head);
+        return competing ?? { status: "done", result: { head, commits: [], files } };
+      }
+
+      // One line, no control characters: user text can't forge trailer lines (G2 r3 LOW).
+      // History shows this line to teachers: plain words, never the queue's own terms.
+      const names = row.payload.files.map((f) => f.path.split("/").pop()).slice(0, 3).join(", ") + (row.payload.files.length > 3 ? ` and ${row.payload.files.length - 3} more` : "");
+      const plain = row.kind === "sync" ? `Saved ${names}` : row.kind === "restore" ? `Restored ${names}` : row.kind === "changeset" ? `Changes by the assistant: ${names}` : row.kind === "outside" ? `Changes made on GitHub: ${names}` : `Updated ${names}`;
+      // Per file (audit round 3 LOW): every file kept as the other version → the kept line; some → the summary names them.
+      const keptPaths = decisions.filter(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text).map(({ file }) => file.path);
+      const allKept = keptPaths.length > 0 && keptPaths.length === decisions.length;
+      const headline = (allKept && row.payload.keptSummary) || row.payload.summary || plain;
+      // Some files kept aside: the summary stays the change's own (it shows on every page of the change); which pages
+      // had this change's version kept beside them is a line per page, which only that page's History says
+      // (blind round 4 T3).
+      const summary = headline.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+      const keptLines = allKept && row.payload.keptSummary ? "" : keptPaths.map((p) => `\nAlembic-Kept-Aside: ${p.replace(/[\u0000-\u001f\u007f]+/g, "")}`).join("");
+      const fileLines = files
+        .filter((f) => f.outcome !== "refused")
+        .map((f) => `Alembic-File: ${f.outcome}${f.reason ? ` ${f.reason}` : ""} ${f.path}`)
+        .join("\n");
+      const steps = [
+        ...(kept.length ? [{ message: `Kept version (both changed)\n\n${trailers(row, { "Alembic-Kept": "true" })}`, files: kept }] : []),
+        ...(top.length ? [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}${keptLines}`, files: top }] : []),
+      ];
+      // Scan again right before moving the ref: another holder may have landed this row (G2 finding 1).
+      const meanwhile = await alreadyLanded(row, repo, false);
+      if (meanwhile) return meanwhile;
+      const stillMine = async () => {
+        if (opts.signal?.aborted) return false;
+        if (opts.claim && store.claimCurrent) return store.claimCurrent(row.id, opts.claim.holder, opts.claim.fence, row.attempts);
+        return true;
+      };
+      if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      let built: string[] | null = null;
+      try {
+        const out = await repo.commitChain({
+          expectedHead: head,
+          steps,
+          // Last gate before the ref moves: record the built commits, and stop if this attempt is no longer the live one (G2 r2 HIGH).
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          beforeMove: async (shas) => {
+            if (!(await stillMine())) throw new AttemptSuperseded();
+            if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
+            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
+            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            built = shas;
+          },
+        });
+        await moveLine(store, row.packageId, line, out.commitShas.at(-1));
+        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head } }; // base: the head it replaced
+      } catch (e) {
+        if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+        // The move answered with an error, but it may have landed (write-batching rounds 3 and 4, C2b, D1b: also a
+        // moved head, when a replayed update met a push after the first had landed): then it is done.
+        const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
+        const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
+        if (shas && typeof now === "object") {
+          await moveLine(store, row.packageId, line, shas.at(-1));
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head, summary } };
+        }
+        if (now === "unknown") return UNSURE;
+        if (isHeadMoved(e)) continue; // decide again on the new head (re-scanning first)
+        throw e;
+      }
+    }
+    return { status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 };
+  } catch (caught) {
+    // A blob that is no longer on GitHub (contract v3 §11.2) is refused: the person still has the file.
+    return outcomeOfError(caught, row);
+  }
+}
+
+/**
+ * Decide the entries the text version rule can't (contract v3 §11.2–§11.6),
+ * on the tree at `head`:
+ * - a blob reference lands only if the ledger has it with the path's kind;
+ *   if the file changed since `baseBlob`, both are kept (the incoming one as a
+ *   kept version, the current one on top), never combined;
+ * - a move takes the source's blob and mode from the tree and deletes the
+ *   source in the same commit; it is refused if the source changed;
+ * - a delete or move of a listed chapter's part file is refused (only
+ *   removeChapter takes a chapter's parts), as is deleting in private/
+ *   without delete.private;
+ * - text written to an SVG path must pass the SVG check, and text can't be
+ *   written to a picture's path.
+ */
+async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string): Promise<
+  { refused: string } | { kept: ChainEntry[]; top: ChainEntry[]; outcomes: FileOutcome[] }
+> {
+  const out = { kept: [] as ChainEntry[], top: [] as ChainEntry[], outcomes: [] as FileOutcome[] };
+  const restoring = row.kind === "system" && row.payload.force === true; // Door C's undo: what it puts back was accepted before
+  for (const f of row.payload.files) {
+    if (restoring) break;
+    const kind = fileKind(f.path);
+    if (!f.blob && !f.movedFrom && f.text !== null) {
+      if (kind === null) return { refused: `${f.path}: not a kind of file this course can hold` };
+      if (kind !== "text") return { refused: `${f.path}: a picture can't be saved as text` };
+      if (isSvgPath(f.path)) {
+        const problems = svgProblems(f.text);
+        if (problems.length) return { refused: `${f.path}: ${problems[0]}` };
+      }
+    }
+  }
+  // The delete rules are for people's changes; Door C's undo and outside rows restore or record what is already so.
+  const byPeople = row.kind !== "system" && row.kind !== "outside";
+  const touchesTree = row.payload.files.some((f) => f.blob || f.movedFrom || (byPeople && f.text === null));
+  if (!touchesTree) return out;
+  if (!repo.treeAt) return { refused: "this repository can't list its files" };
+  const tree = await repo.treeAt(head);
+  // The course's own type (extension-seams-v3 §6): its parts and licence files; one this Alembic lacks is refused.
+  const settings = await settingsReader(repo, head)();
+  if (!SITE_TYPES.has(settings.typeKey)) return { refused: new UnknownCourseType(settings.typeKey).plain };
+  const profile = profileFor({ type: settings.typeKey });
+  const licenceFiles = licenceFileNames(settings.typeKey);
+  // A listed chapter's parts are removed only with the chapter (§11.6).
+  const listed = new Set(settings.manifest?.units.map((c) => c.slug) ?? []);
+  const isListedPart = async (path: string) => {
+    const part = unitPartForPath(path, profile);
+    return !!part && listed.has(part.slug);
+  };
+  const role = row.actorId ? await store.roleOf(row.packageId, row.actorId) : null;
+  // An agent changeset has no actor: its rights are the agent's, capped by the invoker's (G7 r3 H1).
+  const invoker = row.kind === "changeset" && row.invokerId ? await cappedInvoker(row, store) : null;
+  const mayWrite = (p: string) => (row.kind === "changeset" ? !!invoker && canWritePath("agent", p, { invoker }) : !!role && canWritePath(role, p));
+  const mayDelete = async (path: string): Promise<string | null> => {
+    // Never through file entries, whoever asks (G7 r3 H1): the settings, the licence files, server-only and
+    // harness files have their own ways (course operations, setLicense, the server, the harness).
+    if (path === "alembic.json" || licenceFiles.has(path) || isServerOnlyPath(path) || isRecordsPath(path)) return `${path}: this file can't be deleted or moved`;
+    if (await isListedPart(path)) return `${path}: a chapter's parts are removed with the chapter`;
+    if (path.startsWith("private/") && !(role && can(role, "delete.private"))) return `${path}: only the owner or deputy deletes private files`;
+    return null;
+  };
+  for (const f of row.payload.files) {
+    if (f.blob && row.kind === "system" && row.payload.force === true) {
+      // Door C's undo puts back exactly the blob the course had (it is in the repo's history, not the upload ledger).
+      const current = tree.get(f.path);
+      if (current?.sha !== f.blob.sha) out.top.push({ path: f.path, blobSha: f.blob.sha, mode: current?.mode === "100755" ? "100755" : "100644" });
+      out.outcomes.push({ path: f.path, outcome: "landed" });
+    } else if (f.blob) {
+      // A private file (private/files/, owner 2026-12-03) is any file, kept by its blob whatever its kind, text too;
+      // its upload ledger row says "file". Everywhere else a blob is a picture of the kind its name says.
+      const privateFile = isPrivateFilesPath(f.path);
+      const kind = privateFile ? "file" : fileKind(f.path);
+      if (!kind || kind === "text") return { refused: `${f.path}: not a kind of file this course can hold` };
+      if (row.kind === "restore") {
+        // The second source of blobs (history-v3 §3): this path's own blob at the commit restored from, and its
+        // bytes pass the same checks as an upload (G0r1 B1).
+        if (!f.restoreOf || !repo.readBlob) return { refused: `${f.path}: nothing to restore from` };
+        const then = await repo.treeAt(f.restoreOf).catch(() => null);
+        if (then?.get(f.path)?.sha !== f.blob.sha) return { refused: `${f.path}: that version isn't in this course's history` };
+        const problems = mediaProblems(kind, await repo.readBlob(f.blob.sha));
+        if (problems.length) return { refused: `${f.path}: ${problems[0]}` };
+      } else if (!store.blobKnown || !(await store.blobKnown(row.packageId, f.blob.sha, kind))) return { refused: `${f.path}: that file wasn't uploaded to this course` };
+      const current = tree.get(f.path);
+      const base = f.baseBlob ?? null;
+      const mode = (current?.mode === "100755" ? "100755" : "100644") as "100644" | "100755";
+      if ((current?.sha ?? null) === base || current?.sha === f.blob.sha) {
+        if (current?.sha !== f.blob.sha) out.top.push({ path: f.path, blobSha: f.blob.sha, mode });
+        out.outcomes.push({ path: f.path, outcome: "landed" });
+      } else {
+        // Both changed (§11.5): the incoming file as a kept version, the current one stays on top.
+        out.kept.push({ path: f.path, blobSha: f.blob.sha, mode });
+        out.top.push(current ? { path: f.path, blobSha: current.sha, mode } : { path: f.path, content: null });
+        out.outcomes.push({ path: f.path, outcome: "both-changed", reason: "both-changed-file" });
+      }
+    } else if (f.movedFrom) {
+      let from: string;
+      try { from = normalizePath(f.movedFrom); } catch { return { refused: `invalid path ${JSON.stringify(f.movedFrom)}` }; }
+      if (row.payload.files.some((g) => g.path === from)) return { refused: `${from}: moved and changed in one change` };
+      const src = tree.get(from);
+      if (!src) return { refused: `${from}: the file to move is no longer there` };
+      if ((f.baseBlob ?? null) !== src.sha) return { refused: `${from}: it changed meanwhile; try again` };
+      // Same extension, not just the same kind: a text file moved to an SVG name would skip the SVG check (audit r3 LOW-2).
+      const ext = (p: string) => (p.split("/").pop() ?? "").toLowerCase().replace(/^[^.]*/, "");
+      if (fileKind(from) !== fileKind(f.path) || ext(from) !== ext(f.path)) return { refused: `${f.path}: a move can't change the kind of file` };
+      if (tree.has(f.path)) return { refused: `${f.path}: a file is already there` };
+      if (!mayWrite(from)) return { refused: `not allowed to change ${from}` };
+      const why = await mayDelete(from);
+      if (why) return { refused: why };
+      out.top.push({ path: from, content: null }, { path: f.path, blobSha: src.sha, mode: src.mode === "100755" ? "100755" : "100644" });
+      out.outcomes.push({ path: f.path, outcome: "landed" });
+    } else if (f.text === null && byPeople) {
+      const why = await mayDelete(f.path);
+      if (why) return { refused: why };
+      // A picture (or any file not kept as text, and every private file) goes by its blob, never through the text
+      // rule: it is removed only when it is still the version the person saw (`baseBlob`); otherwise nothing changes
+      // and they're told.
+      const kind = fileKind(f.path);
+      if ((kind && kind !== "text") || (isPrivateFilesPath(f.path) && f.baseBlob)) {
+        const current = tree.get(f.path);
+        if (!current) { out.outcomes.push({ path: f.path, outcome: "landed" }); continue; }
+        if ((f.baseBlob ?? null) !== current.sha) return { refused: `${f.path}: it changed meanwhile; look again before removing it` };
+        out.top.push({ path: f.path, content: null });
+        out.outcomes.push({ path: f.path, outcome: "landed" });
+      }
+    }
+  }
+  return out;
+}
+
+/** The new alembic.json when files in this commit move, go or come back with a status; null when no status changes. */
+async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[]): Promise<ChainEntry | null> {
+  if (top.some((e) => e.path === "alembic.json")) return null; // a settings write of its own decides the statuses
+  const moves = row.payload.files.filter((f) => f.movedFrom).map((f) => ({ from: normalizePath(f.movedFrom!), to: f.path }));
+  const moved = new Set(moves.map((m) => m.from));
+  const deletes = top.filter((e) => "content" in e && e.content === null && !moved.has(e.path)).map((e) => e.path);
+  const restoring = row.kind === "restore" ? row.payload.files.filter((f) => f.restoreOf) : [];
+  // Edited pages (the course option "an edit returns a completed page to draft": owner's ruling 2026-10-30, default off).
+  const edited = row.kind === "sync" || row.kind === "changeset" || row.kind === "restore"
+    ? top.filter((e) => "content" in e && e.content !== null && !moves.some((m) => m.to === e.path)).map((e) => e.path) : [];
+  if (!moves.length && !deletes.length && !restoring.length && !edited.length) return null;
+  const text = await repo.readFile(head, "alembic.json");
+  if (text === null) return null;
+  let manifest: Record<string, unknown>;
+  try { manifest = JSON.parse(text) as Record<string, unknown>; } catch { return null; }
+  const draftAgain = (manifest.options as { editReturnsToDraft?: boolean } | undefined)?.editReturnsToDraft === true
+    ? edited.filter((p) => (manifest.status as StatusMap | undefined)?.[p] === "completed") : [];
+  const restored: Array<{ path: string; status: "completed" | "withdrawn" | undefined }> = [];
+  for (const f of restoring) {
+    if ((await repo.readFile(head, f.path)) !== null) continue; // an existing file keeps its status; only a file that comes back gets its old one
+    let then: StatusMap | undefined;
+    try { then = (JSON.parse((await repo.readFile(f.restoreOf!, "alembic.json")) ?? "{}") as { status?: StatusMap }).status; } catch { then = undefined; }
+    restored.push({ path: f.path, status: then?.[f.path] });
+  }
+  const next = followFiles(manifest.status as StatusMap | undefined, { moves, deletes: [...deletes, ...draftAgain], restored });
+  if (!next) return null;
+  const out = { ...manifest, status: next };
+  if (Object.keys(next).length === 0) delete (out as { status?: unknown }).status;
+  if (!WorkingManifestV3Schema.safeParse(out).success) return null;
+  return { path: "alembic.json", content: `${JSON.stringify(out, null, 2)}\n` };
+}
+
+/** A chapter's manifest entry and part files at an earlier commit (restoreChapter reads the removal's parent). */
+async function chapterAt(repo: WorkingRepo, commit: string, slug: string): Promise<ChapterSnapshot | undefined> {
+  let text: string | null;
+  try {
+    text = await repo.readFile(commit, "alembic.json");
+  } catch (e) {
+    // The head was just readable, so a missing commit means there is nothing to restore, not lost access.
+    const status = (e as { status?: unknown })?.status;
+    if (status === 404 || status === 422) return undefined;
+    throw e;
+  }
+  let chapter: ChapterSnapshot["chapter"] | undefined;
+  let profile: ContentProfile;
+  let was: StatusMap | undefined;
+  let place: ChapterSnapshot["place"];
+  try {
+    const m = WorkingManifestV3Schema.parse(JSON.parse(text ?? "null"));
+    chapter = m.units.find((c) => c.slug === slug);
+    const index = m.units.findIndex((c) => c.slug === slug);
+    // Where it was: the chapter before it (by name) and its index, so it can come back to its old place.
+    if (index >= 0) place = { after: index > 0 ? m.units[index - 1]!.slug : null, index };
+    profile = profileFor(m); // the course's own type's parts (an unknown type: nothing to restore)
+    was = m.status;
+  } catch {
+    return undefined;
+  }
+  if (!chapter) return undefined;
+  const files: ChapterSnapshot["files"] = [];
+  const status: NonNullable<ChapterSnapshot["status"]> = {};
+  for (const p of profile.unitParts) {
+    const content = await repo.readFile(commit, p.path(slug));
+    if (content === null) continue;
+    files.push({ path: p.path(slug), content });
+    const s = was?.[p.path(slug)];
+    if (s) status[p.path(slug)] = s;
+  }
+  return { chapter, files, ...(Object.keys(status).length ? { status } : {}), ...(place ? { place } : {}) };
+}
+
+/**
+ * A course operation (contract v3 §13.3): re-check the actor's right, then
+ * apply the operation to the manifest and file list at the head, commit it,
+ * and on a moved head decide again. Operations queued at the same moment
+ * therefore land one after another; one that no longer applies is refused
+ * with a reason, nothing written.
+ */
+async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts: ProcessOptions): Promise<RowResult> {
+  try {
+    const op = parseCourseOp(row.payload.op);
+    if (!op) return { status: "refused", reason: "not a course operation" };
+    const landed = await alreadyLanded(row, repo);
+    if (landed) {
+      await lineToRecovered(store, repo, row, landed);
+      return landed;
+    }
+    if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
+    if (!row.actorId) return { status: "refused", reason: "no actor" };
+    const role = await store.roleOf(row.packageId, row.actorId);
+    if (op.op === "setStatus") {
+      // Draft ⇄ completed: anyone who may edit the page. Taking off the website and bringing back: the owner or deputy (SITE-TYPE-CONTRACT §6).
+      const lead = can(role, "edit.course-files");
+      if ((op.status === "withdrawn" || op.status === "public") && !lead) return { status: "refused", reason: "only the owner or deputy takes files off the website or brings them back" };
+      const denied = op.paths.find((p) => !canWritePath(role, p));
+      if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
+    } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
+      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : "only the owner or deputy changes the course's chapters and details" };
+    }
+    if (op.op === "setLicense" && store.upstreamLicences) {
+      for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
+        const check = relicenceCheck(original, op.license);
+        if (!check.ok) return { status: "refused", reason: check.reason };
+      }
+    }
+    if (!repo.listPaths) return { status: "failed", error: "this repository can't list files" };
+    for (let round = 0; round < MAX_REDECIDE; round++) {
+      const head = await repo.head();
+      const line = await checkLine(row, store, repo, head, opts);
+      if (line && "wait" in line) return line.wait;
+      const [manifestText, paths] = await Promise.all([repo.readFile(head, "alembic.json"), repo.listPaths(head)]);
+      // What some operations need from the repo: the removed chapter as it was, the current citation file.
+      const ctx: Parameters<typeof applyCourseOp>[4] = {};
+      if (op.op === "restoreChapter") {
+        // Only from this course's own history (agent-runtime §12 M7, history-v3 H.8).
+        if (repo.isAncestor && !(await repo.isAncestor(op.fromCommit, head))) return { status: "refused", reason: "that version isn't in this course's history" };
+        ctx.snapshot = await chapterAt(repo, op.fromCommit, op.slug);
+      }
+      if (op.op === "setLicense") {
+        let typeKey: string;
+        try { typeKey = siteTypeKeyOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null); } catch { typeKey = ""; }
+        // The course's own type's citation file (an unknown type: applyCourseOp refuses the operation).
+        const cff = SITE_TYPES.has(typeKey) ? citationFileName(typeKey) : null;
+        ctx.citation = cff ? await repo.readFile(head, cff) : null;
+      }
+      // A new term from the last term's pages: their text files (figures stay where they are, still linked).
+      if (op.op === "addTerm" && op.copyFrom) {
+        const from = `current/${op.copyFrom}/`;
+        const inTerm = paths.filter((p) => p.startsWith(from) && fileKind(p) !== null).slice(0, 300);
+        const tree = repo.treeAt ? await repo.treeAt(head) : null;
+        ctx.termFiles = (await Promise.all(inTerm.map(async (p) => {
+          if (fileKind(p) === "text") return { path: p, content: (await repo.readFile(head, p)) ?? "" };
+          const t = tree?.get(p);
+          return t ? { path: p, blobSha: t.sha } : null; // a figure: its blob, reused as it is
+        }))).filter((f): f is { path: string; content: string } | { path: string; blobSha: string } => f !== null && (!("content" in f) || f.content !== ""));
+      }
+      // A theme for one kind of page: every page of that kind as it is at this head (bounded; past ~50 reads the
+      // worker reads the commit whole, adaptive-reads). applyCourseOp changes only their headers.
+      if (op.op === "applyTheme") {
+        let def: SiteType | undefined;
+        try { def = siteTypeOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null).definition; } catch { def = undefined; }
+        const pages = def ? pagesOfKind(def, op.doc, paths) : [];
+        if (pages.length > MAX_THEME_PAGES) return { status: "refused", reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
+        ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
+          .filter((f): f is { path: string; content: string } => f.content !== null);
+      }
+      // A withdrawn file's status is the lead's while it stays withdrawn (SITE-TYPE-CONTRACT §7).
+      if (op.op === "setStatus" && !can(role, "edit.course-files")) {
+        let status: StatusMap | undefined;
+        try { status = (JSON.parse(manifestText ?? "{}") as { status?: StatusMap }).status; } catch { status = undefined; }
+        const held = op.paths.find((p) => status?.[p] === "withdrawn");
+        if (held) return { status: "refused", reason: `${held.split("/").pop()} is off the website; the owner or deputy brings it back` };
+      }
+      const r = applyCourseOp(manifestText, new Set(paths), op, newDocId, ctx);
+      if (!r.ok) return { status: "refused", reason: r.reason };
+      const files: FileOutcome[] = r.writes.map((w) => ({ path: w.path, outcome: "landed" as const }));
+      const summary = r.summary.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200);
+      const fileLines = files.map((f) => `Alembic-File: landed ${f.path}`).join("\n");
+      const meanwhile = await alreadyLanded(row, repo, false);
+      if (meanwhile) return meanwhile;
+      const stillMine = async () => {
+        if (opts.signal?.aborted) return false;
+        if (opts.claim && store.claimCurrent) return store.claimCurrent(row.id, opts.claim.holder, opts.claim.fence, row.attempts);
+        return true;
+      };
+      if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      let built: string[] | null = null;
+      try {
+        const out = await repo.commitChain({
+          expectedHead: head,
+          steps: [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}`, files: r.writes }],
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          beforeMove: async (shas) => {
+            if (!(await stillMine())) throw new AttemptSuperseded();
+            if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
+            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
+            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            built = shas;
+          },
+        });
+        await moveLine(store, row.packageId, line, out.commitShas.at(-1));
+        // base: what a restore reads (§13.4); summary: what it did, in words (a theme's counts, shown on the overview).
+        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head, summary } };
+      } catch (e) {
+        if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+        const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
+        const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
+        if (shas && typeof now === "object") {
+          await moveLine(store, row.packageId, line, shas.at(-1));
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+        }
+        if (now === "unknown") return UNSURE;
+        if (isHeadMoved(e)) continue;
+        throw e;
+      }
+    }
+    return { status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 };
+  } catch (caught) {
+    return outcomeOfError(caught, row); // the same classification as a save's (round 5, E2: the time-limit rule)
+  }
+}
+
+/**
+ * Map a GitHub client error (it carries `status`, and `rateLimited`) onto the
+ * queue's classes (queue-and-jobs §2.4): outage (5xx, rate limits, network)
+ * → retry; lost access (401, 403 that isn't a rate limit, 404 on the repo)
+ * → retry with "Reconnect GitHub"; a 422 that isn't a head move → refused
+ * as deterministic. Anything else is returned unchanged.
+ */
+export function classifyRepoError(e: unknown): unknown {
+  if (e instanceof RepoUnavailableError) return e;
+  const status = (e as { status?: unknown })?.status;
+  const rateLimited = (e as { rateLimited?: unknown })?.rateLimited === true;
+  if (typeof status === "number") {
+    if (status >= 500 || status === 429 || rateLimited) return new RepoUnavailableError("outage", "GitHub is not responding; trying again shortly");
+    if (status === 401 || status === 403 || status === 404) return new RepoUnavailableError("access", "Alembic can't reach this course's repository; the owner needs to reconnect GitHub");
+    if (status === 422) return new DeterministicRefusal(`GitHub refused the change (${status})`);
+  }
+  if (e instanceof TypeError && /fetch|network/i.test(e.message)) return new RepoUnavailableError("outage", "network error; trying again shortly");
+  return e;
+}
+
+export class DeterministicRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DeterministicRefusal";
+  }
+}
+
+/* -------------------------------------------------------------------------- *
+ * The loop for one course
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Drain a course's queue while holding its lease. Returns how many rows were
+ * finished; stops when the course has nothing ready, or the lease is lost.
+ * People's saves (`sync` rows) waiting together are applied as one batch
+ * (write-batching-v3): see `drainBatch`.
+ */
+export const ROW_DEADLINE_MS = 45_000;
+/** At most this many saves are applied together (write-batching-v3 rule 1). */
+export const BATCH_MAX = 20;
+
+type DrainOptions = ProcessOptions & { deadlineMs?: number };
+
+/** A row's attempt, bounded by its deadline: when it passes, the attempt is aborted (it can no longer commit) and retried. */
+async function attempt(row: QueueRow, store: QueueStore, repo: WorkingRepo, opts: DrainOptions, claim: { holder: string; fence: string }): Promise<RowResult> {
+  const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    processRow(row, store, repo, { ...opts, signal: abort.signal, claim }),
+    new Promise<RowResult>((res) => {
+      timer = setTimeout(() => {
+        abort.abort(); // the abandoned attempt can no longer move the ref
+        res({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 });
+      }, deadline);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function finishRow(store: QueueStore, row: QueueRow, holder: string, fence: string, r: RowResult): Promise<void> {
+  // Door C's row ending without writing (refused for its own reason, or failed): the head it was over is taken as the
+  // line, so saves don't wait for ever (the failure shows among failed saves); superseded: Door C judges the newer head.
+  // Only by compare-and-set from the line the row was judged against (G5 r5 L-A): a line that moved on since (Door C
+  // judged a newer head) is left as it is, and the row's news is stale (no item). A row without it (from before): the
+  // line is left; the sweep looks at a waiting course again.
+  if (row.payload.over && (r.status === "failed" || (r.status === "refused" && r.reason !== DOOR_C_SUPERSEDED)) && store.line && store.advanceLine) {
+    const judged = "line" in row.payload;
+    const moved = judged && (await writeLine(store, row.packageId, row.payload.line ?? null, row.payload.over));
+    // The owner was told the changes were put back (or undone): say they couldn't be written back (G5 r4 L2).
+    if (moved || !judged) await store.doorCNotWritten?.(row).catch((e: unknown) => console.warn(`course ${row.packageId}: ${e instanceof Error ? e.message : String(e)}`));
+  }
+  if (r.status === "done") await store.finish({ id: row.id, holder, fence, status: "done", result: r.result });
+  else if (r.status === "refused") await store.finish({ id: row.id, holder, fence, status: "refused", result: { reason: r.reason } });
+  else if (r.status === "failed") await store.finish({ id: row.id, holder, fence, status: "failed", error: r.error });
+  // Held for Door C: not a try (G5 r2 M-C).
+  else if (r.held && store.hold) await store.hold({ id: row.id, holder, fence, attempts: row.attempts, error: r.error, retryAfterSeconds: r.retryAfterSeconds });
+  else await store.finish({ id: row.id, holder, fence, status: "retry", error: r.error, retryAfterSeconds: r.retryAfterSeconds, ...(r.access ? { result: { needsReconnect: true } } : {}) });
+}
+
+/**
+ * What a repository error means for one row: exactly processRow's own classification (its catch), so a batch's
+ * failed move ends each row as that row alone would have ended: an outage or lost access waits, a refusal GitHub
+ * will repeat (a 422) refuses, and any other error fails the row once it has used MAX_ATTEMPTS.
+ */
+function outcomeOfError(caught: unknown, row: QueueRow): RowResult {
+  const e = classifyRepoError(caught);
+  if (e instanceof RepoUnavailableError) {
+    return e.kind === "access"
+      ? { status: "retry", error: e.message, retryAfterSeconds: 300, access: true }
+      : { status: "retry", error: e.message, retryAfterSeconds: Math.min(900, 60 * 2 ** Math.max(0, row.attempts - 1)) };
+  }
+  if (e instanceof DeterministicRefusal) {
+    return { status: "refused", reason: row.payload.files.some((f) => f.blob) ? "a file in this change is no longer on GitHub; please add it again" : e.message };
+  }
+  const msg = e instanceof Error ? e.message : String(e);
+  // A request cut off by a time limit or an abort says nothing about the change (it may even have landed): wait.
+  const name = (e as { name?: unknown })?.name;
+  if (name === "TimeoutError" || name === "AbortError") {
+    // Bounded too (round 4, D2), but later: a landed move was already recognised before this (landedAnyway).
+    if (row.attempts >= MAX_ATTEMPTS * 2) return { status: "failed", error: msg };
+    return { status: "retry", error: "GitHub took too long to answer; trying again", retryAfterSeconds: 60 };
+  }
+  if (row.attempts >= MAX_ATTEMPTS) return { status: "failed", error: msg };
+  return { status: "retry", error: msg, retryAfterSeconds: 60 };
+}
+
+/** Rows that met a refusal of their batch's move (a 422 one row's content may cause): applied one at a time next. */
+const ALONE = new Set<string>();
+const ALONE_MAX = 1000;
+function markAlone(ids: string[]) {
+  for (const id of ids) {
+    if (ALONE.size >= ALONE_MAX) ALONE.delete(ALONE.values().next().value!);
+    ALONE.add(id);
+  }
+}
+
+/**
+ * A person's save that may join a batch (write-batching-v3 rule 1): a `sync` row of text only. Uploads (a blob by
+ * id) and moves keep going one at a time, as the spec's other rows do.
+ */
+export function batchable(row: Pick<QueueRow, "kind" | "payload">): boolean {
+  return row.kind === "sync" && !isCompactedStub(row.payload) && !row.payload.files.some((f) => f.blob || f.movedFrom);
+}
+
+export async function drainCourse(packageId: string, holder: string, store: QueueStore, repo: WorkingRepo, limit = 50, opts: DrainOptions = {}): Promise<number> {
+  const fence = await store.acquire(packageId, holder);
+  if (fence === null) return 0;
+  let done = 0;
+  let first = true;
+  while (done < limit) {
+    // Renew the lease before every row; stop if it was taken over (G2 finding 1).
+    if (!first && (await store.acquire(packageId, holder)) !== fence) break;
+    first = false;
+    const row = await store.next(packageId, holder, fence);
+    if (!row) break;
+    if (batchable(row) && !ALONE.has(row.id) && store.nextInBatch && repo.buildChain && repo.moveRef) {
+      const b = await drainBatch(row, packageId, holder, fence, store, repo, Math.min(BATCH_MAX, limit - done), opts);
+      done += b.finished;
+      if (b.stop) {
+        if (b.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+        break;
+      }
+      if (!b.carry) continue;
+      // A row the store handed the batch that may not join one (an upload): already claimed, it goes next, alone.
+      if ((await store.acquire(packageId, holder)) !== fence) break; // lease lost: the next holder reclaims it
+      if (done >= limit) {
+        await finishRow(store, b.carry, holder, fence, { status: "retry", error: "waiting for its turn", retryAfterSeconds: 0 });
+        break;
+      }
+      ALONE.delete(b.carry.id);
+      const r = await attempt(b.carry, store, repo, opts, { holder, fence });
+      await finishRow(store, b.carry, holder, fence, r);
+      if (r.status === "retry") break;
+      done++;
+      continue;
+    }
+    ALONE.delete(row.id);
+    const r = await attempt(row, store, repo, opts, { holder, fence });
+    await finishRow(store, row, holder, fence, r);
+    if (r.status === "retry") {
+      if (r.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+      break; // strict order: the course waits for this row
+    }
+    done++;
+  }
+  return done;
+}
+
+/**
+ * The front row waits off the line: Door C's own row over the head (what moves the line) runs anyway, out of order,
+ * so nothing waits for ever behind a held row (G5 r3). 1 when it finished.
+ */
+async function doorCRow(packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, opts: DrainOptions): Promise<number> {
+  if (!store.nextOver || (await store.acquire(packageId, holder)) !== fence) return 0;
+  const row = await store.nextOver(packageId, holder, fence);
+  if (!row) return 0;
+  const r = await attempt(row, store, repo, opts, { holder, fence });
+  await finishRow(store, row, holder, fence, r);
+  return r.status === "retry" ? 0 : 1;
+}
+
+/* -------------------------------------------------------------------------- *
+ * Applying waiting saves together (write-batching-v3)
+ * -------------------------------------------------------------------------- */
+
+type BatchCommit = { sha: string; parent: string; message: string; files: Map<string, ChainEntry> };
+
+/**
+ * The working repo as one batch sees it: its head is the batch's own newest
+ * commit (the real head at first); commits are built on it for real but the
+ * branch does not move (drainBatch moves it once, at the end). Reads are at
+ * real SHAs (immutable), so they are shared within the batch: a file the batch
+ * wrote is answered from the batch itself, other reads are made once.
+ */
+function batchRepo(real: WorkingRepo, start: string) {
+  const created = new Map<string, BatchCommit>();
+  const order: BatchCommit[] = [];
+  const state = { head: start, tree: undefined as string | undefined, sealed: false };
+  const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+    let p = cache.get(key);
+    if (!p) {
+      p = load();
+      cache.set(key, p);
+      p.catch(() => cache.delete(key)); // a failed read is not remembered
+    }
+    return p;
+  };
+  const reads = new Map<string, Promise<string | null>>();
+  const trees = new Map<string, Promise<Map<string, { sha: string; mode: string }>>>();
+  const lists = new Map<string, Promise<string[]>>();
+  const recents = new Map<string, Promise<Array<{ sha: string; message: string; byAlembic?: boolean }>>>();
+  const repo: WorkingRepo = {
+    async head() {
+      return state.head;
+    },
+    readFile(ref, path) {
+      let at = ref;
+      for (let c = created.get(at); c; c = created.get(at)) {
+        const e = c.files.get(path);
+        if (e) {
+          if ("content" in e) return Promise.resolve(e.content);
+          break; // a blob by id: read it at this commit (a real object)
+        }
+        at = c.parent;
+      }
+      return memo(reads, `${at}\u0000${path}`, () => real.readFile(at, path));
+    },
+    ...(real.listPaths ? { listPaths: (ref: string) => memo(lists, ref, () => real.listPaths!(ref)) } : {}),
+    ...(real.treeAt ? { treeAt: (ref: string) => memo(trees, ref, () => real.treeAt!(ref)) } : {}),
+    ...(real.readBlob ? { readBlob: (sha: string) => real.readBlob!(sha) } : {}),
+    ...(real.commitMessage ? { commitMessage: async (sha: string) => created.get(sha)?.message ?? real.commitMessage!(sha) } : {}),
+    ...(real.isAncestor
+      ? {
+          async isAncestor(commit: string, head: string) {
+            if (!created.has(head)) return real.isAncestor!(commit, head);
+            for (let c = created.get(head); c; c = created.get(c.parent)) if (c.sha === commit) return true;
+            return real.isAncestor!(commit, start);
+          },
+        }
+      : {}),
+    async recentCommits(limit) {
+      // The branch's history doesn't change under a batch that will move it from `start`: a change there makes the
+      // move fail and the batch is decided again on a fresh view.
+      const theirs = await memo(recents, String(limit), () => real.recentCommits(limit));
+      const ours = [...order].reverse().map((c) => ({ sha: c.sha, message: c.message, byAlembic: true }));
+      return [...ours, ...theirs].slice(0, limit);
+    },
+    async commitChain(input) {
+      const gone = () => state.sealed || input.signal?.aborted === true;
+      if (gone()) throw new AttemptSuperseded();
+      if (input.expectedHead !== state.head) throw new HeadMoved();
+      const built = await real.buildChain!({ parent: state.head, ...(state.tree ? { parentTree: state.tree } : {}), steps: input.steps });
+      if (gone()) throw new AttemptSuperseded();
+      // The row's commits are recorded before they can ever reach the branch (crash recovery, G2 r2).
+      await input.beforeMove?.(built.commitShas);
+      if (gone()) throw new AttemptSuperseded();
+      if (input.expectedHead !== state.head) throw new HeadMoved();
+      let parent = state.head;
+      input.steps.forEach((step, i) => {
+        const sha = built.commitShas[i]!;
+        const c: BatchCommit = { sha, parent, message: step.message, files: new Map(step.files.map((f) => [f.path, f])) };
+        created.set(sha, c);
+        order.push(c);
+        parent = sha;
+      });
+      state.head = built.head;
+      state.tree = built.tree;
+      return { commitShas: built.commitShas, head: built.head };
+    },
+  };
+  return { repo, state };
+}
+
+/**
+ * Apply a course's waiting saves together (write-batching-v3): `first` and the
+ * `sync` rows directly after it (claimed one at a time, at most `max`), each
+ * decided by processRow against the batch's course so far, exactly as against
+ * the head after the rows before it (rule 2), each with its own commits (a
+ * refused row adds none, rule 3). Then, with every row's claim still current,
+ * the branch moves ONCE from the head the batch started on (rule 4); only
+ * after that are the rows finished, each with the batch's new head and its own
+ * commits (rule 5). If the move fails, or a claim was lost, or the batch ran
+ * past its time, no row is finished as done: they all go back to the queue as
+ * one retry. A head moved by someone else decides the whole batch again.
+ */
+async function drainBatch(
+  first: QueueRow, packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, max: number, opts: DrainOptions,
+): Promise<{ finished: number; stop: boolean; carry?: QueueRow; held?: boolean }> {
+  const rows: QueueRow[] = [first];
+  /** A claimed row that may not join the batch (the store should never hand one over; if it does, it goes next, alone). */
+  let carry: QueueRow | undefined;
+  const claim = { holder, fence };
+  const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
+  const started = Date.now();
+  const budget = () => deadline * rows.length - (Date.now() - started);
+  /** The lease is renewed before every row (as one by one), before the claims are checked, and before every finish. */
+  const renew = async () => (await store.acquire(packageId, holder).catch(() => null)) === fence;
+  /**
+   * A claimed row that was not decided (or whose decision rested on commits that did not land) goes back to the
+   * queue at once, its claim given back uncounted (not abandoned, no attempt used).
+   */
+  const putBack = async (row: QueueRow) => {
+    if (store.release) await store.release(row.id, holder, fence, row.attempts);
+    else await finishRow(store, row, holder, fence, { status: "retry", error: "waiting for its turn", retryAfterSeconds: 0 });
+  };
+  /** The lease is gone: nothing may be recorded; the next holder reclaims the rows (and finds any that landed). */
+  const leaseLost = { finished: 0, stop: true };
+  /** Set per round: what the rows were decided as, and where the batch stopped. */
+  let results: RowResult[] = [];
+  let stopAt: number | null = null;
+  let start = "";
+  /**
+   * The branch did not take the batch (rule 4: no row it needed is done). The error is applied only to the rows
+   * that needed the move, those with commits of their own, each as that row alone would end on it. Every other row
+   * keeps its own outcome when it was decided on the branch as it is (the rows before the first commit: a save
+   * that changed nothing, a refusal for its own reason), and a row found already landed is done wherever it stands;
+   * rows decided on top of commits that did not land go back to the queue, as does every row after a waiting one.
+   */
+  const needsMove = (r: RowResult | undefined) => r?.status === "done" && r.result.recovered !== true && r.result.commits.length > 0;
+  const endAll = async (why: (row: QueueRow) => RowResult): Promise<{ finished: number; stop: boolean }> => {
+    const firstOwn = results.findIndex(needsMove);
+    let finished = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const r = results[i];
+      if (!(await renew())) return { finished, stop: true };
+      if (stopAt !== null && i > stopAt) await putBack(row);
+      else if (r === undefined) await finishRow(store, row, holder, fence, why(row)); // never decided here: the error is its own
+      else if (needsMove(r)) await finishRow(store, row, holder, fence, why(row));
+      else if (r.status === "done" && r.result.recovered === true) {
+        await finishRow(store, row, holder, fence, { status: "done", result: { ...r.result, head: start } });
+        finished++;
+      } else if (i === stopAt) await finishRow(store, row, holder, fence, r);
+      else if (firstOwn < 0 || i < firstOwn) {
+        await finishRow(store, row, holder, fence, r.status === "done" ? { status: "done", result: { ...r.result, head: start, at: r.result.head } } : r);
+        if (r.status !== "retry") finished++;
+      } else await putBack(row);
+    }
+    if (carry) await putBack(carry);
+    return { finished, stop: true };
+  };
+
+  for (let round = 0; ; round++) {
+    const earlier = results; // the previous round's decisions (rows found already landed stay so)
+    results = [];
+    stopAt = null;
+    let lineWait: RowResult | null = null;
+    let line: LineCheck = null;
+    try {
+      start = await repo.head();
+      // The line (door-c-v3 §2), checked once on the head the batch starts from: its rows build on that head or on the
+      // batch's own commits on top of it, and the one move sets the line to its last commit.
+      line = await checkLine(rows[0]!, store, repo, start, opts);
+      if (line && "wait" in line) lineWait = line.wait;
+    } catch (e) {
+      if (!(await renew())) return leaseLost;
+      let finished = 0;
+      if (round === 0) {
+        // As one by one: the row at the front meets the error (it is the only row claimed yet).
+        await finishRow(store, rows[0]!, holder, fence, outcomeOfError(e, rows[0]!));
+      } else {
+        // Deciding again: a row already found on the branch is done; every other row goes back uncounted, none is
+        // charged with an error it met only because the batch was being decided again (round 4, D3).
+        for (let i = 0; i < rows.length; i++) {
+          const r = earlier[i];
+          if (r?.status === "done" && r.result.recovered === true) {
+            await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, at: r.result.at ?? r.result.commits.at(-1) ?? r.result.head } });
+            finished++;
+          } else await putBack(rows[i]!);
+        }
+      }
+      if (round === 0) for (const row of rows.slice(1)) await putBack(row);
+      if (carry) await putBack(carry);
+      return { finished, stop: true };
+    }
+    if (lineWait) {
+      // A change made on GitHub not handled yet: the whole batch waits, the front row as one by one, the rest uncounted.
+      if (!(await renew())) return leaseLost;
+      let finished = 0;
+      let held = lineWait.status === "retry";
+      for (let i = 0; i < rows.length; i++) {
+        const r = earlier[i];
+        if (r?.status === "done" && r.result.recovered === true) {
+          await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, at: r.result.at ?? r.result.commits.at(-1) ?? r.result.head } });
+          finished++;
+        } else if (i === 0 && round === 0) {
+          // Tried before (its commits may be on the branch already: a crash between the move and the line, G5 r4 M1):
+          // tried alone, which finds it landed and takes the line to it; otherwise it waits as one by one.
+          const r = rows[0]!.plannedShas?.length ? await attempt(rows[0]!, store, repo, opts, claim) : lineWait;
+          await finishRow(store, rows[0]!, holder, fence, r);
+          if (r.status !== "retry") finished++;
+          held = r.status === "retry" && r.held === true;
+        } else await putBack(rows[i]!);
+      }
+      if (carry) await putBack(carry);
+      return { finished, stop: finished === 0, held };
+    }
+    const b = batchRepo(repo, start);
+    // The versions this batch's earlier rows wrote are merge bases for the later ones, as the worker would have
+    // recorded them after each row (doc_versions) when the rows ran one by one.
+    const versions = new Map<string, string>();
+    const bstore = new Proxy(store, {
+      get(t, k) {
+        if (k === "baseText") {
+          return async (p: string, path: string, version: string) => versions.get(`${path}\u0000${version}`) ?? t.baseText(p, path, version);
+        }
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const before: string[] = []; // the batch's head before each row; `stopAt`: a row that asked to be retried
+    for (let i = 0; ; i++) {
+      if (i === rows.length) {
+        // Later rounds decide again exactly the rows already claimed.
+        if (round > 0 || rows.length >= max || carry) break;
+        if (!(await renew())) return leaseLost;
+        const next = await store.nextInBatch!(packageId, holder, fence, rows.map((r) => r.id)).catch(() => undefined);
+        if (!next) break;
+        if (!batchable(next) || ALONE.has(next.id)) {
+          carry = next;
+          break;
+        }
+        // One by one, a row before it that is on a later attempt moves the outage mark when it is finished, before
+        // this one is claimed: so this one counts as waiting through an outage (round 3, C6).
+        if (rows.some((r) => r.attempts > 1)) next.afterOutage = true;
+        rows.push(next);
+      } else if ((i > 0 || round > 0) && !(await renew())) {
+        return leaseLost;
+      }
+      before.push(b.state.head);
+      // A batch decided again: each row's deep landed check was made in the first round (round 3 LOW).
+      const r = await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true, lineChecked: true } : { ...opts, lineChecked: true }, claim);
+      results.push(r);
+      if (r.status === "retry") {
+        b.state.sealed = true; // an abandoned attempt can't add to the batch any more
+        stopAt = i;
+        break;
+      }
+      if (r.status === "done") {
+        const at = r.result.commits.at(-1) ?? r.result.head;
+        const outcome = new Map(r.result.files.map((f) => [f.path, f.outcome]));
+        for (const f of rows[i]!.payload.files) {
+          if (f.text === null) continue;
+          const text = outcome.get(f.path) === "landed" ? f.text : await b.repo.readFile(at, f.path).catch(() => null);
+          if (text !== null) versions.set(`${f.path}\u0000${await sha256Hex(text)}`, text);
+        }
+      }
+    }
+    b.state.sealed = true;
+    const decided = stopAt ?? results.length; // rows [0, decided) are decided; row `stopAt` waits
+    const target = stopAt !== null ? before[stopAt]! : b.state.head;
+
+    if (target !== start) {
+      if (budget() <= 0) return endAll(() => ({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 }));
+      if (!(await renew())) return leaseLost;
+      // Every row's claim must still be current right before the move (rule 4).
+      let lost = false;
+      if (store.claimCurrent) {
+        for (const row of rows.slice(0, decided)) {
+          if (!(await store.claimCurrent(row.id, holder, fence, row.attempts).catch(() => false))) {
+            lost = true;
+            break;
+          }
+        }
+      }
+      if (lost) return endAll(() => ({ status: "retry", error: "attempt superseded", retryAfterSeconds: 0 }));
+      const ownTime = AbortSignal.timeout(Math.max(1, budget()));
+      try {
+        const signal = AbortSignal.any([ownTime, ...(opts.signal ? [opts.signal] : [])]);
+        await repo.moveRef!({ expectedHead: start, to: target, signal });
+      } catch (e) {
+        // The move answered with an error but may have landed (a 502, the client's own time limit after GitHub applied
+        // it, or a replayed update that met a push after the first had landed: a moved head): then the batch is on
+        // the branch and is recorded as such, never decided again on top of itself (rounds 3 and 4: C2, C3, D1).
+        const check = await landedAnyway(repo, target);
+        if (check === "unknown") return endAll(() => UNSURE); // neither recorded nor classified: the next attempt settles it
+        const landed = typeof check === "object";
+        if (!landed && isHeadMoved(e)) {
+          if (round + 1 < MAX_REDECIDE) continue; // someone else changed the course: decide the batch again on it
+          return endAll(() => ({ status: "retry", error: "the course kept changing; trying again shortly", retryAfterSeconds: 30 }));
+        }
+        if (!landed) {
+          // Cut off by the batch's own time (or the caller's): a deadline always retries, as one by one.
+          if (ownTime.aborted || opts.signal?.aborted) return endAll(() => ({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 }));
+          // GitHub refused the move for good, and more than one row needed it: the refusal may be one row's doing (a
+          // rule on one path). Every row goes back uncounted and is applied alone next, so only that row is refused.
+          if (classifyRepoError(e) instanceof DeterministicRefusal && results.filter(needsMove).length > 1) {
+            if (!(await renew())) return leaseLost;
+            markAlone([...rows, ...(carry ? [carry] : [])].map((r) => r.id));
+            for (const row of rows) await putBack(row);
+            if (carry) await putBack(carry);
+            return { finished: 0, stop: false };
+          }
+          return endAll((row) => outcomeOfError(e, row));
+        }
+      }
+      await moveLine(store, packageId, line, target);
+    }
+
+    // The branch holds the batch: record each row's own outcome, in order. Every done row reports the branch's head
+    // now and the commit holding its own result (rule 5), a recovered one included.
+    let finished = 0;
+    for (let i = 0; i < decided; i++) {
+      if (!(await renew())) return { finished, stop: true }; // the rest are found landed by the next holder
+      const r = results[i]!;
+      if (r.status === "done") {
+        const at = r.result.at ?? r.result.commits.at(-1) ?? r.result.head;
+        await finishRow(store, rows[i]!, holder, fence, { status: "done", result: { ...r.result, head: target, at } });
+      } else {
+        await finishRow(store, rows[i]!, holder, fence, r);
+      }
+      finished++;
+    }
+    if (stopAt !== null) {
+      if (!(await renew())) return { finished, stop: true };
+      await finishRow(store, rows[stopAt]!, holder, fence, results[stopAt]!);
+      // Rows claimed in an earlier round but not reached in this one go back at once (strict order is kept: they
+      // come after the row that waits).
+      for (const row of rows.slice(stopAt + 1)) await putBack(row);
+      if (carry) await putBack(carry);
+      return { finished, stop: true }; // strict order: the course waits for this row
+    }
+    return { finished, stop: false, ...(carry ? { carry } : {}) };
+  }
+}

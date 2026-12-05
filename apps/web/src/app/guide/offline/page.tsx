@@ -1,77 +1,113 @@
 import Link from "next/link";
-import { GuidePageShell, GuideSection } from "../_components/guide-page-shell";
-import { RoundTripFigure, PackageFigure } from "../guide-figures";
+import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 
 export const metadata = {
-  title: "Work offline & upload — Alembic Guide",
+  title: "Offline and the app — Alembic Guide",
   description:
-    "Edit a single document offline and upload it back, or build a whole course package offline with an AI agent (Coursewerk) and import it as a .zip.",
+    "Install Alembic as an app with its own icon, keep courses on this device, write without a connection, and what happens to your changes when you are back online or sign out.",
 };
 
 export default function OfflinePage() {
   return (
     <GuidePageShell
       slug="offline"
-      title="Work offline & upload"
-      lede="Nothing traps your work inside Alembic. Take one document out and bring it back, or build an entire course package offline and upload it whole."
+      title="Offline and the app"
+      lede="Alembic keeps the courses you open on your device, so you can read and write them on a train or in a classroom with no connection. Installed as an app, it opens from its own icon, a copper drop, like any other app."
     >
-      <GuideSection
-        heading="Round-trip a single document"
-        figure={<RoundTripFigure />}
-        figureCaption="Download a document, edit it anywhere, and Replace it — it keeps the same identity, so its links never break."
-      >
+      <GuideSection heading="Install Alembic as an app">
         <p>
-          Take a document out with <strong>Download</strong>. Alembic&rsquo;s
-          documents are <strong>self-editing</strong>{" "}— the editor is built into
-          the file — so on your own computer you just open it in a browser and edit
-          in place, with nothing to install and no account needed. Prefer to work
-          with AI? Hand the file to any AI agent along with its{" "}
-          <strong>agent skill</strong>, and it edits with the same structure and
-          identity rules the platform uses. When you&rsquo;re done,{" "}
-          <strong>Replace</strong>{" "}uploads it back — and because it returns to the
-          same place, its permalink and history carry straight through, so a
-          citation made before the edit still resolves.
+          Installing is optional, and works in most browsers. Open the <strong>⋯</strong>{" "}
+          menu in a course, or look under the title of your Workspace, and choose{" "}
+          <strong>Install as an app</strong>. Some browsers (Firefox on a computer, for
+          example) have no way to install a website as an app; there, the same place
+          says so instead, and Alembic works the same in the browser. Alembic shows the
+          steps for your device:
+        </p>
+        <ul>
+          <li>
+            <strong>Chrome or Edge:</strong> the browser asks
+            whether to install; agree. If no window opens, open the browser’s menu
+            and choose <strong>Install Alembic</strong>.
+          </li>
+          <li>
+            <strong>iPhone or iPad (Safari):</strong> tap the Share button (the square
+            with an arrow), choose <strong>Add to Home Screen</strong>, then{" "}
+            <strong>Add</strong>. Open Alembic from your Home Screen and sign in.
+          </li>
+          <li>
+            <strong>Mac (Safari):</strong> in Safari’s File menu, choose{" "}
+            <strong>Add to Dock</strong>, then <strong>Add</strong>.
+          </li>
+          <li>
+            <strong>Inside another app</strong> (a link opened from email or chat): open
+            it in Safari or your browser first; the page says how.
+          </li>
+        </ul>
+        <p>
+          After a few days of use, your Workspace offers to install it once; choose{" "}
+          <strong>Not now</strong> and it won’t ask again.
         </p>
       </GuideSection>
 
-      <GuideSection
-        heading="Build a whole package offline"
-        figure={<PackageFigure />}
-        figureCaption="A package is a public side and a private side; an agent can author both offline, then hand you a single archive."
-      >
+      <GuideSection heading="Courses kept on this device">
         <p>
-          A whole course can be authored <strong>outside Alembic</strong>{" "}and
-          brought in at once. This is where AI agents earn their keep: you supply
-          the blueprint and the intent, and an agent — following the platform&rsquo;s{" "}
-          <strong>agent skill</strong>{" "}— produces every document with correct
-          structure, accessibility, attribution, and layout.
+          The last five courses you opened are kept on your device by themselves, ready to
+          open offline. The <strong>⋯</strong> menu in a course says how much is kept (for
+          example <em>On this device: 2 courses, 12 MB of 100 MB</em>) and whether this
+          course is <em>Ready to open offline</em>.
+        </p>
+        <ul>
+          <li>
+            <strong>Keep on this device</strong> keeps a course for good, even when you
+            haven’t opened it lately.
+          </li>
+          <li>
+            <strong>Also keep instructor-only pages</strong> keeps the Private part too
+            (it is left out unless you ask).
+          </li>
+          <li>
+            When the space is nearly full, Alembic asks whether to allow more.
+          </li>
+        </ul>
+        <GuideNote>
+          <p>
+            Some browsers may clear what a website keeps when the device runs short of
+            room; a note says so when that applies. Changes not yet in the course are sent
+            as soon as you are online.
+          </p>
+        </GuideNote>
+      </GuideSection>
+
+      <GuideSection heading="Working without a connection">
+        <p>
+          With no connection, the bar shows <strong>Offline</strong>. A kept course opens
+          as it was when you last opened it online: you can read, write and preview its
+          pages, and download or print them. The editor says{" "}
+          <em>Offline: kept on this device</em>.
         </p>
         <p>
-          <a href="https://github.com/wangyu16/orz-coursewerk" target="_blank" rel="noreferrer">
-            Coursewerk
-          </a>{" "}
-          is the pipeline that drives that agent end to end, producing a complete,
-          ready-to-upload package — with the same provenance, accessibility, and
-          consistency checks Alembic guarantees.{" "}
-          <Link href="/guide/building">How a course gets built &rarr;</Link>
+          What needs a connection says <em>offline</em>: Needs you, the assistant,
+          Publish, Share, History, Sources, People, and adding pictures. A course not kept
+          on the device opens again when you are back online.
         </p>
       </GuideSection>
 
-      <GuideSection heading="Upload a whole package">
+      <GuideSection heading="Back online">
         <p>
-          To bring a package in, first <strong>create the course</strong> in{" "}
-          <Link href="/workspace">your workspace</Link> and{" "}
-          <strong>publish</strong> it — that sets up the empty course. Then open it
-          and <strong>upload your .zip</strong>: Alembic validates the whole
-          archive — the two-side separation, the required files, every document —
-          and, if it&rsquo;s sound, fills the course in. If anything is off, it
-          tells you exactly what to fix.
+          As soon as you are online, your changes go to the course by themselves, each
+          kept as a version as usual. A line says how many pages were saved. If someone
+          else changed the same place meanwhile, both versions are kept and you choose in
+          Needs you (see <Link href="/guide/history">History, snapshots and restore</Link>).
         </p>
+      </GuideSection>
+
+      <GuideSection heading="Signing out">
         <p>
-          Because the course is already published, <strong>everything is saved to
-          it at once — study guides, slides, and images and all</strong>; nothing is
-          left for later. (Upload fills an <em>empty</em> course; replacing a course that
-          already has content is coming later.)
+          <strong>Sign out</strong> removes the kept courses from this device. If a change
+          hasn’t reached the course yet, Alembic first tries to send it, then asks;
+          an unsent change stays on the device for you alone, and goes to the course the
+          next time you sign in there. Signing out in one window signs you out in all of
+          them.
         </p>
       </GuideSection>
     </GuidePageShell>

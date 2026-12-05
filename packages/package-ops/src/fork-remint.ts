@@ -1,7 +1,7 @@
 /**
  * Identity re-mint for a whole-package fork (correctness loop r3, L3-3, and
- * loop r4, HIGH-2 / MEDIUM-6 / MEDIUM-7 — P5.B.1.z). Pure text operations —
- * no markdown library, no IO.
+ * loop r4, HIGH-2 / MEDIUM-6 / MEDIUM-7 — P5.B.1.z). Pure (no IO); markdown
+ * structure (code blocks, section headings) is orz-markdown's parse (A5).
  *
  * A fork is a NEW course: every contract block id it copies gets a fresh id
  * (CLAUDE.md rule 7 — ids are never reused) and every embedded document uid a
@@ -41,15 +41,18 @@
  *     file, or a chapter pointing at a block it does not define) takes the new
  *     id from the FIRST file, in path order, that defines it.
  *  6. **Never inside code.** In markdown — a `.md` file, or the source island
- *     of an HTML carrier — code is: fences as `parseStudyGuide` reads them
- *     (``` / ~~~ at column 0, closed by a line starting with the same three
- *     characters); fences inside list items and block quotes, and fences
- *     indented by 1–3 spaces; indented (4-space) code blocks; and inline code
- *     spans, which may run over several lines of one paragraph. In the HTML
- *     outside a carrier's source, code is `<code>` / `<pre>` elements (a
- *     `<code>` MENTIONED in markdown prose is not an element). Data files
- *     (JSON, CSV, …) have no code. A line `parseStudyGuide` reads as a section
- *     heading is never code (rule 1).
+ *     of an HTML carrier — code is what orz-markdown's parser reads as code
+ *     (the carrier kit's parser, the same parse `splitBlocks` and so
+ *     `parseStudyGuide` use; A5 audit L2): fenced and indented code blocks at
+ *     any depth (lists, quotes, containers; an indented closing fence closes,
+ *     a longer fence holds shorter ones, an unclosed fence runs to the end),
+ *     and inline code spans, read only inside the parser's inline ranges (a
+ *     paragraph, which they may cross lines of, a heading, each table cell;
+ *     never in a math block, a `:::` line or an HTML block or comment; A5
+ *     audit round 2 L2). In the HTML outside a carrier's source, code is `<code>` /
+ *     `<pre>` elements (a `<code>` MENTIONED in markdown prose is not an
+ *     element). Data files (JSON, CSV, …) have no code. A line
+ *     `parseStudyGuide` reads as a section heading is never code (rule 1).
  *
  * Linear time: every pattern is anchored on a literal (`/d/doc-`, `blk-`,
  * `<code`, `<pre`, a backtick run), and a file link is read BACKWARD from its
@@ -62,6 +65,8 @@
  */
 
 import { BLOCK_ID_PATTERN, newDocId } from "@alembic/package-contract";
+import { studyGuideHeadingLines } from "@alembic/package-contract/block-parse";
+import { kitParser } from "orz-markdown/carrier";
 import { extractEmbeddedUid, remintEmbeddedUid } from "./document-registry";
 import type { PackageFile } from "./store";
 
@@ -181,98 +186,10 @@ function htmlCodeSpans(text: string, lower: string, from: number, to: number, ho
   return out;
 }
 
-const PARSER_FENCE = /^(```|~~~)/; // parseStudyGuide's FENCE_RE
-const PARSER_H2 = /^##\s/; // parseStudyGuide's H2_RE
-const LIST_ITEM = /^[ \t]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
-const ATX_OR_BREAK = /^(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
-
-function indentWidth(s: string): number {
-  let w = 0;
-  for (const ch of s) {
-    if (ch === " ") w++;
-    else if (ch === "\t") w += 4 - (w % 4);
-    else break;
-  }
-  return w;
-}
-
-export interface ContainerFence {
-  /** The block-quote markers before the fence, with their spacing. */
-  quotes: string;
-  /** Spaces and tabs after the quote markers. */
-  lead: string;
-  /** A list marker with the spacing after it, when there is one. */
-  marker: string | undefined;
-  /** The run of backticks or tildes. */
-  fence: string;
-  /** The rest of the line (the info string). */
-  info: string;
-}
-
-const QUOTE_MARKER = /[ \t]{0,3}>[ \t]?/y;
-const isBlank = (c: string | undefined) => c === " " || c === "\t";
-const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
-
 /**
- * A fence opening inside block quotes and/or a list item — what the round-4
- * pattern
- *   /^((?:[ \t]{0,3}>[ \t]?)*)([ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?([ \t]*)(`{3,}|~{3,})(.*)$/
- * matched, read by one left-to-right scan (round 5, P5.B.1.ad). The pattern's
- * nested and adjacent quantifiers backtracked exponentially on a line of
- * quote markers and quadratically on a run of spaces; every step here is
- * decided by the next character, so the scan is linear. Quote markers are
- * taken greedily like `stripQuotes`; the pattern's second space run was
- * always empty (the first takes every space), so it is not kept.
- */
-export function matchContainerFence(line: string): ContainerFence | null {
-  let i = 0;
-  for (;;) {
-    QUOTE_MARKER.lastIndex = i;
-    if (!QUOTE_MARKER.test(line)) break;
-    i = QUOTE_MARKER.lastIndex;
-  }
-  let j = i;
-  while (isBlank(line[j])) j++;
-  let f = j; // where the fence starts
-  let marker: string | undefined;
-  let k = j; // past a list marker's bullet or number
-  if (line[j] === "-" || line[j] === "*" || line[j] === "+") k = j + 1;
-  else if (isDigit(line[j])) {
-    let d = j;
-    while (isDigit(line[d])) d++;
-    if (d - j <= 9 && (line[d] === "." || line[d] === ")")) k = d + 1;
-  }
-  if (k > j) {
-    let w = k;
-    while (isBlank(line[w])) w++;
-    if (w === k) return null; // a bullet with no space is not a marker, and not a fence
-    marker = line.slice(j, w);
-    f = w;
-  }
-  const ch = line[f];
-  if (ch !== "`" && ch !== "~") return null;
-  let e = f;
-  while (line[e] === ch) e++;
-  if (e - f < 3) return null;
-  const info = line.slice(e);
-  if (/[\n\r\u2028\u2029]/.test(info)) return null; // the pattern's `.` stopped there
-  return { quotes: line.slice(0, i), lead: line.slice(i, j), marker, fence: line.slice(f, e), info };
-}
-
-/** Strip up to `depth` block-quote markers; null when the line has fewer. */
-function stripQuotes(line: string, depth: number): string | null {
-  let rest = line;
-  for (let i = 0; i < depth; i++) {
-    const m = /^[ \t]{0,3}>[ \t]?/.exec(rest);
-    if (!m) return null;
-    rest = rest.slice(m[0].length);
-  }
-  return rest;
-}
-
-/**
- * Inline code spans in one paragraph [`from`, `to`): a run of N backticks up
- * to the next run of exactly N (CommonMark), across the paragraph's lines.
+ * Inline code spans in one inline range [`from`, `to`) (a paragraph, a
+ * heading, a table cell): a run of N backticks up to the next run of exactly N
+ * (CommonMark), across the range's lines.
  * Linear: per run length, a cursor into that length's runs.
  */
 function inlineCodeSpans(text: string, from: number, to: number, out: Span[]): void {
@@ -314,143 +231,72 @@ function inlineCodeSpans(text: string, from: number, to: number, out: Span[]): v
 }
 
 /**
- * Code regions of markdown text between `from` and `to` (rule 6). Lines
- * `parseStudyGuide` reads as section headings are never inside one.
+ * A table row's cells [start, end) in `text` (the line [`from`, `to`)): split at every pipe not escaped by a
+ * backslash, as the parser splits them (markdown-it's `escapedSplit`); the outer pipes are not cells.
+ */
+function tableCells(text: string, from: number, to: number): Span[] {
+  const cells: Span[] = [];
+  let start = from;
+  let escaped = false;
+  for (let k = from; k < to; k++) {
+    const ch = text[k];
+    if (ch === "|" && !escaped) {
+      cells.push({ start, end: k });
+      start = k + 1;
+    }
+    escaped = ch === "\\";
+  }
+  cells.push({ start, end: to });
+  return cells;
+}
+
+/**
+ * Code regions of markdown text between `from` and `to` (rule 6), from one block parse by orz-markdown's parser
+ * (the carrier kit's parser, the one `splitBlocks` and so `parseStudyGuide` use; A5 audit L2): its fenced and
+ * indented code blocks, at any depth (in a list, a quote, a container; an indented closing fence closes, a longer
+ * fence holds shorter ones, an unclosed fence runs to the end); and the inline code spans inside the lines of each
+ * of its inline ranges (a paragraph, a heading) and inside each table cell, so a backtick in a math block, a
+ * `:::` line, an HTML comment or another cell never opens a span (A5 audit round 2 L2). Offsets into `text`.
  */
 export function markdownCodeSpans(text: string, from = 0, to = text.length): Span[] {
-  const out: Span[] = [];
-  let parserFence: { fence: string; start: number } | null = null;
-  let fence: { char: string; len: number; indent: number; quotes: number; start: number } | null = null;
-  let indented: { start: number; lastEnd: number } | null = null;
-  let para: { start: number; end: number } | null = null;
-  let prevBlank = true;
-  let inList = false;
-  let prevEnd = from;
-
-  const flushPara = () => {
-    if (para) inlineCodeSpans(text, para.start, para.end, out);
-    para = null;
-  };
-  const endFence = () => {
-    if (fence) out.push({ start: fence.start, end: prevEnd });
-    fence = null;
-  };
-  const endIndented = () => {
-    if (indented) out.push({ start: indented.start, end: indented.lastEnd });
-    indented = null;
-  };
-
-  let lineStart = from;
-  while (lineStart <= to) {
-    let nl = text.indexOf("\n", lineStart);
-    if (nl === -1 || nl > to) nl = to;
-    const lineEnd = nl;
-    const line = text.slice(lineStart, lineEnd);
-    const next = lineEnd + 1;
-
-    // parseStudyGuide's own fences (authoritative at column 0).
-    if (parserFence) {
-      if (line.startsWith(parserFence.fence)) {
-        out.push({ start: parserFence.start, end: lineEnd });
-        parserFence = null;
-      }
-      prevEnd = lineEnd;
-      lineStart = next;
-      if (lineEnd >= to) break;
-      continue;
+  const src = text.slice(from, to);
+  // A fence needs three backticks or tildes, an indented code block four columns of indent (spaces or a tab), an
+  // inline span a backtick: a text with none of them has no code, and is not parsed.
+  if (!/`|~~~| {4}|\t/.test(src)) return [];
+  // Block structure only (code blocks are block tokens; inline ranges carry their lines): the parser's block pass
+  // on its normalized text (markdown-it's normalize: CR LF and a lone CR are line breaks, NUL is U+FFFD), without
+  // the inline pass, whose cost on a long text is not needed here.
+  const md = kitParser();
+  const crlf = src.includes("\r");
+  const tokens: ReturnType<typeof md.parse> = [];
+  const state = new md.block.State(crlf || src.includes("\0") ? src.replace(/\r\n?/g, "\n").replace(/\0/g, "\uFFFD") : src, md, {}, tokens);
+  md.block.tokenize(state, state.line, state.lineMax);
+  // Line offsets into `src`: the parser's own when its text has the same offsets (no CR), else numbered the same way.
+  let lineStart: readonly number[] = state.bMarks;
+  let lineEnd: readonly number[] = state.eMarks;
+  if (crlf) {
+    const starts = [0];
+    const ends: number[] = [];
+    for (const m of src.matchAll(/\r\n?|\n/g)) {
+      ends.push(m.index!);
+      starts.push(m.index! + m[0].length);
     }
-    const pf = PARSER_FENCE.exec(line);
-    if (pf) {
-      endFence();
-      endIndented();
-      flushPara();
-      parserFence = { fence: pf[1]!, start: lineStart };
-      prevBlank = false;
-      prevEnd = lineEnd;
-      lineStart = next;
-      if (lineEnd >= to) break;
-      continue;
-    }
-    // A section heading to the parser is never code, whatever surrounds it.
-    if (PARSER_H2.test(line)) {
-      endFence();
-      endIndented();
-      flushPara();
-      inList = false;
-      prevBlank = false;
-      prevEnd = lineEnd;
-      lineStart = next;
-      if (lineEnd >= to) break;
-      continue;
-    }
-
-    let handled = false;
-    if (fence) {
-      const f = fence as { char: string; len: number; indent: number; quotes: number; start: number };
-      const content = stripQuotes(line, f.quotes);
-      if (content === null || (content.trim() !== "" && indentWidth(content) < f.indent)) {
-        endFence(); // the container ended: the fence closes with it
-      } else {
-        const t = content.trim();
-        if (t.length >= f.len && t[0] === f.char && /^(`+|~+)$/.test(t)) {
-          out.push({ start: f.start, end: lineEnd });
-          fence = null;
-        }
-        handled = true;
-      }
-    }
-    if (!handled && indented) {
-      const ind = indented as { start: number; lastEnd: number };
-      if (line.trim() === "") handled = true;
-      else if (indentWidth(line) >= 4) {
-        ind.lastEnd = lineEnd;
-        handled = true;
-      } else endIndented();
-    }
-    if (!handled) {
-      const blank = line.trim() === "";
-      if (blank) {
-        flushPara();
-        prevBlank = true;
-      } else {
-        const cf = line.includes("```") || line.includes("~~~") ? matchContainerFence(line) : null;
-        const quotes = cf ? (cf.quotes.match(/>/g) ?? []).length : 0;
-        const marker = cf?.marker;
-        const lead = cf ? indentWidth(cf.lead) : 0;
-        const isFence =
-          cf !== null &&
-          !(cf.fence[0] === "`" && cf.info.includes("`")) &&
-          (quotes > 0 || marker !== undefined || lead <= 3 || inList);
-        if (isFence) {
-          flushPara();
-          const indent = marker !== undefined ? lead + marker.length : quotes === 0 && !inList ? 0 : lead;
-          fence = { char: cf!.fence[0]!, len: cf!.fence.length, indent, quotes, start: lineStart };
-          if (marker !== undefined) inList = true;
-        } else if (!inList && prevBlank && indentWidth(line) >= 4) {
-          flushPara();
-          indented = { start: lineStart, lastEnd: lineEnd };
-        } else {
-          if (LIST_ITEM.test(line)) {
-            inList = true;
-            flushPara(); // a new list item is a new paragraph
-          } else if (indentWidth(line) === 0 && (prevBlank || ATX_OR_BREAK.test(line))) inList = false;
-          if (ATX_OR_BREAK.test(line.trimStart())) {
-            flushPara();
-            inlineCodeSpans(text, lineStart, lineEnd, out);
-          } else if (para) (para as { start: number; end: number }).end = lineEnd;
-          else para = { start: lineStart, end: lineEnd };
-        }
-        prevBlank = false;
-      }
-    }
-    prevEnd = lineEnd;
-    lineStart = next;
-    if (lineEnd >= to) break;
+    ends.push(src.length);
+    lineStart = starts;
+    lineEnd = ends;
   }
-  if (parserFence) out.push({ start: (parserFence as { start: number }).start, end: to });
-  endFence();
-  endIndented();
-  flushPara();
+  const lastLine = Math.min(lineStart.length, lineEnd.length) - 1;
+  const at = (line: number) => from + lineStart[Math.min(line, lastLine)]!;
+  const endOf = (line: number) => from + lineEnd[Math.min(line, lastLine)]!;
+  const out: Span[] = [];
+  for (const t of tokens) {
+    if (!t.map) continue; // a table cell's inline token has none: its row is read at `tr_open`
+    const [first, next] = t.map;
+    const last = Math.max(next - 1, first);
+    if (t.type === "fence" || t.type === "code_block") out.push({ start: at(first), end: endOf(last) });
+    else if (t.type === "inline") inlineCodeSpans(text, at(first), endOf(last), out);
+    else if (t.type === "tr_open") for (const c of tableCells(text, at(first), endOf(first))) inlineCodeSpans(text, c.start, c.end, out);
+  }
   return out;
 }
 
@@ -461,12 +307,21 @@ export function markdownCodeSpans(text: string, from = 0, to = text.length): Spa
  */
 export function codeSpans(text: string, path = "x.md"): Span[] {
   let spans: Span[];
-  if (/\.(?:md|markdown)$/i.test(path)) spans = markdownCodeSpans(text);
-  else if (/\.(?:html?|svg|xml)$/i.test(path)) {
+  // Lines parseStudyGuide reads as section headings (orz-markdown's, A5) are never code (rule 1), wherever this
+  // scan's own fence rules would put them.
+  const headings: Span[] = [];
+  const defines = definesBlockIds(path);
+  if (/\.(?:md|markdown)$/i.test(path)) {
+    spans = markdownCodeSpans(text);
+    if (defines) headings.push(...studyGuideHeadingLines(text));
+  } else if (/\.(?:html?|svg|xml)$/i.test(path)) {
     const lower = text.toLowerCase();
     const islands = sourceIslands(text, lower);
     spans = htmlCodeSpans(text, lower, 0, text.length, islands);
-    for (const i of islands) spans.push(...markdownCodeSpans(text, i.start, i.end));
+    for (const i of islands) {
+      spans.push(...markdownCodeSpans(text, i.start, i.end));
+      if (defines) for (const h of studyGuideHeadingLines(text.slice(i.start, i.end))) headings.push({ start: i.start + h.start, end: i.start + h.end });
+    }
   } else spans = [];
   spans.sort((a, b) => a.start - b.start);
   const merged: Span[] = [];
@@ -475,7 +330,24 @@ export function codeSpans(text: string, path = "x.md"): Span[] {
     if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
     else merged.push({ ...s });
   }
-  return merged;
+  return headings.length ? withoutSpans(merged, headings) : merged;
+}
+
+/** `spans` (sorted, merged) minus the `holes` (sorted): a span a hole cuts becomes the parts around it. */
+function withoutSpans(spans: Span[], holes: Span[]): Span[] {
+  const out: Span[] = [];
+  let k = 0;
+  for (const s of spans) {
+    let start = s.start;
+    while (k < holes.length && holes[k]!.end <= start) k++;
+    for (let j = k; j < holes.length && holes[j]!.start < s.end; j++) {
+      const h = holes[j]!;
+      if (h.start > start) out.push({ start, end: h.start });
+      start = Math.max(start, h.end);
+    }
+    if (start < s.end) out.push({ start, end: s.end });
+  }
+  return out;
 }
 
 /** Does [start, end) overlap a code span? Binary search over merged spans. */
@@ -497,14 +369,14 @@ const MARKER_RE = /\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/g;
 /** Contract block ids defined (outside code) in a file, in first-seen order. */
 export function definedBlockIds(path: string, text: string, spans = codeSpans(text, path)): string[] {
   if (!definesBlockIds(path) || !isForkText(path)) return [];
-  const out: string[] = [];
+  const out = new Set<string>(); // insertion-ordered; a Set, not an array scan: thousands of ids stay linear (A5 audit round 2 L3)
   for (const m of text.matchAll(MARKER_RE)) {
     const id = m[1]!;
-    if (!BLOCK_ID_PATTERN.test(id) || out.includes(id)) continue;
+    if (!BLOCK_ID_PATTERN.test(id) || out.has(id)) continue;
     if (inSpans(spans, m.index!, m.index! + m[0].length)) continue;
-    out.push(id);
+    out.add(id);
   }
-  return out;
+  return [...out];
 }
 
 /**

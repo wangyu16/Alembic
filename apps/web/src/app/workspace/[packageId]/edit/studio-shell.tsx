@@ -25,12 +25,14 @@ import {
   type StudyGuideBlock,
   type UnitTerm,
 } from "@alembic/package-contract";
-import {
-  collectionItemPath,
-  type CollectionScopeTree,
-  type FileLeaf,
-  type FolderNode,
-  type TermInfo,
+// The client imports the collections module only: the package index also holds server code (the version rule
+// uses orz-markdown, which must not reach this bundle, A5).
+import { collectionItemPath } from "@alembic/package-ops/collections";
+import type {
+  CollectionScopeTree,
+  FileLeaf,
+  FolderNode,
+  TermInfo,
 } from "@alembic/package-ops";
 import { isBinaryPath } from "@/lib/collection-upload";
 import {
@@ -1453,7 +1455,7 @@ function CourseHome({
       <p className="max-w-prose text-xs text-faint">
         Free-form notes for you — concepts/topics, how they relate, and
         course-level learning objectives, in any structure you like. Markdown.
-        Never published: it doesn&apos;t appear on the course home page or
+        Never published: it doesn’t appear on the course home page or
         Discover.
       </p>
       {/* Not started yet: offer the outline as a click, never as pre-filled
@@ -2379,6 +2381,7 @@ function AIAssistant({
   const [proposed, setProposed] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [creditHref, setCreditHref] = useState<string | null>(null);
 
   const reset = () => {
     setPanelOpen(false);
@@ -2393,13 +2396,14 @@ function AIAssistant({
   // ops send their id (the server resolves the authoritative, skill-compiled
   // rules + model routing + PLATFORM_SCOPE); generate ops run their own path; a
   // custom ask sends free text. All are scoped server-side.
-  const execute = (fn: () => Promise<{ ok: boolean; proposed?: string; error?: string }>) => {
+  const execute = (fn: () => Promise<{ ok: boolean; proposed?: string; error?: string; creditHref?: string }>) => {
     setMenuOpen(false);
     setPanelOpen(true);
     setError(null);
     setProposed(null);
     start(async () => {
       const r = await fn();
+      setCreditHref(r.creditHref ?? null);
       if (!r.ok) setError(r.error ?? "Couldn't complete that.");
       else setProposed(r.proposed ?? "");
     });
@@ -2591,7 +2595,7 @@ function AIAssistant({
               </div>
             </>
           )}
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <AiErrorLine error={error} creditHref={creditHref} />}
         </div>
       )}
     </div>
@@ -2621,6 +2625,7 @@ function useSelectionAI({
   const [proposed, setProposed] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [creditHref, setCreditHref] = useState<string | null>(null);
 
   const close = () => {
     setAnchor(null);
@@ -2656,6 +2661,7 @@ function useSelectionAI({
     setProposed(null);
     start(async () => {
       const r = await proposeEditAction(packageId, selText, { operationId: op.id, selection: true });
+      setCreditHref(r.creditHref ?? null);
       if (!r.ok) setError(r.error ?? "Couldn't complete that.");
       else setProposed(r.proposed ?? "");
     });
@@ -2733,7 +2739,7 @@ function useSelectionAI({
                   </div>
                 </div>
               )}
-              {error && <p className="text-sm text-danger">{error}</p>}
+              {error && <AiErrorLine error={error} creditHref={creditHref} />}
             </div>
           )}
         </div>
@@ -3272,5 +3278,20 @@ function CategoryPlaceholder({ label }: { label: string }) {
         this category to get started.
       </p>
     </div>
+  );
+}
+
+/** An AI ask's error; when the asker is out of credit, one click to their Credit page (ledger-v3 §11). */
+function AiErrorLine({ error, creditHref }: { error: string; creditHref: string | null }) {
+  return (
+    <p className="text-sm text-danger" role="alert">
+      {error}
+      {creditHref && (
+        <>
+          {" "}
+          <Link href={creditHref} className="link font-medium">Add credit</Link>
+        </>
+      )}
+    </p>
   );
 }

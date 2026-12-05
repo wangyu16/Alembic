@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * The two interactive pieces of a Discover result (everything else on
- * `/portal` is server-rendered and works without JavaScript): a description
- * clamped to two lines with a "Show more" toggle, and the report control.
+ * Two interactive pieces shared by Discover and the course page (everything
+ * else on `/portal` is server-rendered and works without JavaScript): the
+ * course page's description clamped to two lines with a "Show more" toggle
+ * (Discover's cards clamp theirs to three lines, with no toggle: the full text
+ * is on the course page), and the report control.
  */
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -116,7 +118,7 @@ export function ReportControl({
       <summary
         ref={summaryRef}
         aria-label={title ? `Report a problem with “${title}”` : "Report a problem"}
-        className="cursor-pointer list-none text-faint hover:text-ink [&::-webkit-details-marker]:hidden"
+        className="inline-block cursor-pointer list-none py-1 text-faint hover:text-ink [&::-webkit-details-marker]:hidden"
       >
         Report
       </summary>
@@ -140,7 +142,7 @@ export function ReportControl({
           {REPORT_EXPLAINER}
         </p>
         <label htmlFor={`${uid}-reason`} className="text-muted">
-          What&rsquo;s the problem{title ? <> with &ldquo;{title}&rdquo;</> : null}?
+          What’s the problem{title ? <> with “{title}”</> : null}?
         </label>
         <textarea
           id={`${uid}-reason`}

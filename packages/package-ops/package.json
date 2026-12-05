@@ -5,7 +5,11 @@
   "description": "UI-independent package operations (create/save/etc.) over a pluggable PackageStore. The editor UI is a replaceable client of this API.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./coursewerk-release": "./src/coursewerk-release.ts",
+    "./collections": "./src/collections.ts",
+    "./package-size": "./src/package-size.ts",
+    "./front-page": "./src/front-page.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -15,6 +19,7 @@
     "@alembic/ai-assist": "workspace:*",
     "@alembic/carriers": "workspace:*",
     "@alembic/package-contract": "workspace:*",
-    "@alembic/renderer": "workspace:*"
+    "@alembic/renderer": "workspace:*",
+    "orz-markdown": "^2.10.0"
   }
 }

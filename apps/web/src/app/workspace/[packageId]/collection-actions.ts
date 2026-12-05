@@ -7,12 +7,12 @@ import {
   editorKindForPath,
   isSeededOnCreate,
   newDocId,
-  parseStudyGuide,
   sha256Hex,
   slotRepo,
   validateBlockIds,
   type CollectionScope,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { collectionItemPath, normalizeIncomingText, IncomingTextError } from "@alembic/package-ops";
 import { hasCarrier, extractSource } from "@alembic/carriers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";

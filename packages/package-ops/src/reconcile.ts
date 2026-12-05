@@ -20,10 +20,10 @@
 import {
   assertPathAllowedInEitherContract,
   parseManifest,
-  parseStudyGuide,
   validateBlockIds,
   type PackageManifest,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { extractSource, hasCarrier } from "@alembic/carriers";
 import type { PackageStore } from "./store";
 import { MANIFEST_PATH, updateManifest } from "./manifest-ops";

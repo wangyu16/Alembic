@@ -70,6 +70,9 @@ export default async function EditShellPage({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
+  // A v3 course has no page here (the older model's): it opens in its studio, never a server error.
+  const { data: v } = await supabase.from("packages").select("schema:manifest->schemaVersion").eq("id", packageId).maybeSingle();
+  if ((v as { schema?: unknown } | null)?.schema === 3) redirect(`/workspace/${packageId}/open`);
 
   const store = new SupabaseSandboxStore(supabase);
   const record = await store.getPackage(packageId);

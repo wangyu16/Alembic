@@ -11,13 +11,11 @@ import {
   CommitUnavailableError,
   type AssetInfo,
 } from "@alembic/package-ops";
-import { suggestStructureAltText } from "@alembic/ai-assist";
 import { getKind } from "@alembic/carriers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { supabaseEventLogger } from "@/lib/events";
 import { committerFor } from "@/lib/committer";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
 
 async function requireUser() {
   const supabase = await createSupabaseServerClient();
@@ -152,37 +150,5 @@ export async function readAssetAction(
     return { ok: true, source };
   } catch {
     return { ok: false, error: "Couldn't open that asset." };
-  }
-}
-
-export interface AltTextResult {
-  ok: boolean;
-  altText?: string;
-  error?: string;
-}
-
-/**
- * Generate chemistry-first alt text for a structure's source (M11.4). The
- * caller reviews it before it lands on the asset/reference (Tier-2 spirit:
- * AI text is proposed, the educator confirms).
- */
-export async function suggestStructureAltTextAction(
-  packageId: string,
-  source: string,
-  context?: string,
-): Promise<AltTextResult> {
-  const { supabase, user } = await requireUser();
-  if (!source.trim()) return { ok: false, error: "No structure to describe yet." };
-  try {
-    const provider = governedProvider(supabase, {
-      userId: user.id,
-      packageId,
-      kind: "a11y-fix",
-    });
-    const { altText } = await suggestStructureAltText(provider, { source, context });
-    return { ok: true, altText };
-  } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) return { ok: false, error: e.message };
-    return { ok: false, error: "Couldn't generate a description. Please try again." };
   }
 }

@@ -22,6 +22,9 @@ import { committerFor } from "@/lib/committer";
 import { supabaseEventLogger } from "@/lib/events";
 import { recordDiscoveryEvent } from "@/lib/record-discovery-event";
 import { flushDiscovery } from "@/lib/discovery-flush";
+import { isV3Manifest, renameV3Course } from "@/lib/rename-course-v3";
+import { queueCourseOp } from "@/lib/course-op";
+import type { Role } from "@alembic/package-contract";
 
 export interface LifecycleResult {
   ok: boolean;
@@ -35,6 +38,12 @@ async function requireUser() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
   return { supabase, user };
+}
+
+/** A package's storage, read from its row without parsing its settings (older model or v3 alike). */
+async function packageStorage(supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>, packageId: string): Promise<{ storage: string } | null> {
+  const { data } = await supabase.from("packages").select("storage").eq("id", packageId).maybeSingle();
+  return data ? { storage: String((data as { storage: unknown }).storage) } : null;
 }
 
 /**
@@ -56,6 +65,21 @@ export async function renamePackageAction(
   try {
     // Validate the title (PackageRenameError → educator message) before any IO.
     const newTitle = normalizeTitle(title);
+
+    // A v3 course: its own settings file holds the title, changed by a course operation (blind round 4 S2).
+    const { data: row } = await supabase.from("packages").select("manifest").eq("id", packageId).maybeSingle();
+    if (row && isV3Manifest(row.manifest)) {
+      const { data: role } = await supabase.rpc("course_role", { p: packageId });
+      const r = await renameV3Course(newTitle, {
+        role: (role as Role | null) ?? null,
+        queue: (op) => queueCourseOp(packageId, user.id, op, "title"),
+        project: async (t) => !(await supabase.from("packages").update({ title: t, manifest: { ...(row.manifest as object), title: t } }).eq("id", packageId)).error,
+      });
+      if (!r.ok) return { ok: false, error: r.error };
+      revalidatePath("/workspace");
+      revalidatePath(`/workspace/${packageId}`);
+      return { ok: true };
+    }
 
     const resolved = await committerFor(supabase, store, user.id, packageId);
     if (resolved.kind === "unavailable") {
@@ -113,8 +137,8 @@ export async function deletePackageAction(
   packageId: string,
 ): Promise<LifecycleResult> {
   const { supabase, user } = await requireUser();
-  const store = new SupabaseSandboxStore(supabase);
-  const record = await store.getPackage(packageId);
+  // The row's storage only, never its settings through the older schema (cleanup K1: every v3 course failed there).
+  const record = await packageStorage(supabase, packageId);
   if (!record) return { ok: false, error: "That package no longer exists." };
   if (record.storage === "github") {
     return {
@@ -146,8 +170,8 @@ export async function archivePackageAction(
   packageId: string,
 ): Promise<LifecycleResult> {
   const { supabase, user } = await requireUser();
-  const store = new SupabaseSandboxStore(supabase);
-  const record = await store.getPackage(packageId);
+  // The row's storage only, never its settings through the older schema (cleanup K1: every v3 course failed here).
+  const record = await packageStorage(supabase, packageId);
   if (!record) return { ok: false, error: "That package no longer exists." };
   if (record.storage !== "github") {
     return {

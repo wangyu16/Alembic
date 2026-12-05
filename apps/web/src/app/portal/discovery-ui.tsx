@@ -18,9 +18,11 @@ import {
   kindLabel,
   licenseLabelOf,
   plural,
+  publisherOf,
   spaceLabel,
 } from "@/lib/discovery-labels";
-import { ClampedDescription, ReportControl } from "./portal-client";
+import { authorLine, type CardOwner } from "@/lib/course-owners";
+import { ReportControl } from "./portal-client";
 import { ElementAdapt, type AdaptTarget } from "./element-adapt";
 import type { ReportCode } from "@/lib/report-return";
 
@@ -28,13 +30,13 @@ import type { ReportCode } from "@/lib/report-return";
  * Server-rendered pieces of Discover (Phase 5 Track A.4). The search form is
  * a plain GET form and every result, filter and page is a link, so the
  * results list works without JavaScript; the only client parts are the
- * description toggle, the report control and the element adapt picker.
+ * report control and the element adapt picker.
  */
 
 const FILTER_LABELS: Record<string, string> = {
   discipline: "Subject",
   level: "Level",
-  license: "License",
+  license: "Licence",
   a11y: "Accessibility",
   kind: "File kind",
   type: "Type",
@@ -43,7 +45,7 @@ const FILTER_LABELS: Record<string, string> = {
 const ANY_LABELS: Record<string, string> = {
   discipline: "Any subject",
   level: "Any level",
-  license: "Any license",
+  license: "Any licence",
   a11y: "Any accessibility",
   kind: "Any kind",
   type: "Any type",
@@ -111,6 +113,8 @@ export function SearchForm({ query, facets }: { query: DiscoveryQuery; facets: F
           const values = (facets.values[f] ?? []).filter((v) => !(f === "a11y" && v.value === "unknown"));
           const selected = current[f] ?? "";
           const listed = values.some((v) => v.value.toLowerCase() === selected.toLowerCase());
+          // A filter with nothing to choose is left out, not shown as an empty menu.
+          if (!values.length && !selected) return null;
           return (
             <label key={f} className="min-w-0 max-w-full text-xs">
               <span className="sr-only">{FILTER_LABELS[f]}</span>
@@ -180,43 +184,73 @@ function Meta({ children }: { children: ReactNode }) {
   return <span className="text-xs text-faint">{children}</span>;
 }
 
+/**
+ * Who made a course, as its card says it: the owner's name, title and affiliation (owner request 2026-11-26,
+ * migrations 0105/0106); without an answer about the owner, the course's own credit as before (its instructor, else
+ * the publisher's account name; G9 blind run).
+ */
+export function courseAuthor(c: CourseHit, owner: CardOwner | null | undefined): string | null {
+  return authorLine(owner) || c.course_context["instructor"] || publisherOf(c.public_repo_url) || null;
+}
+
+/** The course's description on its card: at most about three lines (the full text is on the course page); none, nothing. */
+export function CardDescription({ text }: { text: string }) {
+  const t = text.trim();
+  if (!t) return null;
+  return (
+    <p data-testid="card-description" className="mt-1 line-clamp-3 text-sm leading-relaxed text-muted [overflow-wrap:anywhere]">
+      {t}
+    </p>
+  );
+}
+
 export function CourseResult({
   c,
+  owner = null,
   back,
   reportOutcome = null,
 }: {
   c: CourseHit;
+  /** The course's owner (`discovery_course_owners`), or null when not known. */
+  owner?: CardOwner | null;
   /** This results page's address (a no-script report comes back to it). */
   back: string;
   reportOutcome?: ReportCode | null;
 }) {
   const badge = A11Y_LABELS[c.accessibility_status];
+  const author = courseAuthor(c, owner);
   return (
-    <li className="py-5">
+    <li className="min-w-0 py-5">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-serif text-xl text-ink">
+        <h2 className="min-w-0 font-serif text-xl text-ink [overflow-wrap:anywhere]">
           <Link href={`/p/${encodeURIComponent(c.package_id)}`} className="hover:underline">
             {c.title}
           </Link>
         </h2>
         <span className="chip shrink-0">{licenseLabelOf(c.license)}</span>
       </div>
-      {c.description && <ClampedDescription text={c.description} />}
+      {/* Who made it: one line, cut with an ellipsis when long (the whole line on hover). */}
+      {author && (
+        <p data-testid="card-author" title={author} className="mt-0.5 truncate text-sm text-muted">
+          By {author}
+        </p>
+      )}
+      <CardDescription text={c.description} />
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        {c.discipline && <Meta>{capitalize(c.discipline)}</Meta>}
-        {c.level && <Meta>{capitalize(c.level)}</Meta>}
+        {c.discipline && <Meta>Subject: {capitalize(c.discipline)}</Meta>}
+        {c.level && <Meta>Level: {capitalize(c.level)}</Meta>}
         <Meta>{plural(c.chapter_count, "chapter")}</Meta>
         {c.element_count > 0 && <Meta>{plural(c.element_count, "shared file")}</Meta>}
         {c.adaptation_count > 0 && <Meta>Adapted by {plural(c.adaptation_count, "course")}</Meta>}
         {badge && <span className={`text-xs ${badge.className}`}>{badge.label}</span>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
-        <a href={c.site_url} target="_blank" rel="noreferrer" className="link">
+        <a href={c.site_url} target="_blank" rel="noreferrer" className="link inline-block py-1">
           Visit site<span className="sr-only"> of {c.title} (opens in a new tab)</span> ↗
         </a>
         <Link
           href={`/p/${encodeURIComponent(c.package_id)}?adapt=1#adapt`}
-          className="text-muted hover:text-ink"
+          className="inline-block py-1 text-muted hover:text-ink"
         >
           Adapt<span className="sr-only"> {c.title}</span> →
         </Link>

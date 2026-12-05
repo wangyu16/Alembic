@@ -37,3 +37,15 @@ export function chapterLinks(
   const root = base.href.endsWith("/") ? base.href : `${base.href}/`;
   return slugs.map((s) => `${root}chapters/${s}.md.html`);
 }
+
+export interface CourseShape {
+  chapters: unknown;
+  v3: boolean;
+}
+
+/** The page's view of a course row: a v3 course never exposes its working manifest's chapters. */
+export function courseShapeOf(row: { chapters?: unknown; model?: unknown } | null | undefined): CourseShape {
+  if (!row) return { chapters: null, v3: false };
+  const v3 = String(row.model ?? "") === "3";
+  return { chapters: v3 ? null : (row.chapters ?? null), v3 };
+}

@@ -43,16 +43,13 @@ code. Check each off before the live passes.
   object on consumption, so this only collects orphans from failed runs.
 - [ ] **`SUPABASE_SECRET_KEY`** set in Vercel (Production) — required for
   `/admin` and the research export.
-- [ ] **AI gateway** wired in Vercel — **self-hosted LiteLLM** as of 2026-08-28
-  (**Portkey superseded**; see [specs/worker-tier.md](specs/worker-tier.md)
-  §1.5). The variables are unchanged, only the host and model-id form: `AI_GATEWAY_URL`,
-  `AI_GATEWAY_API_KEY`, `AI_MODEL_DEFAULT`, `AI_MODEL_STRONG` (Model-Catalog
-  `@<provider-slug>/<model>` form). The app prefers the gateway when the URL +
-  key are present; otherwise it falls back to `GEMINI_API_KEY`.
-  > The local `node` egress to Portkey was blocked on the dev Mac (a managed-
-  > machine firewall, not an Alembic bug), so the gateway path has only ever
-  > been smoke-tested by `curl`. Vercel's egress is unrestricted — **first real
-  > gateway call happens here.** Watch for it in Part B.
+- [ ] **AI asks** wired in Vercel (ledger-v3 §11; supersedes the LiteLLM /
+  Gemini setup, which workspace asks no longer use, with no fallback):
+  `DATABASE_URL`, `TRY_GATEWAY_URL` (Alembic's own `apps/gateway`, running),
+  a credit price in `credit_prices`, and migrations through
+  `0093_v3_quick_asks.sql`. Without them AI asks fail closed ("isn't
+  available on this site right now"); editing and Publish keep working. See
+  [Deployment.md](Deployment.md) §2.
 - [ ] **`RESEARCH_EXPORT_SALT`** set to a dedicated random value (keeps
   pseudonyms stable across exports).
 - [ ] **Optional `AI_TOKEN_BUDGET`** set if you want per-user metering during

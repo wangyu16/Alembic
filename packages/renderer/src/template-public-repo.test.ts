@@ -144,3 +144,13 @@ describe("public-repo template: site build includes", () => {
     expect(html).not.toContain("c2VjcmV0LXRva2Vu");
   });
 });
+
+describe("the template READMEs describe what each copy is", () => {
+  it("the public template's README describes the public copy (the website's source, edited from Alembic), never the private side", () => {
+    const text = readFileSync(join(templatesDir, "public-repo", "README.md"), "utf8");
+    expect(text).toMatch(/public copy/);
+    expect(text).toMatch(/source of the course's\s+website/);
+    expect(text).toMatch(/edited in Alembic/);
+    expect(text).not.toMatch(/private half|never published|answer keys/i);
+  });
+});

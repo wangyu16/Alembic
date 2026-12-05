@@ -8,7 +8,7 @@
  * refused save (changed outside Alembic) left Alembic showing a restore that
  * never reached the course.
  */
-import { parseStudyGuide } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { prepareStudyGuideSave } from "./study-guide";
 import type { PackageStore } from "./store";
 import { registerWritten, type Committer } from "./write-through";

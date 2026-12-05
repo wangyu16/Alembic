@@ -39,7 +39,7 @@ export function ElementAdapt({
       setOpen(false);
       setDone({
         ok: true,
-        text: r.already ? "Already in that package" : "Added to Assets",
+        text: r.already ? "Already in that course" : "Added to Assets",
         permalink: r.permalink,
       });
     });
