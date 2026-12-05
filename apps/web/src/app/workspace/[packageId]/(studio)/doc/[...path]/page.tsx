@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canWritePath, isOnWebsite, isPage, normalizePath, SITE_TYPES, siteTypeKeyOf, statusOf, unitPartForPath, type StatusMap } from "@alembic/package-contract";
+import { canWritePath, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, siteTypeKeyOf, statusOf, unitPartForPath, type StatusMap } from "@alembic/package-contract";
 import { pageName } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -69,6 +69,9 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     typeKey = siteTypeKeyOf(m); // the course's own type, for its related pages
     editReturnsToDraft = m.options?.editReturnsToDraft === true;
   } catch { statusMap = undefined; }
+  // A working document of a plain kind (contract draft 16, owner 2026-12-04): shown in Plain, no theme menu.
+  const typeDef = typeKey ? SITE_TYPES.get(typeKey)?.definition : undefined;
+  const plain = !!typeDef && pageKindOf(typeDef, path)?.look === "plain";
   // A status change the worker has not applied yet is what the page shows (a reload never seems to undo it).
   const { data: waiting } = await supabase.from("write_queue").select("idem_key").eq("package_id", packageId).eq("kind", "courseop")
     .in("status", ["queued", "processing", "retry"]).like("idem_key", "%status:%").order("seq", { ascending: true }).limit(50);
@@ -98,7 +101,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     <main className="flex h-full flex-col">
       {message ? <p className="notice mx-3 mt-2 text-sm" role="status" data-testid="doc-message">{message}</p> : null}
       <div className="min-h-0 flex-1">
-        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} userId={user.id} commit={head} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
+        <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} userId={user.id} commit={head} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} plain={plain} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
           savedAt={savedAt}
           historyHref={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`}
           bar={<>

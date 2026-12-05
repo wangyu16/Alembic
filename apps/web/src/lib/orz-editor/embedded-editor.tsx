@@ -1,4 +1,5 @@
 "use client";
+import { PLAIN_THEME } from "@/lib/plain-theme";
 import { clockText, timeText } from "@/lib/course-time";
 
 /**
@@ -67,6 +68,12 @@ export interface EmbeddedEditorProps {
   baseVersion: string | null;
   /** Instructor-only file: removed from the device once synced. */
   isPrivate: boolean;
+  /**
+   * A working document of a plain kind (SITE-TYPE-CONTRACT draft 16, owner 2026-12-04): shown in the Plain theme when
+   * its header names none, and the editor offers no theme menu (FC-19 2.11.0 `defaultTheme`, `themePicker`; an older
+   * editor ignores both and shows its default). The text is never changed.
+   */
+  plain?: boolean;
   nonce?: string;
   assetUrls?: ReadonlyMap<string, string>;
   readCourseText(path: string): Promise<string | null>;
@@ -501,6 +508,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           chrome: "full",
           ...(c.nonce ? { nonce: c.nonce } : {}),
           fileName: c.docPath.split("/").pop() ?? "document.md",
+          ...(c.plain ? { defaultTheme: PLAIN_THEME, themePicker: false } : {}),
           hooks: makeHooks({
             packageId: c.packageId,
             docPath: c.docPath,
