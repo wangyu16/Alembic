@@ -6,6 +6,7 @@ import { LocalDate, LocalTime } from "@/lib/local-time";
 import { creditActivity, entrySign, finishedLine, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
 import { clampJobMinutes, SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
 import { buyCreditAction } from "./actions";
+import { SubmitButton } from "../submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -142,9 +143,9 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
         {canBuy ? (
           <form action={buyCreditAction} className="mt-2 flex flex-wrap gap-2">
             {TOPUP_AMOUNTS_CENTS.map((c) => (
-              <button key={c} type="submit" name="cents" value={c} className="rounded border px-3 py-1.5">
+              <SubmitButton key={c} name="cents" value={String(c)} className="rounded border px-3 py-1.5" pending="Opening checkout…">
                 ${c / 100}{usdPerCredit ? ` · about ${fmt(c / 100 / usdPerCredit)} credits` : ""}
-              </button>
+              </SubmitButton>
             ))}
           </form>
         ) : (

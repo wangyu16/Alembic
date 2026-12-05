@@ -79,7 +79,8 @@ describe("R2-4 (LOW): the helper's new build is never kept when the old and new 
   it("frees the previous build's files and tries again when writing the new one runs out of room", async () => {
     const SOURCE = readFileSync(resolve(__dirname, "../../../public/push-sw.js"), "utf8");
     const ORIGIN = "https://a.example";
-    const ROOM = 4; // entries the browser lets this site keep (offline page, record, editor script, one build file)
+    // Entries the browser lets this site keep: offline page, record, the editor scripts (one per pinned version), one build file.
+    const ROOM = 3 + [...SOURCE.matchAll(/url: "https:\/\/cdn\.jsdelivr\.net\/npm\/orz-markdown@/g)].length;
     const m = new Map<string, Response>();
     const key = (k: string | Request) => { const u = new URL(typeof k === "string" ? k : k.url, ORIGIN); return u.origin === ORIGIN ? u.pathname + u.search : u.href; };
     const cache = {

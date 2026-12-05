@@ -413,8 +413,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
           <input type="hidden" name="packageId" value={packageId} />
           <input type="hidden" name="id" value={readyOffer.id} />
           <span>{readyOffer.count} {readyOffer.count === 1 ? "page was" : "pages were"} marked ready on the computer ({readyOffer.names.join(", ")}{readyOffer.count > readyOffer.names.length ? ", …" : ""}): mark {readyOffer.count === 1 ? "it" : "them"} completed?</span>
-          <SubmitButton className="btn btn-primary btn-sm" pending="Marking…" formAction={markBroughtInReadyAction.bind(null, packageId, readyOffer.id)}>Mark {readyOffer.count === 1 ? "it" : "them"} completed</SubmitButton>
-          <button className="underline text-sm" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+          <SubmitButton name="mark" className="btn btn-primary btn-sm" pending="Marking…" formAction={markBroughtInReadyAction.bind(null, packageId, readyOffer.id)}>Mark {readyOffer.count === 1 ? "it" : "them"} completed</SubmitButton>
+          <SubmitButton name="not-now" className="underline text-sm" title="They stay drafts; you can mark pages completed one by one." pending="Saving…">Not now</SubmitButton>
         </form>
       ) : null}
       {/* The course at a glance (workspace UI v3 §8): progress, the website, and whole-course work with the assistant. */}

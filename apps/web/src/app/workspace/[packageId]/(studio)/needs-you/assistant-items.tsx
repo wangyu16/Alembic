@@ -3,6 +3,7 @@ import { pageName } from "@/lib/page-name";
 import { shownDetail } from "@/lib/digest-answers";
 import { answerDigestAction, decideProposalAction } from "./actions";
 import { AnswerForm } from "./answer-form";
+import { SubmitButton } from "../../../submit-button";
 
 type Place = { id: string; text: string; detail?: string; ref?: string };
 type Q = { id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Place[]; more: number; fallback?: string } };
@@ -72,8 +73,8 @@ export function DigestItem({ packageId, id, questions, answered = {} }: { packag
         </fieldset>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <button className="btn btn-primary btn-sm">Send answers</button>
-        {recommended ? <button className="btn btn-ghost btn-sm" name="acceptAll" value="1" formNoValidate>Accept all suggested ({recommended})</button> : null}
+        <SubmitButton name="send" className="btn btn-primary btn-sm" pending="Sending…">Send answers</SubmitButton>
+        {recommended ? <SubmitButton className="btn btn-ghost btn-sm" name="acceptAll" value="1" formNoValidate pending="Accepting…">Accept all suggested ({recommended})</SubmitButton> : null}
       </div>
       <p className="text-xs text-muted">Questions you leave empty stay open. Your answers, with your name and your words, go to the assistant, which records them in the course next time it works.</p>
     </AnswerForm>
@@ -149,8 +150,8 @@ export function ProposalItem({ packageId, id, op, mayDecide }: { packageId: stri
       <p>{describeOp(op)}</p>
       {mayDecide ? (
         <form className="mt-2 flex flex-wrap gap-2">
-          <button className="btn btn-primary btn-sm" formAction={decideProposalAction.bind(null, packageId, id, true)}>Approve</button>
-          <button className="btn btn-ghost btn-sm" formAction={decideProposalAction.bind(null, packageId, id, false)}>Decline</button>
+          <SubmitButton name="approve" className="btn btn-primary btn-sm" pending="Approving…" formAction={decideProposalAction.bind(null, packageId, id, true)}>Approve</SubmitButton>
+          <SubmitButton name="decline" className="btn btn-ghost btn-sm" pending="Declining…" formAction={decideProposalAction.bind(null, packageId, id, false)}>Decline</SubmitButton>
         </form>
       ) : <p className="mt-1 text-muted">{op.op === "setLicense" ? "Waiting for the course owner." : "Waiting for the course owner or deputy."}</p>}
     </div>

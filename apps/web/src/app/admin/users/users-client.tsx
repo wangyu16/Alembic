@@ -40,9 +40,13 @@ export function UsersTable({ rows }: { rows: AdminUserRow[] }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<AdminUserRow | null>(null);
+  // Which press is running (row id and act), so only that button shows its busy words (UI-1).
+  const [doing, setDoing] = useState<string | null>(null);
+  const busy = (key: string) => pending && doing === key;
 
-  const run = (fn: () => Promise<{ ok: boolean; error?: string }>) => {
+  const run = (key: string, fn: () => Promise<{ ok: boolean; error?: string }>) => {
     setError(null);
+    setDoing(key);
     startTransition(async () => {
       const result = await fn();
       if (!result.ok) setError(result.error ?? "Something went wrong.");
@@ -102,34 +106,38 @@ export function UsersTable({ rows }: { rows: AdminUserRow[] }) {
                   <div className="flex flex-wrap justify-end gap-1.5">
                     {r.aiStatus === "approved" ? (
                       <button
+                        type="button"
                         className="btn btn-ghost btn-sm"
                         disabled={pending}
-                        onClick={() => run(() => revokeAiAction(r.id))}
+                        onClick={() => run(`${r.id}:revoke`, () => revokeAiAction(r.id))}
                       >
-                        Withdraw assistant
+                        {busy(`${r.id}:revoke`) ? "Withdrawing…" : "Withdraw assistant"}
                       </button>
                     ) : (
                       <button
+                        type="button"
                         className="btn btn-sm"
                         disabled={pending}
-                        onClick={() => run(() => approveAiAction(r.id))}
+                        onClick={() => run(`${r.id}:approve`, () => approveAiAction(r.id))}
                       >
-                        Approve assistant
+                        {busy(`${r.id}:approve`) ? "Approving…" : "Approve assistant"}
                       </button>
                     )}
 
                     {r.suspended ? (
                       <button
+                        type="button"
                         className="btn btn-ghost btn-sm"
                         disabled={pending}
-                        onClick={() => run(() => enableUserAction(r.id))}
+                        onClick={() => run(`${r.id}:restore`, () => enableUserAction(r.id))}
                       >
-                        Restore
+                        {busy(`${r.id}:restore`) ? "Restoring…" : "Restore"}
                       </button>
                     ) : (
                       /* Self and other admins are refused server-side too; the
                          disabled button just explains why before the click. */
                       <button
+                        type="button"
                         className="btn btn-ghost btn-sm"
                         disabled={pending || r.isSelf || r.isAdmin}
                         title={
@@ -141,7 +149,7 @@ export function UsersTable({ rows }: { rows: AdminUserRow[] }) {
                         }
                         onClick={() => setConfirming(r)}
                       >
-                        Suspend
+                        {busy(`${r.id}:suspend`) ? "Suspending…" : "Suspend"}
                       </button>
                     )}
                   </div>
@@ -158,7 +166,7 @@ export function UsersTable({ rows }: { rows: AdminUserRow[] }) {
           pending={pending}
           onCancel={() => setConfirming(null)}
           onConfirm={(reason) => {
-            run(() => disableUserAction(confirming.id, reason));
+            run(`${confirming.id}:suspend`, () => disableUserAction(confirming.id, reason));
             setConfirming(null);
           }}
         />
@@ -230,10 +238,11 @@ function SuspendDialog({
         />
 
         <div className="mt-4 flex justify-end gap-2">
-          <button className="btn btn-ghost btn-sm" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
             Cancel
           </button>
           <button
+            type="button"
             className="btn btn-sm"
             disabled={pending || !reason.trim()}
             onClick={() => onConfirm(reason)}

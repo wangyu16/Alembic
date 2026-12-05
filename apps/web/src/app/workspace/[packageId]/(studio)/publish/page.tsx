@@ -184,7 +184,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         </td>
         <td className="py-2 pl-3 text-right whitespace-nowrap">
           {toComplete.length && !saving ? (
-            <button className="btn btn-ghost btn-sm" formAction={mark(toComplete, "completed")}>{toComplete.length === websiteRows.length ? "Mark chapter completed" : `Mark ${toComplete.length} more completed`}</button>
+            <SubmitButton name={`complete-${key}`} pending="Marking…" className="btn btn-ghost btn-sm" formAction={mark(toComplete, "completed")}>{toComplete.length === websiteRows.length ? "Mark chapter completed" : `Mark ${toComplete.length} more completed`}</SubmitButton>
           ) : null}
         </td>
       </tr>
@@ -256,13 +256,13 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             // Nothing a Publish would change (G9 critic 4): said on the button itself, the reason beside it.
             : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged, frontPageChanged })
             ? <button type="button" disabled className="btn btn-ghost" data-testid="publish-nothing">Nothing new to put up</button>
-            : <SubmitButton pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
+            : <SubmitButton name="publish" pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
           <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
             {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chaptersChanged, frontPageChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
           </p>
           {toMark.length && !saving && lead ? (
-            <button className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</button>
+            <SubmitButton name="complete-all" pending="Marking…" className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</SubmitButton>
           ) : null}
         </div>
         {freshDrafts && !saving && lead ? (

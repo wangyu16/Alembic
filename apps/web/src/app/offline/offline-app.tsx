@@ -21,7 +21,7 @@ import type { OutlineItem } from "@/lib/studio-outline";
 import { keepingSessionUser, storedSessionUser } from "@/lib/offline/stored-session";
 import { IndexedDbDraftStore, type DeviceDraft } from "@/lib/device-save/store";
 import { homeCourses, homeLine, waitingByCourse, waitingWords } from "@/lib/offline/home";
-import { SignOutForm } from "@/components/sign-out-form";
+import { SignOutButton, SignOutForm } from "@/components/sign-out-form";
 import { StorageNote } from "@/components/storage-note";
 import { ownLandedVersionAction, syncStatusAction } from "@/app/workspace/[packageId]/(studio)/doc/[...path]/actions";
 
@@ -154,7 +154,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
                 : <p className="px-2 py-1.5 text-muted" data-testid="offline-signin">Sign in when you’re back online.</p>
             ) : (
               <SignOutForm className={course ? "border-t border-edge-soft pt-1" : ""}>
-                <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" data-testid="offline-signout">Sign out</button>
+                <SignOutButton className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated" testId="offline-signout">Sign out</SignOutButton>
               </SignOutForm>
             )}
           </div>

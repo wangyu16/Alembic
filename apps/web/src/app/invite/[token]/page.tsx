@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isInvitationToken } from "@/lib/invitations";
 import { acceptInvitationAction } from "./actions";
+import { SubmitButton } from "@/app/workspace/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ export default async function InvitePage({
       )}
       <form action={acceptInvitationAction} className="mt-4">
         <input type="hidden" name="token" value={token} />
-        <button type="submit" className="btn btn-primary">Join the course</button>
+        <SubmitButton className="btn btn-primary" pending="Joining…">Join the course</SubmitButton>
       </form>
     </>,
   );

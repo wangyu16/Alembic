@@ -13,7 +13,7 @@ import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { LocalTime } from "@/lib/local-time";
 import { readRestored } from "@/lib/restored-line";
 import { restoreVersionAction } from "../actions";
-import { RefreshWhilePending, RestoreButton } from "../restore-ui";
+import { CompareButton, RefreshWhilePending, RestoreButton } from "../restore-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -168,7 +168,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
         {isText ? (
           <p className="mt-3 hidden items-center justify-end gap-3 text-sm text-muted sm:flex">
             Choose a “from” and a “to”, then
-            <button form="history-compare" className="btn btn-ghost btn-sm">Compare</button>
+            <CompareButton form="history-compare" className="btn btn-ghost btn-sm">Compare</CompareButton>
           </p>
         ) : null}
       </div>

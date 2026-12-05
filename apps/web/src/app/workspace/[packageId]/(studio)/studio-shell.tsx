@@ -15,7 +15,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
 import { closePopovers, usePopoverMenus } from "@/lib/popover-menus";
 import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
-import { SignOutForm } from "@/components/sign-out-form";
+import { SignOutButton, SignOutForm } from "@/components/sign-out-form";
 import { InstallAppButton } from "@/components/app-install";
 import { OfflineKeeping, OfflineMenuSection, useOnline } from "./offline-line";
 
@@ -479,7 +479,7 @@ function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, 
         {/* Door F: the installed app (shown only where this browser can install it). */}
         <InstallAppButton look="menu" />
         <SignOutForm className="border-t border-edge-soft pt-1">
-          <button type="submit" className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Sign out{handle ? ` (${handle})` : ""}</button>
+          <SignOutButton className="w-full rounded-md px-2 py-1.5 text-left text-ink hover:bg-elevated">Sign out{handle ? ` (${handle})` : ""}</SignOutButton>
         </SignOutForm>
       </div>
     </details>

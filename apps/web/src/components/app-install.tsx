@@ -123,6 +123,8 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
   // The steps shown, and which (the prompt that couldn't open falls back to the browser's own menu): every click shows
   // something (hands-on re-check 2026-11-12: a click that showed nothing).
   const [steps, setSteps] = useState<InstallWay | null>(null);
+  // The browser's own install prompt is open: the button waits and can't open it twice (UI-1).
+  const [busy, setBusy] = useState(false);
   const suggestionShown = useSuggesting();
   const mounted = useSyncExternalStore(noop, () => true, () => false);
   // Where install would be offered but this browser has no way (and this isn't the app already): one short line says
@@ -140,7 +142,8 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
   if ((way === "none" || (look === "link" && suggestionShown)) && !steps) return null;
   const click = async () => {
     if (way === "prompt") {
-      const r = await promptInstall();
+      setBusy(true);
+      const r = await promptInstall().finally(() => setBusy(false));
       if (r === "failed") { setSteps("menu-steps"); return; }
       suggestDone();
       onDone?.();
@@ -153,7 +156,7 @@ export function InstallAppButton({ look, onDone }: { look: "menu" | "link" | "pr
     : "inline-block py-1 underline";
   return (
     <>
-      <button type="button" className={cls} onClick={() => void click()} data-testid="install-app" {...(look === "menu" ? { "data-close": "" } : {})}>Install as an app</button>
+      <button type="button" className={cls} onClick={() => void click()} disabled={busy} aria-busy={busy} data-testid="install-app" {...(look === "menu" ? { "data-close": "" } : {})}>{busy ? "Installing…" : "Install as an app"}</button>
       {steps ? <StepsDialog way={steps} ipad={ipad} onClose={() => { setSteps(null); suggestDone(); onDone?.(); }} /> : null}
     </>
   );

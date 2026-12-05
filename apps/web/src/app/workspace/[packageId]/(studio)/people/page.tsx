@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { titleLine, websiteLabel } from "@/lib/profile-details";
 import { endDeputyAction, leaveCourseAction, nameDeputyAction, removeMemberAction, revokeInvitationAction } from "./actions";
 import { InviteForm } from "./invite-form";
+import { SubmitButton } from "../../../submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,7 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
                     <form action={endDeputyAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="userId" value={m.user_id} />
-                      <button type="submit" className="btn btn-ghost btn-sm">End deputy</button>
+                      <SubmitButton className="btn btn-ghost btn-sm" pending="Ending…">End deputy</SubmitButton>
                     </form>
                   ) : (
                     <form action={nameDeputyAction} className="flex flex-wrap items-center gap-2 text-sm">
@@ -62,19 +63,19 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
                       <input type="hidden" name="userId" value={m.user_id} />
                       <label className="text-muted" htmlFor={`until-${m.user_id}`}>Deputy until</label>
                       <input id={`until-${m.user_id}`} type="date" name="until" required min={today} max={sixMonths} className="input py-1" />
-                      <button type="submit" className="btn btn-ghost btn-sm" title="While you're away, a deputy can approve and publish in your place.">Make deputy</button>
+                      <SubmitButton className="btn btn-ghost btn-sm" title="While you're away, a deputy can approve and publish in your place." pending="Saving…">Make deputy</SubmitButton>
                     </form>
                   )}
                   <form action={removeMemberAction}>
                     <input type="hidden" name="packageId" value={packageId} />
                     <input type="hidden" name="userId" value={m.user_id} />
-                    <button type="submit" className="btn btn-ghost btn-sm text-danger">Remove</button>
+                    <SubmitButton className="btn btn-ghost btn-sm text-danger" pending="Removing…">Remove</SubmitButton>
                   </form>
                 </span>
               ) : !isOwner && m.user_id === user.id ? (
                 <form action={leaveCourseAction}>
                   <input type="hidden" name="packageId" value={packageId} />
-                  <button type="submit" className="btn btn-ghost btn-sm">Leave this course</button>
+                  <SubmitButton className="btn btn-ghost btn-sm" pending="Leaving…">Leave this course</SubmitButton>
                 </form>
               ) : null}
             </li>
@@ -97,7 +98,7 @@ export default async function PeoplePage({ params }: { params: Promise<{ package
                     <form action={revokeInvitationAction}>
                       <input type="hidden" name="packageId" value={packageId} />
                       <input type="hidden" name="id" value={i.id} />
-                      <button type="submit" className="btn btn-ghost btn-sm text-danger">Cancel</button>
+                      <SubmitButton className="btn btn-ghost btn-sm text-danger" pending="Cancelling…">Cancel</SubmitButton>
                     </form>
                   </li>
                 ))}

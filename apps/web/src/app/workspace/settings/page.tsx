@@ -5,6 +5,7 @@ import { setAboutAction, setDisplayNameAction, setEmailEveryAction } from "./act
 import { creditedByHandle, DISPLAY_NAME_MAX } from "@/lib/display-name";
 import { AFFILIATION_MAX, BIO_MAX, isWebsiteProblem, TITLE_MAX, WEBSITE_MAX, WEBSITE_PROBLEMS } from "@/lib/profile-details";
 import { PushSwitch } from "./push-switch";
+import { SubmitButton } from "../submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </p>
         <form action={setDisplayNameAction} className="mt-3 flex flex-wrap gap-2">
           <input name="name" maxLength={DISPLAY_NAME_MAX} defaultValue={byHandle ? "" : ((me?.display_name as string | null) ?? "")} placeholder="e.g. Dr. Yu Wang" aria-label="Your name" className="input min-w-0 flex-1 basis-56" />
-          <button type="submit" className="btn btn-primary">Save</button>
+          <SubmitButton className="btn btn-primary" pending="Saving…">Save</SubmitButton>
         </form>
         <p className="mt-1 text-xs text-muted">Leave it empty to use your GitHub name.</p>
         {nameSaid === "saved" ? <p className="mt-2 text-sm text-ok" role="status">Saved: your courses credit you by this name.</p> : null}
@@ -69,7 +70,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <span className="font-medium">Your web page</span>
             <input name="website" type="url" inputMode="url" pattern="https://.+" title="An address that starts with https://" maxLength={WEBSITE_MAX} defaultValue={about.website ?? ""} placeholder="https://…" className="input" />
           </label>
-          <div><button type="submit" className="btn btn-primary">Save</button></div>
+          <div><SubmitButton className="btn btn-primary" pending="Saving…">Save</SubmitButton></div>
         </form>
         {aboutSaid === "saved" ? <p className="mt-2 text-sm text-ok" role="status">Saved.</p> : null}
         {aboutSaid === "failed" ? <p className="mt-2 text-sm text-danger" role="alert">This couldn’t be saved. Please try again.</p> : null}
@@ -92,7 +93,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </span>
             </label>
           ))}
-          <button type="submit" className="btn btn-primary mt-2">Save</button>
+          <SubmitButton className="btn btn-primary mt-2" pending="Saving…">Save</SubmitButton>
         </form>
       </section>
       <section className="mt-8">

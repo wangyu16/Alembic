@@ -136,6 +136,10 @@ All three must pass before any push.
   public/private boundary needs adversarial tests, not just happy-path.
 - Research events: log via `@alembic/research-events`; logging failures must
   never break an educator workflow.
+- **Every control answers at once** ([docs/specs/ui-response.md](docs/specs/ui-response.md), owner 2026-12-05): a
+  button that waits shows its busy words at once and can't be pressed twice — a form submit is `SubmitButton`, an
+  async click is `BusyButton` (or `disabled` while busy); every other `<button>` is `type="button"`; the outcome shows
+  near the control without a reload. Enforced by `apps/web/src/ui-response.test.ts`.
 
 ## Workflow
 

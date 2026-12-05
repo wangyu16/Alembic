@@ -156,16 +156,24 @@ export function OfflineKeeping({ packageId, title, outline, docPath }: { package
 }
 
 function RoomQuestion({ packageId, offer, used, allowance, onLater }: { packageId: string; offer: number[]; used: number; allowance: number; onLater?: () => void }) {
+  // Which answer is on its way ("none" for No): the buttons wait until it is saved (UI-1).
+  const [busy, setBusy] = useState<number | "none" | null>(null);
   const answer = async (to: number | null) => {
-    await offlineKeeper()?.answerRoom(to, packageId);
-    announceOffline();
+    if (busy !== null) return;
+    setBusy(to ?? "none");
+    try {
+      await offlineKeeper()?.answerRoom(to, packageId);
+      announceOffline();
+    } finally {
+      setBusy(null);
+    }
   };
   return (
     <div className="flex flex-col gap-1.5">
       <p><strong className="font-medium">Keep more courses on this device?</strong> Courses kept for times without a connection use {formatBytes(used)} of {formatBytes(allowance)}.</p>
       <div className="flex flex-wrap items-center gap-1.5">
-        {offer.map((n) => <button key={n} type="button" data-close className="btn btn-sm" onClick={() => void answer(n)}>Allow {formatBytes(n)}</button>)}
-        <button type="button" data-close className="btn btn-ghost btn-sm" onClick={() => void answer(null)}>No, keep {formatBytes(allowance)}</button>
+        {offer.map((n) => <button key={n} type="button" data-close className="btn btn-sm" disabled={busy !== null} aria-busy={busy === n || undefined} onClick={() => void answer(n)}>{busy === n ? "Saving…" : <>Allow {formatBytes(n)}</>}</button>)}
+        <button type="button" data-close className="btn btn-ghost btn-sm" disabled={busy !== null} aria-busy={busy === "none" || undefined} onClick={() => void answer(null)}>{busy === "none" ? "Saving…" : <>No, keep {formatBytes(allowance)}</>}</button>
         {onLater ? <button type="button" className="btn btn-ghost btn-sm" onClick={onLater}>Later</button> : null}
       </div>
     </div>

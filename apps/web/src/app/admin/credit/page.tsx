@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/admin";
 import { ADMIN_CREDIT_MESSAGES, NEW_WORKSHOP_COOKIE } from "./messages";
 import { TRY_HOLD_CREDITS } from "@/lib/try/notice";
 import { cookies } from "next/headers";
+import { SubmitButton } from "@/app/workspace/submit-button";
 import { addToCohortAction, createCohortAction, createWorkshopAction, endGrantAction, endWorkshopAction, fundDemoAction, grantCohortAction, grantUserAction, setJobCeilingAction, setJobMinutesAction, setPriceAction, setPrivateFileMbAction } from "./actions";
 import { PRIVATE_FILE_DEFAULT_MB, PRIVATE_FILE_HARD_MAX_MB } from "@alembic/package-contract";
 import { DEFAULT_JOB_CEILING, DEFAULT_JOB_MINUTES, MAX_JOB_MINUTES, MIN_JOB_CREDITS, MIN_JOB_MINUTES } from "@alembic/package-ops";
@@ -64,7 +65,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
           <input name="amount" required type="number" min="0.01" step="0.01" placeholder="credits" className={input} />
           <label className="flex flex-col">expires (optional)<input name="expires" type="date" className={input} /></label>
           <input name="note" placeholder="note (optional)" className={input} />
-          <button className={btn}>Give</button>
+          <SubmitButton className={btn} pending="Giving…">Give</SubmitButton>
         </form>
       </section>
 
@@ -72,7 +73,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <h2 className="text-lg font-medium">Groups (e.g. a workshop)</h2>
         <form action={createCohortAction} className="mt-2 flex gap-2 text-sm">
           <input name="name" required placeholder="group name" className={input} />
-          <button className={btn}>Create group</button>
+          <SubmitButton className={btn} pending="Creating…">Create group</SubmitButton>
         </form>
         {(cohorts ?? []).length > 0 ? (
           <div className="mt-3 space-y-3">
@@ -82,14 +83,14 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
                 <form action={addToCohortAction} className="mt-2 flex gap-2">
                   <input type="hidden" name="cohort" value={c.id as string} />
                   <input name="login" required placeholder="GitHub name" className={input} />
-                  <button className="underline">Add member</button>
+                  <SubmitButton className="underline" pending="Adding…">Add member</SubmitButton>
                 </form>
                 <form action={grantCohortAction} className="mt-2 flex flex-wrap items-end gap-2">
                   <input type="hidden" name="cohort" value={c.id as string} />
                   <input name="amount" required type="number" min="0.01" step="0.01" placeholder="credits each" className={input} />
                   <label className="flex flex-col">expires (optional)<input name="expires" type="date" className={input} /></label>
                   <input name="note" placeholder="note (optional)" className={input} />
-                  <button className="underline">Give each member (now and later joiners)</button>
+                  <SubmitButton className="underline" pending="Giving…">Give each member (now and later joiners)</SubmitButton>
                 </form>
               </div>
             ))}
@@ -106,7 +107,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <form action={fundDemoAction} className="mt-2 flex flex-wrap items-end gap-2 text-sm">
           <label className="flex flex-col">Month<input name="month" type="month" required defaultValue={thisMonth} min={thisMonth} className={input} /></label>
           <label className="flex flex-col">Credit<input name="amount" type="number" min="0.01" step="0.01" required className={`${input} w-24`} /></label>
-          <button className={btn}>Fund</button>
+          <SubmitButton className={btn} pending="Funding…">Fund</SubmitButton>
         </form>
       </section>
 
@@ -123,7 +124,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
           <label className="flex flex-col">Credit<input name="amount" type="number" min="1" step="1" required className={`${input} w-24`} /></label>
           <label className="flex flex-col">Days valid<input name="days" type="number" min="1" max="90" defaultValue="2" required className={`${input} w-20`} /></label>
           <label className="flex flex-col">Per browser per day<input name="perBrowser" type="number" min="1" max="50" defaultValue="5" required className={`${input} w-20`} /></label>
-          <button className={btn}>Create code</button>
+          <SubmitButton className={btn} pending="Creating…">Create code</SubmitButton>
         </form>
         <ul className="mt-3 divide-y rounded border text-sm">
           {((workshops ?? []) as Array<{ id: string; name: string; expires_at: string; ended_at: string | null; runs: number; remaining: number }>).map((w) => {
@@ -131,7 +132,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
             return (
               <li key={w.id} className="flex items-center justify-between gap-2 p-2">
                 <span>{w.name} · {Number(w.runs)} {Number(w.runs) === 1 ? "run" : "runs"} · {Number(w.remaining).toFixed(2)} credit left · {live ? <>until <LocalDate at={w.expires_at} /></> : "ended"}</span>
-                {live ? <form action={endWorkshopAction}><input type="hidden" name="workshop" value={w.id} /><button className="underline">End</button></form> : null}
+                {live ? <form action={endWorkshopAction}><input type="hidden" name="workshop" value={w.id} /><SubmitButton className="underline" pending="Ending…">End</SubmitButton></form> : null}
               </li>
             );
           })}
@@ -151,7 +152,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
                 </span>
                 <form action={endGrantAction}>
                   <input type="hidden" name="grant" value={g.id} />
-                  <button className="text-red-700 underline">End</button>
+                  <SubmitButton className="text-red-700 underline" pending="Ending…">End</SubmitButton>
                 </form>
               </li>
             ))}
@@ -181,7 +182,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm text-gray-600">Every assistant job (a request, a ready-made task, combining updates, a conversation) sets aside at most this much, or the person’s free credit when that is lower, and is charged only what it uses. People see “You pay only for what it uses, up to N credits; you can stop it at any time.” Jobs already running keep what they set aside.</p>
         <form action={setJobCeilingAction} className="mt-2 flex gap-2 text-sm">
           <input name="credits" required type="number" min={MIN_JOB_CREDITS} max="100000" step="1" placeholder="credits" className={input} />
-          <button className={btn}>Set</button>
+          <SubmitButton className={btn} pending="Setting…">Set</SubmitButton>
         </form>
       </section>
 
@@ -193,7 +194,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm text-gray-600">An assistant job (a request, a ready-made task, combining updates) that is still working after this long is stopped; what it already handed in is kept. A conversation keeps its own limits (it ends after 10 quiet minutes, or 2 hours at most), never longer than this. Jobs already running keep the limit they started with.</p>
         <form action={setJobMinutesAction} className="mt-2 flex gap-2 text-sm">
           <input name="minutes" required type="number" min={MIN_JOB_MINUTES} max={MAX_JOB_MINUTES} step="1" placeholder="minutes" aria-label="Minutes" className={input} />
-          <button className={btn}>Set</button>
+          <SubmitButton className={btn} pending="Setting…">Set</SubmitButton>
         </form>
       </section>
 
@@ -205,7 +206,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm text-gray-600">The most one file added in a course’s Private tab may be (any kind: PDF, Word, Excel, data, archives …). Kept in the course’s private repository on its owner’s GitHub, never in Alembic’s database. At most {PRIVATE_FILE_HARD_MAX_MB} MB: GitHub refuses a file over 100 MB. Files already in courses stay as they are.</p>
         <form action={setPrivateFileMbAction} className="mt-2 flex gap-2 text-sm">
           <input name="mb" required type="number" min="1" max={PRIVATE_FILE_HARD_MAX_MB} step="1" placeholder="MB" aria-label="Largest private file in MB" className={input} />
-          <button className={btn}>Set</button>
+          <SubmitButton className={btn} pending="Setting…">Set</SubmitButton>
         </form>
       </section>
 
@@ -214,7 +215,7 @@ export default async function AdminCreditPage({ searchParams }: { searchParams: 
         <p className="mt-1 text-sm">{price ? <>${Number(price.usd_per_credit)} per credit since <LocalDate at={price.valid_from as string} /></> : "No price set: buying credit is off."}</p>
         <form action={setPriceAction} className="mt-2 flex gap-2 text-sm">
           <input name="usd" required type="number" min="0.0001" step="0.0001" placeholder="US$ per credit" className={input} />
-          <button className={btn}>Set new price</button>
+          <SubmitButton className={btn} pending="Setting…">Set new price</SubmitButton>
         </form>
       </section>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { clearOfflineDevice, markSigningOut, sendOwnChanges, unsentCount } from "@/lib/offline/browser";
 import { browserSupabase } from "@/lib/supabase/browser";
@@ -11,6 +11,9 @@ import { forgetStoredSignIn, storedSessionUser } from "@/lib/offline/stored-sess
 import { clearPersonNotes, signOutStep, unsentQuestion } from "@/lib/offline/open";
 
 const SEND_FOR_MS = 6000;
+
+/** Whether the sign-out is running, for the form's own button (SignOutButton). */
+const SigningOut = createContext(false);
 
 /**
  * Sign out (Door F stage 2). On the way:
@@ -89,9 +92,22 @@ export function SignOutForm({ className, children }: { className?: string; child
       // With scripts, signing out is done here; without them the form posts as usual.
       onSubmit={(e) => { e.preventDefault(); void run(false); }}
     >
-      {children}
+      <SigningOut.Provider value={busy}>{children}</SigningOut.Provider>
       {left > 0 ? <SignOutQuestion n={left} busy={busy} onSignOut={() => void run(true)} onStay={() => setLeft(0)} /> : null}
     </form>
+  );
+}
+
+/**
+ * The button of a SignOutForm. The form is sent by its own code (onSubmit), so a SubmitButton never sees it busy: this
+ * one reads the form's state, says "Signing out…" and can't be pressed again while it runs (UI-1, owner 2026-12-05).
+ */
+export function SignOutButton({ className, testId, children }: { className?: string; testId?: string; children: React.ReactNode }) {
+  const busy = useContext(SigningOut);
+  return (
+    <button type="submit" disabled={busy} aria-busy={busy} className={className} data-testid={testId}>
+      {busy ? "Signing out…" : children}
+    </button>
   );
 }
 

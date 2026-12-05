@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { BusyButton } from "@/components/busy-button";
 import {
   MAX_PACKAGE_ZIP_BYTES,
   MAX_PACKAGE_ZIP_LABEL,
@@ -305,20 +306,20 @@ export function PopulatePackageBanner({ packageId }: { packageId: string }) {
           <div className="mt-4 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/5 p-3">
             <p className="text-sm text-ink">{phase.message}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
+              <BusyButton
                 className="btn btn-primary"
-                onClick={() => void run(phase.stagingPath, phase.emptyFirst)}
+                pending="Continuing…"
+                onClick={() => run(phase.stagingPath, phase.emptyFirst)}
               >
                 Continue the upload
-              </button>
-              <button
-                type="button"
+              </BusyButton>
+              <BusyButton
                 className="btn"
-                onClick={() => void cancelUpload(phase.stagingPath)}
+                pending="Stopping…"
+                onClick={() => cancelUpload(phase.stagingPath)}
               >
                 Stop here
-              </button>
+              </BusyButton>
             </div>
           </div>
         )}

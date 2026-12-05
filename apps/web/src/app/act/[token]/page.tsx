@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ACTIONS, readOneClick } from "@/lib/one-click";
 import { answerOneClickAction } from "./actions";
+import { SubmitButton } from "@/app/workspace/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,7 @@ export default async function OneClickPage({
       {error ? <p className="mt-3 text-red-700">That didn’t work. You may not be able to decide this one; open the course to see why.</p> : null}
       <form action={answerOneClickAction} className="mt-4 flex gap-3">
         <input type="hidden" name="token" value={token} />
-        <button type="submit" className="btn btn-primary">{ACTIONS[r.claim.action]!.button}</button>
+        <SubmitButton className="btn btn-primary" pending="Sending…">{ACTIONS[r.claim.action]!.button}</SubmitButton>
         <Link href={`/workspace/${encodeURIComponent(item.package_id as string)}`} className="px-3 py-1.5 underline">Open the course instead</Link>
       </form>
     </>,

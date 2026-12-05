@@ -20,6 +20,9 @@ const META_URL = "/__alembic-offline-meta";
  */
 const EDITOR_SCRIPTS = [
   { url: "https://cdn.jsdelivr.net/npm/orz-markdown@2.10.0/vendor/codemirror6.js", integrity: "sha384-eDuFlngbiYwsCj2Z5MIds+967YVG/Ktti5gKYGlNS7Zvgo1FPAt2mLL5f9UQ1W1x" },
+  // orz-mdhtml-browser 1.5.0 embeds orz-markdown 2.11.0 (the same bytes, checked against the CDN 2026-12-05); the slides
+  // and print editors still load 2.10.0's.
+  { url: "https://cdn.jsdelivr.net/npm/orz-markdown@2.11.0/vendor/codemirror6.js", integrity: "sha384-eDuFlngbiYwsCj2Z5MIds+967YVG/Ktti5gKYGlNS7Zvgo1FPAt2mLL5f9UQ1W1x" },
 ];
 const EDITOR_URLS = new Set(EDITOR_SCRIPTS.map((s) => s.url));
 

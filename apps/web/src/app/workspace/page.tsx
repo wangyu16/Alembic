@@ -200,9 +200,9 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
               </option>
             ))}
           </select>
-          <button type="submit" className="btn btn-primary">
+          <SubmitButton className="btn btn-primary" pending="Creating…">
             Create
-          </button>
+          </SubmitButton>
         </form>
         <p className="mt-4 border-t border-edge pt-4 text-sm text-muted">
           Built a package offline (e.g. with an AI agent)?{" "}

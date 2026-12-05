@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, useFormStatus } from "react-dom";
 import { ArrowDown, ArrowUp, Pencil, Trash2, Undo2 } from "lucide-react";
 import { SubmitButton } from "../../../submit-button";
 import { LocalTime } from "@/lib/local-time";
@@ -25,10 +25,12 @@ export interface ChapterRow {
 const focusKey = (packageId: string) => `alembic.chapters.focus.${packageId}`;
 
 /** An icon button with its name as a tooltip (hover and keyboard focus; kept on screen), as the overview's tools. */
-function IconAction({ icon: Icon, label, tip, onClick, disabled, type = "button", formAction, focus, danger }: {
+function IconAction({ icon: Icon, label, tip, onClick, disabled, type = "button", formAction, focus, danger, pendingLabel }: {
   icon: ComponentType<{ className?: string; strokeWidth?: number; "aria-hidden"?: boolean }>;
   label: string; tip: string; onClick?: () => void; disabled?: boolean; type?: "button" | "submit";
   formAction?: () => void | Promise<void>; focus: string; danger?: boolean;
+  /** A submit's name while its form's action runs, e.g. "Moving “Atoms” up…". */
+  pendingLabel?: string;
 }) {
   const [show, setShow] = useState(false);
   const [shift, setShift] = useState(0);
@@ -40,24 +42,34 @@ function IconAction({ icon: Icon, label, tip, onClick, disabled, type = "button"
     const base = r.left - shift;
     setShift(base < 8 ? 8 - base : base + r.width > room ? room - (base + r.width) : 0);
   }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { pending } = useFormStatus();
+  const [pressed, setPressed] = useState(false);
+  useEffect(() => { if (!pending) setPressed(false); }, [pending]);
+  const busyHere = pending && pressed;
+  const props = {
+    formAction,
+    "data-focus-key": focus,
+    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === "mouse") setShow(true); },
+    onPointerLeave: () => setShow(false),
+    onFocus: (e: React.FocusEvent<HTMLButtonElement>) => { if (e.currentTarget.matches(":focus-visible")) setShow(true); },
+    onBlur: () => setShow(false),
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Escape" && show) { e.stopPropagation(); setShow(false); } },
+    className: `inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors enabled:hover:bg-elevated disabled:opacity-35 sm:size-9 pointer-coarse:size-11 ${danger ? "enabled:hover:text-danger" : "enabled:hover:text-ink"}`,
+  };
   return (
     <span className="relative inline-flex">
-      <button
-        type={type}
-        aria-label={label}
-        disabled={disabled}
-        onClick={onClick}
-        formAction={formAction}
-        data-focus-key={focus}
-        onPointerEnter={(e) => { if (e.pointerType === "mouse") setShow(true); }}
-        onPointerLeave={() => setShow(false)}
-        onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setShow(true); }}
-        onBlur={() => setShow(false)}
-        onKeyDown={(e) => { if (e.key === "Escape" && show) { e.stopPropagation(); setShow(false); } }}
-        className={`inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors enabled:hover:bg-elevated disabled:opacity-35 sm:size-9 pointer-coarse:size-11 ${danger ? "enabled:hover:text-danger" : "enabled:hover:text-ink"}`}
-      >
-        <Icon aria-hidden className="size-5" strokeWidth={1.75} />
-      </button>
+      {type === "submit" ? (
+        // A submit waits on its form's action: disabled while it runs, the pressed one says what it is doing (UI-1).
+        <button type="submit" disabled={disabled || pending} aria-busy={busyHere || undefined} {...props}
+          aria-label={busyHere && pendingLabel ? pendingLabel : label}
+          onClick={() => { setPressed(true); onClick?.(); }}>
+          <Icon aria-hidden className="size-5" strokeWidth={1.75} />
+        </button>
+      ) : (
+        <button type="button" disabled={disabled} {...props} aria-label={label} onClick={onClick}>
+          <Icon aria-hidden className="size-5" strokeWidth={1.75} />
+        </button>
+      )}
       {show ? (
         <span ref={tipRef} aria-hidden role="presentation" style={{ transform: `translateX(calc(-50% + ${shift}px))` }}
           className="pointer-events-none absolute left-1/2 top-full z-30 mt-1.5 w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-md border border-edge bg-surface px-2 py-1 text-xs text-ink shadow-md">
@@ -136,8 +148,8 @@ function Row({ packageId, n, row, prev, next, nonce, busy, editing, setEditing, 
           <form action={moveChapterAction.bind(null, packageId, row.slug, "up", prev ?? "", n - 2, nonce)}
             className="ml-auto flex shrink-0 items-center" role="group" aria-label={`Chapter ${n}`}>
             <IconAction icon={Pencil} label={`Rename chapter ${n}, ${name}`} tip="Rename" focus={`rename:${row.slug}`} disabled={busy} onClick={() => setEditing(true)} />
-            <IconAction icon={ArrowUp} type="submit" label={`Move ${name} up`} tip="Move up" focus={`up:${row.slug}`} disabled={busy || !prev} onClick={() => remember("up")} />
-            <IconAction icon={ArrowDown} type="submit" label={`Move ${name} down`} tip="Move down" focus={`down:${row.slug}`} disabled={busy || !next}
+            <IconAction icon={ArrowUp} type="submit" label={`Move ${name} up`} pendingLabel={`Moving ${name} up…`} tip="Move up" focus={`up:${row.slug}`} disabled={busy || !prev} onClick={() => remember("up")} />
+            <IconAction icon={ArrowDown} type="submit" label={`Move ${name} down`} pendingLabel={`Moving ${name} down…`} tip="Move down" focus={`down:${row.slug}`} disabled={busy || !next}
               formAction={next ? moveChapterAction.bind(null, packageId, row.slug, "down", next, n, nonce) : undefined}
               onClick={() => remember("down")} />
             <IconAction icon={Trash2} label={`Remove ${name}…`} tip="Remove…" focus={`remove:${row.slug}`} disabled={busy} onClick={() => setAsking(true)} danger />

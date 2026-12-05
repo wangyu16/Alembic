@@ -47,6 +47,7 @@ function SignInInner() {
         </p>
       </div>
       <button
+        type="button"
         onClick={signInWithGitHub}
         disabled={busy}
         className="btn btn-primary py-3"

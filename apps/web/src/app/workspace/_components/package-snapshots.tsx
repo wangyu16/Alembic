@@ -18,6 +18,8 @@ export function PackageSnapshots({ packageId }: { packageId: string }) {
   const [snaps, setSnaps] = useState<SnapshotInfo[] | null>(null);
   const [name, setName] = useState("");
   const [pending, start] = useTransition();
+  // Which button started the work in progress, so only its words change (UI-1).
+  const [doing, setDoing] = useState<"take" | "cite" | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -45,6 +47,7 @@ export function PackageSnapshots({ packageId }: { packageId: string }) {
   const create = () => {
     setError(null);
     setNote(null);
+    setDoing("take");
     start(async () => {
       const r = await createSnapshotAction(packageId, name);
       if (!r.ok) setError(r.error ?? "Couldn't create the snapshot.");
@@ -59,6 +62,7 @@ export function PackageSnapshots({ packageId }: { packageId: string }) {
   const cite = () => {
     setError(null);
     setNote(null);
+    setDoing("cite");
     start(async () => {
       const r = await addCitationAction(packageId);
       if (!r.ok) setError(r.error ?? "Couldn't add CITATION.cff.");
@@ -91,11 +95,13 @@ export function PackageSnapshots({ packageId }: { packageId: string }) {
               />
             </label>
             <button
+              type="button"
               onClick={create}
               disabled={pending || !name.trim()}
+              aria-busy={(pending && doing === "take") || undefined}
               className="btn btn-primary btn-sm"
             >
-              {pending ? "…" : "Take"}
+              {pending && doing === "take" ? "Taking…" : "Take"}
             </button>
           </div>
 
@@ -123,12 +129,14 @@ export function PackageSnapshots({ packageId }: { packageId: string }) {
               A fixed, citable version of the whole package.
             </p>
             <button
+              type="button"
               onClick={cite}
               disabled={pending}
+              aria-busy={(pending && doing === "cite") || undefined}
               className="btn btn-ghost btn-sm"
               title="Generate a CITATION.cff in the repository"
             >
-              Add CITATION.cff
+              {pending && doing === "cite" ? "Adding…" : "Add CITATION.cff"}
             </button>
           </div>
 

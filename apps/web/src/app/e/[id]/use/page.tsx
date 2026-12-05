@@ -45,7 +45,7 @@ export default async function UseElementPage({ params, searchParams }: { params:
                   {(courses ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </select>
               </label>
-              <button className="btn btn-primary btn-sm">Next</button>
+              <SubmitButton className="btn btn-primary btn-sm" pending="Opening…">Next</SubmitButton>
             </form>
           ) : (
             <form action={useElementAction} className="panel mt-5 space-y-3 p-4" data-testid="use-element">

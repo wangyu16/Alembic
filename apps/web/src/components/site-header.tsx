@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getRenderTheme } from "@/lib/theme";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { SignOutForm } from "@/components/sign-out-form";
+import { SignOutButton, SignOutForm } from "@/components/sign-out-form";
 
 /**
  * Auth-aware top navigation. Server component: renders Sign in for anonymous
@@ -73,9 +73,9 @@ export async function SiteHeader() {
               <>
                 {handle && <span className="hidden text-faint md:inline">{handle}</span>}
                 <SignOutForm>
-                  <button type="submit" className="btn btn-ghost btn-sm">
+                  <SignOutButton className="btn btn-ghost btn-sm">
                     Sign out
-                  </button>
+                  </SignOutButton>
                 </SignOutForm>
               </>
             )}
@@ -98,12 +98,9 @@ export async function SiteHeader() {
               ))}
               {user && (
                 <SignOutForm className="border-t border-edge-soft pt-1">
-                  <button
-                    type="submit"
-                    className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated hover:text-ink"
-                  >
+                  <SignOutButton className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-elevated hover:text-ink">
                     Sign out{handle ? ` (${handle})` : ""}
-                  </button>
+                  </SignOutButton>
                 </SignOutForm>
               )}
             </div>

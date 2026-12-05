@@ -4,6 +4,7 @@ import { LocalTime } from "@/lib/local-time";
 import { topicLabel } from "@/lib/contact-topics";
 import { CONTACT_VIEWS, contactView, groupDigest, replyHref, type ContactRow } from "@/lib/contact-digest";
 import { markContactAction } from "./actions";
+import { SubmitButton } from "@/app/workspace/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -96,13 +97,13 @@ function MessageCard({ m, view }: { m: ContactRow; view: string }) {
               <input type="hidden" name="view" value={view} />
               <input type="hidden" name="status" value="handled" />
               <input name="note" maxLength={1000} placeholder="Note (optional)" aria-label="Note (optional)" className="field py-1 text-sm" />
-              <button className="btn btn-primary btn-sm">Handled</button>
+              <SubmitButton className="btn btn-primary btn-sm" pending="Marking…">Handled</SubmitButton>
             </form>
             <form action={markContactAction}>
               <input type="hidden" name="id" value={m.id} />
               <input type="hidden" name="view" value={view} />
               <input type="hidden" name="status" value="spam" />
-              <button className="btn btn-ghost btn-sm">Spam</button>
+              <SubmitButton className="btn btn-ghost btn-sm" pending="Marking…">Spam</SubmitButton>
             </form>
           </>
         ) : (
@@ -110,7 +111,7 @@ function MessageCard({ m, view }: { m: ContactRow; view: string }) {
             <input type="hidden" name="id" value={m.id} />
             <input type="hidden" name="view" value={view} />
             <input type="hidden" name="status" value="open" />
-            <button className="btn btn-ghost btn-sm">Back to open</button>
+            <SubmitButton className="btn btn-ghost btn-sm" pending="Reopening…">Back to open</SubmitButton>
           </form>
         )}
       </div>

@@ -150,7 +150,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             <input type="hidden" name="packageId" value={packageId} />
             <input type="hidden" name="id" value={i.id} />
             {genericChoices(i.payload).map((c, k) => (
-              <button key={c} name="choice" value={c} className={k === 0 ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"}>{c}</button>
+              <SubmitButton key={c} name="choice" value={c} className={k === 0 ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"} pending="Sending…">{c}</SubmitButton>
             ))}
           </AnswerForm>
         )
@@ -182,7 +182,7 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
                 <AnswerForm action={answerItemAction}>
                   <input type="hidden" name="packageId" value={packageId} />
                   <input type="hidden" name="id" value={i.id} />
-                  <button className="link-action">{ps.length === 1 ? "I checked it" : "I checked them"}</button>
+                  <SubmitButton className="link-action" pending="Saving…">{ps.length === 1 ? "I checked it" : "I checked them"}</SubmitButton>
                 </AnswerForm>
               </div>
             </div>
@@ -198,14 +198,14 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             <>
               <label className="sr-only" htmlFor={`a-${i.id}`}>Your answer</label>
               <input id={`a-${i.id}`} name="text" required className="input min-w-0 flex-1" placeholder="Your answer" />
-              <button className="btn btn-primary btn-sm">Answer</button>
+              <SubmitButton className="btn btn-primary btn-sm" pending="Sending…">Answer</SubmitButton>
             </>
           ) : i.kind === "to-confirm" ? (
-            <button className="btn btn-primary btn-sm">Confirm</button>
+            <SubmitButton className="btn btn-primary btn-sm" pending="Confirming…">Confirm</SubmitButton>
           ) : i.kind === "both-changed" && i.payload?.action?.op === "restoreChapter" ? (
             <>
-              {decides ? <button className="btn btn-primary btn-sm" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</button> : null}
-              <button className="link-action">Leave it removed</button>
+              {decides ? <SubmitButton name="restore" className="btn btn-primary btn-sm" pending="Restoring…" formAction={restoreChapterFromItemAction.bind(null, packageId, i.id)}>Restore the chapter</SubmitButton> : null}
+              <SubmitButton name="leave" className="link-action" pending="Saving…">Leave it removed</SubmitButton>
             </>
           ) : i.kind === "both-changed" ? (
             <>
@@ -233,8 +233,8 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             })()
           ) : i.kind === "suggestion" && i.payload?.from === "bring-in" ? (
             <>
-              <button className="btn btn-primary btn-sm" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</button>
-              <button className="link-action" title="They stay drafts; you can mark pages completed one by one.">Not now</button>
+              <SubmitButton name="mark" className="btn btn-primary btn-sm" pending="Marking…" formAction={markBroughtInReadyAction.bind(null, packageId, i.id)}>Mark them completed</SubmitButton>
+              <SubmitButton name="not-now" className="link-action" title="They stay drafts; you can mark pages completed one by one." pending="Saving…">Not now</SubmitButton>
             </>
           ) : i.kind === "suggestion" && i.payload?.from === "adopter" ? (
             // Suggest back (§8.6 #29): opened and decided on its own page; nothing reads it before.
@@ -250,10 +250,10 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
               <input type="hidden" name="task" value={i.payload.task} />
               <SubmitButton className="btn btn-primary btn-sm" pending="Getting ready…" name="start" formAction={startTaskAction}>Start the update</SubmitButton>
               <span className="text-xs text-muted">{credit?.line}</span>
-              <button className="link-action" title="It comes back with the next release.">Not now</button>
+              <SubmitButton name="not-now" className="link-action" title="It comes back with the next release." pending="Saving…">Not now</SubmitButton>
             </>
           ) : (
-            <button className="link-action" title="It won't come back unless it changes.">Dismiss</button>
+            <SubmitButton className="link-action" title="It won't come back unless it changes." pending="Dismissing…">Dismiss</SubmitButton>
           )}
         </AnswerForm>
       ) : (

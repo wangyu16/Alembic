@@ -63,14 +63,15 @@ function load(o: { fetch?: (req: Request | string, init?: RequestInit) => Promis
 
 const push = (data: unknown) => ({ data: { json: () => (typeof data === "string" ? JSON.parse(data) : data) } });
 const OFFLINE_HTML = `<!doctype html><script src="/_next/static/chunks/main-abc.js" nonce="n"></script><link rel="stylesheet" href="/_next/static/css/app-1.css"><script>self.__next_f.push([1,"\\"/_next/static/chunks/page-9.js\\""])</script>`;
-/** The editor script the worker keeps (its pinned address; checked against the installed editors below). */
-const CM = /url: "([^"]+)"/.exec(SOURCE)![1]!;
+/** The editor scripts the worker keeps (their pinned addresses; checked against the installed editors below). */
+const CMS = [...SOURCE.matchAll(/url: "([^"]+)", integrity: "([^"]+)"/g)].map((x) => ({ url: x[1]!, integrity: x[2]! }));
+const CM = CMS[0]!.url;
 
 /** A site that answers: the offline page, its files, and the editor's script. */
 const online = async (req: Request | string, init?: RequestInit) => {
   const url = typeof req === "string" ? req : req.url;
   if (url === "/offline") return new Response(OFFLINE_HTML, { headers: { "content-type": "text/html", "content-security-policy": "script-src 'nonce-n'" } });
-  if (url === CM) { expect(init).toMatchObject({ mode: "cors", integrity: expect.stringMatching(/^sha384-/) }); return new Response("cm"); }
+  if (CMS.some((c) => c.url === url)) { expect(init).toMatchObject({ mode: "cors", integrity: expect.stringMatching(/^sha384-/) }); return new Response("cm"); }
   // The page's main script loads an editor on demand: its chunk is named inside it.
   if (url === "/_next/static/chunks/main-abc.js") return new Response(`load("static/chunks/editor-kit.js")`);
   return new Response(`file ${url}`);
@@ -135,7 +136,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
   it("keeps /offline, the build files its page names, and the editor's pinned script fetched with its integrity", async () => {
     const sw = await withKeptPage();
     const kept = [...sw.caches.stores.get("alembic-offline-v1")!.keys()].sort();
-    expect(kept).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/editor-kit.js", "/_next/static/chunks/main-abc.js", "/_next/static/chunks/page-9.js", "/_next/static/css/app-1.css", "/offline", CM].sort());
+    expect(kept).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/editor-kit.js", "/_next/static/chunks/main-abc.js", "/_next/static/chunks/page-9.js", "/_next/static/css/app-1.css", "/offline", ...CMS.map((c) => c.url)].sort());
     // The kept page keeps its own security headers (its script policy and nonce).
     const page = await (await sw.caches.api.open("alembic-offline-v1")).match("/offline");
     expect(page!.headers.get("content-security-policy")).toBe("script-src 'nonce-n'");
@@ -238,7 +239,7 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     sw.fire("message", { data: { type: "offline-keep" }, ports: [{ postMessage: (m: unknown) => replies.push(m) }] });
     await sw.settle();
     expect(replies).toEqual([{ ok: true, build: "/_next/static/chunks/main-NEW.js" }]);
-    expect([...sw.caches.stores.get("alembic-offline-v1")!.keys()].sort()).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/main-NEW.js", "/offline", CM].sort());
+    expect([...sw.caches.stores.get("alembic-offline-v1")!.keys()].sort()).toEqual(["/__alembic-offline-meta", "/_next/static/chunks/main-NEW.js", "/offline", ...CMS.map((c) => c.url)].sort());
     void replies;
   });
 
@@ -263,9 +264,8 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
     expect(await store.get("/offline")!.clone().text()).toBe(OFFLINE_HTML);
   });
 
-  it("the editor's pinned script is exactly the one the installed orz editors load (address and integrity)", () => {
+  it("each installed orz editor's pinned script is one the worker keeps (address and integrity)", () => {
     const req = createRequire(import.meta.url);
-    const m = /url: "([^"]+)", integrity: "([^"]+)"/.exec(SOURCE)!;
     for (const pkg of ["orz-mdhtml-browser", "orz-slides-browser", "orz-paged-browser"]) {
       const dir = resolve(dirname(req.resolve(`${pkg}/package.json`)), "esm");
       const bundle = readFileSync(resolve(dir, readdirSync(dir).find((f) => f.endsWith(".mjs"))!), "utf8");
@@ -274,9 +274,12 @@ describe("push-sw.js: offline courses (Door F stage 2)", () => {
       // The address is orz-markdown@<its VERSION>/<path>; the bundle names that version as VERSION="x.y.z" next to the URL's module.
       expect(bundle, pkg).toContain("https://cdn.jsdelivr.net/npm/orz-markdown@${");
       const versions = [...bundle.matchAll(/VERSION="(\d+\.\d+\.\d+)"/g)].map((v) => v[1]);
-      expect(versions, pkg).toContain(/orz-markdown@([^/]+)\//.exec(m[1]!)![1]);
-      expect(m[1], pkg).toBe(`https://cdn.jsdelivr.net/npm/orz-markdown@${/orz-markdown@([^/]+)\//.exec(m[1]!)![1]}/${path}`);
-      expect(m[2], pkg).toBe(integrity);
+      const kept = CMS.filter((c) => versions.includes(/orz-markdown@([^/]+)\//.exec(c.url)![1]));
+      expect(kept.length, pkg).toBeGreaterThan(0);
+      for (const c of kept) {
+        expect(c.url, pkg).toBe(`https://cdn.jsdelivr.net/npm/orz-markdown@${/orz-markdown@([^/]+)\//.exec(c.url)![1]}/${path}`);
+        expect(c.integrity, pkg).toBe(integrity);
+      }
     }
   });
 

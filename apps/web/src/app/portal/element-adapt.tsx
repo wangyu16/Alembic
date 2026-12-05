@@ -61,6 +61,7 @@ export function ElementAdapt({
   if (!open) {
     return (
       <button
+        type="button"
         onClick={() => setOpen(true)}
         className="link shrink-0 text-sm"
         title="Copy this file into one of your courses"
@@ -84,10 +85,11 @@ export function ElementAdapt({
           </option>
         ))}
       </select>
-      <button onClick={submit} disabled={pending || !target} className="btn btn-primary btn-sm">
-        {pending ? "…" : "Add"}
+      <button type="button" onClick={submit} disabled={pending || !target} className="btn btn-primary btn-sm">
+        {pending ? "Adding…" : "Add"}
       </button>
       <button
+        type="button"
         onClick={() => {
           setOpen(false);
           setDone(null);

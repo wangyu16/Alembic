@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { SubmitButton } from "@/app/workspace/submit-button";
 import {
   COURSE_FILTERS,
   ELEMENT_FILTERS,
@@ -101,9 +102,9 @@ export function SearchForm({ query, facets }: { query: DiscoveryQuery; facets: F
           }
           className="field min-w-0 flex-1 text-sm"
         />
-        <button type="submit" className="btn btn-primary btn-sm">
+        <SubmitButton className="btn btn-primary btn-sm" pending="Searching…">
           Search
-        </button>
+        </SubmitButton>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {filters.map((f) => {
