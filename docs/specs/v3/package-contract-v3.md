@@ -338,7 +338,8 @@ Alembic checks mechanically:
 
 **11.7 The course's private files (owner 2026-12-03).** The Private tab takes
 any kind of file (PDF, Word, Excel, PowerPoint, data, archives, pictures …)
-under `private/files/<name>`, directly (no folders):
+under `private/files/<name>` (Unsorted) or `private/files/<folder>/<name>`
+(one folder level, owner 2026-12-05; see **Folders** below):
 - **Kind.** `fileKind` is `"file"` for any name there except the text kinds
   (which stay `"text"`; `.md` pages open in the editor). Nowhere else does a
   `"file"` exist: the same name is refused in any other place. Its bytes are
@@ -359,7 +360,8 @@ under `private/files/<name>`, directly (no folders):
   file over 100 MB). Checked on the declared size before the body is read,
   while reading, and by Door C for a file pushed on GitHub (undone when
   larger); History restores up to it. The course quota (§11.3) counts them.
-- **Out.** `GET /api/private-files/<course>/file/<name>`: a member with
+- **Out.** `GET /api/private-files/<course>/file/<name>` (Unsorted, the
+  address it always had) or `…/file/<folder>/<name>`: a member with
   `edit.private` only (anyone else: 404); `Content-Disposition: attachment`,
   `nosniff`, `default-src 'none'; sandbox`, `private, no-store`; `.html`,
   `.svg`, `.js` … as `application/octet-stream`. The course-file route
@@ -370,6 +372,20 @@ under `private/files/<name>`, directly (no folders):
 - **Replace** is a blob change with `baseBlob` (§11.5: changed meanwhile →
   both kept); **Delete** is by blob, `delete.private` (owner, deputy), with
   History keeping every version.
+- **Folders (owner 2026-12-05).** A folder is only a tag: one optional level,
+  `private/files/<folder>/<name>`; no record of it anywhere but the paths, so
+  it goes with its last file. `privateFolderName` makes a typed name safe
+  (NFC, no control/format characters, `/ \ % < > : " | ? *` → `-`, dot runs
+  → one dot, no leading/trailing dots or spaces, at most 60 bytes; empty,
+  dots only or "Unsorted" → no folder); an existing folder differing only in
+  letter case is reused; a folder can't take a file's name. Upload takes the
+  folder in `x-alembic-folder`; **Move to…** (`delete.private`) is the
+  committer's move (`movedFrom` + `baseBlob`: same blob, old place removed,
+  one commit; a name taken there → "name (2).ext"). Alembic never makes a
+  deeper path; one made outside it is listed under its first folder and can
+  be moved up into one level. History is by path: a moved file's versions
+  before the move stay at its old place (the Private tab links them as
+  "Before the move" when the upload ledger knows that place).
 
 ## 12. Instructor-only documents
 

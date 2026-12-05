@@ -11,11 +11,13 @@ describe("[PF-1] private files in the assistant's pull", () => {
       { path: "private/files/reading.pdf", type: "blob", size: 3 * MB },
       { path: "private/files/huge-video.mp4", type: "blob", size: PULL_PRIVATE_FILE_MAX + 1 },
       { path: "private/files/notes.docx", type: "blob", size: 1 * MB },
+      { path: "private/files/Exams/final.pdf", type: "blob", size: 1 * MB }, // a folder (owner 2026-12-05): the same prefix
+      { path: "private/files/Exams", type: "tree" },
       { path: "private/files", type: "tree" },
       { path: "assets/fig.png", type: "blob", size: 1 * MB },
       { path: "private/instructor/key.md", type: "blob", size: 1000 },
     ];
-    expect([...privateFilesForPull(entries)]).toEqual(["private/files/reading.pdf", "private/files/notes.docx"]);
+    expect([...privateFilesForPull(entries)]).toEqual(["private/files/reading.pdf", "private/files/notes.docx", "private/files/Exams/final.pdf"]);
   });
   it("[PF-1b] past the total, a file that no longer fits is left out and a smaller one after it still comes", () => {
     const big = Math.floor(PULL_PRIVATE_FILE_MAX * 0.9);

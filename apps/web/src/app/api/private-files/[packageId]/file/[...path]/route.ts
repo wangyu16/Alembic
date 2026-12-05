@@ -1,8 +1,8 @@
-import { can, isPrivateFilesPath, normalizePath, privateFilePath, type Role } from "@alembic/package-contract";
+import { can, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
-import { downloadHeaders } from "@/lib/private-file-upload";
+import { downloadHeaders, privateFileRequestPath } from "@/lib/private-file-upload";
 
 export const dynamic = "force-dynamic";
 
@@ -13,19 +13,14 @@ const none = (status: number) => new Response(null, { status, headers: { "cache-
  * version: only for a signed-in member who may read the course's private part (`edit.private`, the same rule as private
  * pages and pictures; anyone else gets "not found"). Always as an attachment with its own type or
  * application/octet-stream, `nosniff` and a sandbox policy: never shown as a page in the browser, so a .html or .svg
- * someone added can't run anything. Only one name directly in private/files/ (no folders, no `..`).
+ * someone added can't run anything. The file's place under private/files/ as the path's parts: `file/<name>` (Unsorted:
+ * the address it always had) or `file/<folder>/<name>` (owner 2026-12-05); a deeper file made outside Alembic too, as
+ * it is listed. Each part one segment (no `/` or `\` inside one, no `.`/`..`, no `%`): never outside private/files/.
  */
-export async function GET(_req: Request, { params }: { params: Promise<{ packageId: string; name: string }> }) {
-  const { packageId, name: raw } = await params;
-  let path: string;
-  try {
-    const name = decodeURIComponent(raw);
-    if (name.includes("/") || name.includes("\\")) return none(404);
-    path = normalizePath(privateFilePath(name));
-  } catch {
-    return none(404);
-  }
-  if (!isPrivateFilesPath(path) || path.split("/").length !== 3) return none(404);
+export async function GET(_req: Request, { params }: { params: Promise<{ packageId: string; path: string[] }> }) {
+  const { packageId, path: raw } = await params;
+  const path = privateFileRequestPath(raw);
+  if (path === null) return none(404);
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return none(401);

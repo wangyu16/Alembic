@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { gitBlobSha } from "@alembic/github-bridge";
-import { PRIVATE_FILES_FOLDER, type Role } from "@alembic/package-contract";
+import { PRIVATE_FILES_FOLDER, privateFileFolder, type Role } from "@alembic/package-contract";
 import { SqlQueueStore, type SqlClient } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
@@ -17,10 +17,11 @@ export type StoredPrivateFile =
  * the checks, then the GitHub blob in the course's private working repo, then the ledger row (kind "file"), then the
  * queued change that carries only the blob's id. The committer accepts the blob only because it is in the ledger, and
  * only at a private/files/ path; nothing of the file is kept in the database. `replace`: the private file it replaces,
- * with `baseBlob` the version the person saw (changed meanwhile: both are kept, as for any file).
+ * with `baseBlob` the version the person saw (changed meanwhile: both are kept, as for any file). `folder`: a new
+ * file's folder as chosen or typed (empty: Unsorted; owner 2026-12-05), made safe by the check like the name.
  */
 export async function storePrivateFile(i: {
-  sql: SqlClient; packageId: string; uploader: string; role: Role; name: string; replace: string | null; baseBlob: string | null;
+  sql: SqlClient; packageId: string; uploader: string; role: Role; name: string; folder?: string; replace: string | null; baseBlob: string | null;
   bytes: Uint8Array; limitBytes: number;
 }): Promise<StoredPrivateFile> {
   const { sql, packageId } = i;
@@ -43,7 +44,7 @@ export async function storePrivateFile(i: {
       return { ok: false, status: 503, message: githubBusy(e) ? "GitHub is busy right now. Try again in a few minutes." : "Couldn't add the file now. Try again in a few minutes." };
     }
   }
-  const check = checkPrivateUpload({ name: i.name, replace: i.replace, taken, size: i.bytes.length, limitBytes: i.limitBytes, role: i.role, counts });
+  const check = checkPrivateUpload({ name: i.name, folder: i.folder ?? "", replace: i.replace, taken, size: i.bytes.length, limitBytes: i.limitBytes, role: i.role, counts });
   if (!check.ok) return check;
   const sha = gitBlobSha(i.bytes);
   if (i.replace !== null && sha === i.baseBlob) return { ok: true, path: check.path, sha, size: i.bytes.length, syncId: null }; // the same file: nothing changes
@@ -62,11 +63,12 @@ export async function storePrivateFile(i: {
     [packageId, sha, i.bytes.length, check.path, i.uploader]);
   const syncId = randomUUID();
   const name = check.path.split("/").pop();
+  const folder = privateFileFolder(check.path);
   await new SqlQueueStore(sql).insert({
     packageId, kind: "sync", idem: syncId, actorId: i.uploader,
     payload: {
       files: [{ path: check.path, baseVersion: null, text: null, blob: { sha, size: i.bytes.length }, baseBlob: i.replace !== null ? i.baseBlob : null }],
-      fromOpenEditor: false, summary: i.replace !== null ? `Replaced the private file ${name}` : `Added the private file ${name}`,
+      fromOpenEditor: false, summary: i.replace !== null ? `Replaced the private file ${name}` : `Added the private file ${name}${folder ? ` to ${folder}` : ""}`,
     },
   });
   return { ok: true, path: check.path, sha, size: i.bytes.length, syncId };

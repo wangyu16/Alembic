@@ -1124,7 +1124,7 @@ oracle = "conformance"
 bound_to = [
   "packages/package-contract/src/private-files.test.ts :: every name, however hostile, becomes one safe file directly in private/files/",
   "apps/web/src/lib/private-files.test.ts :: a new file goes directly in private/files/ under a safe, free name",
-  "apps/web/src/lib/private-files.test.ts :: a replacement must name a file directly in private/files/; anything else is refused",
+  "apps/web/src/lib/private-files.test.ts :: a replacement must name a file in private/files/ or one folder in it; anything else is refused",
 ]
 
 [[claim]]
@@ -1190,4 +1190,20 @@ claim = "Offline: a private file is never kept on a device, pictures among them 
 oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/private-files.test.ts :: offline: private files' pictures never; text pages among them only with instructor pages on",
+]
+
+[[claim]]
+id = "PF.9"
+claim = "Folders (owner 2026-12-05): a private file is in private/files/ (Unsorted) or in one folder there; a folder is only a tag (no empty folders); a folder name, typed or chosen, can never leave private/files/, go deeper or reach another private area; uploads, moves (one commit, the same blob, owner or deputy, the version seen) and downloads keep to it; old download addresses still work."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: a new file goes in the folder chosen (one level, safe name, free name in that folder); never anywhere else",
+  "apps/web/src/lib/private-files.test.ts :: a move goes to one folder or Unsorted, from the version seen, under a free name; never anywhere else",
+  "apps/web/src/lib/private-files.test.ts :: a download names one private file by the address's parts (old addresses still work); never anything else",
+  "packages/package-ops/src/course-committer.test.ts :: moved into a folder and back (owner 2026-12-05): one commit, the same blob, the old place gone; owner or deputy, the version seen",
+  "packages/package-contract/src/private-files.test.ts :: every folder name, however hostile, is null (Unsorted) or exactly one safe segment inside private/files/",
+  "packages/package-contract/src/private-files.test.ts :: the names people type",
+  "packages/package-contract/src/private-files.test.ts :: a file's folder: null directly in private/files/, the first part otherwise; never for other paths",
+  "packages/package-contract/src/private-files.test.ts :: privateFilePath keeps one level; the one-argument form is unchanged",
+  "packages/package-contract/src/private-files.test.ts :: an existing folder is reused whatever its letter case",
 ]

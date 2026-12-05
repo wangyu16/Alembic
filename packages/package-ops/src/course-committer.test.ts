@@ -874,4 +874,24 @@ describe("the course's private files (owner 2026-12-03): any kind, only in priva
     expect(q.status("d3")).toBe("done");
     expect(repo.file("private/files/old.pdf")).toBeNull();
   });
+
+  it("[PF.9] moved into a folder and back (owner 2026-12-05): one commit, the same blob, the old place gone; owner or deputy, the version seen", async () => {
+    const { repo, q } = files();
+    const move = (to: string, from: string, seen: string): RowFile => ({ path: to, baseVersion: null, text: null, movedFrom: from, baseBlob: seen });
+    q.add(row("m0", "co", move("private/files/Exams/old.pdf", "private/files/old.pdf", SHA(1)))); // a co-author can't remove it from where it was
+    q.add(row("m1", "owner", move("private/files/Exams/old.pdf", "private/files/old.pdf", SHA(7)))); // not the version seen
+    await drainCourse(P, "w", q, repo);
+    expect([q.status("m0"), q.status("m1")]).toEqual(["refused", "refused"]);
+    expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(1)}`);
+    q.add(row("m2", "owner", move("private/files/Exams/old.pdf", "private/files/old.pdf", SHA(1))));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("m2")).toBe("done");
+    expect(repo.file("private/files/old.pdf")).toBeNull();
+    expect(repo.file("private/files/Exams/old.pdf")).toBe(`blob:${SHA(1)}`);
+    q.add(row("m3", "owner", move("private/files/old.pdf", "private/files/Exams/old.pdf", SHA(1))));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("m3")).toBe("done");
+    expect(repo.file("private/files/Exams/old.pdf")).toBeNull();
+    expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(1)}`);
+  });
 });

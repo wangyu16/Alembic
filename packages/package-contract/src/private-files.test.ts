@@ -9,6 +9,7 @@ import {
   can, canWritePath, clampPrivateFileMb, fileKind, inPrivateSpace, isPrivateFilesPath, isProjectable, mediaProblems, normalizePath,
   parseSiteType, privateFileName, privateFilePath, privatePageKinds, privatePagePath, privatePagesFolder, privatePageSlug, privatePageText,
   PRIVATE_FILE_DEFAULT_MB, PRIVATE_FILE_HARD_MAX_MB, repoForPath, siteType, DEFAULT_SITE_TYPE, spaceForPathV3, uniquePrivateFileName,
+  privateFolderName, privateFileFolder, resolvePrivateFolder, MAX_FOLDER_BYTES, STARTER_PRIVATE_FOLDERS,
 } from "./index";
 
 const NASTY = [
@@ -166,5 +167,60 @@ describe("new private pages", () => {
     expect(privatePageText("md", "Notes", "u1")).toBe("{{nyml\nkind: document\nformat: 1\ntitle: Notes\nuid: u1\n}}\n\n# Notes\n\n");
     expect(privatePageText("slides", "Deck", "u2")).toContain("carrier: slides\n");
     expect(privatePageText("paged", "Exam }} x\ny", "u3")).toContain("title: Exam } } x y\n");
+  });
+});
+
+describe("private file folders (owner 2026-12-05): a folder is a tag, one level, never a way out", () => {
+  it("[PF.9] every folder name, however hostile, is null (Unsorted) or exactly one safe segment inside private/files/", () => {
+    const hostile = [...NASTY, "a/b", "a/../b", "../", "../..", "./", "....", "Unsorted", "UNSORTED", " unsorted ", "x".repeat(300),
+      "😀".repeat(40), "\u0000", "\u202E", "tab\there", "line\nbreak", "private", "files", "instructor", "../instructor", "..\\sources"];
+    for (const raw of hostile) {
+      const folder = privateFolderName(raw);
+      if (folder === null) continue;
+      const path = privateFilePath(folder, privateFileName("x.pdf"));
+      expect(() => normalizePath(path), raw).not.toThrow();
+      expect(path.split("/"), raw).toHaveLength(4);
+      expect(path.startsWith("private/files/"), raw).toBe(true);
+      expect(isPrivateFilesPath(path), raw).toBe(true);
+      expect(privateFileFolder(path), raw).toBe(folder);
+      expect(folder, raw).not.toMatch(/[\\/%<>:"|?*\u0000-\u001f\u007f]/);
+      expect(folder.startsWith(".") || folder.endsWith(".") || folder !== folder.trim() || folder.includes(".."), raw).toBe(false);
+      expect(new TextEncoder().encode(folder).length, raw).toBeLessThanOrEqual(MAX_FOLDER_BYTES);
+      expect(inPrivateSpace(path), raw).toBe(true);
+      expect(() => assertPathAllowedInPublicRepo(path), raw).toThrow();
+      expect(repoForPath(path), raw).not.toBe("public");
+    }
+  });
+
+  it("[PF.9] the names people type", () => {
+    expect(privateFolderName("Textbooks")).toBe("Textbooks");
+    expect(privateFolderName("  My   documents ")).toBe("My documents");
+    expect(privateFolderName("a/b")).toBe("a-b");
+    expect(privateFolderName("..\\x")).toBe("-x");
+    expect(privateFolderName("e\u0301tudes")).toBe("\u00e9tudes");
+    expect(privateFolderName("evil\u202Ename")).toBe("evilname");
+    for (const raw of ["", "   ", ".", "..", "...", "\u0000", "\u200B", "Unsorted", "unsorted", null, undefined]) expect(privateFolderName(raw), String(raw)).toBeNull();
+    expect(new TextEncoder().encode(privateFolderName("é".repeat(100))!).length).toBeLessThanOrEqual(60);
+    for (const s of STARTER_PRIVATE_FOLDERS) expect(privateFolderName(s)).toBe(s);
+  });
+
+  it("[PF.9] a file's folder: null directly in private/files/, the first part otherwise; never for other paths", () => {
+    expect(privateFileFolder("private/files/a.pdf")).toBeNull();
+    expect(privateFileFolder("private/files/Exams/a.pdf")).toBe("Exams");
+    expect(privateFileFolder("private/files/A/B/c.pdf")).toBe("A"); // deeper (made outside Alembic): under its first part
+    for (const p of ["private/instructor/x/a.pdf", "private/filesx/A/a.pdf", "assets/A/a.png", "private/files", "private/files/", ""]) expect(privateFileFolder(p), p).toBeNull();
+  });
+
+  it("[PF.9] privateFilePath keeps one level; the one-argument form is unchanged", () => {
+    expect(privateFilePath("a.pdf")).toBe("private/files/a.pdf");
+    expect(privateFilePath(null, "a.pdf")).toBe("private/files/a.pdf");
+    expect(privateFilePath("Exams", "a.pdf")).toBe("private/files/Exams/a.pdf");
+  });
+
+  it("[PF.9] an existing folder is reused whatever its letter case", () => {
+    expect(resolvePrivateFolder("exams", ["Exams", "Articles"])).toBe("Exams");
+    expect(resolvePrivateFolder("New one", ["Exams"])).toBe("New one");
+    expect(resolvePrivateFolder("", ["Exams"])).toBeNull();
+    expect(resolvePrivateFolder("../Exams", ["Exams"])).toBe("-Exams");
   });
 });

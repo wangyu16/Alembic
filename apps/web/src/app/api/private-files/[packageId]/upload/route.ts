@@ -13,7 +13,8 @@ const json = (status: number, body: unknown) => Response.json(body, { status, he
 /**
  * Add a file of any kind to the course's private part (owner 2026-12-03): a same-site request from a member who may
  * edit private pages, with the raw bytes as the body, the file's name in `x-alembic-name` (URI-encoded), and, to
- * replace a private file, its path in `x-alembic-replace` and the version seen in `x-alembic-base-blob`. The size is
+ * replace a private file, its path in `x-alembic-replace` and the version seen in `x-alembic-base-blob`; a new file's folder
+ * (owner 2026-12-05) in `x-alembic-folder` (URI-encoded, empty: Unsorted), made safe like the name. The size is
  * checked against "Largest private file" (Admin → Credit) before anything is read, and again while reading.
  *
  * It lives under /api, not under the course's /workspace address, on purpose (as the sources' upload): the middleware
@@ -43,7 +44,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
   const header = (name: string) => { try { return decodeURIComponent(req.headers.get(name) ?? ""); } catch { return null; } };
   const name = header("x-alembic-name");
   const replaceRaw = header("x-alembic-replace");
-  if (name === null || replaceRaw === null) return json(400, { ok: false, message: "That file name can't be used." });
+  const folder = header("x-alembic-folder");
+  if (name === null || replaceRaw === null || folder === null) return json(400, { ok: false, message: "That file name can't be used." });
   const baseBlob = req.headers.get("x-alembic-base-blob");
   if (baseBlob !== null && !/^[0-9a-f]{40}$/.test(baseBlob)) return json(400, { ok: false, message: "Bad request." });
   if (!req.body) return json(400, { ok: false, message: "The file didn't arrive. Try again." });
@@ -60,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ package
   }
   if (at !== length) return json(400, { ok: false, message: "The file didn't arrive whole. Try again." });
   const stored = await storePrivateFile({
-    sql, packageId, uploader: user.id, role: role as Role, name, replace: replaceRaw === "" ? null : replaceRaw,
+    sql, packageId, uploader: user.id, role: role as Role, name, folder, replace: replaceRaw === "" ? null : replaceRaw,
     baseBlob, bytes, limitBytes,
   });
   if (!stored.ok) return json(stored.status, { ok: false, message: stored.message });

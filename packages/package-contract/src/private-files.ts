@@ -91,5 +91,70 @@ export function uniquePrivateFileName(name: string, taken: Iterable<string>): st
   return `${cut(base, 60)} (${Date.now()})${ext}`;
 }
 
-/** The path of a private file by its (already safe) name. */
-export const privateFilePath = (name: string): string => `${PRIVATE_FILES_FOLDER}/${name}`;
+/**
+ * The path of a private file by its (already safe) name, directly in `private/files/` ("Unsorted") or in one folder
+ * (an already safe folder name, `privateFolderName`). One folder level only: Alembic never makes a deeper one.
+ */
+export function privateFilePath(name: string): string;
+export function privateFilePath(folder: string | null, name: string): string;
+export function privateFilePath(a: string | null, b?: string): string {
+  if (b === undefined) return `${PRIVATE_FILES_FOLDER}/${a}`;
+  return a === null ? `${PRIVATE_FILES_FOLDER}/${b}` : `${PRIVATE_FILES_FOLDER}/${a}/${b}`;
+}
+
+/*
+ * Folders (owner 2026-12-05): "private files organized in folders, simply grouped by tags". A folder is a tag, nothing
+ * more: one optional level, `private/files/<folder>/<name>`; a file directly in `private/files/` is Unsorted. A folder
+ * exists only while a file is in it (no empty folders, nothing kept about it anywhere but the paths).
+ */
+
+/** The longest folder name, in UTF-8 bytes. */
+export const MAX_FOLDER_BYTES = 60;
+/** What a file directly in private/files/ is listed under (not a folder: typing it means "no folder"). */
+export const UNSORTED_LABEL = "Unsorted";
+/** Starter folder names offered (never created until a file goes in one) while a course has no folder yet. */
+export const STARTER_PRIVATE_FOLDERS = ["Textbooks", "Articles", "My documents", "Exams"] as const;
+
+/**
+ * A safe folder name from what a person typed, or null for "no folder" (Unsorted): Unicode NFC, without control or
+ * format characters, `/` `\` `%` and `<>:"|?*` each become "-" (so a name is always exactly one path segment and can
+ * never climb out or reach another folder), runs of dots become one (no `..` anywhere in it), spaces collapsed, no
+ * leading or trailing dots or spaces, at most 60 bytes. Empty, only dots, or "Unsorted" (any case): null.
+ */
+export function privateFolderName(raw: unknown): string | null {
+  let name = String(raw ?? "").normalize("NFC");
+  name = name
+    .replace(/[\u0000-\u001f\u007f]|\p{Cf}/gu, "")
+    .replace(/[\\/%<>:"|?*]/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[.\s]+/, "")
+    .replace(/[.\s]+$/, "");
+  if (bytes(name) > MAX_FOLDER_BYTES) name = cut(name, MAX_FOLDER_BYTES).replace(/[.\s]+$/, "");
+  if (name === "" || /^\.+$/.test(name) || name.toLowerCase() === UNSORTED_LABEL.toLowerCase()) return null;
+  return name;
+}
+
+/**
+ * The folder a private file is listed under: the first part of its path after `private/files/`, or null (Unsorted)
+ * for a file directly in it. A deeper path (made outside Alembic, e.g. `private/files/A/B/c.pdf`) is listed under its
+ * first part ("A"). Not a private file: null.
+ */
+export function privateFileFolder(path: string): string | null {
+  if (!isPrivateFilesPath(path)) return null;
+  const rest = path.slice(PRIVATE_FILES_FOLDER.length + 1);
+  const at = rest.indexOf("/");
+  return at > 0 ? rest.slice(0, at) : null;
+}
+
+/**
+ * The folder to use for what a person typed or chose, among the folders the course has: an existing folder spelled
+ * differently only in letter case is that folder (two folders differing only so would be one on many computers).
+ */
+export function resolvePrivateFolder(raw: unknown, existing: Iterable<string>): string | null {
+  const name = privateFolderName(raw);
+  if (name === null) return null;
+  for (const f of existing) if (f.toLowerCase() === name.toLowerCase()) return f;
+  return name;
+}

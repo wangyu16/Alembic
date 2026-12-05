@@ -9,7 +9,7 @@ import { directDb, v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, PRIVATE_FILES_FOLDER, privateFileFolder, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -28,7 +28,7 @@ import { HandoutPanel } from "./handout-panel";
 import { ChaptersHead, CourseHead, type Tool } from "./course-tools";
 import { FilesTabs } from "./files-tabs";
 import { PrivatePanel, type PrivateFileRow } from "./private-panel";
-import { deletePrivateFileAction, startPrivatePageAction } from "./private-actions";
+import { deletePrivateFileAction, movePrivateFileAction, startPrivatePageAction } from "./private-actions";
 import { privateFileLimitBytes } from "@alembic/package-ops";
 import { takeBackAction } from "./handout-actions";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
@@ -239,19 +239,36 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const sqlDb = directDb();
   const ledger = sqlDb ? await sqlDb.query<{ path: string; sha: string; at: string }>(
     `select path, sha, created_at::text as at from public.course_blobs where package_id = $1 and kind = 'file' order by created_at desc limit 500`, [packageId]).then((r) => r.rows).catch(() => []) : [];
+  // Folders (owner 2026-12-05): a file's folder is the first part of its path under private/files/ (none: Unsorted); a
+  // deeper file made outside Alembic is listed under its first part, its name the rest of its path.
+  const inTree = new Set(paths);
+  const treeShas = new Set(tree.filter((e) => isPrivateFilesPath(e.path)).map((e) => e.sha));
   const privateFiles: PrivateFileRow[] = tree.filter((e) => isPrivateFilesPath(e.path) && !kindOfPath(e.path)).sort((a, b) => a.path.localeCompare(b.path)).map((e) => {
-    const name = e.path.split("/").pop()!;
+    const rel = e.path.slice(PRIVATE_FILES_FOLDER.length + 1);
+    const folder = privateFileFolder(e.path);
+    // Moved here (the same bytes added elsewhere, no longer there): its versions before the move are at its old place.
+    const before = ledger.find((r) => r.sha === e.sha && r.path !== e.path && !inTree.has(r.path));
     return {
-      path: e.path, name, sha: e.sha, size: typeof e.size === "number" ? e.size : null,
-      at: ledger.find((r) => r.path === e.path && r.sha === e.sha)?.at ?? null,
-      href: `/api/private-files/${encodeURIComponent(packageId)}/file/${encodeURIComponent(name)}`,
+      path: e.path, name: folder ? rel.slice(folder.length + 1) : rel, folder, nested: rel.split("/").length > 2, sha: e.sha, size: typeof e.size === "number" ? e.size : null,
+      at: (ledger.find((r) => r.path === e.path && r.sha === e.sha) ?? ledger.find((r) => r.sha === e.sha))?.at ?? null,
+      href: `/api/private-files/${encodeURIComponent(packageId)}/file/${rel.split("/").map(encodeURIComponent).join("/")}`,
       history: historyHref(e.path),
+      before: before ? historyHref(before.path) : null,
     };
   });
-  const inTree = new Set(paths);
   const recentCut = Date.now() - 10 * 60_000; // an upload still on its way in isn't "deleted"
-  const deletedFiles = [...new Map(ledger.filter((r) => !inTree.has(r.path) && Date.parse(r.at) < recentCut).map((r) => [r.path, r])).values()]
-    .slice(0, 30).map((r) => ({ name: r.path.split("/").pop()!, history: historyHref(r.path) }));
+  // Deleted: a place the ledger has, gone from the course, whose versions aren't in the course anywhere now (one moved
+  // to a folder isn't deleted).
+  const gone = new Map<string, { path: string; shas: Set<string>; old: boolean }>();
+  for (const r of ledger) {
+    if (inTree.has(r.path)) continue;
+    const g = gone.get(r.path) ?? { path: r.path, shas: new Set<string>(), old: true };
+    g.shas.add(r.sha);
+    if (!(Date.parse(r.at) < recentCut)) g.old = false;
+    gone.set(r.path, g);
+  }
+  const deletedFiles = [...gone.values()].filter((g) => g.old && ![...g.shas].some((x) => treeShas.has(x)))
+    .slice(0, 30).map((g) => ({ name: g.path.split("/").pop()!, folder: privateFileFolder(g.path), history: historyHref(g.path) }));
   const privateLimit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
   sw.mark("privateLimit");
   const list = (items: Array<{ label: string; path: string }>) => (
@@ -483,7 +500,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               kinds={def ? privatePageKinds(def).map((k) => ({ format: k.format, label: k.label })) : []}
               files={privateFiles} deleted={deletedFiles} limitBytes={privateLimit}
               mayEdit={can(role as Role, "edit.private")} mayDelete={can(role as Role, "delete.private")}
-              startAction={startPrivatePageAction.bind(null, packageId)} deleteAction={deletePrivateFileAction.bind(null, packageId)} />
+              startAction={startPrivatePageAction.bind(null, packageId)} deleteAction={deletePrivateFileAction.bind(null, packageId)}
+              moveAction={movePrivateFileAction.bind(null, packageId)} />
           ),
         },
         ...(site.on ? [{
