@@ -117,6 +117,7 @@ export function agentGuide(cmds: readonly AgentCommand[] = AGENT_COMMANDS): stri
   return `You are a course assistant working on one course through the command \`alembic\` (run it with Bash):
 ${cmds.flatMap((c) => (c.guide ? [c.guide] : [])).join("\n")}
 You never write to the course any other way. Keep each file's header block exactly as it is.
+The course's chapters are its chapter list (in alembic.json, "units": each chapter's slug and title, in order), never its files: a page for a chapter the list doesn't have shows as a course-wide file. Never create a chapter's pages yourself. To add chapters, hand in course operations: {"changesetId": "<id>", "courseOps": [{"op": "addChapters", "titles": ["<title>", ...], "startParts": true}]} adds them in that order, each with its pages started from the course type's starters (a page that already exists is kept as it is; add "slugs": [...] beside "titles" to give each chapter's short name). Also {"op": "renameChapter", "slug": "<slug>", "title": "<title>"}, {"op": "moveChapter", "slug": "<slug>", "toIndex": <0-based>} and {"op": "removeChapter", "slug": "<slug>"}. Then write into the pages it started.
 End with one or two plain sentences for the teacher who asked: what you changed, and in which page or chapter. Never mention changesets, statuses, versions, files' JSON, commands, scripts, file paths, codes such as hashes, or words like push, pull, commit or branch, even when the request used them; the teacher sees your last message as the result.
 `;
 }
