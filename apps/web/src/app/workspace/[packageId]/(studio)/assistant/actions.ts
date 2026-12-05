@@ -49,14 +49,14 @@ export async function startAssistantAction(formData: FormData): Promise<void> {
   if (!ok) return back(packageId, "Only the course's editors can ask the assistant.");
   if (!task) return back(packageId, "Say what the assistant should do.");
   if (task.length > MAX_TASK) return back(packageId, `Please keep the request under ${MAX_TASK} characters.`);
-  // The scope chip (workspace UI v3 §5): the request carries where it may work, in words and with the page's file.
-  const scope = String(formData.get("scope") ?? "course");
+  // Context, never a fence (owner 2026-12-05: "the agent should be granted the access to the whole course package all
+  // the time"): the assistant works on the whole course; the page the person has open, and the passage they selected
+  // in it, tell it what "this" means.
   let path: string | null = null;
-  try { path = scope === "course" ? null : normalizePath(String(formData.get("path") ?? "")); } catch { path = null; }
-  const passage = String(formData.get("passage") ?? "").slice(0, 3000).trim();
-  const scoped = path && scope === "selection" && passage
-    ? `Scope: only this passage of ${pageName(path)} (${path}); change nothing else:\n«${passage}»\n\n${task}`
-    : path ? `Scope: only the page ${pageName(path)} (${path}); change no other page.\n\n${task}`
+  try { path = formData.get("path") ? normalizePath(String(formData.get("path"))) : null; } catch { path = null; }
+  const passage = path ? String(formData.get("passage") ?? "").slice(0, 3000).trim() : "";
+  const scoped = path
+    ? `Context: the teacher has ${pageName(path)} (${path}) open${passage ? ` and selected this passage in it:\n«${passage}»` : "."}\n\n${task}`
     : task;
   const refused = await queueJob(packageId, user.id, scoped);
   if (refused) return back(packageId, refused);

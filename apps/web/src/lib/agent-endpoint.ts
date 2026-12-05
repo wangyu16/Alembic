@@ -467,6 +467,22 @@ export async function readFile(ctx: AgentCtx, rawPath: string): Promise<Reply> {
 
 /** The most a pull may carry (the archive is built in memory). */
 const PULL_MAX_BYTES = 300 * 1024 * 1024; // owner 2026-11-07 (was 200 MB): above the records cap with room for the course itself
+/** The teacher's own files in a pull (owner 2026-12-05): each at most, and all of them at most. */
+export const PULL_PRIVATE_FILE_MAX = 40 * 1024 * 1024;
+export const PULL_PRIVATE_TOTAL_MAX = 120 * 1024 * 1024;
+
+/** Which of the course's private files (private/files/) a pull carries: each within its limit, in order until the total's. */
+export function privateFilesForPull(entries: ReadonlyArray<{ path: string; type: string; size?: number }>): Set<string> {
+  let budget = PULL_PRIVATE_TOTAL_MAX;
+  const out = new Set<string>();
+  for (const e of entries) {
+    if (e.type !== "blob" || !isPrivateFilesPath(e.path) || (e.size ?? 0) > PULL_PRIVATE_FILE_MAX) continue;
+    if ((e.size ?? 0) > budget) continue;
+    budget -= e.size ?? 0;
+    out.add(e.path);
+  }
+  return out;
+}
 /** Without its one archive, the most files a pull reads one by one (each is a GitHub request). */
 const PULL_BLOB_READS_MAX = 400;
 
@@ -482,15 +498,18 @@ export async function pullCourse(ctx: AgentCtx): Promise<{ ok: true; gz: Uint8Ar
   const head = await course.repo.head();
   const listing = await course.client.listTreeEntries(coords, head);
   if (listing.truncated) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
-  // The course's private files that aren't text (any kind, up to 95 MB each: owner 2026-12-03) are left out: the
-  // assistant reads and writes text and figures, and they would only make the course too large to pull.
-  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null && fileKind(e.path) !== "file");
+  // The teacher's own files (Private → files, any kind: owner 2026-12-05, "the agent should be granted the access to the
+  // whole course package") come too, as references the assistant reads (PDFs and pictures open in its Read tool):
+  // each up to PULL_PRIVATE_FILE_MAX, PULL_PRIVATE_TOTAL_MAX in all (in the listing's order past that); a push never sends
+  // them back unchanged (the pull's manifest names their blobs). Other non-text files stay out, as before.
+  const privateWanted = privateFilesForPull(listing.entries);
+  const wanted = listing.entries.filter((e) => e.type === "blob" && readable(e.path) && fileKind(e.path) !== null && (fileKind(e.path) !== "file" || privateWanted.has(e.path)));
   if (wanted.reduce((n, e) => n + (e.size ?? 0), 0) > PULL_MAX_BYTES) return { ok: false, reply: fail(413, "the course is too large to pull whole; read its files one by one") };
   // As one archive up to the pull's own limit: past the reader's default (80 MB) it read file by file, which outlasted
   // the job's proxy (502) once General Chemistry's records grew to 84 MB (2026-11-05).
   // Never file by file past a few hundred: General Chemistry's ~8,500 record files spent the installation's hourly
   // allowance when its archive once failed, and every pull after it refused (2026-11-07).
-  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX, skip: isPrivateFilesPath });
+  const read = treeReader(course.client, coords, { archiveMaxBytes: PULL_MAX_BYTES, blobReadsMax: PULL_BLOB_READS_MAX, skip: (p: string) => isPrivateFilesPath(p) && !privateWanted.has(p) });
   const files: PullFile[] = [];
   for (const e of wanted) {
     let bytes: Uint8Array | null;

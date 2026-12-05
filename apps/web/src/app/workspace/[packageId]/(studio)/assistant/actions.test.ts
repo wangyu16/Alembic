@@ -102,3 +102,19 @@ describe("[PN-1] from the side panel the screen refreshes, nothing redirects (ow
     await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "05-gases" }))).rejects.toThrow(/redirect \/workspace\/pkg-x\/assistant$/);
   });
 });
+
+describe("[CTX-1] the whole course, the page as context (owner 2026-12-05)", () => {
+  it("[CTX-1a] asked from a page: the request says which page is open, and sets no limit", async () => {
+    await expect(startAssistantAction(form({ task: "Draft the study guide for this chapter.", path: "concepts/gases.md", from: "concepts/gases.md" }))).rejects.toThrow(/redirect/);
+    const req = String(queued[0]![2]);
+    expect(req).toMatch(/^Context: the teacher has .* \(concepts\/gases\.md\) open\.\n\nDraft the study guide for this chapter\.$/);
+    expect(req).not.toMatch(/Scope:|change no other|only the page|only this passage/);
+  });
+  it("[CTX-1b] a selection travels as context too; with no page, the request is the task as typed", async () => {
+    await expect(startAssistantAction(form({ task: "Make this clearer.", path: "study-guide/gases.md", passage: "PV = nRT holds for ideal gases." }))).rejects.toThrow(/redirect/);
+    expect(String(queued[0]![2])).toContain("and selected this passage in it:\n«PV = nRT holds for ideal gases.»\n\nMake this clearer.");
+    queued.length = 0;
+    await expect(startAssistantAction(form({ task: "List all chapters." }))).rejects.toThrow(/redirect/);
+    expect(queued[0]![2]).toBe("List all chapters.");
+  });
+});
