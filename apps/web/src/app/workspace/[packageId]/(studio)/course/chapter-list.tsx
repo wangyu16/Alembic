@@ -9,7 +9,7 @@ import type { RemovedChapter } from "@/lib/chapter-outcome";
 import { moveChapterAction, removeChapterAction, renameChapterAction, restoreRemovedChapterAction } from "./actions";
 
 /**
- * The chapters in the Chapters panel (owner 2026-11-27): for each, in the course's order, rename (its title, in place),
+ * The chapters on the Chapters page (owner 2026-11-27; its own page since course-map-v3 step 2a): for each, in the course's order, rename (its title, in place),
  * move up / move down, and remove (after a confirmation that says what happens to its pages); then the chapters
  * removed lately, each with Bring it back. A thin client: every action is one course operation, named by the chapter's
  * place name (`slug`), never its position. While a chapter change is on its way (`busy`), the buttons wait: the list
@@ -20,6 +20,10 @@ export interface ChapterRow {
   title: string;
   /** What removing it does, line by line (lib/chapter-outcome removalLines). */
   removal: string[];
+  /** Its own page (course-map-v3 §2: a chapter's documents), linked from its title. */
+  href?: string;
+  /** A short line under its title, e.g. "1 of 5 completed". */
+  note?: string;
 }
 
 const focusKey = (packageId: string) => `alembic.chapters.focus.${packageId}`;
@@ -144,7 +148,10 @@ function Row({ packageId, n, row, prev, next, nonce, busy, editing, setEditing, 
         </form>
       ) : (
         <>
-          <span className="min-w-0 flex-1 basis-40 text-sm text-ink [overflow-wrap:anywhere]">{row.title}</span>
+          <span className="min-w-0 flex-1 basis-40 text-sm text-ink [overflow-wrap:anywhere]">
+            {row.href ? <a className="hover:text-accent" href={row.href}>{row.title}</a> : row.title}
+            {row.note ? <span className="block text-xs text-muted">{row.note}</span> : null}
+          </span>
           <form action={moveChapterAction.bind(null, packageId, row.slug, "up", prev ?? "", n - 2, nonce)}
             className="ml-auto flex shrink-0 items-center" role="group" aria-label={`Chapter ${n}`}>
             <IconAction icon={Pencil} label={`Rename chapter ${n}, ${name}`} tip="Rename" focus={`rename:${row.slug}`} disabled={busy} onClick={() => setEditing(true)} />
@@ -164,8 +171,10 @@ function Row({ packageId, n, row, prev, next, nonce, busy, editing, setEditing, 
   );
 }
 
-export function ChapterList({ packageId, chapters, removed, nonce, busy, children }: {
+export function ChapterList({ packageId, chapters, removed, nonce, busy, children, add }: {
   packageId: string; chapters: ChapterRow[]; removed: RemovedChapter[]; nonce: string; busy: boolean; children?: ReactNode;
+  /** ✎ Add chapters, at the list's end, before the removed ones (course-map-v3 §2 mock-up). */
+  add?: ReactNode;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
@@ -188,6 +197,8 @@ export function ChapterList({ packageId, chapters, removed, nonce, busy, childre
   return (
     <div data-testid="manage-chapters">
       {children}
+      {/* Add chapters first, above the list (owner 2026-11-27). */}
+      {add}
       {chapters.length ? (
         <ol className={children ? "mt-4 border-t border-edge-soft pt-2" : "mt-2"} aria-label="Chapters in order">
           {chapters.map((row, k) => (

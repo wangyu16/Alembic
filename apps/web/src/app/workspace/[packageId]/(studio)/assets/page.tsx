@@ -51,8 +51,13 @@ async function AssetsInner({ params }: { params: Promise<{ packageId: string }> 
   });
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <h1 className="page-title">Assets</h1>
+      <h1 className="page-title">Pictures &amp; media</h1>
       <p className="mt-1 text-sm text-muted">The pictures and files the course’s pages use. Describe each one (what it shows, its subject and topic) so it can be found by what it is about.</p>
+      {/* A public place says so, every time (course-map-v3 V7); pictures of private pages are kept with Private. */}
+      <p className="mt-3 flex flex-wrap items-baseline gap-2 rounded-lg border border-edge px-3 py-2 text-sm text-muted" data-testid="public-note">
+        <span className="rounded border border-edge px-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink">Public</span>
+        <span className="min-w-0 flex-1">Pictures and files public pages use are in your course’s public copy when you Publish, shown where the pages use them.{mayPrivate ? " Those marked private belong to private pages and are never published." : ""}</span>
+      </p>
       <AssetsBrowser packageId={packageId} items={items} canEdit={can(role as Role, "edit.materials")} />
     </main>
   );

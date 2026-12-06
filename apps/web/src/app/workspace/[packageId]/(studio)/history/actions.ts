@@ -125,12 +125,12 @@ async function mayRestoreRemoved(c: NonNullable<Awaited<ReturnType<typeof course
   // The course's own type's parts (settings that name no type, or can't be read: the default type's, as before).
   if (m.success && !SITE_TYPES.has(siteTypeKeyOf(m.data))) back(to, "This course's type isn't one this Alembic has, so nothing can be restored here.");
   const part = unitPartForPath(path, profileFor(m.success ? m.data : null));
-  if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This page belongs to a removed chapter: the owner or deputy can bring the whole chapter back, under Edit chapters on the course overview (Removed chapters).");
+  if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This page belongs to a removed chapter: the owner or deputy can bring the whole chapter back, on the Chapters page (Removed chapters).");
 }
 
 /** Name the course as it is now (history-v3 §5): a tag on the working repo plus a row. */
 export async function createSnapshotAction(packageId: string, form: FormData): Promise<void> {
-  const to = `/workspace/${packageId}/course`;
+  const to = `/workspace/${packageId}/s/history`;
   const { user, role } = await member(packageId);
   if (!can(role, "snapshot.create")) back(to, "You can't name versions of this course.");
   const name = String(form.get("name") ?? "").replace(/\s+/g, " ").trim().slice(0, 120);

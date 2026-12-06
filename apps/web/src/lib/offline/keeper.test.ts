@@ -272,3 +272,13 @@ describe("audit round 1", () => {
     expect((await t.store.get("gc"))!.pages["private/answer-key.md"]).toBeUndefined();
   });
 });
+
+describe("the panel's counts on the device (course-map-v3 step 2a)", () => {
+  it("[claim] not even how many private things there are is kept, unless private pages are kept", async () => {
+    const { outlineForDevice } = await import("./keeper");
+    const o = { units: [], unitsLabel: "Chapters", course: [], semester: null, assets: 0, private: [], privateCounts: { pages: 2, exams: 1, files: 9 } } as StudioOutline;
+    expect(outlineForDevice(o, false)!.privateCounts).toEqual({ pages: 0, exams: 0, files: 0 });
+    expect(outlineForDevice(o, true)!.privateCounts).toEqual({ pages: 2, exams: 1, files: 9 });
+    expect(outlineForDevice({ ...o, privateCounts: undefined }, false)!.privateCounts).toBeUndefined();
+  });
+});

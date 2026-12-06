@@ -13,19 +13,34 @@ import { profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf } from "@alembic/pack
  * listed by name), never the default type's.
  */
 function layoutOf(course: { type?: unknown } | null | undefined) {
-  if (!SITE_TYPES.has(siteTypeKeyOf(course))) return { parts: [], unitFolders: [], siteLabels: new Map<string, string>() };
+  if (!SITE_TYPES.has(siteTypeKeyOf(course))) return { parts: [], unitFolders: [], siteLabels: new Map<string, string>(), siteDocs: [] as ExpectedLink[] };
   const def = siteTypeOf(course).definition;
+  const site = def.documents.filter((d) => d.scope === "site");
+  // The type's course-wide documents, each always listed (course-map-v3 §2: must-haves): those on the website first,
+  // then the planning ones (public, not listed), each group in the type's order. A fixed kind is the type's own.
+  const docs = site.filter((d) => d.who !== "fixed");
   return {
-    parts: profileFor(course).unitParts.map((p) => ({ label: p.label, path: p.path })),
+    parts: profileFor(course).unitParts.map((p) => ({ id: p.id, label: p.label, path: p.path })),
     unitFolders: (def.unitFolders ?? []).map((f) => f.path.split("{unit}")[0]!),
-    siteLabels: new Map(def.documents.filter((d) => d.scope === "site").map((d) => [d.path, d.label])),
+    siteLabels: new Map(site.map((d) => [d.path, d.label])),
+    siteDocs: [...docs.filter((d) => d.website !== false), ...docs.filter((d) => d.website === false)].map((d) => ({ label: d.label, path: d.path, doc: d.id })),
   };
 }
 
 export interface OutlineLink { label: string; path: string }
+/** A document the course type expects (a must-have, course-map-v3 §2): listed whether it exists or not. */
+export interface ExpectedLink extends OutlineLink {
+  /** A unit part's id (to start it in a chapter). */
+  part?: string;
+  /** A course-wide document's id (to start it). */
+  doc?: string;
+}
 export interface Outline {
-  chapters: Array<{ slug: string; title: string; parts: OutlineLink[]; missing: string[]; more: OutlineLink[] }>;
+  /** `expected`: every part the type expects in the chapter, in the type's order (`parts` are those that exist). */
+  chapters: Array<{ slug: string; title: string; parts: OutlineLink[]; missing: string[]; more: OutlineLink[]; expected: ExpectedLink[] }>;
   course: OutlineLink[];
+  /** The type's course-wide documents, in the order they are listed (on the website first, then planning pages). */
+  courseExpected: ExpectedLink[];
   /** The course's private files (under `private/`): shown as Private, never published. */
   private: OutlineLink[];
 }
@@ -40,9 +55,9 @@ const nice = (path: string) => {
 
 /** `course`: the course's settings (its `type`; none recorded: the default type). */
 export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: string }>, docs: readonly string[], course: { type?: unknown } | null): Outline {
-  const { parts: PARTS, unitFolders: UNIT_FOLDERS, siteLabels: SITE_LABELS } = layoutOf(course);
+  const { parts: PARTS, unitFolders: UNIT_FOLDERS, siteLabels: SITE_LABELS, siteDocs } = layoutOf(course);
   const left = new Set(docs);
-  const out: Outline = { chapters: [], course: [], private: [] };
+  const out: Outline = { chapters: [], course: [], courseExpected: siteDocs, private: [] };
   for (const ch of chapters) {
     const parts: OutlineLink[] = [];
     const missing: string[] = [];
@@ -52,7 +67,7 @@ export function courseOutline(chapters: ReadonlyArray<{ slug: string; title: str
     }
     const more = [...left].filter((d) => UNIT_FOLDERS.some((f) => d.startsWith(`${f}${ch.slug}/`))).sort();
     for (const d of more) left.delete(d);
-    out.chapters.push({ slug: ch.slug, title: ch.title, parts, missing, more: more.map((path) => ({ label: nice(path), path })) });
+    out.chapters.push({ slug: ch.slug, title: ch.title, parts, missing, more: more.map((path) => ({ label: nice(path), path })), expected: PARTS.map((p) => ({ label: p.label, path: p.path(ch.slug), part: p.id })) });
   }
   for (const d of [...left].sort()) {
     if (d.startsWith("private/")) out.private.push({ label: nice(d), path: d });

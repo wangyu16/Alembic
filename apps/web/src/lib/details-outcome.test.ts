@@ -10,6 +10,8 @@ import { DETAILS_AFTER_PUBLISH, DETAILS_SAVE_HINT, detailsOutcomeLine } from "./
 import { detailsChangedSincePublish, nothingNew, publishSummary } from "./publish-view";
 
 const course = (f: string) => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/course", f), "utf8");
+/** Settings (course-map-v3 step 2a: Course options moved here from the overview, unchanged). */
+const settingsPage = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/s/settings/page.tsx"), "utf8");
 
 describe("the outcome line under Course details (CD.6)", () => {
   const now = Date.parse("2026-11-26T12:00:00Z");
@@ -35,8 +37,8 @@ describe("the editor's wiring (CD.7)", () => {
     expect(save).toMatch(/queueCourseOp\(packageId, user\.id, \{ op: "setCourseDetails", details: changed \}, "details"\)/);
     // No second write path: the only write is the queued course operation.
     expect(save).not.toMatch(/commit|writeFile|enqueueSync|directDb/);
-    const page = course("page.tsx");
-    expect(page).toMatch(/const detailRows = mayAddChapters \? detailFields\(def, details\) : \[\];/);
+    const page = settingsPage();
+    expect(page).toMatch(/const detailRows = mayLead \? detailFields\(def, details\) : \[\];/);
     expect(page).toMatch(/hint=\{DETAILS_SAVE_HINT\}/);
     const form = course("course-details-form.tsx");
     expect(form).toMatch(/name=\{`was:\$\{f\.id\}`\}/);

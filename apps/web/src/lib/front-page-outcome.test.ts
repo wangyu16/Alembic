@@ -10,6 +10,8 @@ import { FRONT_PAGE_AFTER_PUBLISH, frontPageOutcomeLine } from "./front-page-out
 import { nothingNew, publishSummary, siteView } from "./publish-view";
 
 const course = (f: string) => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/course", f), "utf8");
+/** Settings (course-map-v3 step 2a: Course options moved here from the overview, unchanged). */
+const settingsPage = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/s/settings/page.tsx"), "utf8");
 
 describe("the outcome line under Front page (FP.7)", () => {
   const now = Date.parse("2026-11-28T12:00:00Z");
@@ -34,7 +36,7 @@ describe("the panel's wiring (FP.7)", () => {
     expect(save).not.toMatch(/commit|writeFile|enqueueSync|directDb/);
     const facts = actions.slice(actions.indexOf("export async function frontPagePreviewAction"), actions.indexOf("export async function saveCourseDetailsAction"));
     expect(facts).toMatch(/can\(role, "edit\.course-files"\)/);
-    const page = course("page.tsx");
+    const page = settingsPage();
     // In Course options (owner or deputy), the kinds from the course's type, the stored choice as the panel shows it.
     expect(page).toMatch(/const frontKinds = chapterKinds\(def\);/);
     expect(page).toMatch(/initial=\{frontPageChoice\(def, settings\.options\?\.frontPage\)\}/);

@@ -18,7 +18,7 @@ async function SnapshotInner({ params }: { params: Promise<{ packageId: string; 
   const { data: role } = await supabase.rpc("course_role", { p: packageId });
   if (!role) redirect("/workspace");
   const { data: snap } = await supabase.from("course_snapshots").select("name, commit_sha, created_at").eq("package_id", packageId).eq("slug", slug).maybeSingle();
-  if (!snap) redirect(`/workspace/${packageId}/course`);
+  if (!snap) redirect(`/workspace/${packageId}/s/history`);
   const c = await courseRepo(packageId);
   if (!c) return <main className="p-6">This course can’t be reached right now.</main>;
   const head = await c.repo.head();
@@ -33,7 +33,7 @@ async function SnapshotInner({ params }: { params: Promise<{ packageId: string; 
   const word = { added: "added since", modified: "changed since", removed: "removed since", renamed: "moved since", changed: "changed since" } as Record<string, string>;
   return (
     <main className="mx-auto max-w-3xl p-6">
-      <p className="text-sm"><Link prefetch={false} className="underline" href={`/workspace/${packageId}/course`}>← Course</Link></p>
+      <p className="text-sm"><Link prefetch={false} className="underline" href={`/workspace/${packageId}/s/history`}>← History &amp; snapshots</Link></p>
       <h1 className="page-title mt-2">{snap.name as string}</h1>
       <p className="mt-1 text-sm text-muted">Saved <LocalTime at={snap.created_at as string} />. What has changed in the course since then:</p>
       {changed === null ? <p className="mt-4 text-sm">{rewritten ? "The course's history was rewritten on GitHub since this snapshot, so it can't be compared here." : "Too much has changed to list here."}</p>

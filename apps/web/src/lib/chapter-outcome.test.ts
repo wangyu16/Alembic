@@ -10,6 +10,8 @@ import { CHAPTERS_KEY_PREFIX, chapterOutcomeLine, removalLines, removedChapters 
 import { chaptersChangedSincePublish, nothingNew, publishSummary } from "./publish-view";
 
 const course = (f: string) => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/course", f), "utf8");
+/** The Chapters section page (course-map-v3 step 2a: chapter management moved here from the overview). */
+const chaptersPage = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/s/chapters/page.tsx"), "utf8");
 const now = Date.parse("2026-11-27T12:00:00Z");
 const base = "a".repeat(40);
 
@@ -54,7 +56,7 @@ describe("the confirmation before a removal says what happens to the pages (CH.3
     expect(lines).toEqual([
       "Its 3 pages are removed with it (1 of them is a planning page, public but not listed).",
       "1 of them is on the website now. The website keeps it until your next Publish, which takes it off.",
-      "2 other pages in its own folders stay in the course, listed under Course-wide files.",
+      "2 other pages in its own folders stay in the course, listed under Course.",
       "The 1 picture its pages use stays among the course’s assets.",
       "If someone is writing in one of its pages right now, what they save afterwards isn’t lost: it waits in Needs you, with a way to bring the chapter back.",
       "You can bring it back afterwards: under Removed chapters in this panel, Bring it back puts it back at its old place, with its pages as they are now.",
@@ -86,7 +88,7 @@ describe("Publish after a rename or a move (CH.4)", () => {
 
 describe("the wiring (CH.5, CH.6)", () => {
   const actions = course("actions.ts");
-  const page = course("page.tsx");
+  const page = chaptersPage();
   const list = course("chapter-list.tsx");
   it("[CH.5] owner or deputy only (the committer's own check), each action one course operation keyed by a per-page nonce and the chapter's place name", () => {
     expect(actions).toMatch(/async function queueChapterOp[\s\S]*?can\(role, "edit\.course-files"\)[\s\S]*?parseCourseOp\(raw\)[\s\S]*?queueCourseOp\(packageId, user\.id, op!, CHAPTERS_TAG, `\$\{nonce\}:\$\{verb\}:/);
@@ -94,8 +96,9 @@ describe("the wiring (CH.5, CH.6)", () => {
     expect(actions).toMatch(/removeChapterAction[\s\S]*?form\.get\("confirmed"\) !== "yes"/);
     expect(actions).toMatch(/restoreRemovedChapterAction[\s\S]*?can\(role, "edit\.course-files"\)[\s\S]*?`restore:\$\{removalId\}`/);
     // The controls exist only for the people who may use them.
-    expect(page).toMatch(/const chapterRows: ChapterRow\[\] = mayAddChapters \?/);
-    expect(page).toMatch(/const addChapters: Tool \| null = mayAddChapters \?/);
+    expect(page).toMatch(/const mayEdit = can\(role, "edit\.course-files"\)/);
+    expect(page).toMatch(/\{mayEdit \? \(\s*<div className="panel p-4" data-testid="chapters-panel">[\s\S]*?<ChapterList /);
+    expect(page).toMatch(/removal: mayEdit \? removalLines\(/);
   });
   it("[CH.6] a removal is asked first, Keep it focused; the buttons wait while a chapter change is on its way", () => {
     expect(list).toMatch(/<dialog[\s\S]*?showModal|showModal[\s\S]*?<dialog/);
@@ -104,13 +107,12 @@ describe("the wiring (CH.5, CH.6)", () => {
     expect(list).toMatch(/name="was" value=\{row\.title\}/);
     expect(actions).toMatch(/op: "removeChapter", slug, \.\.\.\(was \? \{ was \} : \{\}\)/);
     expect(list).toMatch(/disabled=\{busy \|\| !prev\}/);
-    // [owner 2026-11-27] Add chapters first, then the chapters, then the removed ones; no title of its own, named by the page heading.
+    // Add chapters first, above the list (owner 2026-11-27), then the chapters, then the removed ones.
     const body = list.slice(list.indexOf("export function ChapterList"));
-    expect(body.indexOf("{children}")).toBeLessThan(body.indexOf("<ol"));
+    expect(body.indexOf("{add}")).toBeLessThan(body.indexOf("<ol"));
     expect(body.indexOf("<ol")).toBeLessThan(body.indexOf("removed-chapters"));
-    expect(page).toMatch(/<ChapterList [^>]*>\s*<section id="add-chapters"/);
+    expect(page).toMatch(/<ChapterList [^>]*add=\{\(\s*<section id="add-chapters"/);
     expect(page).not.toMatch(/>Chapters<\/h3>/);
-    expect(course("course-tools.tsx")).toMatch(/labelledBy: heading/);
     expect(list).toMatch(/disabled=\{busy \|\| !next\}/);
   });
 });

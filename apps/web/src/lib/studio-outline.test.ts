@@ -1,0 +1,47 @@
+/**
+ * The studio outline as the panel reads it (course-map-v3 §2, step 2a): built from the course's files and settings
+ * alone (the section pages build it from what they already read), with the type's must-haves, planning pages, extra
+ * chapter pages and Private's counts. Claims CM2.13–CM2.15.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/github", () => ({ clientForCourse: async () => null }));
+vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => null }));
+vi.mock("@/lib/assets-index", () => ({
+  assetRoots: (def: { assets?: { public: string; private: string } }) => (def.assets ? [def.assets.public, def.assets.private].map((p) => p.split("{doc}")[0]!) : []),
+}));
+
+const { outlineFrom } = await import("./studio-outline");
+
+const paths = [
+  "alembic.json", "README.md", "concepts/gases.md", "study-guide/gases.md", "study-guide/chapters/gases/extra-reading.md",
+  "private/instructor/answer-key.md", "private/exams/midterm.md", "private/files/Textbook/ch1.pdf", "private/files/notes.docx",
+  "assets/study-guide/gases/plot.png",
+];
+const manifest = { units: [{ slug: "gases", title: "Gases" }], status: { "README.md": "completed", "study-guide/gases.md": "completed" } };
+
+describe("[CM2] the outline the panel shows", () => {
+  it("[CM2.13] a chapter: its parts that exist, its extra pages marked extra, and every part the type expects (planning ones marked)", () => {
+    const o = outlineFrom(paths, manifest);
+    const u = o.units[0]!;
+    expect(u.items.map((i) => [i.label, i.state, i.extra ?? false])).toEqual([["Concept map", "draft", false], ["Study guide", "completed", false], ["Extra reading", "draft", true]]);
+    expect(u.items.find((i) => i.label === "Concept map")!.planning).toBe(true);
+    expect(u.expected!.map((e) => [e.label, e.planning ?? false])).toEqual([["Concept map", true], ["Study guide", false], ["Slides", false], ["Assessment guide", true], ["Practice questions", false]]);
+  });
+  it("[CM2.14] the course's must-haves (the type's course-wide documents) and Private's counts (pages, exams, files that aren't pages)", () => {
+    const o = outlineFrom(paths, manifest);
+    expect(o.courseExpected!.map((e) => [e.label, e.doc, e.planning ?? false])).toEqual([["About this course", "readme", false], ["Course map", "course-map", true]]);
+    expect(o.privateCounts).toEqual({ pages: 1, exams: 1, files: 2 });
+    expect(o.private.every((i) => i.private)).toBe(true);
+    expect(o.semester).toBeNull(); // the course website is off
+  });
+  it("[CM2.15] the statuses shown can be given (changes still on their way); an unreadable settings file shows everything as course-wide", () => {
+    const o = outlineFrom(paths, manifest, { "concepts/gases.md": "completed" });
+    expect(o.units[0]!.items.find((i) => i.label === "Concept map")!.state).toBe("completed");
+    expect(o.units[0]!.items.find((i) => i.label === "Study guide")!.state).toBe("draft");
+    const none = outlineFrom(paths, null);
+    expect(none.units).toEqual([]);
+    expect(none.course.map((i) => i.path)).toContain("study-guide/gases.md");
+  });
+});

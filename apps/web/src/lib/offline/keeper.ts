@@ -51,6 +51,8 @@ export function outlineForDevice(o: StudioOutline | null, keepPrivate: boolean):
     course: o.course.filter(ok),
     semester: o.semester ? { ...o.semester, items: o.semester.items.filter(ok) } : null,
     private: keepPrivate ? o.private : [],
+    // Not even how many private things there are, unless they are kept (course-map-v3 panel counts).
+    ...(o.privateCounts ? { privateCounts: keepPrivate ? o.privateCounts : { pages: 0, exams: 0, files: 0 } } : {}),
   };
 }
 

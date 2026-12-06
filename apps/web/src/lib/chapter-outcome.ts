@@ -112,7 +112,7 @@ export function removalLines(i: {
       ? `${live === n ? (n === 1 ? "It is" : "All of them are") : `${live} of them ${live === 1 ? "is" : "are"}`} on the website now. The website keeps ${live === 1 ? "it" : "them"} until your next Publish, which takes ${live === 1 ? "it" : "them"} off.`
       : "None of them is on the website.");
   }
-  if (i.others) lines.push(`${i.others === 1 ? "1 other page" : `${i.others} other pages`} in its own folders ${i.others === 1 ? "stays" : "stay"} in the course, listed under Course-wide files.`);
+  if (i.others) lines.push(`${i.others === 1 ? "1 other page" : `${i.others} other pages`} in its own folders ${i.others === 1 ? "stays" : "stay"} in the course, listed under Course.`);
   if (i.pictures) lines.push(`${i.pictures === 1 ? "The 1 picture" : `The ${i.pictures} pictures`} its pages use ${i.pictures === 1 ? "stays" : "stay"} among the course’s assets.`);
   if (n) lines.push("If someone is writing in one of its pages right now, what they save afterwards isn’t lost: it waits in Needs you, with a way to bring the chapter back.");
   if (i.computer) lines.push(`The course is on ${i.computer} computer: when it is brought back, this chapter’s pages from there are left out (and named).`);

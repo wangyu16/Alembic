@@ -16,27 +16,31 @@ import { carrierThemes } from "@/lib/carrier-themes";
 import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
 import { CHAPTERS_TAG } from "@/lib/chapter-outcome";
 
-const back = (packageId: string, msg?: string, at?: string) => {
-  revalidatePath(`/workspace/${packageId}/course`);
-  return redirect(`/workspace/${packageId}/course${msg ? `?m=${encodeURIComponent(msg)}` : ""}${at ? `#${at}` : ""}`);
+/**
+ * Back to the section page the action was started from (course-map-v3 §2: Course, Chapters, a chapter, This semester,
+ * Private → Exams, Settings), saying how it went; the panel is read again too (its marks and counts).
+ */
+const back = (packageId: string, msg?: string, where = "course", at?: string) => {
+  revalidatePath(`/workspace/${packageId}`, "layout");
+  return redirect(`/workspace/${packageId}/s/${where}${msg ? `?m=${encodeURIComponent(msg)}` : ""}${at ? `#${at}` : ""}`);
 };
 
-/** Back to the overview with the files box's This semester tab selected (a term's pages, its exams). */
-const backToSemester = (packageId: string, msg?: string) => back(packageId, msg, "this-semester");
+/** Back to This semester (a term's pages, its past exams). */
+const backToSemester = (packageId: string, msg?: string) => back(packageId, msg, "semester");
 
-/** Back to the overview with the Chapters panel open (its line says how the action went; `msg`: why nothing was sent). */
-const backToChapters = (packageId: string, msg?: string) => {
-  revalidatePath(`/workspace/${packageId}/course`);
-  return redirect(`/workspace/${packageId}/course?c=1${msg ? `&m=${encodeURIComponent(msg)}` : ""}#chapters`);
-};
+/** Back to Settings (the course options, until step 2b builds Settings' own page). */
+const backToSettings = (packageId: string, msg?: string, at?: string) => back(packageId, msg, "settings", at);
+
+/** Back to Chapters (its line says how the action went; `msg`: why nothing was sent). */
+const backToChapters = (packageId: string, msg?: string) => back(packageId, msg, "chapters");
 
 /** A GitHub rate limit inside an action becomes a message on the page, not an error page (RC.12). */
-async function withGithub(packageId: string, fn: () => Promise<void>): Promise<void> {
+async function withGithub(packageId: string, fn: () => Promise<void>, where = "course"): Promise<void> {
   try {
     await fn();
   } catch (e) {
     if (!githubBusy(e)) throw e; // includes Next's redirects
-    back(packageId, "GitHub is limiting how often Alembic may read this course right now; nothing was changed. Please try again in a few minutes.");
+    back(packageId, "GitHub is limiting how often Alembic may read this course right now; nothing was changed. Please try again in a few minutes.", where);
   }
 }
 
@@ -55,45 +59,46 @@ async function member(packageId: string) {
  */
 export async function addChaptersAction(packageId: string, form: FormData): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy adds chapters.");
+  if (!can(role, "edit.course-files")) backToChapters(packageId, "Only the owner or deputy adds chapters.");
   const titles = String(form.get("titles") ?? "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
   const start = form.get("start") === "on";
-  if (!titles.length) back(packageId, "Write at least one chapter title.");
-  if (titles.length > MAX_NEW_CHAPTERS) back(packageId, `That's more than ${MAX_NEW_CHAPTERS} chapters at once. Add them in smaller groups.`);
+  if (!titles.length) backToChapters(packageId, "Write at least one chapter title.");
+  if (titles.length > MAX_NEW_CHAPTERS) backToChapters(packageId, `That's more than ${MAX_NEW_CHAPTERS} chapters at once. Add them in smaller groups.`);
   // A course operation (contract v3 §13): the worker adds them to the course as it is then (each with at least its study guide).
-  if (!(await queueCourseOp(packageId, user.id, { op: "addChapters", titles, startParts: start }))) back(packageId, "Chapters can't be added right now.");
+  if (!(await queueCourseOp(packageId, user.id, { op: "addChapters", titles, startParts: start }))) backToChapters(packageId, "Chapters can't be added right now.");
   const n = titles.length;
-  back(packageId, `${n === 1 ? "The chapter is" : `${n} chapters are`} being added${start ? (n === 1 ? " with its parts" : " with their parts") : ""}; ${n === 1 ? "it appears" : "they appear"} here in a few seconds (up to a minute when the course is busy).`);
+  backToChapters(packageId, `${n === 1 ? "The chapter is" : `${n} chapters are`} being added${start ? (n === 1 ? " with its parts" : " with their parts") : ""}; ${n === 1 ? "it appears" : "they appear"} here in a few seconds (up to a minute when the course is busy).`);
 }
 
 /** Start one missing part of a chapter, or all of them (RC.26): each from its starting text, as a new document. */
 export async function startPartsAction(packageId: string, slug: string, which: ChapterPart | "all"): Promise<void> {
+  const here = /^[a-z0-9-]{1,60}$/.test(slug) ? `chapters/${slug}` : "chapters";
   return withGithub(packageId, async () => {
     const { user } = await member(packageId);
     const sql = directDb();
     const c = await courseRepo(packageId);
-    if (!sql || !c || !/^[a-z0-9-]{1,60}$/.test(slug)) back(packageId, "That chapter can't be changed here.");
+    if (!sql || !c || !/^[a-z0-9-]{1,60}$/.test(slug)) back(packageId, "That chapter can't be changed here.", here);
     const head = await c!.repo.head();
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
     const ch = m.units.find((x) => x.slug === slug);
-    if (!ch) back(packageId, "That chapter isn't in the course.");
+    if (!ch) back(packageId, "That chapter isn't in the course.", here);
     const { paths } = await c!.client.listTree({ owner: c!.owner, repo: c!.name }, head);
     const have = new Set(paths);
     // The course's own type's parts (one this Alembic doesn't carry: nothing can be started).
     let profile: ContentProfile;
-    try { profile = profileFor(m); } catch { back(packageId, "This course's type isn't one this Alembic has, so its parts can't be started here."); }
+    try { profile = profileFor(m); } catch { back(packageId, "This course's type isn't one this Alembic has, so its parts can't be started here.", here); }
     const files = chapterParts(profile!).filter(({ part }) => which === "all" || part === which)
       .map(({ part }) => ({ path: chapterPartPath(part, slug, profile!), part }))
       .filter((x) => !have.has(x.path))
       .map((x) => ({ path: x.path, baseVersion: null, text: chapterPartText(x.part, ch!.title, newDocId(), profile!, m.options?.themes) }));
-    if (!files.length) back(packageId, "That's already started.");
+    if (!files.length) back(packageId, "That's already started.", here);
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files, fromOpenEditor: false });
     } catch (e) {
-      back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
+      back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.", here);
     }
-    back(packageId, `${files.length === 1 ? "It is" : "They are"} being started; ${files.length === 1 ? "it appears" : "they appear"} here in a few seconds (up to a minute when the course is busy).`);
-  });
+    back(packageId, `${files.length === 1 ? "It is" : "They are"} being started; ${files.length === 1 ? "it appears" : "they appear"} here in a few seconds (up to a minute when the course is busy).`, here);
+  }, here);
 }
 
 /**
@@ -128,16 +133,16 @@ export async function startSiteDocAction(packageId: string, docId: string): Prom
     } catch (e) {
       back(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
     }
-    back(packageId, `The ${d!.label.toLowerCase()} is being started; it appears under Course-wide files in a few seconds.`);
+    back(packageId, `The ${d!.label.toLowerCase()} is being started; it appears in the list in a few seconds.`);
   });
 }
 
 /** A course option (owner or deputy): "an edit returns a completed page to draft" (owner's ruling 2026-10-30, default off). */
 export async function setEditReturnsToDraftAction(packageId: string, value: boolean): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's options.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setOption", option: "editReturnsToDraft", value }, "option"))) back(packageId, "That can't be changed right now; try again.");
-  back(packageId, value ? "From now on, an edit returns a completed page to draft." : "Edits no longer change a page's status.");
+  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setOption", option: "editReturnsToDraft", value }, "option"))) backToSettings(packageId, "That can't be changed right now; try again.");
+  backToSettings(packageId, value ? "From now on, an edit returns a completed page to draft." : "Edits no longer change a page's status.");
 }
 
 /**
@@ -148,9 +153,9 @@ export async function setEditReturnsToDraftAction(packageId: string, value: bool
 export async function applyThemeAction(packageId: string, doc: string, form: FormData): Promise<void> {
   return withGithub(packageId, async () => {
     const { user, role } = await member(packageId);
-    if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's themes.");
+    if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's themes.", "page-themes");
     const c = await courseRepo(packageId);
-    if (!c) back(packageId, "That can't be changed right now; try again.");
+    if (!c) backToSettings(packageId, "That can't be changed right now; try again.", "page-themes");
     const head = await c!.repo.head();
     let kind: DocumentDefinition | undefined;
     try {
@@ -159,23 +164,20 @@ export async function applyThemeAction(packageId: string, doc: string, form: For
       if (githubBusy(e)) throw e;
       kind = undefined;
     }
-    if (!kind) back(packageId, "This course has no such kind of page.");
+    if (!kind) backToSettings(packageId, "This course has no such kind of page.", "page-themes");
     // A plain kind (contract draft 16, owner 2026-12-04) takes no theme: its pages are shown plain.
-    if (kind!.look === "plain") back(packageId, `${kind!.label} pages are shown plain; they take no theme.`);
-    if (kind!.look === "front") back(packageId, `${kind!.label} takes the website's theme; choose it for the kind the website follows.`);
+    if (kind!.look === "plain") backToSettings(packageId, `${kind!.label} pages are shown plain; they take no theme.`, "page-themes");
+    if (kind!.look === "front") backToSettings(packageId, `${kind!.label} takes the website's theme; choose it for the kind the website follows.`, "page-themes");
     const theme = String(form.get("theme") ?? "");
     const found = (await carrierThemes())[kind!.format].themes.find((t) => t.id === theme);
-    if (!found) back(packageId, "Choose one of the themes in the list.");
-    if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) back(packageId, "That can't be changed right now; try again.");
-    back(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, Course options says what changed.`);
-  });
+    if (!found) backToSettings(packageId, "Choose one of the themes in the list.", "page-themes");
+    if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) backToSettings(packageId, "That can't be changed right now; try again.", "page-themes");
+    backToSettings(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, this page says what changed.`, "page-themes");
+  }, "settings");
 }
 
-/** Back to the overview with Course options open at the Front page (its line says how the save went). */
-const backToFrontPage = (packageId: string, msg?: string) => {
-  revalidatePath(`/workspace/${packageId}/course`);
-  return redirect(`/workspace/${packageId}/course?o=1${msg ? `&m=${encodeURIComponent(msg)}` : ""}#front-page`);
-};
+/** Back to Settings at the Front page (its line says how the save went). */
+const backToFrontPage = (packageId: string, msg?: string) => backToSettings(packageId, msg, "front-page");
 
 /**
  * Save the website's front page (owner 2026-11-28; owner or deputy): the template and the blocks as chosen in
@@ -214,9 +216,9 @@ export async function frontPagePreviewAction(packageId: string): Promise<FrontPa
 export async function saveCourseDetailsAction(packageId: string, form: FormData): Promise<void> {
   return withGithub(packageId, async () => {
     const { user, role } = await member(packageId);
-    if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's details.");
+    if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's details.", "course-details");
     const c = await courseRepo(packageId);
-    if (!c) back(packageId, "That can't be saved right now; try again.");
+    if (!c) backToSettings(packageId, "That can't be saved right now; try again.", "course-details");
     let def: SiteType | undefined;
     try {
       def = siteTypeOf(JSON.parse((await c!.repo.readFile(await c!.repo.head(), "alembic.json")) ?? "null") as { type?: unknown }).definition;
@@ -224,7 +226,7 @@ export async function saveCourseDetailsAction(packageId: string, form: FormData)
       if (githubBusy(e)) throw e;
       def = undefined;
     }
-    if (!def?.details?.length) back(packageId, "This course's type has no details to fill in.");
+    if (!def?.details?.length) backToSettings(packageId, "This course's type has no details to fill in.", "course-details");
     const given: Record<string, string> = {};
     const was: Record<string, string> = {};
     for (const d of def!.details!) {
@@ -234,20 +236,20 @@ export async function saveCourseDetailsAction(packageId: string, form: FormData)
       was[d.id] = typeof w === "string" ? w : "";
     }
     const r = checkCourseDetails(def, given, was);
-    if (!r.ok) back(packageId, `Nothing was saved. ${r.problems.map((p) => p.message).join(" ")}`);
+    if (!r.ok) backToSettings(packageId, `Nothing was saved. ${r.problems.map((p) => p.message).join(" ")}`, "course-details");
     const changed = (r as { changed: Record<string, string> }).changed;
-    if (!Object.keys(changed).length) back(packageId, "Nothing to save: the details are as they were.");
-    if (!(await queueCourseOp(packageId, user.id, { op: "setCourseDetails", details: changed }, "details"))) back(packageId, "That can't be saved right now; try again.");
-    back(packageId, `Saving the course details. ${DETAILS_AFTER_PUBLISH}`);
-  });
+    if (!Object.keys(changed).length) backToSettings(packageId, "Nothing to save: the details are as they were.", "course-details");
+    if (!(await queueCourseOp(packageId, user.id, { op: "setCourseDetails", details: changed }, "details"))) backToSettings(packageId, "That can't be saved right now; try again.", "course-details");
+    backToSettings(packageId, `Saving the course details. ${DETAILS_AFTER_PUBLISH}`, "course-details");
+  }, "settings");
 }
 
 /** The course-website add-on on or off (owner or deputy; course-website-addon §4). */
 export async function setCourseWebsiteAction(packageId: string, on: boolean): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course's options.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setAddon", addon: "course-website", on }, "addon"))) back(packageId, "That can't be changed right now; try again.");
-  back(packageId, on ? "The course website is being set up: a home page and this semester's folder appear in a few seconds." : "The course website is off; its pages stay in the course but aren't published.");
+  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setAddon", addon: "course-website", on }, "addon"))) backToSettings(packageId, "That can't be changed right now; try again.");
+  backToSettings(packageId, on ? "The course website is being set up: a home page and this semester's folder appear in a few seconds." : "The course website is off; its pages stay in the course but aren't published.");
 }
 
 /** Add a term, optionally from the current term's pages (owner or deputy; course-website-addon §2). */
@@ -276,30 +278,31 @@ export async function setCurrentTermAction(packageId: string, form: FormData): P
  * name. It starts as a draft; never over a file that is there. Anyone who may edit the course (the write path re-checks).
  */
 export async function startTermPageAction(packageId: string, where: "term" | "past-exams" | "exams", starter: string | null, form: FormData | null): Promise<void> {
+  const backHere = (msg: string) => (where === "exams" ? back(packageId, msg, "private/exams") : backToSemester(packageId, msg));
   return withGithub(packageId, async () => {
     const { user } = await member(packageId);
     const sql = directDb();
     const c = await courseRepo(packageId);
-    if (!sql || !c) backToSemester(packageId, "That can't be done right now.");
+    if (!sql || !c) backHere("That can't be done right now.");
     const head = await c!.repo.head();
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c!.repo.readFile(head, "alembic.json")) ?? "null"));
     const term = m.terms?.find((t) => t.slug === m.currentTerm);
-    if (where !== "exams" && !term) backToSemester(packageId, "Add a term first.");
+    if (where !== "exams" && !term) backHere("Add a term first.");
     // The course website add-on's starters (its row in the add-on registry).
     const rec = starter ? addonDef(COURSE_WEBSITE)?.starters.find((s) => s.id === starter) : undefined;
     const name = rec ? rec.file : `${termSlug(String(form?.get("name") ?? "")) || "page"}.md`;
     const label = rec ? rec.label : String(form?.get("name") ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || "Page";
     const folder = where === "term" ? termFolder(term!.slug) : where === "past-exams" ? `${termFolder(term!.slug)}${PAST_EXAMS_FOLDER}/` : `${EXAMS_FOLDER}/`;
     const path = `${folder}${name}`;
-    if ((await c!.repo.readFile(head, path)) !== null) backToSemester(packageId, `${label} is already there.`);
+    if ((await c!.repo.readFile(head, path)) !== null) backHere(`${label} is already there.`);
     const text = termPageStarter(label, where === "term" ? term!.title : where === "past-exams" ? `${term!.title} · Past exams` : "Exams", newDocId(), rec?.body ?? "");
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files: [{ path, baseVersion: null, text }], fromOpenEditor: false });
     } catch (e) {
-      backToSemester(packageId, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
+      backHere(e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.");
     }
-    backToSemester(packageId, `${label} is being started; it appears here in a few seconds.`);
-  });
+    backHere(`${label} is being started; it appears here in a few seconds.`);
+  }, where === "exams" ? "private/exams" : "semester");
 }
 
 /* -------------------------------------------------------------------------- *

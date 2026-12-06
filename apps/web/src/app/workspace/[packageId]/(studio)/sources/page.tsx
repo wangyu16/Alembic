@@ -24,7 +24,7 @@ export default async function SourcesPage({ params }: { params: Promise<{ packag
   if (!role) redirect("/workspace");
   const { data: rows } = await supabase.from("sources").select(MEMBER_COLUMNS).eq("package_id", packageId).eq("uploader_id", user.id).is("removed_at", null).order("created_at", { ascending: true });
   const mine = ((rows ?? []) as unknown as Array<Omit<SourceRow, "storage_key" | "package_id" | "sha256">>).map(viewOf);
-  const files = `/workspace/${packageId}/course#private`;
+  const files = `/workspace/${packageId}/s/private/files`;
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
       <h1 className="page-title">Sources moved to Private → Files</h1>

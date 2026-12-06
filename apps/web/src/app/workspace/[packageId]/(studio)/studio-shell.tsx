@@ -7,14 +7,16 @@ import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, BookOpen, ChevronRight, FileText, Lock, Maximize2, Minimize2, MoreHorizontal, PanelLeft, Pin, PinOff, Search, Sparkles, X } from "lucide-react";
+import { Bell, BookOpen, ChevronRight, FileText, Maximize2, Minimize2, MoreHorizontal, PanelLeft, Search, Sparkles } from "lucide-react";
 import { relatedDocs } from "@/lib/related-docs";
 import { GotoPalette, loadGotoIndex, recentKey, rememberRecent } from "./goto-palette";
 import { StudioPanel } from "./studio-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { docHref } from "@/lib/studio";
 import { closePopovers, usePopoverMenus } from "@/lib/popover-menus";
-import type { OutlineItem, StudioOutline } from "@/lib/studio-outline";
+import type { StudioOutline } from "@/lib/studio-outline";
+import { sectionHref, sectionLabel } from "@/lib/course-sections";
+import { CoursePanel } from "./course-panel";
 import { SignOutButton, SignOutForm } from "@/components/sign-out-form";
 import { InstallAppButton } from "@/components/app-install";
 import { OfflineKeeping, OfflineMenuSection, useOnline } from "./offline-line";
@@ -53,7 +55,8 @@ export function StudioShell(p: {
   }, [pathname, from]);
   const here = useMemo(() => (docPath && p.outline ? locate(p.outline, docPath) : null), [docPath, p.outline]);
   const onPanelPath = /\/(assistant|needs-you|beside)$/.test(pathname);
-  const section = from && onPanelPath ? undefined : at && onPanelPath ? SECTION_LABEL[at] : SECTION_LABEL[/^\/workspace\/[^/]+\/([^/]+)/.exec(pathname)?.[1] ?? ""];
+  const labelOf = (seg: string) => (seg.startsWith("s/") ? sectionLabel(seg.slice(2), p.outline?.unitsLabel, (slug) => p.outline?.units.find((u) => u.slug === slug)?.title) : SECTION_LABEL[seg]);
+  const section = from && onPanelPath ? undefined : at && onPanelPath ? labelOf(at) : labelOf(/^\/workspace\/[^/]+\/((?:s\/.+)|[^/]+)$/.exec(pathname)?.[1] ?? /^\/workspace\/[^/]+\/([^/]+)/.exec(pathname)?.[1] ?? "");
 
   // A new page closes the sliding outline; Esc closes it too (not while typing: the editor keeps Esc).
   useEffect(() => { setOpen(false); }, [pathname]);
@@ -102,7 +105,7 @@ export function StudioShell(p: {
   // ⌘J (Ctrl+J elsewhere): the assistant beside the page, and away again.
   const router = useRouter();
   const panelOpen = /\/(assistant|needs-you|beside)$/.test(pathname) && Boolean(from || at);
-  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history|assets|sources)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
+  const here_ = /^\/workspace\/[^/]+\/(course|publish|people|history|assets|sources|s\/[^?#]+)$/.exec(pathname)?.[1] ?? (at && /\/(assistant|needs-you)$/.test(pathname) ? at : null);
   const withFrom = (seg: string) => `${base}/${seg}${docPath ? `?from=${encodeURIComponent(docPath)}` : here_ ? `?at=${here_}` : ""}`;
   useEffect(() => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -195,8 +198,8 @@ export function StudioShell(p: {
   useEffect(() => { if (docPath && !inHistory) rememberRecent(p.packageId, docPath); }, [docPath, inHistory, p.packageId]);
 
   const outline = (
-    <OutlinePanel
-      ref={panel} outline={p.outline} base={base} current={docPath} pinned={pinned}
+    <CoursePanel
+      ref={panel} outline={p.outline} packageId={p.packageId} title={p.title} pathname={pathname} current={docPath} pinned={pinned}
       onPin={() => pin(!pinned)} onClose={() => (pinned ? pin(false) : setOpen(false))} onGoto={openGoto}
     />
   );
@@ -212,11 +215,11 @@ export function StudioShell(p: {
         {/* A phone has no room for the rail (blind read 2026-11-15): its outline button leads the bar instead. */}
         <button
           type="button" className="rounded-md p-2 text-muted hover:bg-elevated hover:text-ink aria-pressed:text-accent sm:hidden"
-          aria-pressed={open || pinned} aria-controls="studio-outline" title="Course outline" data-testid="studio-outline-toggle-phone"
+          aria-pressed={open || pinned} aria-controls="studio-outline" title="Course list" data-testid="studio-outline-toggle-phone"
           ref={phoneToggleRef} onClick={() => { if (pinned) { pin(false); setOpen(false); } else setOpen((v) => !v); }}
         >
           <PanelLeft aria-hidden className="size-[18px]" />
-          <span className="sr-only">Course outline</span>
+          <span className="sr-only">Course list</span>
         </button>
         <Link href="/workspace" className="hidden shrink-0 items-center rounded-md p-1 hover:bg-elevated sm:flex" title="All your courses">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -227,7 +230,7 @@ export function StudioShell(p: {
           <Link href={`${base}/course`} prefetch={false} className={`${here ? "hidden xl:block" : section ? "hidden sm:block" : ""} min-w-[4rem] truncate py-0.5 font-serif text-[15px] leading-5 text-ink hover:text-accent`} title={p.title}>{p.title}</Link>
           {here ? (
             <>
-              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 xl:block" /><a href={`${base}/course`} className="hidden min-w-[3rem] truncate py-0.5 leading-5 hover:text-accent md:inline-block" title={here.unit}>{here.unit}</a></> : null}
+              {here.unit ? <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 xl:block" /><a href={here.slug ? sectionHref(p.packageId, "chapters", here.slug) : `${base}/course`} className="hidden min-w-[3rem] truncate py-0.5 leading-5 hover:text-accent md:inline-block" title={here.unit}>{here.unit}</a></> : null}
               <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "xl:block"}`} />
               {inHistory ? (
                 <><a href={docHref(p.packageId, docPath!)} className="hidden truncate py-0.5 leading-5 hover:text-accent sm:inline-block">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
@@ -288,17 +291,17 @@ export function StudioShell(p: {
         <nav aria-label="Course" className="hidden w-11 shrink-0 flex-col items-center gap-1 border-r border-edge bg-surface py-2 sm:flex">
           <button
             type="button" className="rounded-md p-2 text-muted hover:bg-elevated hover:text-ink aria-pressed:text-accent"
-            aria-pressed={open || pinned} aria-controls="studio-outline" title="Course outline" data-testid="studio-outline-toggle"
+            aria-pressed={open || pinned} aria-controls="studio-outline" title="Course list" data-testid="studio-outline-toggle"
             ref={toggleRef} onClick={() => { if (pinned) { pin(false); setOpen(false); } else setOpen((v) => !v); }}
           >
             <PanelLeft aria-hidden className="size-[18px]" />
-            <span className="sr-only">Course outline</span>
+            <span className="sr-only">Course list</span>
           </button>
         </nav>
         {pinned ? <div className="absolute inset-y-0 left-0 z-30 w-72 max-w-[calc(100vw-1rem)] shrink-0 border-r border-edge bg-surface sm:static sm:max-w-none">{outline}</div> : null}
         {open && !pinned ? (
           <>
-            <button type="button" aria-label="Close the outline" className="absolute inset-0 left-0 z-20 cursor-default bg-canvas/40 sm:left-11" onClick={closeOutline} />
+            <button type="button" aria-label="Close the course list" className="absolute inset-0 left-0 z-20 cursor-default bg-canvas/40 sm:left-11" onClick={closeOutline} />
             <div className="absolute inset-y-0 left-0 z-30 w-72 max-w-[calc(100vw-1rem)] sm:left-11 sm:max-w-[calc(100vw-3.5rem)] border-r border-edge bg-surface shadow-[4px_0_24px_-8px_rgb(0_0_0/0.35)] motion-safe:animate-[studio-slide_180ms_cubic-bezier(0.16,1,0.3,1)]">{outline}</div>
           </>
         ) : null}
@@ -314,119 +317,16 @@ export function StudioShell(p: {
   );
 }
 
+/** The bar's name for a page that isn't a document (the course home has none: the course's name says it). */
 const SECTION_LABEL: Record<string, string> = {
-  course: "Overview", publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Assets", sources: "Sources",
+  publish: "Publish", "needs-you": "Needs you", history: "History", people: "People", assistant: "Assistant", assets: "Pictures & media", sources: "Sources",
   sharing: "Course sharing", suggestions: "Suggestions received",
 };
 
-function locate(o: StudioOutline, path: string): { unit: string | null; label: string } | null {
-  for (const u of o.units) { const i = u.items.find((x) => x.path === path); if (i) return { unit: u.title, label: i.label }; }
+function locate(o: StudioOutline, path: string): { unit: string | null; slug?: string; label: string } | null {
+  for (const u of o.units) { const i = u.items.find((x) => x.path === path); if (i) return { unit: u.title, slug: u.slug, label: i.label }; }
   for (const i of [...o.course, ...(o.semester?.items ?? []), ...o.private]) if (i.path === path) return { unit: null, label: i.label };
   return { unit: null, label: path.split("/").pop() ?? path };
-}
-
-const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onGoto }: {
-  ref: React.Ref<HTMLElement>; outline: StudioOutline | null; base: string; current: string | null; pinned: boolean; onPin: () => void; onClose: () => void; onGoto: () => void;
-}) => {
-  const unitOf = current && outline ? outline.units.find((u) => u.items.some((i) => i.path === current))?.slug ?? null : null;
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(unitOf ? [unitOf] : []));
-  useEffect(() => { if (unitOf) setExpanded((s) => new Set(s).add(unitOf)); }, [unitOf]);
-  const toggle = (slug: string) => setExpanded((s) => { const n = new Set(s); if (n.has(slug)) n.delete(slug); else n.add(slug); return n; });
-  return (
-    <section ref={ref} id="studio-outline" aria-label="Course outline" className="flex h-full flex-col" data-testid="studio-outline">
-      <div className="flex items-center gap-1 border-b border-edge-soft px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted">
-        <span className="flex-1">Outline</span>
-        <button type="button" onClick={onGoto} className="rounded p-1 hover:bg-elevated hover:text-ink" title="Go to a page or a section (⌘K)">
-          <Search aria-hidden className="size-3.5" /><span className="sr-only">Go to…</span>
-        </button>
-        <button type="button" onClick={onPin} className="rounded p-1 hover:bg-elevated hover:text-ink" title={pinned ? "Unpin the outline" : "Keep the outline open beside the page"}>
-          {pinned ? <PinOff aria-hidden className="size-3.5" /> : <Pin aria-hidden className="size-3.5" />}
-          <span className="sr-only">{pinned ? "Unpin" : "Pin"}</span>
-        </button>
-        <button type="button" onClick={onClose} className="rounded p-1 hover:bg-elevated hover:text-ink" title="Close">
-          <X aria-hidden className="size-3.5" /><span className="sr-only">Close</span>
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-16 text-sm sm:pb-2">
-        {!outline ? (
-          <p className="px-2 py-3 text-muted">The outline can't be read right now. Your page is still here; try again in a minute.</p>
-        ) : (
-          <>
-            <Group label="Course">{outline.course.map((i) => <Item key={i.path} i={i} base={base} current={current} />)}</Group>
-            <Group label={outline.unitsLabel}>
-              {outline.units.map((u, k) => (
-                <div key={u.slug}>
-                  <button
-                    type="button" onClick={() => toggle(u.slug)} aria-expanded={expanded.has(u.slug)}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-ink hover:bg-elevated"
-                  >
-                    <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-muted transition-transform ${expanded.has(u.slug) ? "rotate-90" : ""}`} />
-                    <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted">{k + 1}</span>
-                    <span className="min-w-0 flex-1 truncate">{u.title}</span>
-                    <UnitProgress items={u.items} />
-                  </button>
-                  {expanded.has(u.slug) ? <div className="ml-6 border-l border-edge-soft pl-1">{u.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />)}</div> : null}
-                </div>
-              ))}
-            </Group>
-            {/* Always the five places (brief §4); an empty one says how it fills. */}
-            <Group label={outline.semester?.title ? `This semester · ${outline.semester.title}` : "This semester"}>
-              {!outline.semester ? <p className="px-2 py-1 text-muted">Pages for one semester (syllabus, schedule, exams) go here when semester pages are on: turn them on in the <Link prefetch={false} href={`${base}/course`} className="underline">course options</Link>.</p>
-                : outline.semester.items.length ? outline.semester.items.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet.</p>}
-            </Group>
-            <Group label="Assets">
-              <Link prefetch={false} href={`${base}/assets`} className="flex items-center gap-2 rounded-md px-2 py-1 text-ink hover:bg-elevated" data-testid="outline-assets">
-                <span aria-hidden className="size-1.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{outline.assets === 1 ? "1 asset" : `${outline.assets} assets`}</span>
-                <span className="text-xs text-faint">pictures and files</span>
-              </Link>
-            </Group>
-            <Group label="Private">
-              <p className="px-2 pb-1 text-[11px] text-muted" data-testid="outline-only-private">Only Private is private; everything else is public.</p>
-              {outline.private.length ? outline.private.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet. Instructor-only pages (answer keys, notes) go here and are never published.</p>}
-            </Group>
-          </>
-        )}
-      </div>
-    </section>
-  );
-};
-
-function Group({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <h2 className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</h2>
-      {children}
-    </div>
-  );
-}
-
-function Item({ i, base, current }: { i: OutlineItem; base: string; current: string | null }) {
-  const here = i.path === current;
-  const href = docHref(base.split("/").pop()!, i.path);
-  return (
-    // A plain link, not a client-side one: each document page loads with its own script policy (its nonce), which a
-    // client-side move from another page would not carry.
-    <a
-      href={href} aria-current={here ? "page" : undefined}
-      className={`flex items-center gap-2 rounded-md px-2 py-1 ${here ? "bg-[var(--accent-soft)] text-accent" : "text-ink hover:bg-elevated"}`}
-    >
-      <StateDot state={i.state} />
-      <span className="min-w-0 flex-1 truncate">{i.label}</span>
-      {i.private ? <Lock aria-label="private" className="size-3 shrink-0 text-muted" /> : null}
-    </a>
-  );
-}
-
-function StateDot({ state }: { state: OutlineItem["state"] }) {
-  if (!state) return <span aria-hidden className="size-1.5 shrink-0" />;
-  const label = state === "completed" ? "completed" : state === "withdrawn" ? "taken off the website" : "draft";
-  return (
-    <span
-      title={label} aria-label={label}
-      className={`size-1.5 shrink-0 rounded-full ${state === "completed" ? "bg-ok" : state === "withdrawn" ? "bg-warn" : "border border-muted"}`}
-    />
-  );
 }
 
 function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, online, onPanel }: {
@@ -437,7 +337,7 @@ function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, on
   const page = docPath ?? lastPage;
   const on = (k: "course" | "page" | "assistant" | "needs-you") =>
     k === "assistant" ? panelOpen && pathname.endsWith("/assistant") : k === "needs-you" ? panelOpen && pathname.endsWith("/needs-you")
-    : k === "course" ? pathname.endsWith("/course") && !panelOpen : Boolean(docPath) && !panelOpen;
+    : k === "course" ? (pathname.endsWith("/course") || /\/workspace\/[^/]+\/s\//.test(pathname)) && !panelOpen : Boolean(docPath) && !panelOpen;
   const cls = (k: Parameters<typeof on>[0]) => `flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px] ${on(k) ? "text-accent" : "text-muted"}`;
   return (
     <nav aria-label="Course tabs" className="fixed inset-x-0 bottom-0 z-50 flex border-t border-edge bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden" data-testid="phone-tabs">
@@ -453,20 +353,6 @@ function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, on
   );
 }
 
-/**
- * A unit's progress in the outline: its website pages completed ("2/3"; all done in green), the same count as the
- * course overview's chapter cards (G9 blind run: the outline said 0/5 where the overview said 0 of 3). Planning pages,
- * kept off the website, aren't counted; the tooltip says so.
- */
-function UnitProgress({ items }: { items: OutlineItem[] }) {
-  const pages = items.filter((i) => i.state !== null && !i.planning);
-  if (!pages.length) return null;
-  const done = pages.filter((i) => i.state === "completed").length;
-  const planning = items.filter((i) => i.state !== null && i.planning).length;
-  const said = `${done} of ${pages.length} website page${pages.length === 1 ? "" : "s"} completed${planning ? ` (${planning} planning page${planning === 1 ? "" : "s"} not counted)` : ""}`;
-  return <span className={`shrink-0 text-[11px] tabular-nums ${done === pages.length ? "text-ok" : "text-faint"}`} title={said}><span aria-hidden>{done}/{pages.length}</span><span className="sr-only">{said}</span></span>;
-}
-
 function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, phoneExtras }: { base: string; packageId: string; online: boolean; hasPrivate: boolean; handle: string | null; theme: "light" | "dark"; onGoto: () => void; phoneExtras?: React.ReactNode }) {
   const off = (label: string) => <span className="flex justify-between rounded-md px-2 py-1.5 text-muted" aria-disabled="true">{label}<span className="text-xs">offline</span></span>;
   return (
@@ -480,9 +366,10 @@ function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, 
           {phoneExtras}
           {online ? <MenuLink href={`${base}/publish`}>Publish…</MenuLink> : off("Publish…")}
         </span>
-        <MenuLink href={`${base}/course`}>Course overview</MenuLink>
-        {online ? <MenuLink href={`${base}/sharing`}>Course sharing</MenuLink> : off("Course sharing")}
+        <MenuLink href={`${base}/course`}>Course home</MenuLink>
         {online ? <MenuLink href={`${base}/people`}>People</MenuLink> : off("People")}
+        {online ? <MenuLink href={`${base}/sharing`}>Course sharing</MenuLink> : off("Course sharing")}
+        {online ? <MenuLink href={`${base}/s/history`}>History &amp; snapshots</MenuLink> : off("History & snapshots")}
         <div className="my-1 border-t border-edge-soft" />
         <MenuLink href="/workspace">All your courses</MenuLink>
         <MenuLink href="/portal">Discover</MenuLink>
