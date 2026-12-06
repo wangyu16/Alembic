@@ -104,3 +104,33 @@ describe("[WT-4] the website build gives orz-site the website's theme (contract 
     expect((siteConfig(null, "Chem", v4, { front: { credit: { text: "Made with Alembic", href: "https://alembic.orz.how", logo: "orz" } } }).index as Record<string, unknown>).theme).toBeNull();
   });
 });
+
+describe("public, not listed (contract draft 19: website:false documents are published but never listed)", () => {
+  // A public copy holding completed planning pages: the unit ones and the course map.
+  const p = ["index.md", "study-guide/gases.md", "concepts/gases.md", "assessment-support/gases.md", "practice/gases.md", "README.md", "concepts/course.md"];
+  const planning = ["concepts/gases.md", "assessment-support/gases.md", "concepts/course.md"];
+  it("the navigation and the front page never list them, even when the type lists every unit document by default", () => {
+    const nav = courseNav(m, p)!;
+    for (const x of planning) expect(nav.pages).not.toContain(x);
+    const text = courseIndexText(m, p);
+    for (const x of planning) expect(text).not.toContain(x);
+    // A definition with no unitLinks (every unit document by default) and a front link to a planning page (bypassing
+    // the schema's own refusal): still never listed.
+    const def = { ...base, website: { ...base.website, unitLinks: undefined, front: [{ show: "title" }, { show: "units" }, { show: "link", doc: "course-map" }] } } as unknown as typeof base;
+    const nav2 = courseNav(m, p, def)!;
+    for (const x of planning) expect(nav2.pages).not.toContain(x);
+    expect(nav2.pages).toContain("study-guide/gases.md");
+    const text2 = courseIndexText(m, p, null, def);
+    for (const x of planning) expect(text2).not.toContain(x);
+  });
+  it("the generated front page (siteInputFiles) keeps them as files (reachable by address) but lists none", async () => {
+    const { siteInputFiles } = await import("./orz-site-builder");
+    const enc = (t: string) => new TextEncoder().encode(t);
+    const files = new Map<string, Uint8Array>([["alembic.json", enc(JSON.stringify({ title: "Chem", units: [{ slug: "gases", title: "Gases" }] }))], ...p.filter((x) => x !== "index.md").map((x) => [x, enc(`# ${x}`)] as [string, Uint8Array])]);
+    const out = siteInputFiles(files);
+    for (const x of planning) expect(out.files.has(x)).toBe(true);
+    const index = new TextDecoder().decode(out.files.get("index.md")!);
+    for (const x of planning) expect(index).not.toContain(x);
+    for (const x of planning) expect(out.nav?.pages ?? []).not.toContain(x);
+  });
+});

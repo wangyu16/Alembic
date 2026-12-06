@@ -52,7 +52,7 @@ describe("the confirmation before a removal says what happens to the pages (CH.3
   it("[CH.3] how many pages, which are private, which are on the website and when they come off, what stays, how to bring it back", () => {
     const lines = removalLines({ pages, onWebsite: new Set(["study-guide/gases.md"]), privatePages: new Set(["concepts/gases.md"]), others: 2, pictures: 1, computer: null, only: false });
     expect(lines).toEqual([
-      "Its 3 pages are removed with it (1 of them is a planning page, kept private).",
+      "Its 3 pages are removed with it (1 of them is a planning page, public but not listed).",
       "1 of them is on the website now. The website keeps it until your next Publish, which takes it off.",
       "2 other pages in its own folders stay in the course, listed under Course-wide files.",
       "The 1 picture its pages use stays among the course’s assets.",

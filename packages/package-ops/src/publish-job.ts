@@ -19,7 +19,6 @@ import {
   type WorkingManifestV3,
   checkSvg,
   fileKind,
-  addonsAllowPublish,
   definitionOf,
   UnknownCourseType,
   type SiteType,
@@ -28,9 +27,10 @@ import {
   statusOf,
   svgProblems,
   isRecordsPath,
+  isOnWebsite,
 } from "@alembic/package-contract";
 import type { CleanText } from "./raw-html";
-import { assembleByFile, unitKey, unitOf, type Finding, type TreeFile, type Unit } from "./publisher";
+import { assembleByFile, privateLinkTargets, publishCandidate, unitOf, type Finding, type TreeFile } from "./publisher";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -119,6 +119,8 @@ export interface PublishStore {
   markStopped?(runId: string, reason: string): Promise<void>;
   /** The run is recorded committed AS this exact commit (its own, even if it wasn't acknowledged; an amended copy isn't). */
   isCommitted?(packageId: string, runId: string, publicSha: string): Promise<boolean>;
+  /** The results of the latest committed run (a removal-only Publish carries its front page forward). */
+  lastCommittedResults?(packageId: string): Promise<unknown>;
 }
 
 /** One public file: always identified by its git blob id in the public repo (G3 H2). */
@@ -155,10 +157,28 @@ export interface PublishInput {
   generated?: Readonly<Record<string, string>>;
   /** Whether this run still holds its request (re-checked before each commit attempt; review r2 L-B). */
   stillHeld?: () => Promise<boolean>;
+  /** First-time files the person held back in the Publish dialog (course-map-v3 V5); a file public now is never affected. */
+  hold?: readonly string[];
+  /**
+   * The first-time files the Publish dialog showed. With `visibility: 2`, a first-time file not among them is held too
+   * (it became publishable after the dialog was drawn): nothing becomes public without the person seeing it.
+   */
+  shown?: readonly string[];
+  /**
+   * The request came from the Publish dialog under the visibility rule (course-map-v3 §1, §6.1): planning pages
+   * (`website: false`) publish when completed, and the committed run records `visibility: 2`. Without it (an older
+   * client, a script), first-time planning pages are held: the rule before draft 19.
+   */
+  visibility?: 2;
+  /**
+   * A removal-only Publish (V5 "take it off now"): deletes only these paths from the public copy, and only those public
+   * now; adds and changes nothing; never records `visibility: 2`. Owner or deputy only.
+   */
+  removeOnly?: readonly string[];
 }
 
 export type PublishOutcome =
-  | { status: "committed"; runId: string; publicSha: string; published: string[]; kept: string[]; unchanged?: true; leftOut?: string[]; htmlAsText?: string[]; broughtIn?: string[] }
+  | { status: "committed"; runId: string; publicSha: string; published: string[]; kept: string[]; unchanged?: true; leftOut?: string[]; htmlAsText?: string[]; broughtIn?: string[]; held?: string[]; linksPrivate?: string[]; removed?: string[] }
   | { status: "stopped"; reason: string; drift?: string[] };
 
 const TRAILER = "Alembic-Publish-Run";
@@ -228,6 +248,7 @@ const generatedOrSecret = (p: string) =>
  * -------------------------------------------------------------------------- */
 
 export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSide, store: PublishStore, _checks: UnitCheck[] = []): Promise<PublishOutcome> {
+  if (i.removeOnly) return runRemoval(i, w, pub, store);
   // 1. Authorise (P.8, Q.9). "First" = no Publish has ever been committed, even if the repo exists (G3 r2 M3).
   const firstPublish = (await pub.head()) === null || !(await store.anyCommittedRun(i.packageId));
   if (!can(i.role, firstPublish ? "publish.first" : "publish.later")) {
@@ -324,30 +345,40 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   // HTML that can't be cleaned is left out (named in the result as a plain fact); the rest is published.
   const leftOut = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000" && isProjectable(e.path) && fileKind(e.path) === null).map((e) => e.path);
   const htmlAsText: string[] = [];
-  // Placed files only: a chapter file whose chapter isn't listed is unplaced (kept in the course, not published).
-  const placed = (u: Unit) => u.kind !== "none" && u.kind !== "orphan" && !(u.kind === "chapter" && !chapters.has(u.slug));
-  // The add-ons' rules (the registry): the course website's home page and term files go out only while it is on, term
-  // files only for the current term (course-website-addon §2, K1.30).
-  const toRead = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000" && fileKind(e.path) !== null)
-    .map((e) => ({ e, u: unitOf(e.path, chapters, everPublished, def) }))
-    .filter(({ e, u }) => placed(u) && addonsAllowPublish(e.path, manifest));
+  // Placed files only (a chapter file whose chapter isn't listed is unplaced: kept in the course, not published), and the
+  // add-ons' rules (the course website's files only while it is on, term files only for the current term; K1.30): the
+  // same test the Publish page uses (`publishCandidate`).
+  const toRead = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000")
+    .map((e) => ({ e, unit: publishCandidate(e.path, manifest, chapters, everPublished, def) }))
+    .filter((x): x is { e: TreeEntry; unit: string } => x.unit !== null);
+  // Held back in this Publish (V5): what the person unticked; with the dialog, anything first-time it didn't show;
+  // without it, first-time planning pages (the rule before draft 19). Only a first-time file can be held (fileFate).
+  const held = new Set((i.hold ?? []).filter((p) => typeof p === "string"));
+  const shown = i.shown ? new Set(i.shown) : null;
+  for (const { e } of toRead) {
+    if (i.visibility === 2 ? shown !== null && !shown.has(e.path) : !isOnWebsite(e.path, def)) held.add(e.path);
+  }
+  const linksPrivate = new Set<string>();
   // Only what goes out as it is now is read and checked: completed pages and other public files. A draft or
   // withdrawn file's current text never reaches the website (its last published version, or nothing, does).
   const goesOut = (path: string) => { const st = statusOf(manifest.status, path); return isPage(path) ? st === "completed" : st !== "withdrawn"; };
   const working = new Map<string, TreeFile & { unit: string }>();
-  for (const { e, u } of toRead) if (!goesOut(e.path)) working.set(e.path, { blobSha: e.blobSha, unit: unitKey(u), sourceBlob: e.blobSha });
+  for (const { e, unit } of toRead) if (!goesOut(e.path)) working.set(e.path, { blobSha: e.blobSha, unit, sourceBlob: e.blobSha });
   const reading = toRead.filter(({ e }) => goesOut(e.path));
   const contents = await mapLimit(reading, READ_CONCURRENCY, ({ e }) => w.readFile(W, e.path));
   // A completed page that can't be made safe keeps its last published version (as a draft does), rather than vanishing.
   const fallback = new Set<string>();
-  for (const [k, { e, u }] of reading.entries()) {
+  for (const [k, { e, unit }] of reading.entries()) {
     const content = contents[k]!;
     if (content === null) return { status: "stopped", reason: `Couldn't read ${e.path}` };
     let text = "text" in content ? content.text : null;
+    // A page that links to a path under private/ isn't published as it is now (V6: path detection only; no private
+    // name or path is ever published). Read from the text as written, before any cleaning.
+    if (isPage(e.path) && privateLinkTargets(e.path, "text" in content ? content.text : content.decoded).length) linksPrivate.add(e.path);
     // Raw HTML in a Markdown text: the clean copy, read with the renderer's own parser (round 5 H1).
     if (text !== null && i.cleanMarkdown && /\.md$/i.test(e.path)) {
       const r = i.cleanMarkdown(e.path, text);
-      if (!r.ok) { leftOut.push(e.path); if (isPage(e.path)) { fallback.add(e.path); working.set(e.path, { blobSha: e.blobSha, unit: unitKey(u), sourceBlob: e.blobSha }); } continue; }
+      if (!r.ok) { leftOut.push(e.path); if (isPage(e.path)) { fallback.add(e.path); working.set(e.path, { blobSha: e.blobSha, unit, sourceBlob: e.blobSha }); } continue; }
       if (r.escaped) htmlAsText.push(e.path);
       text = r.text;
     }
@@ -358,7 +389,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
       if (r.problems.length || r.svg === null) { leftOut.push(e.path); continue; }
       text = r.svg;
     }
-    working.set(e.path, text === null ? { blobSha: e.blobSha, unit: unitKey(u), sourceBlob: e.blobSha } : { text, blobSha: await gitBlobSha(text), unit: unitKey(u), sourceBlob: e.blobSha });
+    working.set(e.path, text === null ? { blobSha: e.blobSha, unit, sourceBlob: e.blobSha } : { text, blobSha: await gitBlobSha(text), unit, sourceBlob: e.blobSha });
   }
 
   // 7. What was published before (minus anything the site can't serve safely: audit r4 MEDIUM-A).
@@ -391,7 +422,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   }
 
   // 8. Assemble: the person's statuses decide; nothing about content is checked (SITE-TYPE-CONTRACT §7).
-  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, status, manifest, generated });
+  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, status, manifest, generated, held, linksPrivate });
 
   // Records: every file carries its public blob id; a file with neither text nor blob is an error (G3 H2).
   const records: PublishedRecord[] = [];
@@ -421,7 +452,16 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   // run, so the website build uses it and the next Publish page can tell when only it changed. null: the simple list.
   const frontPage = manifest.options?.frontPage ?? null;
 
-  const extras = { ...(leftOut.length ? { leftOut } : {}), ...(htmlAsText.length ? { htmlAsText } : {}), ...(i.broughtIn?.length ? { broughtIn: i.broughtIn } : {}) };
+  const extras = {
+    ...(leftOut.length ? { leftOut } : {}), ...(htmlAsText.length ? { htmlAsText } : {}), ...(i.broughtIn?.length ? { broughtIn: i.broughtIn } : {}),
+    ...(assembled.held.length ? { held: assembled.held } : {}), ...(assembled.linksPrivate.length ? { linksPrivate: assembled.linksPrivate } : {}),
+  };
+  // Recorded with the committed run (never stored elsewhere): what was held back and why, and, for a Publish made from
+  // the dialog, that the course is now under the visibility rule (course-map-v3 §6.1: `visibility: 2`).
+  const ruled = {
+    ...(assembled.held.length ? { held: assembled.held } : {}), ...(assembled.linksPrivate.length ? { linksPrivate: assembled.linksPrivate } : {}),
+    ...(i.visibility === 2 ? { visibility: 2 } : {}),
+  };
 
   // 10. Record pending, then one commit to the public repo (CAS on P, retried).
   // Every exit after the pending record either marks the run committed or stopped (G3 r3 L-c).
@@ -442,7 +482,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     if (attempt === 0 && deletions.length === 0 && (await sameAsTree(current.entries, files))) {
       await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: i.choices ?? {}, intendedFiles: records, publicManifest });
       pendingInserted = true;
-      await store.markCommitted(i.runId, P, records, { unchanged: true, kept: assembled.kept, frontPage });
+      await store.markCommitted(i.runId, P, records, { unchanged: true, kept: assembled.kept, frontPage, ...ruled });
       finished = true;
       await store.acknowledge(i.packageId, P);
       return { status: "committed", runId: i.runId, publicSha: P, published: [...assembled.publishedChapters], kept: assembled.kept, unchanged: true, ...extras };
@@ -454,7 +494,7 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     try {
       const publicSha = await pub.commit({ expectedHead: P, message: `Publish\n\n${TRAILER}: ${i.runId}`, files: [...files, ...deletions] });
       // 11. Record committed immediately (before any site build).
-      await store.markCommitted(i.runId, publicSha, records, { kept: assembled.kept, frontPage });
+      await store.markCommitted(i.runId, publicSha, records, { kept: assembled.kept, frontPage, ...ruled });
       finished = true;
       await store.acknowledge(i.packageId, publicSha);
       return { status: "committed", runId: i.runId, publicSha, published: [...assembled.publishedChapters], kept: assembled.kept, ...extras };
@@ -477,6 +517,66 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     // A commit that landed but wasn't recorded (crash) is completed by the next run from its trailer;
     // anything else that ends here after the pending record is marked stopped.
     if (pendingInserted && !finished) {
+      const landed = (await pub.recentCommits(1).catch(() => []))[0]?.message.includes(`${TRAILER}: ${i.runId}`);
+      if (!landed) await store.markStopped?.(i.runId, "stopped before the public commit").catch(() => undefined);
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- *
+ * Removal-only Publish (course-map-v3 V5 "Take it off the website now")
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Deletes only the named paths from the public copy, and only those public now (recorded and in the public tree);
+ * adds and changes nothing (the public manifest, the front page and every other file stay as the last Publish left
+ * them); never records `visibility: 2`. Owner or deputy only. A public copy changed on GitHub since the last Publish
+ * stops it: a full Publish brings those changes in (and takes the page off too).
+ */
+async function runRemoval(i: PublishInput, w: WorkingSide, pub: PublicSide, store: PublishStore): Promise<PublishOutcome> {
+  if (!can(i.role, "publish.later")) return { status: "stopped", reason: "Only the owner or deputy takes pages off the website" };
+  const P = await pub.head();
+  if (P === null || !(await store.anyCommittedRun(i.packageId))) return { status: "stopped", reason: "Nothing of this course is published yet" };
+  if ((await store.acknowledged(i.packageId)) !== P) {
+    return { status: "stopped", reason: "The public copy was changed on GitHub since the last Publish; publish the course instead (it takes the page off too)" };
+  }
+  const current = await pub.listTree(P);
+  if (current.truncated) return { status: "stopped", reason: "The public copy is too large to update safely in one run" };
+  const inTree = new Set(current.entries.filter((e) => e.type !== "tree" && e.mode !== "040000").map((e) => e.path));
+  const previously = await store.publishedFiles(i.packageId);
+  const recorded = new Set(previously.map((f) => f.path));
+  const named = new Set((i.removeOnly ?? []).filter((p): p is string => typeof p === "string"));
+  // Only course files public now: never Publish's own files, the owner's .github/, or anything not recorded.
+  const remove = [...named].filter((p) => recorded.has(p) && inTree.has(p) && !isPublishGenerated(p) && !ownersFolder(p)).sort();
+  if (!remove.length) return { status: "stopped", reason: "Nothing named is in the public copy now" };
+  const gone = new Set(remove);
+  const remaining = previously.filter((f) => !gone.has(f.path));
+  // The public manifest as the last Publish committed it (Discover lists the course from it; unchanged here).
+  let publicManifest: unknown = null;
+  try { publicManifest = JSON.parse((await pub.readText(P, "alembic.json")) ?? "null"); } catch { publicManifest = null; }
+  const last = (await store.lastCommittedResults?.(i.packageId)) as { frontPage?: unknown } | null | undefined;
+  const frontPage = last && typeof last === "object" && "frontPage" in last ? last.frontPage ?? null : null;
+  const units = publicManifest && typeof publicManifest === "object" && Array.isArray((publicManifest as { units?: unknown }).units)
+    ? new Set(((publicManifest as { units: Array<{ slug?: unknown }> }).units).map((u) => u.slug).filter((x): x is string => typeof x === "string")) : new Set<string>();
+  const published = [...new Set(remaining.filter((f) => f.unit.startsWith("chapter:") && isPage(f.path)).map((f) => f.unit.slice(8)))].filter((s) => units.has(s));
+  const W = await w.head();
+  await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: { removeOnly: remove }, intendedFiles: remaining, publicManifest });
+  let finished = false;
+  try {
+    if (i.stillHeld && !(await i.stillHeld())) return { status: "stopped", reason: "This Publish was taken over by a newer run" };
+    let publicSha: string;
+    try {
+      publicSha = await pub.commit({ expectedHead: P, message: `Take off the website\n\n${TRAILER}: ${i.runId}`, files: remove.map((path) => ({ path, delete: true as const })) });
+    } catch (e) {
+      if (e instanceof Error && e.name === "HeadMovedError") return { status: "stopped", reason: "The public copy changed on GitHub meanwhile; try again in a moment" };
+      throw e;
+    }
+    await store.markCommitted(i.runId, publicSha, remaining, { removeOnly: remove, kept: [], frontPage });
+    finished = true;
+    await store.acknowledge(i.packageId, publicSha);
+    return { status: "committed", runId: i.runId, publicSha, published, kept: [], removed: remove };
+  } finally {
+    if (!finished) {
       const landed = (await pub.recentCommits(1).catch(() => []))[0]?.message.includes(`${TRAILER}: ${i.runId}`);
       if (!landed) await store.markStopped?.(i.runId, "stopped before the public commit").catch(() => undefined);
     }

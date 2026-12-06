@@ -1,13 +1,13 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { can, isOpenLicenseId, fileKind, isOnWebsite, isPage, profileFor, statusOf, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
-import { frontPageChangedSincePublish, licenceLabelOf, unitOf } from "@alembic/package-ops";
+import { can, isOpenLicenseId, isPage, profileFor, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { firstTimeTicks, frontPageChangedSincePublish, licenceLabelOf, publishPlan, type PlannedFile } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { blobsAt, courseRepo, textAtCommit } from "@/lib/course-v3";
 import { LocalTime } from "@/lib/local-time";
-import { requestPublishAction, setStatusAction } from "./actions";
+import { requestPublishAction, requestRemovalAction, setStatusAction } from "./actions";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "./refresh-while";
 import { chaptersChangedSincePublish, detailsChangedSincePublish, allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
@@ -15,29 +15,38 @@ import { untouchedStarters } from "@/lib/untouched-starters";
 import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
+import { changedSinceBy, pagesLinkingPrivate, type ChangedBy } from "@/lib/publish-marks";
 
 export const dynamic = "force-dynamic";
 
 type Outcome =
-  | { status: "committed"; published: string[]; kept?: string[]; unchanged?: boolean; leftOut?: string[]; htmlAsText?: string[]; broughtIn?: string[] }
+  | { status: "committed"; published: string[]; kept?: string[]; unchanged?: boolean; leftOut?: string[]; htmlAsText?: string[]; broughtIn?: string[]; held?: string[]; linksPrivate?: string[]; removed?: string[] }
   | { status: "stopped" | "failed"; reason: string; drift?: string[] };
 
-/** What Publish does with one page (family SITE-TYPE-CONTRACT §7), in the person's words. */
-type Fate = "goes-up" | "live" | "waits" | "off" | "comes-off" | "kept";
+/**
+ * What Publish does with one page, in the person's words. The decision itself is package-ops' `publishPlan` (the same
+ * `fileFate` the Publish job applies), so this page can't disagree with the job (course-map-v3 step 1).
+ */
+type Fate = "goes-up" | "live" | "waits" | "off" | "comes-off" | "blocked";
 const FATE: Record<Fate, { label: string; tone: string }> = {
   "goes-up": { label: "goes up", tone: "badge-accent" },
   live: { label: "on the website", tone: "badge-ok" },
   waits: { label: "draft: the website keeps the published version", tone: "badge-warn" },
-  off: { label: "draft: not on the website", tone: "" },
+  off: { label: "draft: not published", tone: "" },
   "comes-off": { label: "comes off the website", tone: "badge-warn" },
-  // The course type keeps this kind of page off the website (a plan: not secret, just not published).
-  kept: { label: "planning: private, not for the website", tone: "" },
+  // V6: a page that links to something in Private can't be published until the link is removed.
+  blocked: { label: "links to a private page or file — remove the link to publish it", tone: "badge-warn" },
 };
-function fateOf(status: FileStatus, published: boolean, changed: boolean): Fate {
-  if (status === "withdrawn") return published ? "comes-off" : "off";
-  if (status === "completed" || status === "public") return !published || changed ? "goes-up" : "live";
-  return published ? "waits" : "off";
+function displayFate(p: PlannedFile): Fate {
+  if (p.reason === "links-private") return "blocked";
+  if (p.fate === "up") return "goes-up";
+  if (p.fate === "stays") return "live";
+  if (p.fate === "kept") return "waits";
+  if (p.fate === "leaves") return "comes-off";
+  return "off";
 }
+/** The words for a page's fate; a planning page says it is public, not listed (V7: never the mark without the words). */
+const fateLabel = (f: Fate, listed: boolean) => (!listed && f === "live" ? "public · not listed" : FATE[f].label);
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -56,13 +65,13 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const [{ data: course }, { data: requests }, { data: runs }, { data: pendingRows }, { data: publishedRows }] = await Promise.all([
     supabase.from("packages").select("title, public_repo").eq("id", packageId).maybeSingle(),
     supabase.from("publish_requests").select("id, status, outcome, created_at, finished_at").eq("package_id", packageId).order("created_at", { ascending: false }).limit(1),
-    supabase.from("publish_runs").select("status, results").eq("package_id", packageId).in("status", ["committed", "site-built", "site-failed"]).order("committed_at", { ascending: false }).limit(1),
+    supabase.from("publish_runs").select("status, results, committed_at").eq("package_id", packageId).in("status", ["committed", "site-built", "site-failed"]).order("committed_at", { ascending: false }).limit(1),
     // Status changes and other course operations still on their way: shown as saving; Publish waits for them.
     supabase.from("write_queue").select("id").eq("package_id", packageId).eq("kind", "courseop").in("status", ["queued", "processing", "retry"]),
     supabase.from("published_files").select("path, blob_sha, source_blob, unit").eq("package_id", packageId),
   ]);
   const saving = (pendingRows ?? []).length;
-  const lastRun = runs?.[0] as { status: string; results: { site?: { url?: string; error?: string; superseded?: boolean } } } | undefined;
+  const lastRun = runs?.[0] as { status: string; committed_at?: string | null; results: { site?: { url?: string; error?: string; superseded?: boolean } } } | undefined;
   const site = siteView(lastRun);
   const c = await courseRepo(packageId);
   if (!c) return <main className="mx-auto max-w-2xl p-6"><p>GitHub, where this course is kept, can’t be reached right now. Please try again in a few minutes.</p></main>;
@@ -95,35 +104,33 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
 
   // Every file at the head and what was published (one tree listing; RC.24).
   const blobs = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
-  const published = new Map(((publishedRows ?? []) as Array<{ path: string; blob_sha: string; source_blob: string | null; unit: string }>).map((r) => [r.path, r]));
-  const everPublished = new Set([...published.values()].filter((r) => r.unit.startsWith("chapter:")).map((r) => r.unit.slice(8)));
-  const slugs = new Set(manifest.units.map((ch) => ch.slug));
+  const publishedList = (publishedRows ?? []) as Array<{ path: string; blob_sha: string; source_blob: string | null; unit: string }>;
+  const published = new Map(publishedList.map((r) => [r.path, { unit: r.unit, blobSha: r.blob_sha, sourceBlob: r.source_blob }]));
+  // What Publish would do with every file: the job's own rule (publishPlan → fileFate). Pages that would go up are read
+  // once per version for links into Private (V6, path detection only); the plan is then made with them.
+  const plan0 = publishPlan({ manifest, working: blobs, published });
+  const linksPrivate = await pagesLinkingPrivate(c.client, { owner: c.owner, repo: c.name }, blobs, plan0.filter((x) => x.fate === "up" && isPage(x.path)).map((x) => x.path));
+  const plan = linksPrivate.size ? publishPlan({ manifest, working: blobs, published, linksPrivate }) : plan0;
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
   const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
   const partLabel = (path: string) => courseNames.get(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
-  type Row = { path: string; label: string; status: FileStatus; fate: Fate; fresh?: boolean };
+  type Row = { path: string; label: string; status: FileStatus; fate: Fate; listed: boolean; fresh?: boolean };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
   let otherChanges = 0;
-  for (const [path, sha] of blobs) {
-    const u = unitOf(path, slugs, everPublished, def);
-    if (u.kind === "none" || u.kind === "orphan" || (u.kind === "chapter" && !slugs.has(u.slug))) continue;
-    if (fileKind(path) === null) continue; // a kind the website can't serve safely never goes out (it is listed as left out)
-    const status = statusOf(manifest.status, path);
-    const pub = published.get(path);
-    // Compared with the source it was published from (the public copy of an SVG or a cleaned page differs from it).
-    const fate: Fate = !isOnWebsite(path, def) ? (pub !== undefined ? "comes-off" : "kept") : fateOf(status, pub !== undefined, pub !== undefined && (pub.source_blob ?? pub.blob_sha) !== sha);
-    if (!isPage(path)) { if (fate === "goes-up" || fate === "comes-off") otherChanges++; continue; }
-    const row = { path, label: partLabel(path), status, fate };
-    if (u.kind === "chapter") byChapter.set(u.slug, [...(byChapter.get(u.slug) ?? []), row]);
+  for (const x of plan) {
+    const fate = displayFate(x);
+    if (!isPage(x.path)) { if (fate === "goes-up" || fate === "comes-off") otherChanges++; continue; }
+    // A page public now that lost its place (deleted, moved into Private, its chapter removed) is counted, not listed.
+    if (x.reason === "not-placed") { otherChanges++; continue; }
+    const row = { path: x.path, label: partLabel(x.path), status: x.status, fate, listed: x.listed };
+    if (x.unit.startsWith("chapter:")) byChapter.set(x.unit.slice(8), [...(byChapter.get(x.unit.slice(8)) ?? []), row]);
     else coursePages.push(row);
   }
-  // Published files deleted since come off too.
-  for (const [p, r] of published) if (!blobs.has(p) && p !== "alembic.json" && !p.startsWith(".") && (r.unit.startsWith("chapter:") || r.unit === "course" || r.unit.startsWith("asset:"))) otherChanges++;
   // Website pages still exactly their starter text (G9 critic 4): labelled "not started", and the "Mark … completed"
   // buttons leave them as drafts (each can still be marked from the page itself). A mechanical comparison, not a reading.
   // Only drafts and pages about to go up are read (each version once): what is already live was put there by someone.
-  const forWebsite = [...byChapter.values()].flat().concat(coursePages).filter((r) => r.fate !== "kept" && (r.status === "draft" || r.fate === "goes-up"));
+  const forWebsite = [...byChapter.values()].flat().concat(coursePages).filter((r) => r.listed && (r.status === "draft" || r.fate === "goes-up"));
   const fresh = await untouchedStarters(c.client, { owner: c.owner, repo: c.name }, manifest, blobs, forWebsite.map((r) => r.path));
   for (const r of forWebsite) if (fresh.has(r.path)) r.fresh = true;
   const order = new Map(profile.unitParts.map((p, i) => [p.label, i]));
@@ -131,23 +138,52 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const all = [...byChapter.values()].flat().concat(coursePages);
   const goingUp = all.filter((r) => r.fate === "goes-up").length;
   const comingOff = all.filter((r) => r.fate === "comes-off").length;
-  // Drafts a teacher can complete to put on the website; planning pages (kept off it by the course type) are not among them.
-  const drafts = all.filter((r) => r.status === "draft" && r.fate !== "kept");
+  // Drafts a teacher can complete to put on the website; planning pages (public, not listed) are marked one by one.
+  const drafts = all.filter((r) => r.status === "draft" && r.listed);
   const toMark = drafts.filter((r) => !r.fresh);
   const freshDrafts = drafts.length - toMark.length;
-  const onWebsite = all.filter((r) => r.fate === "live" || r.fate === "waits" || r.fate === "comes-off").length;
+  const onWebsite = all.filter((r) => r.listed && (r.fate === "live" || r.fate === "waits" || r.fate === "comes-off")).length;
   // Counted as the overview and the outline count (pages in chapters); whole-course pages are named apart.
-  const courseDrafts = coursePages.filter((r) => r.status === "draft" && r.fate !== "kept").map((r) => r.label);
+  const courseDrafts = coursePages.filter((r) => r.status === "draft" && r.listed).map((r) => r.label);
   // A page's name with its chapter, for what the last Publish kept ("Atoms: Study guide").
   const chapterOf = new Map(manifest.units.flatMap((ch) => (byChapter.get(ch.slug) ?? []).map((r) => [r.path, ch.title] as const)));
   const namedPage = (path: string) => { const ch = chapterOf.get(path); const label = partLabel(path); return ch ? `${ch}: ${label}` : label; };
   const planning = offWebsiteLabels(manifest);
+  /** A file by its name for the person: a page as "Chapter: Part", any other file by its file name. */
+  const namedFile = (path: string) => (isPage(path) ? namedPage(path) : path.split("/").pop()!);
+
+  // The Publish dialog (course-map-v3 V5): what becomes public for the first time (each with a tick), changes, leaves,
+  // and can't go yet. Before the course's first Publish under the visibility rule (no committed run recorded
+  // `visibility: 2`, §6.1), only planning pages start ticked.
+  const { data: ruled } = await supabase.from("publish_runs").select("id").eq("package_id", packageId)
+    .in("status", ["committed", "site-built", "site-failed"]).filter("results->>visibility", "eq", "2").limit(1);
+  const underRule = (ruled ?? []).length > 0;
+  const firstTime = plan.filter((x) => x.first);
+  const ticks = firstTimeTicks(firstTime, underRule);
+  const changing = plan.filter((x) => x.fate === "up" && !x.first);
+  const leaving = plan.filter((x) => x.fate === "leaves");
+  const blocked = plan.filter((x) => x.reason === "links-private");
 
   const last = requests?.[0] as { id: string; status: string; outcome: Outcome | null; finished_at: string | null } | undefined;
   const busy = last?.status === "queued" || last?.status === "running";
   const siteBuilding = site.kind === "building";
   const pub = course?.public_repo as { owner: string; name: string } | null;
   const canPublish = can(role, "publish.later");
+  // Changed since the last Publish by someone other than the publisher, or by the assistant (V5's safeguard).
+  const changedBy: Map<string, ChangedBy> = canPublish && (firstTime.length || changing.length)
+    ? await changedSinceBy(packageId, lastRun?.committed_at ?? null, user!.id) : new Map();
+  const byMark = (path: string) => {
+    const b = changedBy.get(path);
+    return b ? <span className="badge badge-warn" data-testid="changed-by">{b === "assistant" ? "changed by the assistant" : "changed by someone else"}</span> : null;
+  };
+  const fileItem = (x: PlannedFile, tick?: boolean, after?: React.ReactNode) => (
+    <li key={x.path} className="flex flex-wrap items-center gap-2">
+      {tick === undefined ? null : <input type="checkbox" name="tick" value={x.path} defaultChecked={tick} className="size-4" aria-label={`Publish ${namedFile(x.path)}`} />}
+      {isPage(x.path) ? <a href={docHref(packageId, x.path)} className="part">{namedFile(x.path)}</a> : <span>{namedFile(x.path)}</span>}
+      {byMark(x.path)}
+      {after}
+    </li>
+  );
   // Credited by a GitHub handle (G9 critic 4: Discover showed "By yuwanglouisiana-oss"): the owner is offered their name.
   const { data: me } = role === "owner" ? await supabase.from("profiles").select("display_name, github_username").eq("id", user!.id).maybeSingle() : { data: null };
   const handleOnly = role === "owner" && me && creditedByHandle(me as { display_name?: string | null; github_username?: string | null }) ? ((me.github_username as string | null) ?? null) : null;
@@ -156,16 +192,16 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const mark = (rows: Row[], status: "completed" | "draft") => setStatusAction.bind(null, packageId, rows.map((r) => r.path).join("|"), status, here);
 
   const chapterRow = (key: string, title: string, rows: Row[]) => {
-    const toComplete = rows.filter((r) => r.status === "draft" && r.fate !== "kept" && !r.fresh);
-    const websiteRows = rows.filter((r) => r.fate !== "kept");
+    const toComplete = rows.filter((r) => r.status === "draft" && r.listed && !r.fresh);
+    const websiteRows = rows.filter((r) => r.listed);
     return (
       <tr key={key} className="align-top" data-testid={`chapter-${key}`}>
         <td className="py-2 pr-3 font-medium">{title}</td>
         <td className="py-2">
-          {rows.length && rows.every((r) => (r.fate === "live" || r.fate === "kept") && !r.fresh) ? (
+          {rows.length && rows.every((r) => (r.fate === "live" || (!r.listed && r.fate === "off")) && !r.fresh) ? (
             // Nothing will change here: one quiet line; the pages are a click away.
             <details>
-              <summary className="cursor-pointer text-sm text-muted">{allLiveLine(rows.filter((r) => r.fate === "live").length, rows.filter((r) => r.fate === "kept").length)}</summary>
+              <summary className="cursor-pointer text-sm text-muted">{allLiveLine(rows.filter((r) => r.fate === "live" && r.listed).length, rows.filter((r) => !r.listed).length)}</summary>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {rows.map((r) => <li key={r.path}><a href={docHref(packageId, r.path)} className="part">{r.label}</a></li>)}
               </ul>
@@ -175,7 +211,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
               {rows.map((r) => (
                 <li key={r.path} className="flex flex-wrap items-center gap-2">
                   <a href={docHref(packageId, r.path)} className="part">{r.status === "completed" ? "✓ " : ""}{r.label}</a>
-                  <span className={`badge ${FATE[r.fate].tone}`}>{FATE[r.fate].label}</span>
+                  <span className={`badge ${FATE[r.fate].tone}`}>{fateLabel(r.fate, r.listed)}</span>
+                  {!r.listed && r.fate !== "live" ? <span className="badge" title="A planning page: published when completed, not listed on the website">public · not listed</span> : null}
                   {r.fresh ? <span className="badge badge-warn" data-testid="not-started" title="The page's text is exactly as it was started; nothing has been written in it yet.">not started (still the starter text)</span> : null}
                 </li>
               ))}
@@ -198,8 +235,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       <h1 className="page-title mt-2">Publish</h1>
       <p className="mt-2 max-w-3xl text-sm text-muted">
         Publish puts every page marked <strong>completed</strong> on the course’s website{pub ? <> (its public copy is <a className="underline" href={`https://github.com/${pub.owner}/${pub.name}`}>on GitHub</a>)</> : " (made on the first Publish)"}.
-        A page set back to draft stays on the website as it was published until it is completed again. Instructor-only files never leave.
-        {planning.length ? <> Planning pages ({planning.join(", ")}) stay private too: they are for planning, never on the website, completed or not.</> : null}
+        A page set back to draft stays on the website as it was published until it is completed again. Only Private is private: nothing in Private ever leaves.
+        {planning.length ? <> Planning pages ({planning.join(", ")}) are public, not listed: published when completed, kept out of the website’s lists, so other teachers can adapt the course.</> : null}
       </p>
       <p className="mt-2 max-w-3xl text-sm text-muted" data-testid="publish-licence">
         Licence: <strong className="text-ink">{licenceLabelOf(manifest.license, def)}</strong>. {discoverLine(isOpenLicenseId(manifest.license))}
@@ -236,6 +273,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             {siteBuilding ? <p className="mt-1 text-muted" role="status" data-testid="site-building">{SITE_BUILDING_LINE}</p>
               : site.kind === "live" ? <p className="mt-1" data-testid="site-live">On the website now: <a className="link-action" href={site.url} target="_blank" rel="noreferrer">{site.url}</a></p> : null}
             {keptLine((last.outcome.kept ?? []).map(namedPage)) ? <p className="mt-1" data-testid="publish-kept">{keptLine((last.outcome.kept ?? []).map(namedPage))}</p> : null}
+            {last.outcome.removed?.length ? <p className="mt-1" data-testid="publish-removed">Taken off the website: {last.outcome.removed.map(namedFile).join(", ")}.</p> : null}
+            {last.outcome.held?.length ? <p className="mt-1" data-testid="publish-held">Held back this time (listed again at the next Publish): {last.outcome.held.map(namedFile).join(", ")}.</p> : null}
+            {last.outcome.linksPrivate?.length ? <p className="mt-1" data-testid="publish-links-private">Not published because {last.outcome.linksPrivate.length === 1 ? "it links" : "they link"} to a private page or file (remove the link to publish {last.outcome.linksPrivate.length === 1 ? "it" : "them"}): {last.outcome.linksPrivate.map(namedFile).join(", ")}.</p> : null}
             {last.outcome.broughtIn?.length ? <p className="mt-1">Changes made on GitHub were brought in first: {last.outcome.broughtIn.length} file{last.outcome.broughtIn.length === 1 ? "" : "s"}.</p> : null}
             {last.outcome.leftOut?.length ? (
               <details className="mt-1">
@@ -256,7 +296,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             // Nothing a Publish would change (G9 critic 4): said on the button itself, the reason beside it.
             : nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged, frontPageChanged })
             ? <button type="button" disabled className="btn btn-ghost" data-testid="publish-nothing">Nothing new to put up</button>
-            : <SubmitButton name="publish" pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>)
+            : null)
             : <p className="text-sm">Only the owner or deputy publishes.</p>}
           <p className="text-sm text-muted" data-testid="publish-summary" role={saving ? "status" : undefined}>
             {publishSummary({ saving, goingUp, comingOff, otherChanges, onWebsite, detailsChanged, chaptersChanged, frontPageChanged, chapterDrafts: drafts.length - courseDrafts.length, courseDrafts })}
@@ -265,6 +305,68 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
             <SubmitButton name="complete-all" pending="Marking…" className="btn btn-ghost btn-sm ml-auto" formAction={mark(toMark, "completed")}>Mark {toMark.length === 1 ? "1 website draft" : `${toMark.length} website drafts`} completed</SubmitButton>
           ) : null}
         </div>
+        {canPublish && !busy && !saving && !nothingNew({ goingUp, comingOff, otherChanges, onWebsite, siteFailed: site.kind === "failed", detailsChanged, chaptersChanged, frontPageChanged }) ? (
+          // The Publish dialog (course-map-v3 V5): Publish… opens what will happen; the Publish inside starts it.
+          <details className="mt-4" data-testid="publish-dialog">
+            <summary className="btn btn-primary cursor-pointer list-none px-6 py-2.5 text-base [&::-webkit-details-marker]:hidden">Publish…</summary>
+            <div className="panel mt-3 max-w-3xl p-4 text-sm" data-testid="publish-confirm">
+              <p className="font-medium">Only Private is private; everything else is public.</p>
+              {firstTime.length ? (
+                <p className="mt-1 text-muted" data-testid="publish-ticks-line">
+                  {underRule ? "What is ticked becomes public for the first time. Untick anything to hold it back: it isn’t published this time and is listed again at the next Publish."
+                    : "This is the course’s first Publish under that rule. Only what you tick becomes public; planning pages start ticked, everything else unticked. What stays unticked is held back and listed again at the next Publish."}
+                </p>
+              ) : null}
+              {firstTime.length ? (
+                <section className="mt-3" data-testid="publish-first-time">
+                  <h3 className="font-medium">Becoming public for the first time</h3>
+                  {firstTime.map((x) => <input key={x.path} type="hidden" name="shown" value={x.path} />)}
+                  {firstTime.some((x) => x.listed) ? (<>
+                    <h4 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">On the website</h4>
+                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => x.listed).map((x) => fileItem(x, ticks.has(x.path)))}</ul>
+                  </>) : null}
+                  {firstTime.some((x) => !x.listed) ? (<>
+                    <h4 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">Public, not listed</h4>
+                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => !x.listed).map((x) => fileItem(x, ticks.has(x.path)))}</ul>
+                  </>) : null}
+                </section>
+              ) : null}
+              {changing.length ? (
+                <section className="mt-3" data-testid="publish-changing">
+                  <h3 className="font-medium">Changing</h3>
+                  <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{changing.map((x) => fileItem(x))}</ul>
+                </section>
+              ) : null}
+              {leaving.length ? (
+                <section className="mt-3" data-testid="publish-leaving">
+                  <h3 className="font-medium">Leaving the public copy</h3>
+                  <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">
+                    {leaving.map((x) => (
+                      <li key={x.path} className="flex flex-wrap items-center gap-2">
+                        <span>{namedFile(x.path)}</span>
+                        {x.reason === "withdrawn" ? (
+                          <SubmitButton name={`remove-${x.path}`} pending="Taking it off…" className="btn btn-ghost btn-sm" formAction={requestRemovalAction.bind(null, packageId, x.path)}>Take it off the website now</SubmitButton>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs text-muted">Earlier published versions stay in your course’s public history on GitHub.</p>
+                </section>
+              ) : null}
+              {blocked.length ? (
+                <section className="mt-3" data-testid="publish-blocked">
+                  <h3 className="font-medium">Can’t be published yet</h3>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {blocked.map((x) => fileItem(x, undefined, <span className="text-muted">links to a private page or file — remove the link to publish it</span>))}
+                  </ul>
+                </section>
+              ) : null}
+              <div className="mt-4">
+                <SubmitButton name="publish" pending="Starting…" className="btn btn-primary px-6 py-2.5 text-base" formAction={requestPublishAction.bind(null, packageId)}>Publish</SubmitButton>
+              </div>
+            </div>
+          </details>
+        ) : null}
         {freshDrafts && !saving && lead ? (
           <p className="mt-2 text-sm text-muted" data-testid="not-started-skipped">
             {freshDrafts === 1 ? "1 draft is" : `${freshDrafts} drafts are`} not started (still the starter text), so the buttons here leave {freshDrafts === 1 ? "it" : "them"} as {freshDrafts === 1 ? "a draft" : "drafts"}. To put {freshDrafts === 1 ? "it" : "one"} up anyway, mark it completed from the page itself.

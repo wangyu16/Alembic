@@ -105,7 +105,7 @@ export function removalLines(i: {
   const n = i.pages.length;
   const lines: string[] = [];
   const priv = i.pages.filter((p) => i.privatePages.has(p)).length;
-  lines.push(n === 0 ? "It has no pages yet." : `${n === 1 ? "Its 1 page is" : `Its ${n} pages are`} removed with it${priv ? ` (${priv === n ? (n === 1 ? "it is a planning page, kept private" : "all planning pages, kept private") : `${priv} of them ${priv === 1 ? "is a planning page" : "are planning pages"}, kept private`})` : ""}.`);
+  lines.push(n === 0 ? "It has no pages yet." : `${n === 1 ? "Its 1 page is" : `Its ${n} pages are`} removed with it${priv ? ` (${priv === n ? (n === 1 ? "it is a planning page, public but not listed" : "all planning pages, public but not listed") : `${priv} of them ${priv === 1 ? "is a planning page" : "are planning pages"}, public but not listed`})` : ""}.`);
   const live = i.pages.filter((p) => i.onWebsite.has(p)).length;
   if (n) {
     lines.push(live

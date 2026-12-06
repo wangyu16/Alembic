@@ -451,7 +451,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       ) : null}
       {/* The course at a glance (workspace UI v3 §8): progress, the website, and whole-course work with the assistant. */}
       {(() => {
-        // Progress counts the pages meant for the website; planning pages (kept off it by the course type) on their own.
+        // Progress counts the pages listed on the website; planning pages (public, not listed) on their own.
         const pages = o.chapters.flatMap((ch) => [...ch.parts, ...ch.more]).filter((x) => isPage(x.path));
         const all = pages.filter((x) => onWebsite(x.path));
         const plan = pages.filter((x) => !onWebsite(x.path));
@@ -465,8 +465,8 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{done}<span className="text-base font-normal text-muted"> of {all.length}</span></p>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-elevated" aria-hidden><div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
               {plan.length ? (
-                <p className="mt-2 text-xs text-muted" data-testid="planning-count" title={`${offWebsiteLabels(settings).join(", ")}: for planning, never put on the website`}>
-                  Planning pages: {planDone} of {plan.length} completed. They stay private, not for the website.
+                <p className="mt-2 text-xs text-muted" data-testid="planning-count" title={`${offWebsiteLabels(settings).join(", ")}: public when completed, not listed on the website`}>
+                  Planning pages: {planDone} of {plan.length} completed. They are public · not listed: published when completed, kept out of the website’s lists.
                 </p>
               ) : null}
             </div>
@@ -598,7 +598,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
       <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="chapters">
         {o.chapters.map((ch, k) => {
           const items = [...ch.parts, ...ch.more];
-          // The chapter's progress is over its website pages; its planning pages are marked "private" in the list.
+          // The chapter's progress is over its website pages; its planning pages are marked "public · not listed".
           const pages = items.filter((x) => isPage(x.path) && onWebsite(x.path));
           const done = pages.filter((x) => statusOf(status, x.path) === "completed").length;
           // "all completed" only when its planning pages are completed too (blind read 2): otherwise say which are.
@@ -619,7 +619,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
                       <a className="flex items-center gap-2 rounded-md px-1.5 py-1 text-ink hover:bg-elevated" href={href(x.path)} title={st === "completed" ? "Completed" : st === "withdrawn" ? "Off the website" : "Draft"}>
                         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${st === "completed" ? "bg-ok" : st === "withdrawn" ? "bg-warn" : "border border-muted"}`} />
                         <span className="min-w-0 flex-1 truncate">{x.label}</span>
-                        {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="For planning: kept private, never on the website">private</span> : null}
+                        {isPage(x.path) && !onWebsite(x.path) ? <span className="shrink-0 text-xs text-muted" title="A planning page: published when completed, not listed on the website">public · not listed</span> : null}
                         {notStarted.has(x.path) ? <span className="shrink-0 text-xs text-warn" data-testid="not-started" title="Not started: the page's text is still exactly the starter text">not started</span> : null}
                         <span className="sr-only">{st === "completed" ? "(completed)" : st === "withdrawn" ? "(off the website)" : "(draft)"}</span>
                       </a>

@@ -100,6 +100,28 @@ describe("Publish job over the SQL records", () => {
     expect(out).toEqual({ status: "stopped", reason: "Only the owner makes the first Publish" });
   });
 
+  it("[course-map-v3 §6.1] a Publish from the dialog records visibility: 2 and what it held with the run; a removal-only Publish removes only the named file and never records it", async () => {
+    const pkg = await course();
+    const pub = new FakePublic();
+    const out = await runPublish({ runId: uuid(40), packageId: pkg, by: owner, role: "owner", visibility: 2, shown: ["concepts/ch1.md", "study-guide/ch1.md"], hold: ["study-guide/ch1.md"] }, tree(), pub, store(), []);
+    expect(out.status).toBe("committed");
+    expect(pub.file("concepts/ch1.md")).toBe(PLAN.concepts); // a planning page: public, not listed
+    expect(pub.file("study-guide/ch1.md")).toBeUndefined(); // held back
+    expect(pub.file("private/instructor/key.md")).toBeUndefined();
+    const { rows } = await db.query<{ results: { visibility?: number; held?: string[] } }>(`select results from public.publish_runs where id = $1`, [uuid(40)]);
+    expect(rows[0]!.results.visibility).toBe(2);
+    expect(rows[0]!.results.held).toEqual(expect.arrayContaining(["study-guide/ch1.md", "assessment-support/ch1.md"]));
+    const rm = await runPublish({ runId: uuid(41), packageId: pkg, by: owner, role: "owner", removeOnly: ["concepts/ch1.md"] }, tree(), pub, store(), []);
+    expect(rm).toMatchObject({ status: "committed", removed: ["concepts/ch1.md"] });
+    expect(pub.file("concepts/ch1.md")).toBeUndefined();
+    const { rows: r2 } = await db.query<{ results: { visibility?: number; removeOnly?: string[] }; public_manifest: unknown }>(`select results, public_manifest from public.publish_runs where id = $1`, [uuid(41)]);
+    expect(r2[0]!.results.visibility).toBeUndefined();
+    expect(r2[0]!.results.removeOnly).toEqual(["concepts/ch1.md"]);
+    expect(r2[0]!.public_manifest).toMatchObject({ title: expect.any(String) });
+    const { rows: files } = await db.query<{ path: string }>(`select path from public.published_files where package_id = $1`, [pkg]);
+    expect(files.map((f) => f.path)).not.toContain("concepts/ch1.md");
+  });
+
   it("generated files must be on the generated list", async () => {
     const pkg = await course();
     await expect(runPublish({ runId: uuid(6), packageId: pkg, by: owner, role: "owner", choices: { publishAnyway: [], approveAndPublish: [] }, generated: { "study-guide/x.md": "no" } }, tree(), new FakePublic(), store(), [])).rejects.toThrow(/not a file Publish generates/);
@@ -156,6 +178,33 @@ describe("publish requests (0057)", () => {
     await expect(ask(pkg, owner)).rejects.toThrow(/status change is still being saved/);
     await db.query(`update public.write_queue set status = 'done' where package_id = $1`, [pkg]);
     expect((await ask(pkg, owner)).rows[0]!.id).toBeTruthy();
+  });
+
+  it("[0112] the dialog's choices are kept on the request (hold, shown, visibility: 2); malformed ones refused", async () => {
+    const pkg = await course();
+    const a = (await ask(pkg, owner, { hold: ["concepts/ch1.md"], shown: ["concepts/ch1.md", "study-guide/ch1.md"], visibility: 2 })).rows[0]!.id;
+    const { rows } = await db.query<{ choices: unknown }>(`select choices from public.publish_requests where id = $1`, [a]);
+    expect(rows[0]!.choices).toEqual({ publishAnyway: [], approveAndPublish: [], hold: ["concepts/ch1.md"], shown: ["concepts/ch1.md", "study-guide/ch1.md"], visibility: 2 });
+    await expect(ask(pkg, owner, { visibility: 3 })).rejects.toThrow(/Malformed/);
+    await expect(ask(pkg, owner, { hold: [1] })).rejects.toThrow(/Malformed/);
+    await expect(ask(pkg, owner, { removeOnly: [] })).rejects.toThrow(/Malformed/);
+    await expect(ask(pkg, owner, { shown: "x" })).rejects.toThrow(/Malformed/);
+  });
+
+  it("[0112] a removal-only request: owner or deputy only; it carries only its paths; a queued full Publish stays; two removals combine", async () => {
+    const pkg = await course();
+    await expect(ask(pkg, co, { removeOnly: ["study-guide/ch1.md"] })).rejects.toThrow(/owner or deputy/);
+    const r = (await ask(pkg, owner, { removeOnly: ["study-guide/ch1.md"], hold: ["x.md"], visibility: 2 })).rows[0]!.id;
+    const read = async (id: string) => (await db.query<{ choices: Record<string, unknown> }>(`select choices from public.publish_requests where id = $1`, [id])).rows[0]!.choices;
+    expect(await read(r)).toEqual({ removeOnly: ["study-guide/ch1.md"] });
+    expect(await ask(pkg, owner, { removeOnly: ["concepts/ch1.md"] }).then((x) => x.rows[0]!.id)).toBe(r);
+    expect(((await read(r)).removeOnly as string[]).sort()).toEqual(["concepts/ch1.md", "study-guide/ch1.md"]);
+    // A full Publish replaces a queued removal (it takes withdrawn pages off too) ...
+    expect((await ask(pkg, owner, { visibility: 2, shown: [] })).rows[0]!.id).toBe(r);
+    expect(await read(r)).toEqual({ publishAnyway: [], approveAndPublish: [], shown: [], visibility: 2 });
+    // ... and a removal leaves a queued full Publish as it is.
+    expect((await ask(pkg, owner, { removeOnly: ["study-guide/ch1.md"] })).rows[0]!.id).toBe(r);
+    expect(await read(r)).toEqual({ publishAnyway: [], approveAndPublish: [], shown: [], visibility: 2 });
   });
 
   it("malformed choices are refused", async () => {

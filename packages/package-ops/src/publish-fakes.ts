@@ -74,20 +74,21 @@ export class FakePublic implements PublicSide {
 /** Mirrors migration 0042: records carry blob ids and versions only (no text). */
 export class FakeStore implements PublishStore {
   ack: string | null = null;
-  runs = new Map<string, { status: string; intended: PublishedRecord[]; publicSha?: string; publicManifest?: unknown }>();
+  runs = new Map<string, { status: string; intended: PublishedRecord[]; publicSha?: string; publicManifest?: unknown; results?: unknown; choices?: unknown }>();
   files: PublishedRecord[] = [];
   drift: string[][] = [];
   async acknowledged() { return this.ack; }
   async acknowledge(_p: string, sha: string) { this.ack = sha; }
   async anyCommittedRun() { return [...this.runs.values()].some((r) => r.status === "committed"); }
   async pendingRun(_p: string, id: string) { const r = this.runs.get(id); return r && r.status === "pending" ? { id, intendedFiles: r.intended } : null; }
-  async insertPendingRun(r: { id: string; intendedFiles: PublishedRecord[]; publicManifest?: unknown }) { this.runs.set(r.id, { status: "pending", intended: r.intendedFiles, publicManifest: r.publicManifest }); }
-  async markCommitted(id: string, sha: string, files: PublishedRecord[]) {
+  async insertPendingRun(r: { id: string; intendedFiles: PublishedRecord[]; publicManifest?: unknown; choices?: unknown }) { this.runs.set(r.id, { status: "pending", intended: r.intendedFiles, publicManifest: r.publicManifest, choices: r.choices }); }
+  async markCommitted(id: string, sha: string, files: PublishedRecord[], results?: unknown) {
     for (const f of files) if (!f.blobSha) throw new Error(`published_files.blob_sha is NOT NULL (${f.path})`);
-    this.runs.set(id, { status: "committed", intended: files, publicSha: sha, publicManifest: this.runs.get(id)?.publicManifest });
+    this.runs.set(id, { status: "committed", intended: files, publicSha: sha, publicManifest: this.runs.get(id)?.publicManifest, results, choices: this.runs.get(id)?.choices });
     this.files = files.map((f) => ({ path: f.path, unit: f.unit, blobSha: f.blobSha, version: f.version, sourceBlob: f.sourceBlob ?? null }));
   }
   async publishedFiles() { return this.files; }
+  async lastCommittedResults() { return [...this.runs.values()].filter((r) => r.status === "committed").pop()?.results ?? null; }
   async bringInDrift(_p: string, _s: string, paths: string[]) { this.drift.push(paths); return "done" as const; }
   isCommitted?: (packageId: string, runId: string, publicSha: string) => Promise<boolean>;
   markStopped?: (runId: string, reason: string) => Promise<void>;

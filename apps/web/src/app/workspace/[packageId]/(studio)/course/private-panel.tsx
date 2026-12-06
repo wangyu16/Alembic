@@ -186,7 +186,7 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams,
 
   return (
     <>
-      <p className="text-sm text-muted">For the people working on this course; never published.</p>
+      <p className="text-sm text-muted">For the people working on this course; never published. <strong className="font-medium text-ink" data-testid="only-private">Only Private is private; everything else is public.</strong></p>
 
       <FoldSection className="mt-4" title={<span id={`${ids}-pages`}>Pages</span>} count={pageCount ? (pageCount === 1 ? "1 page" : `${pageCount} pages`) : undefined} memory={`alembic.fold.${packageId}.private-pages`} testId="private-pages-section">
       {hasPages ? pages : <p className="mt-2 text-sm text-muted" data-testid="private-empty">No private pages yet.</p>}

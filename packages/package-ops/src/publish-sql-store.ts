@@ -88,6 +88,14 @@ export class SqlPublishStore implements PublishStore {
       [runId, reason]);
   }
 
+  /** The latest committed run's results (a removal-only Publish carries its front page forward). */
+  async lastCommittedResults(packageId: string): Promise<unknown> {
+    const { rows } = await this.sql.query<{ results: unknown }>(
+      `select results from public.publish_runs where package_id = $1 and status in ('committed', 'site-built', 'site-failed')
+        order by committed_at desc nulls last, created_at desc limit 1`, [packageId]);
+    return rows[0] ? parse<unknown>(rows[0].results) : null;
+  }
+
   async publishedFiles(packageId: string): Promise<PublishedRecord[]> {
     const { rows } = await this.sql.query<{ path: string; unit: string; blob_sha: string; version: string | null; source_blob: string | null }>(
       `select path, unit, blob_sha, version, source_blob from public.published_files where package_id = $1 order by path`, [packageId]);

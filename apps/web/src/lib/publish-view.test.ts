@@ -22,8 +22,8 @@ describe("the Publish page's counted lines", () => {
   it("says one page and many pages in proper English", () => {
     expect(allLiveLine(1, 0)).toBe("✓ 1 page on the website");
     expect(allLiveLine(3, 0)).toBe("✓ All 3 pages on the website");
-    expect(allLiveLine(2, 1)).toBe("✓ All 2 pages on the website (1 planning page kept private)");
-    expect(allLiveLine(0, 2)).toBe("✓ No pages for the website (2 planning pages kept private)");
+    expect(allLiveLine(2, 1)).toBe("✓ All 2 pages on the website (1 planning page: public · not listed)");
+    expect(allLiveLine(0, 2)).toBe("✓ No pages for the website (2 planning pages: public · not listed)");
     expect(chaptersOnWebsiteLine(1, 1)).toBe("1 of 1 chapter has pages on the website.");
     expect(chaptersOnWebsiteLine(2, 5)).toBe("2 of 5 chapters have pages on the website.");
   });

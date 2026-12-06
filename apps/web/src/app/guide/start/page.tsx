@@ -26,10 +26,11 @@ export default function StartPage() {
         </p>
         {offWebsiteDocs.length ? (
           <p>
-            Some pages of a course are for your own planning:{" "}
-            <LabelList labels={offWebsiteDocs.map((d) => d.label)} />. They stay
-            private: Publish never puts them on the website, even when you mark them
-            completed. Only you and the people you invite to the course see them.
+            Some pages of a course are for planning:{" "}
+            <LabelList labels={offWebsiteDocs.map((d) => d.label)} />. They are
+            public · not listed: once you mark them completed, Publish puts them in the
+            course’s public copy (so other teachers can adapt the course), but the website
+            doesn’t list them. Only Private is private; everything else is public.
           </p>
         ) : null}
         <p>
@@ -156,8 +157,8 @@ export default function StartPage() {
         <GuideSection heading="5 · Sketch the plan (10 minutes)">
           <p>
             Your course’s type has documents that plan the others:{" "}
-            <LabelList labels={planningDocs.map((d) => d.label)} />. They are for you and
-            stay private, never on the website. Open them first.
+            <LabelList labels={planningDocs.map((d) => d.label)} />. They are public · not listed:
+            once completed they are published, but the website doesn’t list them. Open them first.
             Each already has headings to fill in; a few lines under each is plenty for
             now. You can come back to them at any time. When you write a page later,{" "}
             <strong>Beside</strong> (the two-panel button at the top of the page) shows its

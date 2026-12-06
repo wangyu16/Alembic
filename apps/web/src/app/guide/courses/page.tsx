@@ -120,9 +120,9 @@ export default function CoursesPage() {
         ) : null}
         <GuideNote>
           <p>
-            Every page you mark completed appears on your public website after the
-            next Publish, except the planning pages your course’s type keeps off it
-            {offWebsiteDocs.length ? <> (<LabelList labels={offWebsiteDocs.map((d) => d.label)} />)</> : null}.
+            Every page you mark completed is public after the next Publish. Planning pages
+            {offWebsiteDocs.length ? <> (<LabelList labels={offWebsiteDocs.map((d) => d.label)} />)</> : null} are
+            public too, just not listed on the website.
             Don’t put anything students must not see in a page for the website: only
             files in the <strong>Private</strong> part of the course stay private, because
             of where they are (see{" "}
@@ -175,7 +175,7 @@ export default function CoursesPage() {
           <li>
             The {UNITS}, numbered in order, each with how many of its website pages are
             completed and its documents, each marked completed or draft
-            {offWebsiteDocs.length ? <>; planning pages are marked <em>private</em></> : null}.
+            {offWebsiteDocs.length ? <>; planning pages are marked <em>public · not listed</em></> : null}.
             A document not yet started has a <strong>Start</strong> button, and{" "}
             <strong>Start every document</strong> (with how many are missing) appears when more than one is missing.
           </li>

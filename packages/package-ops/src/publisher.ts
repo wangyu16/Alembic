@@ -9,7 +9,12 @@
 
 import {
   isOnWebsite,
+  addonsAllowPublish,
   assertPublishWritable,
+  fileKind,
+  inPrivateSpace,
+  isPublishGenerated,
+  type FileStatus,
   DEFAULT_SITE_TYPE,
   siteType,
   definitionOf,
@@ -117,6 +122,133 @@ export interface TreeFile {
 }
 
 /* -------------------------------------------------------------------------- *
+ * One rule set: what Publish does with each file (course-map-v3 §1 V3–V6)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * What a Publish does with one file. The Publish job and the Publish page both ask this, so the page can't disagree
+ * with the job:
+ * - `up`: goes out as it is now (first time, or changed since it was published);
+ * - `stays`: public now and unchanged;
+ * - `kept`: stays at its last published version (a draft, or a completed page that links to something private);
+ * - `leaves`: public now, leaves the public copy at this Publish;
+ * - `never`: not public, and not published this time.
+ */
+export type PublishFate = "up" | "stays" | "kept" | "leaves" | "never";
+/** Why a file is not (or no longer) going out as it is now. */
+export type FateReason = "draft" | "withdrawn" | "held" | "links-private" | "not-placed";
+
+export interface FateInput {
+  path: string;
+  status: FileStatus;
+  /** Public now (in `published_files`). */
+  before: boolean;
+  /** The current source differs from the one it was published from (meaningless when not `before`). */
+  changed: boolean;
+  /** Held back in this Publish (only a first-time file can be held: a file public now is never affected). */
+  held?: boolean;
+  /** A page whose current text links to a path under private/ (V6). */
+  linksPrivate?: boolean;
+}
+
+export interface FileFate { fate: PublishFate; reason?: FateReason; /** Becomes public for the first time. */ first: boolean }
+
+/**
+ * The fate of one file that has a place to be published (`publishCandidate`). Statuses decide; content never does,
+ * except the path-only check for links to private/ (V6). Whether the website LISTS a file (`isOnWebsite`) never
+ * changes its fate: a planning page (`website: false`) is published when completed, just not listed (draft 19).
+ */
+export function fileFate(i: FateInput): FileFate {
+  if (i.status === "withdrawn") return i.before ? { fate: "leaves", reason: "withdrawn", first: false } : { fate: "never", reason: "withdrawn", first: false };
+  const goesOut = isPage(i.path) ? i.status === "completed" : true;
+  if (!goesOut) return i.before ? { fate: "kept", reason: "draft", first: false } : { fate: "never", reason: "draft", first: false };
+  if (i.linksPrivate && isPage(i.path)) return i.before ? { fate: "kept", reason: "links-private", first: false } : { fate: "never", reason: "links-private", first: false };
+  if (!i.before) return i.held ? { fate: "never", reason: "held", first: false } : { fate: "up", first: true };
+  return i.changed ? { fate: "up", first: false } : { fate: "stays", first: false };
+}
+
+/**
+ * The unit of a working file that has a place to be published, or null: a kind the website serves, placed (not
+ * private, not generated, not under a chapter the course doesn't have), and allowed by the add-ons (the course
+ * website's files only while it is on; term files only for the current term).
+ */
+export function publishCandidate(path: string, manifest: WorkingManifestV3, chapters: ReadonlySet<string>, everPublished: ReadonlySet<string>, def: SiteType = definitionOf(manifest)): string | null {
+  if (fileKind(path) === null) return null;
+  const u = unitOf(path, chapters, everPublished, def);
+  if (u.kind === "none" || u.kind === "orphan" || (u.kind === "chapter" && !chapters.has(u.slug))) return null;
+  if (!addonsAllowPublish(path, manifest)) return null;
+  return unitKey(u);
+}
+
+export interface PlanInput {
+  manifest: WorkingManifestV3;
+  /** Every file at the working version: path → blob id. */
+  working: ReadonlyMap<string, string>;
+  /** What is public now (`published_files`): path → unit, public blob and the working blob it came from. */
+  published: ReadonlyMap<string, { unit: string; blobSha?: string | null; sourceBlob?: string | null }>;
+  /** First-time files held back in this Publish. */
+  held?: ReadonlySet<string>;
+  /** Pages whose current text links to a path under private/. */
+  linksPrivate?: ReadonlySet<string>;
+}
+
+export interface PlannedFile extends FileFate {
+  path: string;
+  unit: string;
+  status: FileStatus;
+  /** Listed on the website (false: a planning page, public, not listed). */
+  listed: boolean;
+}
+
+/**
+ * What a Publish would do with every file (the Publish page's list; the job decides by the same `fileFate`). Files
+ * public now that no longer have a place (deleted, moved into Private, a removed chapter, an add-on switched off)
+ * leave. (The job also keeps a deleted figure while a kept draft's published version still shows it; that needs the
+ * published texts, so it is the job's alone.)
+ */
+export function publishPlan(i: PlanInput): PlannedFile[] {
+  const def = definitionOf(i.manifest);
+  const chapters = new Set(i.manifest.units.map((c) => c.slug));
+  const everPublished = new Set([...i.published.values()].filter((f) => f.unit.startsWith("chapter:")).map((f) => f.unit.slice(8)));
+  const out: PlannedFile[] = [];
+  const seen = new Set<string>();
+  for (const [path, blob] of i.working) {
+    const unit = publishCandidate(path, i.manifest, chapters, everPublished, def);
+    if (unit === null) continue;
+    seen.add(path);
+    const pub = i.published.get(path);
+    const status = statusOf(i.manifest.status, path);
+    const f = fileFate({
+      path, status, before: pub !== undefined,
+      // Compared with the source it was published from (the public copy of an SVG or a cleaned page differs from it).
+      changed: pub !== undefined && (pub.sourceBlob ?? pub.blobSha) !== blob,
+      held: i.held?.has(path) ?? false, linksPrivate: i.linksPrivate?.has(path) ?? false,
+    });
+    out.push({ path, unit, status, listed: isOnWebsite(path, def), ...f });
+  }
+  for (const [path, pub] of i.published) {
+    if (seen.has(path) || isPublishGenerated(path)) continue;
+    out.push({ path, unit: pub.unit, status: statusOf(i.manifest.status, path), listed: isOnWebsite(path, def), fate: "leaves", reason: "not-placed", first: false });
+  }
+  return out;
+}
+
+/**
+ * The first-time files ticked when the Publish dialog opens (V5, §6.1). Under the visibility rule (a committed run
+ * recorded `visibility: 2`): every one (the person already marked it completed or switched it on). Before it (a
+ * course's first Publish under the new rule): only planning pages (public, not listed), everything else unticked, so
+ * nothing becomes public that the person didn't tick.
+ */
+export function firstTimeTicks(items: ReadonlyArray<Pick<PlannedFile, "path" | "first" | "listed">>, underRule: boolean): Set<string> {
+  return new Set(items.filter((x) => x.first && (underRule || !x.listed)).map((x) => x.path));
+}
+
+/** The targets under private/ that a page's text links to (Markdown links, images, src/href): path detection only. */
+export function privateLinkTargets(fromPath: string, text: string): string[] {
+  return relativeLinks(fromPath, text).filter((t) => inPrivateSpace(t) || t === "private" || t.startsWith("private/"));
+}
+
+/* -------------------------------------------------------------------------- *
  * Assembly by file (family SITE-TYPE-CONTRACT §7: the person decides)
  * -------------------------------------------------------------------------- */
 
@@ -131,38 +263,48 @@ export interface FileAssembleInput {
   manifest: WorkingManifestV3;
   /** Files Publish generates (`.alembic/…`), already computed. */
   generated?: ReadonlyMap<string, TreeFile>;
+  /** First-time files held back in this Publish (V5); a file public now is never affected. */
+  held?: ReadonlySet<string>;
+  /** Pages whose current text links to a path under private/ (V6): not published as they are now. */
+  linksPrivate?: ReadonlySet<string>;
 }
 
 export interface FileAssembly {
   files: Map<string, TreeFile & { origin: "unit" | "generated"; unit: string }>;
   /** Chapters with at least one page on the website. */
   publishedChapters: Set<string>;
-  /** Pages that are drafts now and stay at their last published version. */
+  /** Pages that stay at their last published version (drafts; completed pages that link to something private). */
   kept: string[];
+  /** First-time files held back in this Publish. */
+  held: string[];
+  /** Completed pages not published as they are now because they link to something private. */
+  linksPrivate: string[];
 }
 
 /**
- * What the website holds after a Publish (it mirrors this; anything else goes):
- * completed pages as they are now; pages set back to draft at their last
- * published version; other public files as they are now, unless withdrawn;
- * a figure deleted since stays only while a kept draft still shows it.
- * Nothing about content is decided here.
+ * What the public copy holds after a Publish (it mirrors this; anything else goes): each placed file by `fileFate`
+ * (completed pages as they are now, planning pages included; drafts at their last published version; other public
+ * files as they are now, unless withdrawn; held and private-linking pages not as they are now); a figure deleted
+ * since stays only while a kept draft still shows it. Nothing about content is decided here.
  */
 export function assembleByFile(i: FileAssembleInput): FileAssembly {
   const files: FileAssembly["files"] = new Map();
-  // The course's own type decides what stays off the website (an unknown type throws: Publish stops before this).
-  const def = definitionOf(i.manifest);
+  // The course's own type (an unknown type throws: Publish stops before this).
+  definitionOf(i.manifest);
   const kept: string[] = [];
+  const held: string[] = [];
+  const linksPrivate: string[] = [];
   for (const [path, f] of i.working) {
-    const s = statusOf(i.status, path);
-    if (s === "withdrawn") continue;
-    // A document the course type keeps off the website (contract draft 13): never published; a copy published
-    // before leaves with this Publish.
-    if (!isOnWebsite(path, def)) continue;
-    if (s === "completed" || s === "public") { files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit }); continue; }
-    // A draft page: its last published version stays, if it has one.
     const before = i.published.get(path);
-    if (before) { files.set(path, { blobSha: before.blobSha, text: before.text, sourceBlob: before.sourceBlob, origin: "unit", unit: before.unit }); kept.push(path); }
+    const fate = fileFate({
+      path, status: statusOf(i.status, path), before: before !== undefined, changed: true,
+      held: i.held?.has(path) ?? false, linksPrivate: i.linksPrivate?.has(path) ?? false,
+    });
+    if (fate.reason === "held") held.push(path);
+    if (fate.reason === "links-private") linksPrivate.push(path);
+    if (fate.fate === "up" || fate.fate === "stays") { files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit }); continue; }
+    // Kept at its last published version.
+    if (fate.fate === "kept" && before) { files.set(path, { blobSha: before.blobSha, text: before.text, sourceBlob: before.sourceBlob, origin: "unit", unit: before.unit }); kept.push(path); }
   }
   // Deleted figures (and other non-page files) a kept draft's published version still shows.
   const keptLinks = new Set<string>();
@@ -171,18 +313,20 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
     if (text) for (const target of relativeLinks(path, text)) keptLinks.add(target);
   }
   for (const [path, f] of i.published) {
-    if (files.has(path) || i.working.has(path) || isPage(path) || !isOnWebsite(path, def)) continue;
+    if (files.has(path) || i.working.has(path) || isPage(path)) continue;
     if (statusOf(i.status, path) === "withdrawn" || !keptLinks.has(path)) continue;
     files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit });
   }
+  // Chapters with a page LISTED on the website (a chapter with only planning pages public isn't on the website's lists).
+  const def = definitionOf(i.manifest);
   const publishedChapters = new Set<string>();
-  for (const [path, f] of files) if (f.unit.startsWith("chapter:") && isPage(path)) publishedChapters.add(f.unit.slice(8));
+  for (const [path, f] of files) if (f.unit.startsWith("chapter:") && isPage(path) && isOnWebsite(path, def)) publishedChapters.add(f.unit.slice(8));
 
   const pub = toPublicManifest(i.manifest, publishedChapters);
   files.set("alembic.json", { text: JSON.stringify(pub, null, 2) + "\n", origin: "generated", unit: "course" });
   for (const [path, f] of i.generated ?? []) files.set(path, { ...f, origin: "generated", unit: "course" });
   for (const [path, f] of files) assertPublishWritable(path, f.origin);
-  return { files, publishedChapters, kept };
+  return { files, publishedChapters, kept, held, linksPrivate };
 }
 
 /* -------------------------------------------------------------------------- *

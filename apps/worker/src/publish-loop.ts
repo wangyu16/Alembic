@@ -181,12 +181,15 @@ async function publishRun(cfg: PublishConfig, req: Claimed): Promise<PublishOutc
       return "text" in f ? { text: f.text } : "binary";
     },
   });
-  const choices = parse<{ publishAnyway?: unknown; approveAndPublish?: unknown }>(req.choices) ?? {};
+  const choices = parse<{ publishAnyway?: unknown; approveAndPublish?: unknown; hold?: unknown; shown?: unknown; visibility?: unknown; removeOnly?: unknown }>(req.choices) ?? {};
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   return runPublish(
     {
       runId: req.id, packageId: req.package_id, by: req.by_user, role: c.role,
       choices: { publishAnyway: list(choices.publishAnyway), approveAndPublish: list(choices.approveAndPublish) },
+      // The Publish dialog's choices (course-map-v3 V5, §6.1): what was held back, what it showed, and that it was made
+      // under the visibility rule; or a removal-only Publish (V5 "take it off now"). The job re-checks every one.
+      ...publishOptions(choices),
       generated: await siteBuildFiles(cfg),
       // Raw HTML in course text: the clean copy, read with the orz-markdown the site renders with (round 5 H1).
       cleanMarkdown: (_path, text) => cleanRawHtml(text, (src) => md.parse(src, {}) as unknown as MdToken[], (src) => md.render(src)),
@@ -196,6 +199,16 @@ async function publishRun(cfg: PublishConfig, req: Claimed): Promise<PublishOutc
     },
     w, pub, store, checks,
   );
+}
+
+/** A request's Publish-dialog options as the job takes them (anything malformed is dropped: the job's defaults apply). */
+export function publishOptions(choices: { hold?: unknown; shown?: unknown; visibility?: unknown; removeOnly?: unknown }): { hold?: string[]; shown?: string[]; visibility?: 2; removeOnly?: string[] } {
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
+  const removeOnly = list(choices.removeOnly);
+  if (removeOnly) return { removeOnly };
+  const hold = list(choices.hold);
+  const shown = list(choices.shown);
+  return { ...(hold ? { hold } : {}), ...(shown ? { shown } : {}), ...(choices.visibility === 2 ? { visibility: 2 as const } : {}) };
 }
 
 /** The working repo pinned at W (every read is at that commit). */

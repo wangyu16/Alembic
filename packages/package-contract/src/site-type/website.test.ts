@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isOnWebsite, parseSiteType, siteType } from ".";
+import { isListed, isOnWebsite, parseSiteType, siteType } from ".";
 
 const def = (mark: (d: any) => void) => { const d = JSON.parse(JSON.stringify(siteType("oer-course@1").definition)); mark(d); const r = parseSiteType(d); if (!r.ok) throw new Error(r.problems.join("; ")); return r.def; };
 
-describe("documents kept off the website (contract draft 13)", () => {
-  it("keeps a document type marked website:false off, unit and course-wide alike; everything else goes", () => {
+describe("documents the website does not list (contract draft 19: website:false = public, not listed)", () => {
+  it("a document type marked website:false is not listed, unit and course-wide alike; everything else is", () => {
     const d = def((x) => {
       for (const doc of x.documents) if (doc.id === "concept-map" || doc.id === "course-map") doc.website = false;
       x.website.unitLinks = x.website.unitLinks.filter((id: string) => id !== "concept-map" && id !== "assessment-guide");
@@ -17,6 +17,10 @@ describe("documents kept off the website (contract draft 13)", () => {
     expect(isOnWebsite(course, d)).toBe(false);
     expect(isOnWebsite(guide, d)).toBe(true);
     expect(isOnWebsite("assets/gases/x.png", d)).toBe(true);
+    // The draft-19 name is the same rule.
+    expect(isListed(cm, d)).toBe(false);
+    expect(isListed(guide, d)).toBe(true);
+    expect(isListed).toBe(isOnWebsite);
   });
   it("refuses a definition that links a document it keeps off", () => {
     const d = JSON.parse(JSON.stringify(siteType("oer-course@1").definition));

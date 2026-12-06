@@ -7,6 +7,7 @@ import { MAX_STATUS_PATHS } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { githubBusy } from "@/lib/github-busy";
 import { queueCourseOp } from "@/lib/course-op";
+import { publishChoices } from "@/lib/publish-choices";
 
 const back = (packageId: string, msg?: string) => {
   revalidatePath(`/workspace/${packageId}/publish`); // the page shows the new state at once (RC.24)
@@ -33,17 +34,42 @@ async function member(packageId: string) {
   return { supabase, user, role: (role ?? "none") as Role };
 }
 
-/** Ask for a Publish (the worker runs it). There are no choices: the files' statuses decide (family SITE-TYPE-CONTRACT §7). */
-export async function requestPublishAction(packageId: string): Promise<void> {
+/**
+ * Ask for a Publish (the worker runs it), from the Publish dialog (course-map-v3 V5, §6.1): the first-time files it
+ * showed (`shown`) and those ticked (`tick`); an unticked one is held back in this Publish and listed again next time.
+ * The request says it was made under the visibility rule (`visibility: 2`); the run that commits records it.
+ */
+export async function requestPublishAction(packageId: string, form?: FormData): Promise<void> {
   const { supabase } = await member(packageId);
-  const { error } = await supabase.rpc("request_publish", { p: packageId, p_choices: {} });
+  const choices = publishChoices(form?.getAll("shown") ?? [], form?.getAll("tick") ?? []);
+  const hold = choices.hold;
+  const { error } = await supabase.rpc("request_publish", { p: packageId, p_choices: choices });
   if (error) {
     back(packageId, error.code === "42501" ? "Only the owner or deputy publishes."
       : error.code === "55006" && /status change/.test(error.message) ? "Status changes are still being saved. Publish again in a few seconds."
       : error.code === "55006" ? "Publish is already running; it will include everything marked completed by then."
       : "Publish couldn't be started. Try again.");
   }
-  back(packageId);
+  back(packageId, hold.length ? `Publishing. ${hold.length === 1 ? "1 item is" : `${hold.length} items are`} held back this time; ${hold.length === 1 ? "it is" : "they are"} listed again at the next Publish.` : undefined);
+}
+
+/**
+ * "Take it off the website now" (course-map-v3 V5): a removal-only Publish of one page that is public now and taken
+ * off the website. It removes only that page from the public copy; nothing is added or changed. Owner or deputy only.
+ */
+export async function requestRemovalAction(packageId: string, rawPath: string): Promise<void> {
+  const { supabase, role } = await member(packageId);
+  if (!can(role, "publish.later")) back(packageId, "Only the owner or deputy takes a page off the website now; it leaves at the next Publish.");
+  let path: string;
+  try { path = normalizePath(rawPath); } catch { return back(packageId, "That page can't be found."); }
+  const { error } = await supabase.rpc("request_publish", { p: packageId, p_choices: { removeOnly: [path] } });
+  if (error) {
+    back(packageId, error.code === "42501" ? "Only the owner or deputy takes a page off the website now."
+      : error.code === "55006" && /status change/.test(error.message) ? "Status changes are still being saved. Try again in a few seconds."
+      : error.code === "55006" ? "Publish is already running; the page leaves at the next Publish."
+      : "That couldn't be started. Try again.");
+  }
+  back(packageId, "Taking it off the website now. Earlier published versions stay in your course's public history on GitHub.");
 }
 
 /**

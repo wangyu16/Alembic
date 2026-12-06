@@ -382,6 +382,7 @@ const OutlinePanel = ({ ref, outline, base, current, pinned, onPin, onClose, onG
               </Link>
             </Group>
             <Group label="Private">
+              <p className="px-2 pb-1 text-[11px] text-muted" data-testid="outline-only-private">Only Private is private; everything else is public.</p>
               {outline.private.length ? outline.private.map((i) => <Item key={i.path} i={i} base={base} current={current} />) : <p className="px-2 py-1 text-muted">Nothing yet. Instructor-only pages (answer keys, notes) go here and are never published.</p>}
             </Group>
           </>

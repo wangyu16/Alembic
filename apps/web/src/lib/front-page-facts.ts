@@ -7,8 +7,8 @@ import "server-only";
  * orz-site's config with the same function the website build uses (`frontPageSiteConfig`) and draws the page with
  * orz-site in the browser. Read when the panel is first shown, not on every load of the course page.
  */
-import { addonsAllowPublish, definitionOf, fileKind, isOnWebsite, isPage, isServerOnlyPath, statusOf, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
-import { readTextHeader, unitOf, type OwnerProfile } from "@alembic/package-ops";
+import { definitionOf, isPage, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
+import { publishPlan, readTextHeader, type OwnerProfile } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "./course-v3";
 import { createSupabaseServerClient } from "./supabase/server";
 
@@ -44,19 +44,12 @@ export async function frontPagePreviewFacts(packageId: string): Promise<FrontPag
     supabase.rpc("course_member_profiles", { p: packageId }),
     supabase.from("publish_runs").select("results").eq("package_id", packageId).eq("status", "site-built").order("committed_at", { ascending: false }).limit(1),
   ]);
-  const published = new Map(((pubRows ?? []) as Array<{ path: string; unit: string }>).map((r) => [r.path, r.unit]));
-  const everPublished = new Set([...published.values()].filter((u) => u.startsWith("chapter:")).map((u) => u.slice(8)));
-  const slugs = new Set(m.units.map((u) => u.slug));
-  // As Publish decides (publish-job step 6–8): placed, a kind the website serves, allowed by the add-ons, on the website
-  // for the course type; a page goes up completed (or stays at its published version), another file unless withdrawn.
-  const paths = tree.filter((p) => {
-    if (p.startsWith(".") || isServerOnlyPath(p) || fileKind(p) === null || !isOnWebsite(p, def) || !addonsAllowPublish(p, m)) return false;
-    const u = unitOf(p, slugs, everPublished, def);
-    if (u.kind === "none" || u.kind === "orphan" || (u.kind === "chapter" && !slugs.has(u.slug))) return false;
-    const st = statusOf(m.status, p);
-    if (st === "withdrawn") return false;
-    return isPage(p) ? st === "completed" || published.has(p) : true;
-  });
+  const published = new Map(((pubRows ?? []) as Array<{ path: string; unit: string }>).map((r) => [r.path, { unit: r.unit }]));
+  // As Publish decides: the job's own rule (publishPlan → fileFate): what goes up, stays, or is kept at its published
+  // version. Planning pages are public but not listed: the front page's own rules leave them out of its lists. (Only
+  // whether a file is public matters here, so each path stands in for its blob.)
+  const paths = publishPlan({ manifest: m, working: new Map(tree.map((p) => [p, p])), published })
+    .filter((x) => x.fate === "up" || x.fate === "stays" || x.fate === "kept").map((x) => x.path);
   const has = new Set(paths);
   // The few texts the front page reads, as they are now (a completed page's text is what goes up).
   const about = (def.website?.front ?? []).map((e) => ((e as { show: string; doc?: string }).show === "link" ? def.documents.find((d) => d.id === (e as { doc?: string }).doc) : undefined))

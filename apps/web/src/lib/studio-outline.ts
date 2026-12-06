@@ -13,7 +13,7 @@ import { assetRoots } from "@/lib/assets-index";
 import { assetContentType } from "@/lib/course-assets";
 
 export type PageState = "completed" | "draft" | "withdrawn" | null;
-export interface OutlineItem { label: string; path: string; state: PageState; private?: boolean; /** A page kept off the website by the course type (planning). */ planning?: boolean }
+export interface OutlineItem { label: string; path: string; state: PageState; private?: boolean; /** A planning page: public, not listed (the type's `website: false`, contract draft 19). */ planning?: boolean }
 export interface OutlineUnit { slug: string; title: string; items: OutlineItem[] }
 export interface StudioOutline {
   units: OutlineUnit[];

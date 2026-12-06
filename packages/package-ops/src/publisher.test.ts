@@ -95,16 +95,17 @@ describe("the public tree by file status (K1.23)", () => {
   });
 });
 
-describe("documents the course type keeps off the website (contract draft 13)", () => {
-  it("never publishes a completed plan, and takes a plan published before off", () => {
+describe("documents the website doesn't list (contract draft 19: website:false = public, not listed)", () => {
+  it("publishes a completed plan (unlisted), keeps a plan's draft at its published version, takes a deleted one off", () => {
     const f = (sha: string) => ({ blobSha: sha, text: null, sourceBlob: null, unit: "chapter:gases" });
     const out = assembleByFile({
       manifest: manifest(["gases"]),
-      status: { "concepts/gases.md": "completed", "study-guide/gases.md": "completed", "assessment-support/gases.md": "completed" },
+      status: { "concepts/gases.md": "completed", "study-guide/gases.md": "completed" },
       working: new Map([["concepts/gases.md", f("a")], ["study-guide/gases.md", f("b")], ["assessment-support/gases.md", f("c")]]) as never,
       published: new Map([["assessment-support/gases.md", f("c0")], ["concepts/course.md", { ...f("d0"), unit: "course" }]]) as never,
     } as never);
-    expect([...out.files.keys()].filter((p) => p !== "alembic.json").sort()).toEqual(["study-guide/gases.md"]);
+    expect([...out.files.keys()].filter((p) => p !== "alembic.json").sort()).toEqual(["assessment-support/gases.md", "concepts/gases.md", "study-guide/gases.md"]);
+    expect(out.files.get("assessment-support/gases.md")!.blobSha).toBe("c0"); // the draft plan: its published version
+    expect(out.kept).toEqual(["assessment-support/gases.md"]);
   });
 });
-

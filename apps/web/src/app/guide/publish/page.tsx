@@ -73,11 +73,11 @@ export default function PublishPage() {
           <li>
             Each row lists the {UNIT}’s pages, a ✓ for each completed one, and
             what Publish will do with it: <em>goes up</em>, <em>on the website</em>,{" "}
-            <em>draft: not on the website</em>,{" "}
+            <em>draft: not published</em>,{" "}
             <em>draft: the website keeps the published version</em>, or{" "}
-            <em>comes off the website</em>. Planning pages, which your course’s type
-            keeps off the website, say <em>planning: private, not for the website</em>:
-            they stay private, completed or not. A {UNIT} with everything already on
+            <em>comes off the website</em>. Planning pages say <em>public · not listed</em>:
+            once completed they are published (so other teachers can adapt the course) but
+            the website doesn’t list them. Only Private is private; everything else is public. A {UNIT} with everything already on
             the website shows one quiet line. Pages for the whole course are in the row{" "}
             <em>The course</em>.
           </li>

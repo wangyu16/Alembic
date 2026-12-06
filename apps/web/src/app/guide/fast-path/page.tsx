@@ -80,7 +80,7 @@ export default function FastPathPage() {
           in each {UNIT}’s row you want public, or{" "}
           <strong>Mark … website drafts completed</strong> for the whole course. Then press{" "}
           <strong>Publish</strong> once. Pages still in draft are left out; they join a
-          later Publish once they are completed. Planning pages stay private either way.
+          later Publish once they are completed. Completed planning pages are public · not listed: published, but not on the website’s lists.
         </p>
       </GuideSection>
 

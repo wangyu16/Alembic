@@ -188,8 +188,8 @@ Each step is tested, shown on testing, and goes to production only with the owne
 
 1. **Visibility rule (with its migration safeguards):** V1–V7 and the mirror (V4); the Publish dialog (V5) with
    first-time-public items highlighted and individually ticked at every Publish; on an existing course's first Publish
-   under the new rule (until the manifest records `visibility: 2`, set only by a confirmed Publish; cancelling leaves it
-   unset), every path that would become public for the first time — not in the public repository now — is listed with a
+   under the new rule (until a committed Publish run records `visibility: 2` — recorded with the publish run, in its results, never in
+   the manifest; set only by a confirmed Publish; a cancelled, stopped or failed run leaves it unset), every path that would become public for the first time — not in the public repository now — is listed with a
    tick (planning pages pre-ticked, everything else unticked) and a "Move to Private" action; unticked ones are held back
    (V5) and listed again next time; the dialog says plainly that what is ticked becomes public; moves by document id and the stale-editor refusal (V6); the Private box and persistent Public labels in
    today's UI. Term pages and their files keep today's rule, for every term as today, until step 4. `home.md` is unchanged until step

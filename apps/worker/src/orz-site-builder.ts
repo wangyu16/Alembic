@@ -163,8 +163,9 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
   const headerTitle = plainTitle ? plainTitle.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim() : "Course";
   const lines = ["{{nyml", "kind: document", "format: 1", `title: ${headerTitle}`, "}}", ""];
   const doc = (id: string) => def.documents.find((d) => d.id === id);
+  // Never a document the type doesn't list (`website: false`, draft 19: public, not listed).
   const unitDocs = (def.website?.unitLinks ?? def.documents.filter((d) => d.scope === "unit").map((d) => d.id))
-    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit")
+    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit" && d.website !== false)
     .map((d) => ({ label: d.label, path: (slug: string) => d.path.split("{unit}").join(slug) }));
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   // A paragraph of text that would start a heading, a list or a quote stays text.
@@ -195,7 +196,7 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       }
     } else if (e.show === "link" && e.doc) {
       const d = doc(e.doc);
-      if (d && d.scope === "site" && has.has(d.path)) lines.push(`[${clean(d.label)}](${target(d.path)})  `);
+      if (d && d.scope === "site" && d.website !== false && has.has(d.path)) lines.push(`[${clean(d.label)}](${target(d.path)})  `);
     }
   }
   // The home page is shown above; its own page is not linked again.
@@ -220,8 +221,9 @@ const navText = (t: string): string | null => {
 export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
   const has = new Set(paths);
   const doc = (id: string) => def.documents.find((d) => d.id === id);
+  // Never a document the type doesn't list (`website: false`, draft 19: public, not listed): reachable by its address only.
   const unitDocs = (def.website?.unitLinks ?? def.documents.filter((d) => d.scope === "unit").map((d) => d.id))
-    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit");
+    .map((id) => doc(id)).filter((d): d is NonNullable<typeof d> => !!d && d.scope === "unit" && d.website !== false);
   const list = Array.isArray(m.units) ? m.units : m.chapters;
   const units = Array.isArray(list) ? (list as Array<{ slug?: unknown; title?: unknown }>) : [];
   const pages: string[] = [];
@@ -238,7 +240,7 @@ export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unkn
   }
   for (const e of (def.website?.front ?? []) as Array<{ show: string; doc?: string }>) {
     const d = e.show === "link" && e.doc ? doc(e.doc) : undefined;
-    if (d && d.scope === "site") push(d.path, navText(d.label));
+    if (d && d.scope === "site" && d.website !== false) push(d.path, navText(d.label));
   }
   if (pages.length === 0) return null;
   const title = (typeof m.title === "string" && navText(m.title)) || "Course";

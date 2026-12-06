@@ -91,3 +91,14 @@ describe("a Publish stopped by GitHub's rate limit (C9.10)", () => {
     expect(failedOutcome(new Error("boom"))).not.toHaveProperty("githubSide");
   });
 });
+
+import { publishOptions } from "./publish-loop";
+
+describe("the Publish dialog's options reach the job (course-map-v3 V5, §6.1)", () => {
+  it("holds, the shown list and visibility pass; a removal-only request carries only its paths; anything malformed is dropped", () => {
+    expect(publishOptions({ hold: ["a.md", 3], shown: ["a.md", "b.md"], visibility: 2 })).toEqual({ hold: ["a.md"], shown: ["a.md", "b.md"], visibility: 2 });
+    expect(publishOptions({ visibility: "2", hold: "a.md" })).toEqual({});
+    expect(publishOptions({ removeOnly: ["x.md"], visibility: 2, hold: ["a.md"] })).toEqual({ removeOnly: ["x.md"] });
+    expect(publishOptions({})).toEqual({});
+  });
+});

@@ -27,10 +27,10 @@ export function siteView(run: { status: string; results: unknown } | undefined):
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** The quiet line for a chapter where nothing will change: its pages on the website, and those not for it. */
-export function allLiveLine(live: number, kept: number): string {
+/** The quiet line for a chapter where nothing will change: its pages on the website, and its planning pages (public, not listed). */
+export function allLiveLine(live: number, planning: number): string {
   const up = live === 0 ? "No pages for the website" : live === 1 ? "1 page on the website" : `All ${live} pages on the website`;
-  return `✓ ${up}${kept ? ` (${plural(kept, "planning page", "planning pages")} kept private)` : ""}`;
+  return `✓ ${up}${planning ? ` (${plural(planning, "planning page", "planning pages")}: public · not listed)` : ""}`;
 }
 
 /** "1 of 3 chapters has pages on the website". */

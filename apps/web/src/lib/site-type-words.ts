@@ -44,7 +44,7 @@ export function startDocumentsHint(course?: Course): string {
   return `That is the ${list(all)}. Without it, each ${unit} starts with its ${list(required)}; you can start the others later.`;
 }
 
-/** The names of the documents the type keeps off the website (`website: false`): planning pages, private to the course. */
+/** The names of the documents the website doesn't list (`website: false`): planning pages, public, not listed (draft 19). */
 export function offWebsiteLabels(course?: Course): string[] {
   if (!known(course)) return [];
   return def(course).documents.filter((d) => d.website === false).map((d) => d.label);
