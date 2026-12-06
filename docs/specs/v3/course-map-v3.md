@@ -29,7 +29,9 @@ behalf, for the owner to confirm, are marked **[confirm]**.
   published. Anything else outside `private/` (none exists today; a file a teacher might commit directly on GitHub) is
   never published until the course type or Alembic gives it a place.
 - **V4. The public copy mirrors the course at each Publish.** The public repository is Alembic's output only: after a
-  Publish it holds exactly V3's list, minus the items held back in that Publish (V5). So a page set back to draft, moved into Private or removed, a term item switched
+  Publish it holds exactly V3's list, minus the items held back in that Publish (V5). A page set back to **draft** keeps
+  its last published version public while it is revised (as today: the new draft text is never published, and the
+  website doesn't lose the page); a page moved into Private, removed or taken off the website, a term item switched
   off, an earlier term, or anything no longer on V3's list **leaves the public copy at the next Publish**; a file put in
   the public repository by hand is replaced. Wherever a teacher takes something already published off the public side,
   Alembic says: "Earlier published versions stay in your course's public history on GitHub." The public repository
