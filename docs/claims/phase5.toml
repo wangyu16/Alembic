@@ -2429,13 +2429,12 @@ oracle = "probe"
 bound_to = [
   "packages/package-ops/src/fork.r5.test.ts :: crafted quote / space / tab lines are read in under 50 ms each, by markdownCodeSpans and by a whole fork",
   "packages/package-ops/src/fork.r5.test.ts :: HTML with thousands of unclosed <code / <pre / <script tags is read in linear time",
-  "packages/package-ops/src/fork.r5.test.ts :: the fence scan agrees with the round-4 pattern on every short line",
   "packages/package-ops/src/fork.r5.test.ts :: the open-tag scan agrees with the round-4 patterns",
   "packages/package-ops/src/fork.r5.test.ts :: fences inside quotes and lists are still code; a parser heading never is",
-  "packages/package-contract/src/block-source.r5.test.ts :: parseStudyGuide reads a crafted heading (32k spaces before a stray return, 20k unclosed markers) in under 50 ms",
-  "packages/package-contract/src/block-source.r5.test.ts :: headings, ids and titles are read exactly as the round-4 patterns read them",
+  "packages/package-contract/src/block-source.r5.test.ts :: [A5.6] a crafted heading (32k spaces before a stray return, 20k unclosed markers) costs no more than orz-markdown's own split of it",
+  "packages/package-contract/src/block-source.r5.test.ts :: [A5.6] headings are the parser's ATX `##` headings; titles read as the round-4 patterns read them, ids the parser's else theirs",
 ]
-note = "Loop r5 MEDIUM, class b (probes /tmp/p5r5/fork/cf2.mts, p20-quote.mts: quote depth 26 took 45 s per scan). CONTAINER_FENCE -> matchContainerFence scan; the regex review found the same class in the HTML open-tag patterns (fork-remint) and in parseStudyGuide's H2 pattern and tolerant block marker. Code only. Kept: the old patterns' stray-\\r quirk."
+note = "Loop r5 MEDIUM, class b (probes /tmp/p5r5/fork/cf2.mts, p20-quote.mts: quote depth 26 took 45 s per scan). CONTAINER_FENCE -> matchContainerFence scan; the regex review found the same class in the HTML open-tag patterns (fork-remint) and in parseStudyGuide's H2 pattern and tolerant block marker. Code only. Kept: the old patterns' stray-\\r quirk. 2026-11-14 (A5 audit L2): the fork's container-fence scan was replaced by orz-markdown's parse (write-path-v3 §11); its differential test was removed with it."
 
 [[claim]]
 id = "P5.R.5.i"

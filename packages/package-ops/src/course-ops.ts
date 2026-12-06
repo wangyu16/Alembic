@@ -1,0 +1,532 @@
+/**
+ * Course operations (package-contract-v3 §13): the only way the course
+ * settings (`alembic.json`) change. A queued `courseop` row stores the
+ * operation and its arguments; the committer applies it here to the manifest
+ * and file list **at the head**, so operations made at the same moment land
+ * in order instead of overwriting each other. Pure.
+ *
+ * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
+ * licence list and the tree-aware unit rule.
+ */
+import { followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
+import { detailsChangedLine } from "./course-details";
+import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
+import { readHeader } from "orz-markdown/carrier";
+
+export type CourseOp =
+  /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
+  | { op: "addChapters"; titles: string[]; startParts: boolean; slugs?: string[] }
+  | { op: "renameChapter"; slug: string; title: string }
+  /**
+   * `before` / `after`: the chapter it goes next to, by its place name (owner 2026-11-27, the overview's move up / move
+   * down): then the move is decided at the course as it is when it lands, never by a position a person saw before
+   * someone else's change; that chapter gone meanwhile refuses it. Without either, `toIndex` (the assistant's).
+   */
+  | { op: "moveChapter"; slug: string; toIndex: number; before?: string; after?: string }
+  /** `was`: its title as the person saw it (the overview's Remove): a chapter renamed or replaced at that place since is refused. */
+  | { op: "removeChapter"; slug: string; was?: string }
+  /** The title and the course's details, by the site type's detail ids (`details`; an empty text removes one). */
+  | { op: "setCourseDetails"; title?: string; details?: Record<string, string> }
+  | { op: "setLicense"; license: string }
+  | { op: "restoreChapter"; slug: string; fromCommit: string }
+  /** Files' status (family SITE-TYPE-CONTRACT §7), many at once: mark pages draft or completed; take files off the website or bring them back. */
+  | { op: "setStatus"; paths: string[]; status: StatusChange; onlyIfGone?: boolean }
+  /** A course option (owner/deputy): `editReturnsToDraft` — a saved edit to a completed page makes it a draft again. */
+  | { op: "setOption"; option: "editReturnsToDraft"; value: boolean }
+  /** The course-website add-on (course-website-addon): on/off, terms, the current term. */
+  | { op: "setAddon"; addon: string; on: boolean }
+  | { op: "addTerm"; title: string; copyFrom?: string; makeCurrent?: boolean }
+  | { op: "setCurrentTerm"; slug: string }
+  /**
+   * The course's theme for one kind of page (owner 2026-11-26; owner/deputy): `doc` is the course type's document id,
+   * `theme` the carrier's theme id, `name` its name for people. Every page of that kind gets it in its header (pages
+   * with their own theme too) in one commit, and new pages of that kind start with it (`options.themes`).
+   */
+  | { op: "applyTheme"; doc: string; theme: string; name?: string }
+  /**
+   * The website's front page (owner 2026-11-28; owner/deputy): orz-site's template (null = the simple list) and the
+   * blocks in order (`kinds`: the course type's document ids the chapter list shows). `options.frontPage`.
+   */
+  | { op: "setFrontPage"; template: string | null; blocks: FrontBlock[] };
+
+/** The most files one status change may name (a whole course at once). */
+export const MAX_STATUS_PATHS = 1000;
+/** The most pages one theme change rewrites (one commit; the committer reads each page once). */
+export const MAX_THEME_PAGES = 500;
+
+/** What restoreChapter brings back: the chapter's entry and its part files as they were at `fromCommit` (read by the committer). */
+export interface ChapterSnapshot {
+  chapter: { slug: string; title: string };
+  files: Array<{ path: string; content: string }>;
+  /** Its pages' statuses then (completed, off the website): they come back with them (SITE-TYPE-CONTRACT §7). */
+  status?: Record<string, "completed" | "withdrawn">;
+  /**
+   * Its place then (owner 2026-11-27): the chapter just before it, by place name (null: it was first), and its index.
+   * It comes back right after that chapter if it is still there, else at its old index (clamped), else at the end.
+   */
+  place?: { after: string | null; index: number };
+}
+
+/**
+ * The definitions an operation's shape is checked against before the course is read (`parseCourseOp`): the course's
+ * own when given, else every carried type's (any of them may be the course's). `applyCourseOp` then checks the
+ * operation against the course's own type.
+ */
+const carriedDefinitions = () => [...SITE_TYPES.values()].map((t) => t.definition);
+
+export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "removeChapter", "setCourseDetails", "setLicense", "restoreChapter"] as const;
+
+/** A file a course operation writes: text (null deletes it), or an existing blob reused (a copied figure). */
+export type CourseOpWrite = { path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" };
+
+export type CourseOpResult =
+  | { ok: true; manifest: WorkingManifestV3; writes: CourseOpWrite[]; summary: string }
+  | { ok: false; reason: string };
+
+const oneLine = (t: unknown, max: number) => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/**
+ * Check an operation's shape (it arrives as JSON from a client). `def`: the course's own type definition, when the
+ * caller has the course; without it, details and licences any carried type declares pass here and the course's own
+ * type decides in `applyCourseOp`.
+ */
+export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
+  const defs = def ? [def] : carriedDefinitions();
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const slugOk = (s: unknown): s is string => typeof s === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length <= 60;
+  switch (r.op) {
+    case "addChapters":
+      if (r.slugs !== undefined && !(Array.isArray(r.slugs) && Array.isArray(r.titles) && r.slugs.length === r.titles.length && r.slugs.every(slugOk))) return null;
+      return Array.isArray(r.titles) && r.titles.length <= 200 && r.titles.every((t) => typeof t === "string" && t.length <= 1000) && typeof r.startParts === "boolean"
+        ? { op: "addChapters", titles: r.titles as string[], startParts: r.startParts, ...(r.slugs ? { slugs: r.slugs as string[] } : {}) } : null;
+    case "renameChapter":
+      return slugOk(r.slug) && oneLine(r.title, 200) ? { op: "renameChapter", slug: r.slug, title: oneLine(r.title, 200) } : null;
+    case "moveChapter": {
+      if (!slugOk(r.slug) || !Number.isInteger(r.toIndex) || (r.toIndex as number) < 0) return null;
+      // At most one neighbour, never the chapter itself.
+      if (r.before !== undefined && r.after !== undefined) return null;
+      const next = r.before ?? r.after;
+      if (next !== undefined && (!slugOk(next) || next === r.slug)) return null;
+      return { op: "moveChapter", slug: r.slug, toIndex: r.toIndex as number, ...(r.before !== undefined ? { before: r.before as string } : {}), ...(r.after !== undefined ? { after: r.after as string } : {}) };
+    }
+    case "removeChapter": {
+      if (!slugOk(r.slug)) return null;
+      if (r.was === undefined) return { op: "removeChapter", slug: r.slug };
+      const was = oneLine(r.was, 200);
+      return was ? { op: "removeChapter", slug: r.slug, was } : null;
+    }
+    case "setCourseDetails": {
+      // The details the site type declares (`details`: id, type, max); anything else is refused.
+      const out: { op: "setCourseDetails"; title?: string; details?: Record<string, string> } = { op: "setCourseDetails" };
+      if (r.title !== undefined) {
+        if (typeof r.title !== "string" || !oneLine(r.title, 200)) return null;
+        out.title = oneLine(r.title, 200);
+      }
+      if (r.details !== undefined && (!r.details || typeof r.details !== "object" || Array.isArray(r.details))) return null;
+      const details = defs.flatMap((x) => x.details ?? []);
+      // In `details`, or (as older proposals sent them) at the top level under a detail id.
+      const given: Record<string, unknown> = { ...Object.fromEntries(details.filter((d) => r[d.id] !== undefined).map((d) => [d.id, r[d.id]])), ...((r.details ?? {}) as Record<string, unknown>) };
+      for (const [id, v] of Object.entries(given as Record<string, unknown>)) {
+        const d = details.find((x) => x.id === id);
+        if (!d || typeof v !== "string") return null;
+        const text = d.type === "text" ? v.trim().slice(0, d.max) : oneLine(v, d.max);
+        if (d.type === "url" && text && !/^https:\/\/[^\s]+$/.test(text)) return null;
+        (out.details ??= {})[id] = text;
+      }
+      return out.title !== undefined || out.details ? out : null;
+    }
+    case "setLicense":
+      return typeof r.license === "string" && defs.some((x) => (x.licences?.choices ?? []).some((c) => c.id === r.license)) ? { op: "setLicense", license: r.license } : null;
+    case "setStatus": {
+      if (!Array.isArray(r.paths) || r.paths.length === 0 || r.paths.length > MAX_STATUS_PATHS) return null;
+      if (r.status !== "draft" && r.status !== "completed" && r.status !== "withdrawn" && r.status !== "public") return null;
+      const paths: string[] = [];
+      for (const p of r.paths) {
+        if (typeof p !== "string") return null;
+        try { paths.push(normalizePath(p)); } catch { return null; }
+      }
+      return { op: "setStatus", paths: [...new Set(paths)], status: r.status, ...(r.onlyIfGone === true ? { onlyIfGone: true } : {}) };
+    }
+    case "setAddon":
+      // Any add-on Alembic carries (the registry, extension-seams-v3 §7).
+      return typeof r.addon === "string" && addonDef(r.addon) && typeof r.on === "boolean" ? { op: "setAddon", addon: r.addon, on: r.on } : null;
+    case "addTerm": {
+      const title = oneLine(r.title, 100);
+      if (!title) return null;
+      if (r.copyFrom !== undefined && !slugOk(r.copyFrom)) return null;
+      return { op: "addTerm", title, ...(r.copyFrom ? { copyFrom: r.copyFrom as string } : {}), ...(r.makeCurrent === true ? { makeCurrent: true } : {}) };
+    }
+    case "setCurrentTerm":
+      return slugOk(r.slug) ? { op: "setCurrentTerm", slug: r.slug } : null;
+    case "setOption":
+      return r.option === "editReturnsToDraft" && typeof r.value === "boolean" ? { op: "setOption", option: r.option, value: r.value } : null;
+    case "applyTheme": {
+      // Shapes only: which kinds the course has is its type's (applyCourseOp); which themes a carrier has, the kit's (the caller's).
+      if (!slugOk(r.doc) || !ThemeKeySchema.safeParse(r.theme).success) return null;
+      const name = r.name === undefined ? undefined : oneLine(r.name, 80);
+      if (r.name !== undefined && (!name || /\}\}/.test(name))) return null;
+      return { op: "applyTheme", doc: r.doc, theme: r.theme as string, ...(name ? { name } : {}) };
+    }
+    case "setFrontPage": {
+      const fp = parseFrontPage(r);
+      return fp ? { op: "setFrontPage", template: fp.template, blocks: fp.blocks } : null;
+    }
+    case "restoreChapter":
+      return slugOk(r.slug) && typeof r.fromCommit === "string" && /^[0-9a-f]{40}$/.test(r.fromCommit) ? { op: "restoreChapter", slug: r.slug, fromCommit: r.fromCommit } : null;
+    default:
+      return null;
+  }
+}
+
+/** Plain words for history and the queue's summary. */
+function describe(op: CourseOp, m: WorkingManifestV3): string {
+  const title = (slug: string) => m.units.find((c) => c.slug === slug)?.title ?? slug;
+  switch (op.op) {
+    case "addChapters": return op.titles.filter((t) => t.trim()).length === 1 ? `Added chapter “${oneLine(op.titles.find((t) => t.trim()), 120)}”` : "Added chapters";
+    // Rename, move and remove make their own line where they apply (they need the place and the pages).
+    case "renameChapter": return `Renamed chapter “${title(op.slug)}” to “${op.title}”`;
+    case "moveChapter": return `Moved chapter “${title(op.slug)}”`;
+    case "removeChapter": return `Removed chapter “${title(op.slug)}”`;
+    case "setCourseDetails": return "Changed the course details";
+    case "setLicense": return `Changed the licence to ${op.license}`;
+    case "restoreChapter": return `Restored chapter “${op.slug}”`;
+    case "setAddon": return addonDef(op.addon)?.summary(op.on) ?? (op.on ? `Turned on ${op.addon}` : `Turned off ${op.addon}`);
+    case "addTerm": return `Added the term “${op.title}”${op.copyFrom ? " from the last term's pages" : ""}`;
+    case "setCurrentTerm": return `Made “${m.terms?.find((t) => t.slug === op.slug)?.title ?? op.slug}” the current term`;
+    case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
+    case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
+    case "setFrontPage": return "Front page changed"; // the full line is made when it applies
+    case "setStatus": {
+      const what = op.paths.length === 1 ? (op.paths[0]!.split("/").pop() ?? op.paths[0]!) : `${op.paths.length} files`;
+      return op.status === "completed" ? `Marked ${what} completed` : op.status === "draft" ? `Marked ${what} draft` : op.status === "withdrawn" ? `Took ${what} off the website` : `Brought ${what} back to the website`;
+    }
+  }
+}
+
+/**
+ * Apply `op` to the manifest text and the file list at the head. `newUid`
+ * mints document ids for started parts. Refuses (nothing written) when the
+ * operation no longer applies or the result isn't valid under the profile.
+ */
+export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }> } = {}): CourseOpResult {
+  let m: WorkingManifestV3;
+  try {
+    m = WorkingManifestV3Schema.parse(JSON.parse(manifestText ?? "null"));
+  } catch {
+    return { ok: false, reason: "the course settings can't be read" };
+  }
+  // The course's own type (never the default's in its place: an unknown type is refused, extension-seams-v3 §6).
+  let profile: ReturnType<typeof profileFor>;
+  let type: ReturnType<typeof siteTypeOf>;
+  try {
+    type = siteTypeOf(m);
+    profile = profileFor(m);
+  } catch (e) {
+    if (e instanceof UnknownCourseType) return { ok: false, reason: e.plain };
+    throw e;
+  }
+  // The operation against the course's own type (its details and licences), as it came from a client.
+  if ((op.op === "setCourseDetails" || op.op === "setLicense") && !parseCourseOp(op, type.definition)) {
+    return { ok: false, reason: op.op === "setLicense" ? "this course type doesn't offer that licence" : "this course type doesn't have that detail" };
+  }
+  const parts = chapterParts(profile);
+  let summary = describe(op, m);
+  // New pages of a kind with a course theme start with it (owner 2026-11-26).
+  const themes = m.options?.themes;
+  const has = (slug: string) => m.units.some((c) => c.slug === slug);
+  const writes: CourseOpWrite[] = [];
+  let next: WorkingManifestV3;
+  switch (op.op) {
+    case "addChapters": {
+      let r: ReturnType<typeof addChapters>;
+      try {
+        r = addChapters(m, op.titles, op.slugs ? { slugs: op.slugs } : {});
+      } catch (e) {
+        return { ok: false, reason: e instanceof RangeError ? e.message : "the chapters can't be added" };
+      }
+      if (!r.added.length) return { ok: false, reason: op.slugs ? "that chapter is already in the course" : "no chapter title given" };
+      next = r.manifest;
+      for (const ch of r.added) {
+        for (const { part } of parts) {
+          const path = chapterPartPath(part, ch.slug, profile);
+          // Without startParts each chapter starts with the parts the profile requires (its study guide).
+          if ((op.startParts || profile.requiredParts.includes(part)) && !paths.has(path)) writes.push({ path, content: chapterPartText(part, ch.title, newUid(), profile, themes) });
+        }
+      }
+      break;
+    }
+    case "renameChapter": {
+      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const at = m.units.findIndex((c) => c.slug === op.slug);
+      const was = m.units[at]!.title;
+      // The same title again (a second click, a late copy): no change, nothing written.
+      if (was === op.title) return { ok: false, reason: `chapter ${at + 1} is already called “${oneLine(op.title, 120)}”` };
+      next = { ...m, units: m.units.map((c) => (c.slug === op.slug ? { ...c, title: op.title } : c)) };
+      summary = `Renamed chapter ${at + 1} to “${oneLine(op.title, 120)}” (was “${oneLine(was, 80)}”)`;
+      break;
+    }
+    case "moveChapter": {
+      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const from = m.units.findIndex((c) => c.slug === op.slug);
+      const rest = m.units.filter((c) => c.slug !== op.slug);
+      const ch = m.units[from]!;
+      let at = Math.min(op.toIndex, rest.length);
+      const beside = op.before ?? op.after;
+      if (beside !== undefined) {
+        // Next to the chapter the person saw there, wherever it is now (stable names, not positions).
+        const k = rest.findIndex((c) => c.slug === beside);
+        if (k < 0) return { ok: false, reason: "the chapter next to it changed meanwhile, so nothing was moved; look again and try once more" };
+        at = op.before !== undefined ? k : k + 1;
+      }
+      // Already there (a second click, two people moving it the same way): no change, nothing written.
+      if (at === from) return { ok: false, reason: `“${oneLine(ch.title, 120)}” is already there` };
+      next = { ...m, units: [...rest.slice(0, at), ch, ...rest.slice(at)] };
+      const step = Math.abs(at - from) === 1 ? (at < from ? "up" : "down") : null;
+      summary = `Moved “${oneLine(ch.title, 120)}” ${step ? `${step} ` : ""}to chapter ${at + 1}`;
+      break;
+    }
+    case "removeChapter": {
+      if (!has(op.slug)) return { ok: false, reason: "that chapter is no longer in the course" };
+      const at = m.units.findIndex((c) => c.slug === op.slug);
+      // Renamed, or a new chapter at the same place, since the person asked: not the chapter they meant to remove.
+      if (op.was !== undefined && m.units[at]!.title !== op.was) return { ok: false, reason: `that chapter changed meanwhile (it is now called “${oneLine(m.units[at]!.title, 120)}”), so nothing was removed; look again` };
+      next = { ...m, units: m.units.filter((c) => c.slug !== op.slug) };
+      // Its parts go with it, at their current versions (§13.4); history keeps them for restoreChapter.
+      const gone: string[] = [];
+      for (const { part } of parts) {
+        const path = chapterPartPath(part, op.slug, profile);
+        if (paths.has(path)) { writes.push({ path, content: null }); gone.push(path); }
+      }
+      // Their statuses go with them (a status follows its file, SITE-TYPE-CONTRACT §7): a later chapter at the same
+      // place starts its pages as drafts; restoreChapter brings them back from the snapshot.
+      const status = followFiles(m.status, { deletes: gone });
+      if (status) {
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+      summary = `Removed chapter ${at + 1}, “${oneLine(m.units[at]!.title, 120)}”${gone.length ? `, and its ${gone.length === 1 ? "page" : `${gone.length} pages`}` : ""}`;
+      break;
+    }
+    case "setCourseDetails": {
+      // Only the details named change; every other one (also one this Alembic's type doesn't declare) is kept as it is.
+      const details = { ...(m.details ?? {}) };
+      const changed: string[] = [];
+      for (const [id, v] of Object.entries(op.details ?? {})) {
+        if ((details[id] ?? "") === v) continue;
+        changed.push(id);
+        if (v) details[id] = v; else delete details[id];
+      }
+      const renamed = op.title !== undefined && op.title !== m.title;
+      // Nothing that would change: no commit (a details-only change; a rename to the same name stays as before).
+      if (op.title === undefined && !changed.length) return { ok: false, reason: "the course details are already as given" };
+      next = { ...m, ...(op.title !== undefined ? { title: op.title } : {}), details };
+      if (!Object.keys(details).length) delete (next as { details?: unknown }).details;
+      // History's line (owner 2026-11-26): which details, by the type's labels.
+      const lines = [...(renamed ? [`Renamed the course to “${op.title}”`] : []), ...(changed.length ? [detailsChangedLine(type.definition, changed)] : [])];
+      if (lines.length) summary = lines.map((l, k) => (k ? l.charAt(0).toLowerCase() + l.slice(1) : l)).join("; ");
+      break;
+    }
+    case "setLicense": {
+      // The licence's files follow in the same commit (contract v3 §13.1, K1.18), as the site type hands them
+      // (`licences.choices[].files`); the old licence's files the new one doesn't have go. An existing citation file
+      // (`licences.citation.file`, Citation File Format) keeps everything but its `license:` line (it holds author
+      // data this module doesn't have); the line is there only for an open licence.
+      const t = type;
+      const choices = t.definition.licences?.choices ?? [];
+      const to = choices.find((c) => c.id === op.license);
+      if (!to) return { ok: false, reason: "this course type doesn't offer that licence" };
+      next = { ...m, license: op.license };
+      const from = choices.find((c) => c.id === m.license);
+      for (const [name, file] of Object.entries(to.files)) writes.push({ path: name, content: t.files[file] ?? "" });
+      for (const name of Object.keys(from?.files ?? {})) if (!(name in to.files) && paths.has(name)) writes.push({ path: name, content: null });
+      const cff = t.definition.licences?.citation?.file;
+      if (cff && ctx.citation != null) {
+        const lines = ctx.citation.split("\n").filter((l) => !/^license:/.test(l));
+        if (to.open) lines.splice(Math.max(1, lines.findIndex((l) => /^title:/.test(l)) + 1), 0, `license: ${op.license}`);
+        writes.push({ path: cff, content: lines.join("\n") });
+      }
+      break;
+    }
+    case "setAddon": {
+      // The registry's row (extension-seams-v3 §7); `addons` is written in the contract's shape ({ id, major }) only here.
+      const addon = addonDef(op.addon);
+      if (!addon) return { ok: false, reason: "Alembic doesn't have that add-on" };
+      next = { ...m, addons: addonsAfter(m, addon.id, op.on) };
+      if (!next.addons!.length) delete (next as { addons?: unknown }).addons;
+      if (op.on) {
+        const on = addon.switchOn(m, paths, newUid);
+        next = { ...next, ...on.manifest };
+        writes.push(...on.writes);
+      }
+      break;
+    }
+    case "addTerm": {
+      const slug = termSlug(op.title);
+      if (m.terms?.some((t) => t.slug === slug)) return { ok: false, reason: `there is already a term called “${op.title}”` };
+      next = { ...m, terms: [...(m.terms ?? []), { slug, title: op.title }], ...(op.makeCurrent || !m.currentTerm ? { currentTerm: slug } : {}) };
+      // The last term's files, copied (never over a file that is there; round 1 audit M3): pages as drafts with a
+      // new document id, figures and data files reused as they are, and anything taken off the website stays off.
+      const copiedStatus: Record<string, "withdrawn"> = {};
+      for (const f of ctx.termFiles ?? []) {
+        if (!op.copyFrom || !f.path.startsWith(termFolder(op.copyFrom))) continue;
+        const path = `${termFolder(slug)}${f.path.slice(termFolder(op.copyFrom).length)}`;
+        if (paths.has(path)) continue;
+        if ("blobSha" in f) writes.push({ path, blobSha: f.blobSha });
+        else writes.push({ path, content: f.content.replace(/^\uFEFF?\{\{nyml\r?\n[\s\S]*?\r?\n\}\}/, (header) => header.replace(/^uid:[ \t]*[^\s\r]+/m, `uid: ${newUid()}`)) });
+        if (m.status?.[f.path] === "withdrawn") copiedStatus[path] = "withdrawn";
+      }
+      if (Object.keys(copiedStatus).length) next = { ...next, status: { ...(next.status ?? {}), ...copiedStatus } };
+      break;
+    }
+    case "setCurrentTerm": {
+      if (!m.terms?.some((t) => t.slug === op.slug)) return { ok: false, reason: "that term isn't in the course" };
+      next = { ...m, currentTerm: op.slug };
+      break;
+    }
+    case "setOption": {
+      next = { ...m, options: { ...(m.options ?? {}), [op.option]: op.value } };
+      break;
+    }
+    case "applyTheme": {
+      const kind = type.definition.documents.find((d) => d.id === op.doc);
+      if (!kind) return { ok: false, reason: "this course type has no such kind of page" };
+      // A kind nobody edits (the type's `who: "fixed"`) keeps what the type gave it.
+      if (kind.who === "fixed") return { ok: false, reason: "pages of that kind can't be changed" };
+      // A plain kind takes no theme; a "front" kind takes the website's (contract drafts 16, 17).
+      if (kind.look === "plain") return { ok: false, reason: "pages of that kind are shown plain; they take no theme" };
+      if (kind.look === "front") return { ok: false, reason: "pages of that kind take the website's theme" };
+      // Its own pages, and the About page when this is the website's theme kind (contract draft 17).
+      const pages = themePagesOf(type.definition, op.doc, paths);
+      if (pages.length > MAX_THEME_PAGES) return { ok: false, reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
+      const texts = new Map((ctx.pages ?? []).map((f) => [f.path, f.content]));
+      // Every page of the kind, read at the head by the caller: one missing means the course changed meanwhile.
+      if (pages.some((p) => !texts.has(p))) return { ok: false, reason: "the course changed while the theme was being applied; try again" };
+      const changed: string[] = [];
+      const left: string[] = [];
+      let already = 0;
+      for (const path of pages) {
+        const text = texts.get(path)!;
+        if (readHeader(text)?.fields["theme"] === op.theme) { already++; continue; }
+        // Only the header's theme line (FC-18 §9, the kit's header writer); a page whose header can't take it is left as it is.
+        const after = withTheme(text, op.theme);
+        if (after === text) { left.push(path); continue; }
+        writes.push({ path, content: after });
+        changed.push(path);
+      }
+      const sameDefault = themes?.[op.doc] === op.theme;
+      if (!changed.length && sameDefault) return { ok: false, reason: pages.length ? `every page of that kind already uses “${op.name ?? op.theme}”` : `new pages of that kind already start with “${op.name ?? op.theme}”` };
+      next = { ...m, options: { ...(m.options ?? {}), themes: { ...(themes ?? {}), [op.doc]: op.theme } } };
+      // Applying a theme is an edit: with "an edit returns a completed page to draft" on, a completed page it changes is a draft again.
+      const drafts = m.options?.editReturnsToDraft === true ? changed.filter((p) => m.status?.[p] === "completed") : [];
+      if (drafts.length) {
+        const status = setStatuses(m.status, drafts, "draft");
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+      const n = (k: number) => (k === 1 ? "1 page" : `${k} pages`);
+      const label = kind.label.toLowerCase();
+      summary = `Theme “${oneLine(op.name ?? op.theme, 80)}” for every ${label} page: ${changed.length ? `${n(changed.length)} now use${changed.length === 1 ? "s" : ""} it` : "no page changed"}`
+        + (already ? `; ${already === 1 ? "1 was" : `${already} were`} already on it` : "")
+        + (left.length ? `; ${n(left.length)} left as ${left.length === 1 ? "it was" : "they were"} (no page settings at the top)` : "")
+        + (drafts.length ? `; ${drafts.length === 1 ? "1 completed page is a draft" : `${drafts.length} completed pages are drafts`} again` : "")
+        + (pages.length ? "" : "; new pages of this kind start with it");
+      break;
+    }
+    case "setFrontPage": {
+      // Kinds are the course's own type's; blocks this build doesn't know (and a known block's options it doesn't
+      // know) are kept as they were stored (extensible by design, owner 2026-11-26).
+      const kinds = chapterKinds(type.definition);
+      for (const b of op.blocks) if (b.kinds?.some((k) => !kinds.some((x) => x.id === k))) return { ok: false, reason: "this course type has no such kind of page for the chapter list" };
+      const stored = m.options?.frontPage;
+      const was = new Map((stored?.blocks ?? []).map((b) => [b.id, b]));
+      const given = new Set(op.blocks.map((b) => b.id));
+      const blocks = [
+        ...op.blocks.map((b) => {
+          const keep = { ...(was.get(b.id) ?? {}) } as FrontBlock;
+          delete keep.kinds;
+          return { ...keep, id: b.id, on: b.on !== false, ...(b.kinds ? { kinds: b.kinds } : {}) };
+        }),
+        ...(stored?.blocks ?? []).filter((b) => !given.has(b.id)),
+      ];
+      const frontPage = { ...(stored ?? {}), template: op.template, blocks };
+      // The same choice again (a second click): nothing written.
+      if (stored && canonical(frontPageChoice(type.definition, stored)) === canonical(frontPageChoice(type.definition, frontPage))) return { ok: false, reason: "the front page is already set like that" };
+      next = { ...m, options: { ...(m.options ?? {}), frontPage } };
+      summary = frontPageLine(type.definition, frontPage);
+      break;
+    }
+    case "setStatus": {
+      // Clearing a status (draft, bring back) may name a file that is gone (Door C drops the status of a file deleted on
+      // GitHub). Otherwise a page deleted since the person looked is skipped, not a reason to refuse the rest.
+      const clearing = op.status === "draft" || op.status === "public";
+      // Door C's drop of statuses for files deleted on GitHub applies only to files still gone when it runs (round 2 L3).
+      const named = op.onlyIfGone ? op.paths.filter((p) => !paths.has(p)) : op.paths;
+      if (op.onlyIfGone && !named.length) return { ok: false, reason: "those files are back; their statuses stay" };
+      const present = clearing ? named.filter((p) => paths.has(p) || m.status?.[p] !== undefined) : named.filter((p) => paths.has(p));
+      if (!present.length) return { ok: false, reason: op.paths.length === 1 ? `${op.paths[0]!.split("/").pop()} is no longer in the course` : "those pages are no longer in the course" };
+      for (const p of present.filter((x) => paths.has(x))) {
+        if (!takesStatus(p)) return { ok: false, reason: `${p.split("/").pop()} is instructor-only and never published` };
+        if ((op.status === "draft" || op.status === "completed") && !isPage(p)) return { ok: false, reason: `${p.split("/").pop()} isn't a page; take it off the website instead` };
+      }
+      const status = setStatuses(m.status, present, op.status);
+      next = { ...m, status };
+      if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      break;
+    }
+    case "restoreChapter": {
+      const snap = ctx.snapshot;
+      if (!snap || snap.chapter.slug !== op.slug) return { ok: false, reason: "that chapter can't be found where it was removed" };
+      // Its slug may have been reused by a newer chapter meanwhile: then it comes back under a free one (§13.4).
+      let slug = op.slug;
+      let title = snap.chapter.title;
+      if (has(slug)) {
+        for (let n = 1; has(slug); n++) slug = n === 1 ? `${op.slug}-restored` : `${op.slug}-restored-${n}`;
+        title = `${title} (restored)`;
+      }
+      // Its old place, by name first (as moves): after the chapter that was before it; else its old index; else the end.
+      let at = m.units.length;
+      let where: string;
+      const pl = snap.place;
+      const k = pl?.after ? m.units.findIndex((c) => c.slug === pl.after) : -1;
+      if (pl && pl.after === null) at = 0;
+      else if (k >= 0) at = k + 1;
+      else if (pl && Number.isInteger(pl.index) && pl.index >= 0) at = Math.min(pl.index, m.units.length);
+      if (pl) where = `as chapter ${at + 1}`;
+      else where = "at the end: its old place is gone";
+      next = { ...m, units: [...m.units.slice(0, at), { slug, title }, ...m.units.slice(at)] };
+      const restored: Array<{ path: string; status: "completed" | "withdrawn" | undefined }> = [];
+      for (const f of snap.files) {
+        const hit = profile.unitParts.find((p) => p.path(op.slug) === f.path);
+        if (!hit) continue;
+        const path = hit.path(slug);
+        if (!paths.has(path)) { writes.push({ path, content: f.content }); restored.push({ path, status: snap.status?.[f.path] }); }
+      }
+      // Each page comes back with the status it had (completed, off the website), as a restored file does.
+      const status = followFiles(m.status, { restored });
+      if (status) next = { ...next, status };
+      summary = `Brought back chapter “${oneLine(title, 120)}” ${where}${restored.length ? ` (with its ${restored.length === 1 ? "page" : `${restored.length} pages`})` : ""}`;
+      // A part it never had but the profile now requires is started, as for a new chapter.
+      for (const p of profile.unitParts) {
+        const path = p.path(slug);
+        if (profile.requiredParts.includes(p.id) && !paths.has(path) && !writes.some((w) => w.path === path)) writes.push({ path, content: chapterPartText(p.id, title, newUid(), profile, themes) });
+      }
+      break;
+    }
+  }
+  // Validity (the profile's): the schema, the licence list, and every listed chapter has its required parts.
+  const parsed = WorkingManifestV3Schema.safeParse(next);
+  if (!parsed.success) return { ok: false, reason: "the result isn't a valid course" };
+  if (!profile.licences.allowed.includes(parsed.data.license)) return { ok: false, reason: "the course's licence isn't allowed" };
+  const after = new Set(paths);
+  for (const w of writes) (("content" in w && w.content === null) ? after.delete(w.path) : after.add(w.path));
+  // Only problems this operation would introduce: a course that already breaks a rule can still be changed (and mended).
+  // Problems are compared under the new titles, so renaming a chapter that already lacks a part isn't a new problem.
+  const hadSlug = new Set(m.units.map((c) => c.slug));
+  const before = new Set(profile.unitProblems(parsed.data.units.filter((c) => hadSlug.has(c.slug)), paths));
+  const introduced = profile.unitProblems(parsed.data.units, after).filter((p) => !before.has(p));
+  if (introduced.length) return { ok: false, reason: introduced[0]! };
+  writes.unshift({ path: "alembic.json", content: `${JSON.stringify(parsed.data, null, 2)}\n` });
+  return { ok: true, manifest: parsed.data, writes, summary };
+}

@@ -28,6 +28,7 @@ accent.
 | `--edge` / `--edge-soft` | `#272b3d` / `#1c2030` | `#dee1ea` / `#eaecf2` | borders |
 | `--ink` | `#e6eaf3` | `#1b2030` | primary text |
 | `--muted` | `#9aa3b8` | `#5a6276` | secondary text (7.6:1 / 6.1:1) |
+| `--faint` | `#7d869c` | `#676e82` | tertiary text, placeholders (≥4.5:1 on canvas, surface and elevated in both themes) |
 | `--accent` | `#d99a6c` | `#a4551e` | copper — 8.1:1 on dark canvas, 5.4:1 on white |
 | `--accent-hover` | `#e5ad84` | `#8a4a1c` | lighter in dark, darker in light |
 | `--accent-ink` | `#1c1108` | `#ffffff` | text on copper (7.8:1 / 5.4:1) |
@@ -58,7 +59,12 @@ any pair, re-verify ≥4.5:1 for text and ≥3:1 for UI outlines.
   items go in the list once and appear in both presentations.
 - Never a fixed pane width without a mobile fallback; dropdowns clamp to
   `max-w-[calc(100vw-2rem)]`.
-- Touch targets: `@media (pointer: coarse)` bumps `.btn`/`.btn-sm` padding.
+- Touch targets: `@media (pointer: coarse)` bumps `.btn`/`.btn-sm` padding. Every
+  pointer: summaries, buttons and tick-box labels are at least 24 px tall
+  (globals.css base layer); small links in rows get `py-1`.
+- Course workspace on a phone (below `sm:`): no left rail; the outline button
+  leads the top bar, and the bottom tabs carry Course, Page, Assistant and
+  Needs you (Go to and Publish are in the ⋯ menu).
 
 ## Components
 

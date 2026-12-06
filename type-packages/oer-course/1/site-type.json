@@ -1,0 +1,135 @@
+{
+  "schema": "alembic.site-type/1",
+  "type": "oer-course",
+  "version": "1.0.0-dev.10",
+  "names": { "site": "course", "unit": "chapter", "units": "chapters" },
+  "units": { "first": "Introduction" },
+  "documents": [
+    { "id": "concept-map", "scope": "unit", "label": "Concept map",
+      "path": "concepts/{unit}.md", "format": "md", "required": true,
+      "starter": "starters/concept-map.md", "group": "plan", "edits": "keep-both", "website": false, "look": "plain" },
+    { "id": "study-guide", "scope": "unit", "label": "Study guide",
+      "path": "study-guide/{unit}.md", "format": "md", "required": true,
+      "starter": "starters/study-guide.md", "group": "material", "edits": "sections" },
+    { "id": "slides", "scope": "unit", "label": "Slides",
+      "path": "slides/{unit}.slides.md", "format": "slides",
+      "starter": "starters/slides.slides.md", "group": "material", "edits": "blocks" },
+    { "id": "assessment-guide", "scope": "unit", "label": "Assessment guide",
+      "path": "assessment-support/{unit}.md", "format": "md", "required": true,
+      "starter": "starters/assessment-guide.md", "group": "plan", "edits": "keep-both", "website": false, "look": "plain" },
+    { "id": "practice", "scope": "unit", "label": "Practice questions",
+      "path": "practice/{unit}.md", "format": "md",
+      "starter": "starters/practice.md", "group": "material", "edits": "sections" },
+    { "id": "course-map", "scope": "site", "label": "Course map",
+      "path": "concepts/course.md", "format": "md", "group": "course", "edits": "keep-both",
+      "starter": "starters/course-map.md", "website": false, "look": "plain" },
+    { "id": "readme", "scope": "site", "label": "About this course",
+      "path": "README.md", "format": "md", "group": "course", "who": "lead",
+      "required": true, "starter": "starters/README.md", "edits": "blocks", "look": "front" }
+  ],
+  "unitFolders": [
+    { "path": "study-guide/chapters/{unit}/", "group": "material", "edits": "sections" },
+    { "path": "slides/chapters/{unit}/", "group": "material", "edits": "blocks" },
+    { "path": "practice/chapters/{unit}/", "group": "material", "edits": "sections" }
+  ],
+  "groups": [
+    { "id": "course", "label": "The course" },
+    { "id": "plan", "label": "Plan" },
+    { "id": "material", "label": "For students" }
+  ],
+  "relations": [
+    { "from": "concept-map", "to": "study-guide", "kind": "plans" },
+    { "from": "assessment-guide", "to": "practice", "kind": "plans" },
+    { "from": "study-guide", "to": "slides", "kind": "pairs" }
+  ],
+  "rootFiles": [ { "name": "orz-site.json", "who": "lead" } ],
+  "folders": [
+    { "path": "assets", "who": "editor" }
+  ],
+  "assets": { "public": "assets/{doc}", "private": "private/instructor/figures/{doc}" },
+  "private": [
+    { "path": "private/instructor", "who": "editor" },
+    { "path": "private/legacy", "who": "fixed" },
+    { "path": "private/README.md", "who": "fixed" }
+  ],
+  "records": { "private": "private/coursewerk", "public": "provenance/coursewerk" },
+  "sources": { "registry": "private/coursewerk/sources.json" },
+  "details": [
+    { "id": "description", "label": "Description", "type": "text", "max": 2000 },
+    { "id": "subtitle", "label": "Course number", "type": "line", "max": 120 },
+    { "id": "audience", "label": "Who it's for", "type": "line", "max": 200 },
+    { "id": "subject", "label": "Subject", "type": "line", "max": 100 },
+    { "id": "level", "label": "Level", "type": "line", "max": 100 },
+    { "id": "term", "label": "Term", "type": "line", "max": 120 }
+  ],
+  "licences": {
+    "choices": [
+      { "id": "CC-BY-4.0", "label": "Creative Commons Attribution 4.0", "open": true,
+        "files": { "LICENSE": "licences/CC-BY-4.0.txt" } },
+      { "id": "CC-BY-SA-4.0", "label": "Creative Commons Attribution-ShareAlike 4.0", "open": true,
+        "files": { "LICENSE": "licences/CC-BY-SA-4.0.txt" } },
+      { "id": "CC-BY-NC-4.0", "label": "Creative Commons Attribution-NonCommercial 4.0", "open": true,
+        "files": { "LICENSE": "licences/CC-BY-NC-4.0.txt" } },
+      { "id": "CC-BY-NC-SA-4.0", "label": "Creative Commons Attribution-NonCommercial-ShareAlike 4.0", "open": true,
+        "files": { "LICENSE": "licences/CC-BY-NC-SA-4.0.txt" } },
+      { "id": "CC0-1.0", "label": "Public domain (CC0 1.0)", "open": true,
+        "files": { "LICENSE": "licences/CC0-1.0.txt" } },
+      { "id": "ALL-RIGHTS-RESERVED", "label": "All rights reserved", "open": false,
+        "files": { "LICENSE": "licences/all-rights-reserved.txt" } }
+    ],
+    "default": "CC-BY-4.0",
+    "citation": { "file": "CITATION.cff", "template": "templates/CITATION.cff" }
+  },
+  "template": "template/",
+  "website": {
+    "theme": "study-guide",
+    "front": [
+      { "show": "title" },
+      { "show": "detail", "id": "description" },
+      { "show": "units" },
+      { "show": "link", "doc": "readme" }
+    ],
+    "unitLinks": ["study-guide", "slides", "practice"]
+  },
+  "tasks": [
+    {
+      "id": "upgrade",
+      "title": "Bring this course up to date",
+      "summary": "Brings the course's records and plans up to this release of Coursewerk. The course text stays as it is; plans to approve come to you as questions.",
+      "instruction": "The instructor started this from Alembic: \"Bring this course up to date\", with the Coursewerk release in assistant/ (assistant/VERSION). Those words are their request to update the course: quote them where a tool asks for the words of the request, and nowhere else. Starting this approves nothing.\n\nFollow the job steps in assistant/CLAUDE.md. Then bring the course to what this release reads, in this order, doing only the steps the status or the tool shows are needed:\n1. Records in the old layout (a metadata/ folder): node assistant/scripts/records_move.mjs --root work.\n2. Plans in an older grammar: as assistant/docs/migrating-from-v0.12.md section 1 says (spine.mjs migrate, or standardize a plan older than v0.12 as the agent, marked as your proposal). Never approve a plan: approvals go to the instructor as questions, through the job's hand-in.\n3. Unit records that still point at old objective ids: node assistant/scripts/units.mjs relink --root work --model <your model id>, one chapter at a time (--chapter) if it refuses one.\n4. Media records that name renamed files: node assistant/scripts/records_paths.mjs --root work.\n5. Index (inside the one units session the job steps describe), then run coursewerk.mjs status and the gate.\n\nChange no course text except where one of these steps requires it, and never change what a sentence says. Do not remove old records: propose that as a question. In your last message say what you ran, what changed, what still blocks each chapter, and what waits for the instructor. Never run a command in the background, and never end your turn while one is running.",
+      "who": "lead",
+      "offer": true
+    },
+    {
+      "id": "quick-check",
+      "title": "Quick check (publishable now)",
+      "summary": "Checks one chapter, or the whole course chapter by chapter, so it can go to students now: copyright to settle, files in order, a quick read for obvious slips. Nothing stops you publishing.",
+      "instruction": "The instructor started this from Alembic: \"Quick check (publishable now)\", with the Coursewerk release in assistant/ (assistant/VERSION). This is the light check level for this job; it changes no course setting and approves nothing.\n\nThe whole job is ONE command. It does every step by itself: it gets the course, records the instructor's answers, makes the mechanical fixes that are yours, checks, saves the work, hands the questions to Needs you, and tells the person each step as it goes. Run it in the foreground and wait for it (it may take up to 20 minutes), with the request's Scope line:\n- \"Scope: chapter <slug> (<title>)\": node assistant/scripts/quick_check_job.mjs --scope chapter <slug>\n- \"Scope: the whole course\", or no Scope line: node assistant/scripts/quick_check_job.mjs --scope course\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. If its output says \"again\": true, run the same command once more; otherwise never run it a second time.\n\nThen write your last message from its output alone: a few plain sentences for the instructor, starting with its headline; then what it found (copyright items and notes, now waiting in Needs you), what it fixed, and, for the whole course, how many chapters were checked and how many are left. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files, scripts or codes.",
+      "scopes": ["chapter", "course"]
+    },
+    {
+      "id": "thorough-check",
+      "title": "Thorough check",
+      "summary": "Checks one chapter, or the whole course chapter by chapter: facts against their sources, a blind review of the text, the plans' approvals. It builds on the quick check and takes longer.",
+      "instruction": "The instructor started this from Alembic: \"Thorough check\", with the Coursewerk release in assistant/ (assistant/VERSION). This is the thorough check level for this job; it changes no course setting and approves nothing.\n\nThe whole job is ONE command. It does every step by itself: it gets the course, records the instructor's answers, reuses what the quick check already found that is still valid, sends only what each chapter still owes to the blind reviewer (re-verification, absolute statements, the blind review, links to the plan and framing), skips chapters checked thoroughly and unchanged since, runs every check at the thorough level, saves the work, hands the questions to Needs you, and tells the person each step as it goes. Run it in the foreground and wait for it (it may take up to 20 minutes), with the request's Scope line:\n- \"Scope: chapter <slug> (<title>)\": node assistant/scripts/thorough_check_job.mjs --scope chapter <slug>\n- \"Scope: the whole course\", or no Scope line: node assistant/scripts/thorough_check_job.mjs --scope course\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. If its output says \"again\": true, run the same command once more; otherwise never run it a second time.\n\nThen write your last message from its output alone: a few plain sentences for the instructor, starting with its headline; then what still holds the chapter or the course (facts still needing evidence, passages to re-verify, a plan to approve), what waits in Needs you, and, for the whole course, how many chapters were checked and how many are left. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files, scripts or codes.",
+      "who": "lead",
+      "scopes": ["chapter", "course"]
+    },
+    {
+      "id": "use-as-source",
+      "title": "Use as a source",
+      "summary": "Checks the course's facts against this file, or every file in this folder (also ones added later).",
+      "instruction": "The instructor started this from Alembic: \"Use as a source\", on a file or a folder in Private, with the Coursewerk release in assistant/ (assistant/VERSION). It is the instructor's own decision: from now on the course's facts are checked against this file, or every file in this folder, including files added to it later.\n\nThe whole job is ONE command. It gets the course, records the decision in the instructor's name with the request's own words, reads the files once to see which can be read as text, saves the course, and prints a short summary. Run it in the foreground and wait for it, with the request's Scope line copied exactly:\nnode assistant/scripts/sources_job.mjs --add --scope-line \"<the request's Scope line, e.g. Scope: files private/files/Textbooks/>\"\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. Never run it a second time.\n\nThen write your last message from its output alone: one or two plain sentences for the instructor. Say what is now a source (the file, or the folder and how many files it holds), that the Thorough check will check facts against it, and name any file that could not be read as text and why (for example a scanned PDF without a text layer). If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files' paths, scripts or codes.",
+      "who": "lead",
+      "scopes": ["files"]
+    },
+    {
+      "id": "stop-source",
+      "title": "Stop using as a source",
+      "summary": "The course's facts are no longer checked against this file or folder. The file itself stays where it is.",
+      "instruction": "The instructor started this from Alembic: \"Stop using as a source\", on a file or a folder in Private, with the Coursewerk release in assistant/ (assistant/VERSION). It is the instructor's own decision: the course's facts are no longer checked against this file, or the files in this folder. The files themselves stay where they are.\n\nThe whole job is ONE command. It gets the course, records the decision in the instructor's name with the request's own words, saves the course, and prints a short summary. Run it in the foreground and wait for it, with the request's Scope line copied exactly:\nnode assistant/scripts/sources_job.mjs --remove --scope-line \"<the request's Scope line, e.g. Scope: files private/files/Textbooks/>\"\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. Never run it a second time.\n\nThen write your last message from its output alone: one or two plain sentences for the instructor. Say that it is no longer a source (or that it was not one), and that facts checked against it earlier will be checked again when the Thorough check next runs. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files' paths, scripts or codes.",
+      "who": "lead",
+      "scopes": ["files"]
+    }
+  ]
+}

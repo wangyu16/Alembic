@@ -28,10 +28,7 @@ vi.mock("@/lib/events", () => ({ supabaseEventLogger: () => ({ log: async () => 
 vi.mock("@/lib/discovery-cache", () => ({ discoveryChanged: () => {} }));
 vi.mock("@/lib/discovery-flush", () => ({ flushDiscovery: async () => {} }));
 vi.mock("@/lib/committer", () => ({ committerFor: async () => ({ kind: "unavailable", reason: "x" }) }));
-vi.mock("@/lib/ai", () => ({ governedProvider: () => ({}), RateLimitError: class extends Error {}, BudgetExceededError: class extends Error {} }));
-vi.mock("@/lib/changes", () => ({ recordChange: async () => {} }));
 vi.mock("@/lib/a11y-audit", () => ({ a11yAuditSource: async () => ({ ok: false, error: "x" }), auditPackageA11y: async () => ({}) }));
-vi.mock("@alembic/ai-assist", () => ({ suggestA11yFix: async () => ({ suggestion: "" }) }));
 vi.mock("@/lib/a11y-auto-server", () => ({
   recordPublishedA11yCheck: async () => {
     mocks.checks++;

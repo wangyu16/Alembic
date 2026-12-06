@@ -13,6 +13,7 @@ import { recordedPublicRepo, repoUrl } from "@/lib/recorded-repo";
 import { packageTrustWriter } from "@/lib/package-trust-writes";
 import { createServiceClient } from "@/lib/supabase/service";
 import { flushDiscovery } from "@/lib/discovery-flush";
+import { isV3Course, V3_LISTED_BY_PUBLISH } from "@/lib/v3-listing";
 
 export interface RegisterResult {
   ok: boolean;
@@ -42,6 +43,12 @@ export async function registerPackageAction(
   } = await supabase.auth.getUser();
   if (!user) redirect("/signin");
 
+  // A v3 course has no "List publicly" step: Publish lists it (discover-v3 §3; audit r1 L6). Never write a
+  // consent row for one.
+  if (await isV3Course(supabase, packageId)) {
+    return { ok: false, error: V3_LISTED_BY_PUBLISH };
+  }
+
   // Listing on the public index is open to every signed-in educator.
   const store = new SupabaseSandboxStore(supabase);
   const record = await store.getPackage(packageId);
@@ -54,7 +61,7 @@ export async function registerPackageAction(
     return {
       ok: false,
       error:
-        "Only openly-licensed packages can be listed on Discover. Set an open license " +
+        "Only openly-licensed packages can be listed on Discover. Set an open licence " +
         "(CC BY, BY-SA, BY-NC, BY-NC-SA, or CC0) first — an all-rights-reserved package stays " +
         "private and usable for your own class.",
     };

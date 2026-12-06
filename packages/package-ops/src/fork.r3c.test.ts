@@ -23,9 +23,9 @@ import { describe, expect, it } from "vitest";
 import {
   BLOCK_ID_PATTERN,
   formatBlockMarker,
-  parseStudyGuide,
   validateBlockIds,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { embedSource } from "@alembic/carriers";
 import { forkPackage } from "./adaptation";
 import { extractEmbeddedUid } from "./document-registry";

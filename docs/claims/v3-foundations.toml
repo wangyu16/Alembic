@@ -1,0 +1,1209 @@
+# Foundations, step 1: the course contract (package-contract-v3 draft 5,
+# §0, §11–§14; FD-09, FD-10). Claims K1.10–K1.19. Unbound claims are not yet
+# built and stay red until their tests exist.
+
+[[claim]]
+id = "K1.10"
+claim = "A non-text file reaches the course only through the upload route; the committer accepts a blob reference only from the course_blobs ledger with a matching kind; bytes never enter the database; over 4 MB is refused with a plain message."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a picture lands only as a blob in this course's upload ledger with the path's kind; a sha queued directly, or a PNG blob at an SVG path, is refused",
+  "apps/web/src/lib/upload.test.ts :: a member who may write the path can add a picture of an allowed kind up to 4 MB; anything else gets a plain reason",
+  "apps/worker/src/committer-store.test.ts :: passes every SQL store method through to the committer (the ledger check reached the committer)",
+]
+
+[[claim]]
+id = "K1.11"
+claim = "Every course file Alembic serves carries nosniff and a sandbox CSP; bytes that don't match their kind are refused; an SVG with scripts, foreignObject, on* handlers, javascript:/data: links or external references is refused on every write and at Publish."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/files.test.ts :: a path's kind comes from the profile's figure list; editor-made SVGs are text; anything else is refused",
+  "packages/package-contract/src/files.test.ts :: bytes must be what they claim: a renamed file is refused",
+  "packages/package-contract/src/files.test.ts :: an SVG with a script, an event handler, embedded content, a script link or an outside reference is refused; a plain one passes",
+  "packages/package-ops/src/course-committer.test.ts :: text with a script can't be saved to an SVG path, and text can't be saved to a picture's path",
+  "apps/web/src/lib/upload.test.ts :: the bytes must be what the name says, and an SVG must be safe",
+  "packages/package-ops/src/door-c-content.test.ts :: an unsafe SVG or a file whose bytes don't match its kind, pushed on GitHub, is undone",
+  "packages/package-ops/src/course-committer.test.ts :: Door C's undo puts back what the course had even if today's check would refuse it (the rest of the undo isn't lost)",
+  "packages/package-ops/src/publish-job.test.ts :: a file the website can't serve safely (.html, .js) is left out and said so; never reaches the public copy (audit r3 HIGH-1)",
+  "packages/package-contract/src/files.test.ts :: the SVG check runs in linear time: crafted input can't stall the worker (round 2 audit)",
+  "packages/package-ops/src/publish-job.test.ts :: a file published before the safety rule leaves even when a draft page kept at its published version still links to it (audit r4 MEDIUM-A)",
+  "packages/package-ops/src/publish-job.test.ts :: every SVG is published as the clean copy the check read: comments and declarations gone, values re-escaped",
+]
+note = "Built: checks on upload and on every committed text write; the asset route already serves nosniff + a sandbox CSP. Door C undoes unsafe pushed SVGs and mismatched bytes. Not yet: the check at Publish."
+
+[[claim]]
+id = "K1.12"
+claim = "A non-text file or SVG whose base isn't current is both-changed: a kept version, nothing lost, never combined."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a picture replaced since the uploader's base keeps both: the incoming one as a kept version, the current one on top",
+  "packages/package-ops/src/both-changed-items.test.ts :: each file where two changes met raises one item everyone in the course sees, pointing at the kept version",
+]
+
+[[claim]]
+id = "K1.13"
+claim = "Deletes and moves check every path by role and space in one commit and keep the file mode; a listed chapter's part files, the manifest and server-only files can't be deleted or moved through them; deleting in private/ needs delete.private (owner, deputy)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/profile/profile.test.ts :: deleting in private/ is the owner's and deputy's only",
+  "packages/package-ops/src/course-committer.test.ts :: a move takes the file from the head and removes the source in one commit; a stale base, a kind change or an occupied target is refused",
+  "packages/package-ops/src/course-committer.test.ts :: a listed chapter's part can't be deleted or moved away; deleting in private/ needs the owner or deputy",
+  "packages/package-ops/src/door-c-content.test.ts :: removing a listed chapter's part on GitHub is undone; removing another file is taken",
+]
+note = "Built: delete.private, blob/move/delete rules in the committer."
+
+[[claim]]
+id = "K1.14"
+claim = "private/instructor/<name>.md can be created and edited by edit.private roles and is never projectable; private/README.md is neither listed nor writable."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/profile/profile.test.ts :: instructor documents are writable by edit.private roles; the template's private/README.md and the licence files by nobody",
+  "apps/web/src/lib/upload.test.ts :: a figure added from an instructor-only document is stored privately, never in the published figures folder",
+]
+
+[[claim]]
+id = "K1.15"
+claim = "Course operations are courseop rows (operation and arguments, actor re-checked at execution) applied at the head in order; two made at once both land unless one no longer applies; Publish waits for open ones."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: two operations made from the same version both land, in order (no lost change, no browser re-apply)",
+  "packages/package-ops/src/course-ops.test.ts :: an operation that no longer applies is refused with a reason, and nothing is written",
+  "packages/package-ops/src/course-ops.test.ts :: adding chapters starts the parts the profile requires (concept map, study guide, assessment guide), or all five; never a chapter without them",
+  "packages/package-ops/src/course-ops.test.ts :: renaming a chapter that already lacks a required part isn't a new problem (problems compare under the new title)",
+  "packages/package-ops/src/course-ops.test.ts :: a course that already breaks a rule can still be changed; an operation can't introduce a new break",
+  "packages/package-ops/src/course-ops.test.ts :: operations from a client are shape-checked; unknown operations and bad slugs are refused",
+  "packages/package-ops/src/course-committer.test.ts :: two deputies' operations queued at the same moment both land, in order, each in its own commit",
+  "packages/package-ops/src/course-committer.test.ts :: the actor's right is re-checked when the operation runs: a co-author's, or a removed member's, is refused and nothing changes",
+  "packages/package-ops/src/course-committer.test.ts :: a sync queued before an operation lands first (no queue jumping), and the operation applies on top of it",
+  "packages/package-ops/src/course-committer.test.ts :: a head that moves under an operation (a push on GitHub) makes it decide again on the new head",
+  "apps/web/src/lib/course-ops.sql.test.ts :: a courseop row needs an actor, and Publish waits while one is on its way",
+  "packages/package-ops/src/door-c-content.test.ts :: pushed course settings that are invalid, change Alembic's own fields, or list a chapter with no study guide are undone; the owner's title change is taken, anyone else's is undone",
+]
+note = "Built: addChapters, renameChapter, moveChapter, removeChapter, setChapterMode, setCourseDetails. Also built: setLicense (K1.18), restoreChapter (K1.16)."
+
+[[claim]]
+id = "K1.16"
+claim = "removeChapter and restoreChapter are inverses; a sync arriving for a removed chapter's file is kept and offers Restore to the owner and deputy."
+oracle = "scenario"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: removing a chapter removes it and its part files in one change",
+  "packages/package-ops/src/course-committer.test.ts :: removing a chapter removes its parts in the same commit; an operation on it afterwards is refused with a reason",
+  "packages/package-ops/src/course-committer.test.ts :: restoreChapter (from the removal's parent) brings the chapter and its parts back; a reused slug comes back under a free one, marked restored",
+  "packages/package-ops/src/both-changed-items.test.ts :: typing that arrives for a removed chapter: its author is told the text is kept, and the owner and deputy are offered Restore (once per removal)",
+]
+note = "Built: removal, restoreChapter, and the Needs-you items (author told; owner and deputy offered Restore on the Needs-you page)."
+
+[[claim]]
+id = "K1.17"
+claim = "Course content rules live in the active content profile (package-contract/src/profile/, Coursewerk's OER profile, versioned); core code reads them through activeProfile; no file outside the profile gains course paths or licence names (ratchet over today's legacy)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/profile/profile-boundary.scan.test.ts :: no file outside the profile gains course paths or licence names; legacy files only go down",
+  "packages/package-contract/src/profile/profile.test.ts :: the active profile is built from Coursewerk's site type definition, versioned, and every part path maps back to its part",
+  "packages/package-contract/src/profile/profile.test.ts :: a listed chapter without a required part is a problem the profile names (concept map, study guide, assessment guide: owner 2026-10-30)",
+]
+
+[[claim]]
+id = "K1.18"
+claim = "Only the owner changes the licence, and LICENSE/CITATION.cff follow in the same commit; Door C undoes a non-owner licence change and edits to the licence files."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: only the owner changes the licence, and LICENSE and the citation's licence line follow in the same commit",
+  "packages/package-ops/src/door-c-content.test.ts :: a licence change pushed by anyone but the owner is undone; the owner's is kept and the licence files regenerated; edits to LICENSE are undone",
+]
+note = "Built: setLicense. Door C undoes a non-owner licence change pushed on GitHub; the owner's is kept and regenerated."
+
+[[claim]]
+id = "K1.19"
+claim = "Upload quota and rate limits are counted from the ledger (created blobs, committed or not)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/upload.test.ts :: uploads are limited per person and per course each hour, and by the course's total, counted from the ledger",
+]
+
+[[claim]]
+id = "K1.20"
+claim = "Raw HTML in published course text never runs on the course site: Publish writes each Markdown text as its clean copy (tags outside a short safe list, and any attributes, become text a reader sees), found with the same orz-markdown parser the site renders with and re-checked fail closed; the working copy is untouched and the files changed are listed."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/raw-html.test.ts :: raw HTML outside the safe list becomes text a reader sees; it never reaches the page as HTML",
+  "apps/worker/src/raw-html.test.ts :: the safe tags and slide markers are kept exactly; text without raw HTML is untouched",
+  "apps/worker/src/raw-html.test.ts :: every Markdown text of the real General Chemistry course passes unchanged (it uses only <br>)",
+  "packages/package-ops/src/publish-job.test.ts :: Publish writes each Markdown text as its clean copy, lists the files whose HTML became text, and leaves out one it can't clean",
+]
+note = "Owner, 2026-10-29: the Alembic-side clean copy instead of new family releases; an orz-markdown allowlist option for authors' own text rides along with orz-markdown's next planned release (family request)."
+
+# Foundations step 2: history and restore (docs/specs/v3/history-v3.md, draft 2).
+
+[[claim]]
+id = "H.1"
+claim = "A document's History lists its last 50 versions with when, who (from Alembic's trailers only on commits Alembic recorded; any other commit reads 'edited on GitHub', with no author name, which GitHub derives from a settable email), what, and kept and published marks; three GitHub calls per view (the version list, the head, the current text) — corrected by audit r1 M-3."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/history.test.ts :: who comes from Alembic's trailers only on commits Alembic made; a forged trailer on a GitHub push reads 'edited on GitHub'",
+  "packages/package-ops/src/history.test.ts :: at most 50 entries; summaries are one plain line",
+]
+
+[[claim]]
+id = "H.2"
+claim = "Comparing two versions shows exactly the added and removed lines, unchanged runs folded; huge or wholly different inputs are refused quickly with bounded memory."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/diff-lines.test.ts :: the diff is exact: same + added lines rebuild the new text, same + removed rebuild the old one",
+  "packages/package-ops/src/diff-lines.test.ts :: unchanged runs fold to context; a one-line edit in a long text is small",
+  "packages/package-ops/src/diff-lines.test.ts :: huge or wholly different inputs are refused quickly, not computed",
+]
+
+[[claim]]
+id = "H.3"
+claim = "A restore brings an old version back as the newest one through the write path; if the document changed since it was seen, both are kept (current on top), never combined; only people who may edit the path can restore it."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a restore made from the current version lands as the newest version; one made from an older one keeps both, current on top, never combined",
+]
+
+[[claim]]
+id = "H.6"
+claim = "A snapshot is a tag on the working repo plus a row (the row's commit is the authority); names become safe slugs and never collide."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/snapshot-slug.test.ts :: a name becomes a safe tag slug; a non-Latin or empty name falls back to the date",
+]
+
+[[claim]]
+id = "H.8"
+claim = "A restore references only commits in the course's own history (ancestors of the head); restored figures must be the path's own blob at that commit and pass the upload checks. (Amended 2026-10-30, owner ruling: a file is public or private by where it is, never by its text, so the private-move and answer-key refusals were removed.)"
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a restored figure must be this path's own blob at the commit named, and pass the upload checks",
+]
+note = "Ancestry is enforced in the server action (history/actions.ts); live-checked, no unit test yet."
+
+[[claim]]
+id = "K1.21"
+claim = "The course's content rules come from the vendored, schema-checked site type definition (family SITE-TYPE-CONTRACT): a definition that breaks the schema or its cross-field rules can't be loaded, the bundle matches the vendored folder's checksum, and the profile built from it classifies every path, places every part and starts every part exactly as the hand-written profile did, except the owner's changes (required concept map and assessment guide, the contract's ids, labels and figure-folder rule)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/site-type/site-type.test.ts :: load, pass the schema and the cross-field rules, and carry every file they name",
+  "packages/package-contract/src/site-type/site-type.test.ts :: the bundle and the JSON Schema are up to date with the vendored folders",
+  "packages/package-contract/src/site-type/site-type.test.ts :: classifies every kind of path the same way",
+  "packages/package-contract/src/site-type/site-type.test.ts :: has the same parts at the same paths; ids and one label follow the contract; every starter (Coursewerk's own) is filled and keeps its header",
+  "packages/package-contract/src/site-type/site-type.test.ts :: refuses Alembic's own paths and the front page files",
+  "packages/package-contract/src/site-type/site-type.test.ts :: allows a site type without units (a one-page site)",
+]
+
+
+[[claim]]
+id = "K1.22"
+claim = "Each file's status lives in alembic.json and never reaches the public copy: pages are draft until a person marks them completed, any public file can be withdrawn; many files change in one operation; draft/completed is for anyone who may edit the page, withdrawing and bringing back is the owner's or deputy's (and a withdrawn file stays theirs); a status follows its file in the same commit when it moves or is deleted."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/site-type/status.test.ts :: pages are draft until marked completed; other public files are published as they are; any can be withdrawn",
+  "packages/package-contract/src/site-type/status.test.ts :: a status follows its file: a move carries it (not into private/), a delete drops it, a restored file gets its old one back",
+  "packages/package-contract/src/site-type/status.test.ts :: statuses never reach the public copy",
+  "packages/package-ops/src/course-ops.test.ts :: marks many pages completed at once, and takes any public file off the website",
+  "packages/package-ops/src/course-ops.test.ts :: refuses with a plain reason: a file that's gone, an instructor-only file, completing a non-page; in a bulk change a gone page is skipped",
+  "packages/package-ops/src/course-committer.test.ts :: a status follows its file in the same commit: a move carries it, a delete drops it",
+  "packages/package-ops/src/course-committer.test.ts :: marking pages draft or completed is for anyone who may edit them; taking files off the website is the owner's or deputy's, and a withdrawn page stays theirs",
+]
+
+[[claim]]
+id = "K1.23"
+claim = "Publish decides by file status only (family SITE-TYPE-CONTRACT §7): completed pages go out as they are now; a page set back to draft keeps its last published version (with the deleted figures it shows); other public files go out unless withdrawn; withdrawn files come off; the type package's public records go out as they are. Nothing about content is checked and nothing asks: an unsafe or uncleanable file is left out and named (a completed page keeps its last published version), changes made on GitHub are brought in and published in the same run, and files under an unlisted chapter stay unplaced."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/publisher.test.ts :: completed pages go out as they are now; a draft never published stays off",
+  "packages/package-ops/src/publisher.test.ts :: a page set back to draft keeps its last published version, with the deleted figures that version shows",
+  "packages/package-ops/src/publisher.test.ts :: other public files go out as they are now unless withdrawn; withdrawing takes any file off",
+  "packages/package-ops/src/publisher.test.ts :: the type package's public records are published as they are, with no status",
+  "packages/package-ops/src/publisher.test.ts :: the public manifest lists the chapters with a page on the website, and never statuses",
+  "packages/package-ops/src/publish-job.test.ts :: an unsafe SVG and a text whose raw HTML can't be cleaned are left out; the rest publishes",
+  "packages/package-ops/src/publish-job.test.ts :: a completed page that can't be made safe keeps its last published version and is named as left out",
+  "packages/package-ops/src/publish-job.test.ts :: a withdrawn page published before is deleted from the public repo (and a withdrawn figure too)",
+  "packages/package-ops/src/publish-job.test.ts :: a draft page published before keeps its old bytes and is listed in kept; a draft never published stays off",
+  "packages/package-ops/src/publish-job.test.ts :: provenance/coursewerk/ files are published as they are, with no status",
+  "packages/package-ops/src/publish-job.test.ts :: drift is brought in and published in the same run (the outcome has broughtIn); files under an unknown chapter are brought in but stay unplaced and unpublished",
+  "packages/package-ops/src/publish-job.test.ts :: a second drift while the brought-in changes are being published stops the run",
+]
+
+[[claim]]
+id = "K1.24"
+claim = "The website never fails because of one page (family SITE-TYPE-CONTRACT §8): a missing link or include is a note whatever the course's own settings say; a page orz-site can't build is left out and the rest is built; settings that aren't valid JSON or that orz-site refuses are ignored for Alembic's defaults; the Publish page names what was left out."
+oracle = "scenario"
+bound_to = [
+  "apps/worker/src/site-build.real.test.ts :: settings that aren't valid JSON, or that orz-site refuses, are ignored and the site builds with Alembic's defaults",
+  "apps/worker/src/site-build.real.test.ts :: a link to a page that isn't published is a note, never a stop, even if the course's settings say error",
+  "apps/worker/src/publish-loop.test.ts :: defaults are titled with the course, never fetch the network, and a missing link or include is a note, not a stop",
+]
+
+
+[[claim]]
+id = "K1.25"
+claim = "Door C keeps statuses and the type package's records honest (family SITE-TYPE-CONTRACT §6, §7): course settings pushed on GitHub, statuses included, are taken only from the recognised owner and only when each status names a public page or file of the course; pushes to either records folder are undone; a file deleted on GitHub loses its status in a follow-up change."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/door-c-content.test.ts :: the owner's pushed statuses are taken when each names a public page or file of the course; anyone else's are undone",
+  "packages/package-ops/src/door-c-content.test.ts :: a file deleted on GitHub that had a status gets it dropped (a follow-up change), so a file added later at that path starts as a draft",
+  "packages/package-ops/src/door-c.test.ts :: pushes to either records folder are undone (only Coursewerk's tools write them, through Alembic)",
+]
+
+[[claim]]
+id = "K1.26"
+claim = "The course option 'an edit returns a completed page to draft' (owner's ruling 2026-10-30, default off) is set by the owner or deputy and never goes public; when on, a saved edit to a completed page drops its completed status in the same commit, so an edit goes public only after someone marks it completed again; when off, the status stays."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: with the course option on, a saved edit to a completed page makes it a draft again, in the same commit; with it off, the status stays",
+  "packages/package-ops/src/course-ops.test.ts :: the owner or deputy turns 'an edit returns a completed page to draft' on or off; it never goes public",
+]
+
+[[claim]]
+id = "K1.27"
+claim = "A new course starts from its site type definition (family SITE-TYPE-CONTRACT §5): it records its type, gets the template's files, its required site documents from their starters, the chosen licence's own text, and a citation that is valid CFF (values escaped for YAML, a line whose value is empty left out)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-create-v3.test.ts :: a new course starts from its site type: the README from its starter, the licence's own text, and a citation that is valid CFF",
+]
+
+[[claim]]
+id = "K1.28"
+claim = "A shared element (element-sharing-v3) can be seen at its address only while its figure or page is on the course website, and a section only while its block id is in the published text; stopped sharing is never shown again; a page's shareables are its course figures and its sections with a block id (never inside code)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/shared-elements.test.ts :: a page's shareables are its course figures and its sections that have a block id (never one inside code)",
+  "packages/package-ops/src/shared-elements.test.ts :: a section runs from its heading to the next heading of the same level, sub-headings included",
+  "packages/package-ops/src/shared-elements.test.ts :: an element is available only while it is on the course website; stopped sharing never is",
+]
+
+[[claim]]
+id = "K1.29"
+claim = "Sharing and stopping need the right to edit the page (re-checked in the server action); shared-element rows are written only by the server (no API-role write grant); the element page always carries the course, its authors, the licence and the source page, and shows a section in a frame where no script runs."
+oracle = "human"
+bound_to = []
+note = "Server-side checks in apps/web share-actions.ts and the 0068 grants (covered by P5.S.15's write inventory); the element page checked live."
+
+[[claim]]
+id = "K1.30"
+claim = "The course-website add-on (course-website-addon): with it on, the home page goes out by its status and only the current term's term files go out; with it off, none of them; the website's front page shows the home page's content first, then this semester's pages, then the chapters."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/publish-job.test.ts :: with the add-on on, the home page and only the current term's pages go out; with it off, none of them",
+  "apps/worker/src/site-build.real.test.ts :: the front page shows the home page's content first, then this semester's pages, then the chapters",
+]
+
+[[claim]]
+id = "K1.31"
+claim = "Switching the add-on on starts a home page (draft) and a first term, never overwriting; a term's slug comes from its title; a new term can start from the last term's pages (drafts), never over a file; the current term must be one of the course's; these are the owner's or deputy's (course settings)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: switching it on starts a home page (a draft) and a first term; nothing is overwritten",
+  "packages/package-ops/src/course-ops.test.ts :: a term's slug comes from its title; a new term can start from the last term's pages, never over a file; the current term must exist",
+]
+
+[[claim]]
+id = "K1.32"
+claim = "A course package from a type package (e.g. Coursewerk's layout-3 delivery) comes in as a new course: a checksum mismatch, a listed file missing or an unlisted file refuses the whole package; Alembic's own files, unsafe or misnamed files and stray chapters are left out with a reason; Alembic rebuilds the settings (chapters from the study guides' own headers when the package lists none); every page starts as a draft and the package's ready list is only a suggestion."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-import.test.ts :: a clean package becomes one first commit; Alembic rebuilds its settings; pages start as drafts with the ready list only suggested",
+  "packages/package-ops/src/course-import.test.ts :: a checksum that doesn't match, a listed file missing, or an unlisted file refuses the whole package",
+  "packages/package-ops/src/course-import.test.ts :: Alembic's own files, unsafe files and stray chapters are left out with a reason, never imported",
+  "packages/package-ops/src/course-import.test.ts :: the real General Chemistry files plan cleanly (only old evidence pages left out)",
+]
+
+[[claim]]
+id = "K1.33"
+claim = "A new course's first commit (made by course creation or an import, outside the queue) is recorded as Alembic's own, so Door C never undoes it as a change made on GitHub."
+oracle = "human"
+bound_to = []
+note = "Found 2026-10-31: since the owner-only settings rule (overnight), creation's first commit was undone by Door C. Fixed by SqlQueueStore.recordOwnCommit in v3-actions and the import tool; live-checked with an import of the General Chemistry files (no undo; 19 chapters)."
+
+[[claim]]
+id = "K1.34"
+claim = "The type package's records are one class read from its definition (both the private and the public folder): no person, of any role, writes them through any path; only its tools do, through the hand-in; `.jsonl` is a text kind only there, and `.html` (saved web pages as rights evidence) only in the private records' evidence folder."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: both records folders come from the site type definition; no person may edit them, by any role",
+]
+
+[[claim]]
+id = "K1.35"
+claim = "Records are never combined: a record lands only on the version it was made from. In a changeset with content, the content lands by the version rule (both versions kept when both changed) and the records land; a stale record refuses the whole changeset with nothing written. Nothing is sent back (no bounce)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/version-rule.test.ts :: records are never combined: a record lands only on the version it was made from; a stale one is refused",
+  "packages/package-ops/src/course-committer.test.ts :: records with content: the content lands by the version rule (both versions kept when both changed) and the records land; nothing is sent back",
+  "packages/package-ops/src/course-committer.test.ts :: a stale record refuses the whole changeset: nothing is written",
+]
+
+[[claim]]
+id = "K1.36"
+claim = "At execution an agent changeset needs the person who asked to still be an editor of the course and the course or session not blocked (read-only, paused); an automatic job's rights are capped at co-author."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: at execution the asker must still be an editor and the course or session not blocked; automatic jobs are capped at co-author",
+]
+
+[[claim]]
+id = "K1.37"
+claim = "A chapter is restored only from a version in the course's own history (ancestor of the head)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a chapter is restored only from a version in the course's own history",
+]
+
+
+[[claim]]
+id = "K1.38"
+claim = "The agent runtime's records (0069): one session per course and at most one live job per session; an automatic job is paid by the course and capped at co-author (a missing cap is refused); event kinds are a closed list with payloads ≤ 64 KiB; members read their course's records, others nothing; no API role writes any of them."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-runtime.sql.test.ts :: one session per course, at most one live job per session; automatic jobs are paid by the course and capped at co-author",
+  "apps/web/src/lib/agent-runtime.sql.test.ts :: event kinds are a closed list and a payload is at most 64 KiB",
+  "apps/web/src/lib/agent-runtime.sql.test.ts :: members read their course's agent records; others read nothing; no API role writes",
+]
+
+[[claim]]
+id = "K1.39"
+claim = "The agent token is HS256 on a dedicated agent key with `typ alembic-agent` and audience `alembic-agent-api`, carries the package, session, job and invoker, and lives at most 15 minutes; another key, algorithm, type or audience, a tampered body, a longer lifetime or malformed ids are refused."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-token.test.ts :: a token signed with the agent key verifies, carries the job's ids, and lives at most 15 minutes",
+  "packages/package-ops/src/agent-token.test.ts :: refused: another key, another algorithm or type, another audience, a forged or tampered body, a long lifetime, bad ids",
+]
+
+[[claim]]
+id = "K1.40"
+claim = "A hand-in is read as the agent's writes: paths in plain form that its capped asker may write (records only through the hand-in, never deleted or moved; appends only to .jsonl records), every list bounded (50 content files, records counted apart, 4 MB of record text, 20 operations, 50 questions), questions plain one-line text with unique ids and a recommendation among the choices; events a closed list without questions or approvals, at most 64 KiB."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-api.test.ts :: a hand-in of edits, records, appends, proposals and questions is read as the agent's writes",
+  "packages/package-ops/src/agent-api.test.ts :: refused: files the agent may not write, records deleted or moved, appends outside .jsonl records, unclean paths, repeats, bad ids",
+  "packages/package-ops/src/agent-api.test.ts :: every list is bounded: content files, records, record bytes, operations, questions",
+  "packages/package-ops/src/agent-api.test.ts :: a figure is base64, at most 4 MB, never a record; it is held apart until stored through the upload checks",
+  "packages/package-ops/src/agent-api.test.ts :: questions are plain one-line text with unique ids and a recommendation among the choices",
+  "packages/package-ops/src/agent-api.test.ts :: events: a closed list of kinds (no questions, no approvals), payloads at most 64 KiB",
+  "packages/package-ops/src/agent-api.test.ts :: an append lands only on the log version it was read at",
+]
+
+[[claim]]
+id = "K1.41"
+claim = "The agent endpoints accept only the running job's own token for an asker who is still an editor; a hand-in becomes one changeset row for the asker (a repeat answers the same); course operations become approve items for the owner and deputies (the licence: the owner); one open digest per asker, replaced by the next, with answers returned in catch-up; a stale log append refuses the hand-in; a paused session takes none; events are rate-limited."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: only the running job's own token gets in, for an asker who is still an editor",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a hand-in is queued as a changeset for the asker; a repeat answers the same; another job can't reuse its id",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: the agent can't write what its asker couldn't; course operations become approve items for the leads (the licence: the owner only)",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: one digest per asker: a new one replaces the unanswered questions; answers come back in catch-up",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a log append lands on the version read; a stale one refuses the hand-in",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: events: no questions or approvals, at most 120 a minute; a paused session takes no hand-in",
+]
+
+[[claim]]
+id = "K1.42"
+claim = "A sandbox acts for a job only with its own key (held by its provider's outbound proxy; the agent sees a placeholder) and a job running in that sandbox; a retired sandbox, another key or another job is refused. The job's gateway key is stored sealed (AES-256-GCM, bound to the job) and put into AI calls by the server, never handed to the agent."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-seal.test.ts :: opens only for its own job, under the key that sealed it; a tampered or foreign value opens to nothing",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: the sandbox's key and a job running in that sandbox get in, and the AI call gets the job's own gateway key; anything else is refused",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: the job's secret is stored only as a hash",
+]
+
+[[claim]]
+id = "K1.43"
+claim = "The orchestrator starts a waiting job only when its sandbox has room: the hold, a sealed gateway key, the course's own user with its egress rule, the harness in the background (no key reaches the sandbox); a finished job's result becomes its hand-over note, its key is revoked and its hold released; a job past its time limit is stopped; without enough credit a job fails to start, holding nothing."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a waiting job starts: its hold, a gateway key sealed for the server, the course's own user, the harness launched",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: the testing sandbox runs one job at a time, and one worker acts on it at a time",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a check that didn't come back whole ends nothing",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a finished job: its result is the hand-over note, the course user's processes end, the key is revoked; the hold settles after any call in flight",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a job past its time limit is stopped and failed, in plain words",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: without enough credit a job fails to start, holding nothing; a start that fails says so plainly",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a job a person stopped: its process is ended and its key revoked; its credit settles later",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a claim that never got started (a crash mid-start) is failed after five minutes and frees the sandbox",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: the job of someone who is no longer an editor ends",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a job whose files never read still ends at its time limit; one job's sandbox error doesn't stop the pass",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: a claim whose session never got its sandbox is recovered; a paused course is never claimed",
+  "apps/web/src/lib/agent-orchestrator.sql.test.ts :: the orchestrator needs this worker's own name for its lease",
+]
+
+[[claim]]
+id = "K1.44"
+claim = "C4 attack round (2026-10-31): an agent changeset is re-checked when it runs (the course read-only or the assistant paused refuses it; the check is a required part of the queue store); hand-ins, records hand-ins and bytes per job per hour, open proposals per job and the public records' 1 MB are bounded; a dependency names only the job's own hand-ins; a sandbox running more jobs than it may hold acts for none; a job is named by its own secret, not its id alone."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: at run time an agent changeset is refused on a paused or read-only course; a read-only course takes no hand-in",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: proposals waiting for the owner are capped per job; another job's hand-ins can't be named as a dependency",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: public records stay within 1 MB in all",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a sandbox with more jobs running than it may hold acts for none of them",
+]
+
+[[claim]]
+id = "K1.45"
+claim = "A figure in a hand-in goes through exactly a person's upload path: base64, at most 4 MB each and 40 MB per hand-in, never a record; the upload checks (kind, magic bytes, safe SVG, size, rates and the course total counted against the asker), the blob and the ledger row under the asker, with the agent's rights capped by its asker's; only then is it queued as a blob entry; an unsafe figure is refused and stores nothing."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a figure goes through a person's upload path: checked, stored, in the ledger under the asker, then queued as a blob; an unsafe one is refused",
+]
+
+[[claim]]
+id = "K1.46"
+claim = "A hand-in touching a page a person saved in the last 2 minutes waits (pending), as does one depending on a pending hand-in; records-only hand-ins never wait; the worker queues pending hand-ins once their pages are quiet for 2 minutes or after 30 minutes, never ahead of what they depend on."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a change to a page someone is typing in waits; a records-only one never does; it goes in once they pause, in order",
+]
+
+[[claim]]
+id = "K1.47"
+claim = "Element sharing step 2: a used figure is copied through the upload path and shown from where it was copied, with its credit; a used section carries no source block id and its links point at the source website; a heading gets an id only while it is still that heading, never in code; Discover lists only active shares on a website, of courses not archived, newest first, matching the search text literally."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/shared-elements.test.ts :: a used figure is shown from where it was copied, with its credit; a used section carries no source block id and its links point at the source website",
+  "packages/package-ops/src/shared-elements.test.ts :: a heading without an id can be given one, only while it is still that heading (never in code)",
+  "apps/web/src/lib/shared-from-sites.sql.test.ts :: lists only active shares that are on a website, of courses not archived, newest first; the search text is literal",
+]
+
+[[claim]]
+id = "K1.48"
+claim = "How concurrent edits to a file combine comes only from the site type definition's `edits` (FD-10): `keep-both` never combines, `sections` combines section by section, anything else is one block; figures never combine. The core names no course folder for it."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/version-rule.test.ts :: the course's definition decides: plans never combine, study guides and practice by section, anything else whole; figures never",
+]
+
+[[claim]]
+id = "K1.49"
+claim = "A type package's new delivery updates a course imported from an earlier one: checked exactly as an import (checksums fail closed); every added or changed file is based on the version imported, so later course edits combine; files no longer delivered are deleted, records never; different chapters are refused (a course operation); the course's settings are never taken from a delivery."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-update.test.ts :: changed files carry the imported version as their base (so later course edits combine); new files are added; files no longer delivered are deleted, records never",
+  "packages/package-ops/src/course-update.test.ts :: refused: a checksum mismatch, or different chapters (a course operation, not a file update)",
+]
+
+
+[[claim]]
+id = "K1.50"
+claim = "A course type's assistant release reaches a job read-only and unaltered: only a release some site type pins (by sha256; the operator's override over the pinned one, a malformed pin never used) is served, only to a running job's own sandbox; the job fetches it with headers from a file, checks the checksum before unpacking, keeps it root-owned and read-only, links it as assistant/, and may then run node; a job of a type with no release fetches nothing."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-release.test.ts :: a release is the operator's override, else the pinned one, else none; a malformed one is never used",
+  "packages/package-ops/src/agent-release.test.ts :: with a release, the job fetches it with its own headers from a file, checks the checksum, keeps it root-owned and read-only, links it as assistant/, and may run node",
+  "packages/package-ops/src/agent-release.test.ts :: without a release, nothing is fetched and node isn't allowed",
+]
+note = "agent-runtime-v3 §20. The endpoint uses sandboxJob (K1.42). Live 2026-11-02 on instabox: a stand-in release (job aj-a925a2fde956), then Coursewerk's own job release (8.9 MB, job aj-91ff4e830884: pull, site_import, notation check, hand-back, push)."
+
+[[claim]]
+id = "K1.51"
+claim = "A job can work on the course as a plain folder: `alembic pull` writes the course at its head with each text file's version (remembered as a read does) and each picture's blob id, and never overwrites changes not handed in; `alembic push` hands in exactly what changed against the pull (changed and new text files based on the pulled version, deletions, pictures based on the pulled blob, records that only grew as appends; hidden files never), split within the hand-in limits and chained in order, stops at a refusal saying how far it got, and pulls again when all landed."
+oracle = "scenario"
+bound_to = [
+  "packages/package-ops/src/agent-sync.test.ts :: the archive carries every file and a manifest with each text file's version and each picture's blob id",
+  "packages/package-ops/src/agent-sync.test.ts :: pull writes the course and its manifest; push hands in changes, new files, deletions, pictures and records that grew as appends, each based on what was pulled; then it pulls again",
+  "packages/package-ops/src/agent-sync.test.ts :: pull never overwrites changes not handed in",
+  "packages/package-ops/src/agent-sync.test.ts :: a dry run lists every problem a push would hit (a file over 4 MB); a push then hands in nothing and says why",
+  "packages/package-ops/src/agent-sync.test.ts :: a large push is split within the hand-in limits and chained in order; a refusal stops it and says how far it got",
+]
+note = "agent-runtime-v3 §21. The test runs the sandbox script itself with node and the system's tar against a local stand-in for the endpoints. Live 2026-11-02 on GenChem (jobs aj-c4c057dbe78a, then the removal): pulled 63 MB, one change pushed and landed, removed again, page byte-identical to the delivery. Found live: node needed the system's certificates (fixed, 6c1121b)."
+
+[[claim]]
+id = "K1.52"
+claim = "In an assistant's change, a log among the records (a .jsonl file) only grows at its end: a change that alters or removes an earlier line is refused whole; an addition at the end lands. (A type package can then anchor its hash-chained log on Alembic's copy; Door C already undoes record changes made on GitHub.)"
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: a log among the records only grows in an assistant's change: a rewrite of an earlier line is refused, an addition at its end lands",
+]
+note = "agent-runtime-v3 §21; for Coursewerk's host anchor (its gate in a job without git)."
+
+[[claim]]
+id = "K1.53"
+claim = "A site's settings name its units `units` and the type package's tools `harness` ({name, version}); settings written with the older names (`chapters`, `coursewerk`) are read as the new ones and never written again; the public copy is built field by field (identity, title, licence, details, type, harness, theme, terms, the units with a page on the website), never with repositories, statuses, options or add-ons."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/manifest-v3.test.ts :: settings name the units `units` and the type package's tools `harness`; older names are read and never written; the public copy is built field by field",
+]
+note = "SITE-TYPE-CONTRACT §14 (the two Alembic contract steps left after the content-logic work). Raw readers (the website builder, the course page) read `units`, falling back to `chapters`."
+
+[[claim]]
+id = "K1.54"
+claim = "The assistant's digest carries a type package's needs without Alembic interpreting them: a question may add bounded detail, links to course pages (checked course paths) and a request for the person's own words (with suggested words); each question is answered on its own, the digest stays open until all are answered and a question keeps its first answer; only an addressee answers; catch-up returns every answer with who gave it, their words and when (also from a digest still partly open), and the decisions on the assistant's proposed course changes."
+oracle = "scenario"
+bound_to = [
+  "packages/package-ops/src/agent-api.test.ts :: a question may carry more text, links to course pages and a request for the person's own words (with suggested words); each is bounded",
+  "apps/web/src/lib/agent-endpoint.sql.test.ts :: a digest answered in part stays open; each answer keeps its first value and comes back with the person and their words; decisions on proposals come back too",
+  "apps/web/src/lib/jsonb-params.scan.test.ts :: no server code casts a parameter straight to jsonb",
+]
+note = "agent-runtime-v3 §22 (Release D, D1). Coursewerk's half: its digest, plan approvals, corrections and interrupts as digest questions; answers recorded with its own tools."
+
+[[claim]]
+id = "K1.55"
+claim = "A published course page is a reader's copy (owner 2026-11-17): with an orz-site that knows `readerCopy` (0.2), the website config always sets it with the student words, also over the course's own setting, so a reader who opens a page's editor is told at once that edits can't be saved to the website and Save reads \"Download a copy\"; with an older orz-site the key is never sent, and carriers that can't carry it build the site without it (never a failed website)."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows readerCopy, every page is a reader copy with the student words (also over the course's own setting); with an older orz-site, or readerCopy: false, the key is never sent",
+  "apps/worker/src/site-build.real.test.ts :: with orz-site 0.2 every built page carries the reader notice with the student words, also over the course's own setting",
+]
+note = "Family request notes/REQUEST-reader-edit-notice.md; the notice itself is orz-markdown 2.9.0 (FC-18 §8.2 readerCopy), passed by carriers 1.3.0 and orz-site 0.2.0 (released 2026-11-20/21, pinned 2026-11-21). The retry without readerCopy on reader-copy-unsupported is in inProcessBuilder (not unit-tested: the pinned carriers all carry it)."
+
+[[claim]]
+id = "K1.56"
+claim = "A published course website has a navigation bar (owner 2026-11-21): with an orz-site that knows `nav` (0.3), the website config sends the course's navigation — title = the course title, home = the front page, pages = each unit's published documents in the site type's `unitLinks` order unit by unit, then the site documents its front page links, labels \"{unit} · {document}\" — unless the course's own settings set one (its own `\"nav\": null` opts out); the order and words come from the site type definition and the course (FD-10), never from Alembic; with an older orz-site the key is never sent, and an orz-site or carriers that can't draw it build the site without it (never a failed website)."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/front-page.test.ts :: title = the course's; home = the front page; pages = each unit's published documents in unitLinks order, unit by unit, then the site documents the front page links; labels {unit} · {document}; another definition gives another order; nothing published, no bar",
+  "apps/worker/src/publish-loop.test.ts :: with an orz-site that knows nav (0.3), the course's navigation is sent unless the course's own settings set one (or opt out with nav: null); with an older orz-site, or no navigation, the key is never sent",
+  "apps/worker/src/site-build.real.test.ts :: with the real orz-site 0.3 and 1.4 carriers, every page of a course with Alembic's course nav carries siteNav in #orz-shell: title → home, Previous / Next in the course's order",
+  "apps/worker/src/site-build.real.test.ts :: a course whose own settings opt out with nav: null builds pages with no siteNav at all",
+]
+note = "Family request notes/REQUEST-orz-site-nav.md; the bar is orz-markdown 2.10.0 (FC-18 §8.2 siteNav), passed by carriers 1.4.0 and orz-site 0.3.0 (released 2026-11-22, pinned 2026-11-22, not yet deployed). The retry without nav on nav-unsupported (or a nav config finding) is in inProcessBuilder (not unit-tested: the pinned carriers all draw it)."
+
+# ─── C6 the fetch proxy (agent-runtime-v3 §23, 2026-11-16) ───────────────────────────
+
+[[claim]]
+id = "C6.1"
+claim = "The fetch path takes GET only, at the web route and at the proxy; an allowed page comes back as readable text (scripts dropped; raw on request) and its fetch is logged without the body."
+oracle = "conformance"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: reads an allowed page as text: GET upstream, the title and text without scripts; raw=1 keeps the HTML; logged without the body",
+  "apps/fetch-proxy/src/proxy.test.ts :: any method but GET is refused before anything else",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: only GET is exported (Next answers any other method with 405)",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.2"
+claim = "A fetch key works only for its own running job: no key, a malformed, revoked, expired or replaced key, or a key whose job is no longer running is refused; a sandbox opens only its own running job's sealed key (another job's sealed key, a wrong job secret or sandbox key get nothing); only the key, url and raw reach the proxy; an address carrying the sandbox's key or the job's secret (encoded any number of times, any case, in part) is refused; members and the public can neither read the tables nor call the functions."
+oracle = "invariant"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: no key, a malformed key, or a key the database doesn't accept (another job's ended job, revoked, expired) is refused",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: without the proxy, a sandbox credential, an address or the job's own key, nothing is passed on",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: the job's key goes to the proxy in its own header with only the address (and raw); the sandbox's headers and cookies stay behind",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the sandbox gets only its own running job's fetch key: another job's sealed key, the wrong secret or another sandbox key get nothing",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: a key is good only while its job runs: an ended job's key is revoked and its sealed copy gone; a revoked or expired key, or one whose job stopped, is refused",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: members and the public can't read or call any of it",
+  "apps/web/src/app/api/agent/fetch/route.test.ts :: LOW-1 (audit round 1): an address carrying the sandbox's key or the job's secret, encoded any number of times, in any case or in part, is refused before anything",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-1: the sandbox's own credentials in an address, in any case and through repeated encoding, whole or in part",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.3"
+claim = "No fetch reaches an internal address: loopback, metadata, private and IPv6 loopback addresses in any notation (decimal, octal, hexadecimal, short, mapped), localhost, .internal and Alembic's own host are refused before any lookup; an allowed name resolving to any internal address is refused, addresses judged by range after parsing (IPv4-mapped, -compatible, SIIT, NAT64, 6to4 with an internal IPv4 address, Teredo, site-local, discard and documentation ranges included); the connection goes to the address that was checked, resolved once per hop (no DNS rebinding); every redirect is checked again; secrets are looked for through repeated percent-encoding."
+oracle = "probe"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: decimal, octal, hexadecimal, short and IPv6 forms of internal addresses are refused before any lookup",
+  "apps/fetch-proxy/src/proxy.test.ts :: internal addresses in every notation are refused without a lookup or a connection; the log keeps only the host",
+  "apps/fetch-proxy/src/proxy.test.ts :: an allowed name that resolves to an internal address (or to any internal one among several) is refused",
+  "apps/fetch-proxy/src/proxy.test.ts :: DNS rebinding: the name is resolved once per hop and the connection goes to the checked address",
+  "apps/fetch-proxy/src/proxy.test.ts :: the pinned transport connects to the given address and never looks the name up",
+  "apps/fetch-proxy/src/proxy.test.ts :: every redirect is checked again: to an internal address, a host that resolves inside, a host not allowed, Alembic's own host, another port; too many redirects",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-2: addresses are judged by range after parsing, every IPv6 form of an internal IPv4 address included",
+  "packages/package-contract/src/fetch-policy.test.ts :: LOW-1: secrets are found through repeated percent-encoding; Alembic's own key shapes are markers",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.4"
+claim = "A job's fetch policy comes from data, not code: the operator's list by scope (everyone, the course type, the course), the course's own AI-allowed link sources the asker could open (each pinned to its page: that path, below it only for a folder address, never with a query unless the source has exactly that one; never its whole host), hosts a job definition adds, Alembic's own host always denied, limits clamped to ceilings; the proxy reads a stored policy back only when well formed."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: the operator's list (everyone, the course type, the course), the course's own link sources and the job's hosts; never an IP; Alembic's own host denied; limits clamped to their ceilings",
+  "packages/package-contract/src/fetch-policy.test.ts :: a stored policy is read back only when well formed (the proxy fails closed)",
+  "packages/package-contract/src/fetch-policy.test.ts :: a link source's page is read from its stored title",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the course's own link sources are read per asker, each as its page; the policy holds only host names",
+  "packages/package-contract/src/fetch-policy.test.ts :: MEDIUM: a course link on a shared host (Google Forms) opens that page only: no form submission, no other form, no query",
+  "packages/package-contract/src/fetch-policy.test.ts :: a folder address opens what's below it (no query); a home page only itself; an address with a query only exactly",
+  "packages/package-contract/src/fetch-policy.test.ts :: a stored policy can't widen a page back to a host",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: a course link is its page, not its host: another page of the same host, or the page with a query, is refused",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.5"
+claim = "Size, time and type limits hold: a page too large by its declared length, by what arrives or after decompression is refused; a page that trickles, stalls or never answers ends at its limit; only the listed media types are read; turning a page into text is linear in the page (5 MB of adversarial markup in well under a second) and stops at the fetch's deadline; the text handed back is cut at its limit, never inside a character."
+oracle = "probe"
+bound_to = [
+  "packages/package-contract/src/fetch-policy.test.ts :: content types: only the listed media types, parameters ignored",
+  "apps/fetch-proxy/src/proxy.test.ts :: too large: by its declared length, by what arrives, and after decompression (a gzip bomb)",
+  "apps/fetch-proxy/src/proxy.test.ts :: slow-loris: a page that trickles forever, one that stops sending, and one that never answers all end at their limits",
+  "apps/fetch-proxy/src/proxy.test.ts :: only the listed content types are read; another type of a successful answer is refused; an error page comes back empty",
+  "apps/fetch-proxy/src/proxy.test.ts :: the text handed back is cut at its limit, never inside a character",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: 5 MB of adversarial markup (unclosed tags, comments, scripts) becomes text in well under a second, each",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: the text is the same as before for ordinary pages",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: given a time, reading stops there and the text so far comes back marked cut (no timer can fire meanwhile)",
+  "apps/fetch-proxy/src/proxy.test.ts :: MEDIUM: through the proxy, 5 MB of '<' comes back within the deadline, and the deadline's timers still run",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.6"
+claim = "Each job's fetches are rate limited per minute and capped per job (refused attempts count), at most two at once; the log records job, address, status, bytes and outcome and has no place for a body."
+oracle = "conformance"
+bound_to = [
+  "apps/fetch-proxy/src/proxy.test.ts :: over the job's rate or quota is refused (429); a policy that can't be read fails closed",
+  "apps/fetch-proxy/src/proxy.test.ts :: at most two reads of one job at once",
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: the rate per job and minute and the quota per job hold (refused attempts count); the log keeps no body",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+[[claim]]
+id = "C6.8"
+claim = "The proxy runs with least privilege and bounded memory (C6 audit round 1): its own database role calls fetch_begin and fetch_end and nothing more than the public may (no table, no membership, no login until the owner gives one); one memory budget and a cap on reads at once for the whole proxy, a job's byte limit lowered to what one read may hold, matching its 256 MB container; the deploy script hands it only that role's address (or refuses), says truly what Docker's DNS answers, and appends web.env whole."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: LOW-3 (audit round 1): the proxy's own role can call fetch_begin and fetch_end and nothing more than the public may: no table, no login until the owner gives it one",
+  "apps/fetch-proxy/src/proxy.test.ts :: LOW-6: one memory budget and a cap on reads at once for the whole proxy; a job's byte limit lowered to what one read may hold",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-3: the proxy gets FETCH_PROXY_DATABASE_URL (the alembic_fetch_proxy role) or the script refuses; never the full-privilege address",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-4: the compose comment says what is true: Docker's DNS still answers the service names; the checks refuse them",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-5: web.env gets a newline first when its last line has none, so the added line stays whole",
+  "apps/fetch-proxy/src/deploy-script.test.ts :: LOW-6: the container's memory and the proxy's budget agree (256 MB; 120 MB for reads, at most four at once; Node's heap below the rest)",
+]
+note = "agent-runtime-v3 §23 (C6, audit round 1)."
+
+[[claim]]
+id = "C6.7"
+claim = "A starting job gets a fetch key sealed for the server with its policy assembled from data; the key never reaches the sandbox; the assistant's one tool and its guide name `alembic fetch`."
+oracle = "scenario"
+bound_to = [
+  "apps/web/src/lib/fetch-proxy.sql.test.ts :: a starting job gets a fetch key sealed for the server, its policy assembled from data; the sandbox never sees the key; the assistant is told about `alembic fetch`",
+]
+note = "agent-runtime-v3 §23 (C6)."
+
+# ─── Write queue retention (migration 0104; queue-and-jobs-v3 §10) ─────────
+
+[[claim]]
+id = "QR.1"
+claim = "Only finished rows past their days lose their whole payload (done after 3 days, refused and bounced after 14; failed rows only when days are given for them, which the worker doesn't); open rows, recent rows and rows an open row depends on stay whole; each call is bounded by rows and bytes (always at least one row), twice is once, and a worker run makes at most 4 calls and logs what it cleared."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: only finished rows past their days: done after 3 days, refused/bounced after 14, failed kept whole unless days are given; open, recent and depended-on rows stay whole",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a call stops at its byte budget (always at least one row), oldest first",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: bounded per call and idempotent: twice is once, and `more` says rows are still due",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: the worker's run makes at most maxCalls calls and stops when nothing more is due",
+  "packages/package-ops/src/queue-retention.test.ts :: a run makes at most maxCalls calls with the retention days, stops when nothing more is due, and logs only what it cleared",
+  "apps/worker/src/queue-compact-job.test.ts :: runs every 10 minutes, calls write_queue_compact, and logs the sizes only when it cleared something",
+]
+note = "Rows locked by another transaction are skipped (for update skip locked): PGlite has one connection, not shown there."
+
+[[claim]]
+id = "QR.2"
+claim = "The stub keeps everything readers of finished rows use: a save's file paths and the sha256 of each text (the editor's own landed version and the page's saved-at lookup answer as before), Door C's line/over/snapshot, a course operation's op (a large one its name and slug); a payload of 2 KB or less is kept whole and marked."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a save keeps each file's path and the sha256 of its text: the open editor's own-version answer and the page's saved-at lookup are unchanged",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: Door C's line, over and snapshot, and a course operation's op stay; a large op keeps its name and slug; texts of other kinds go",
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a small payload is kept whole and only marked",
+  "packages/package-ops/src/queue-retention.test.ts :: the editor's own landed version comes from a stub's kept sha256, exactly as from the whole text",
+]
+
+[[claim]]
+id = "QR.3"
+claim = "A compacted row is never replayed: it can't be made queued, processing or retry again (CHECK), and the committer refuses a compacted payload without touching the store or the repo and never batches it."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: a compacted row can't be made open again (CHECK), so no claim ever returns it",
+  "packages/package-ops/src/queue-retention.test.ts :: a compacted row handed to the committer is refused without touching the store or the repo, and never batched",
+]
+
+[[claim]]
+id = "QR.4"
+claim = "Only the service role can run the retention functions."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/write-queue-retention.sql.test.ts :: members and anon can't call the retention functions",
+]
+
+# ─── Profile details (migration 0105; owner 2026-11-26) ─────────────────
+
+[[claim]]
+id = "PD.1"
+claim = "A person may set and clear their own title, affiliation, bio and web page, and nobody else's; signed-in users still cannot change is_admin, ai_status or the GitHub fields."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: each detail can be set and cleared on one's own row",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nobody can change another person's details",
+  "apps/web/src/lib/profile-details.sql.test.ts :: the other columns are still not the person's to set (is_admin, ai_status, GitHub fields)",
+]
+
+[[claim]]
+id = "PD.2"
+claim = "The database refuses details the app would never save: too long, a line break in a one-line field, a control character, a web page that isn't a plain https address."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: too long, a line break in a one-line field, a control character, a web page that isn't https",
+]
+
+[[claim]]
+id = "PD.3"
+claim = "Fellow members of a course read each other's details; outsiders and anonymous visitors read none."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: a member sees every member's details; an outsider sees nobody",
+  "apps/web/src/lib/profile-details.sql.test.ts :: still closed to the public (anon cannot call it)",
+]
+
+[[claim]]
+id = "PD.4"
+claim = "A listed course's page shows its owner's name and details to anyone, signed in or not; nothing for an unlisted, archived or missing course, never a co-author, and no other profile column."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: anyone, signed in or not, reads a listed course's owner: name and details only",
+  "apps/web/src/lib/profile-details.sql.test.ts :: the name falls back to the GitHub name, as the listing credits it",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nothing for a course that isn't listed, is archived, or doesn't exist; never a co-author",
+  "apps/web/src/lib/profile-details.sql.test.ts :: its result has no other profile column (is_admin, ai_status, installation)",
+]
+note = "Owner only: co-authors are not shown on the public page (who works on a course is not public)."
+
+[[claim]]
+id = "PD.5"
+claim = "Signed-in users may update exactly display_name, title, affiliation, bio and website of profiles."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: authenticated may update exactly display_name, title, affiliation, bio and website of profiles",
+]
+
+[[claim]]
+id = "PD.6"
+claim = "Title and affiliation are cleaned to one line, the bio keeps its line breaks; hidden characters are removed and the limits are counted in characters."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/profile-details.test.ts :: one line, hidden characters and runs of spaces become one space, cut to the limit; empty is none",
+  "apps/web/src/lib/profile-details.test.ts :: keeps line breaks, at most one empty line in a row, other hidden characters become spaces, at most 500",
+]
+
+[[claim]]
+id = "PD.7"
+claim = "Only a safe https web page is accepted, with a plain-words reason for any refusal, and a link shows only the site's name."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/profile-details.test.ts :: accepts https addresses (written out in full); empty is none; a bare site name gets https://",
+  "apps/web/src/lib/profile-details.test.ts :: refuses anything else, with a plain reason",
+  "apps/web/src/lib/profile-details.test.ts :: a link shows the site's name only, and nothing for an address that isn't https",
+]
+
+[[claim]]
+id = "PD.8"
+claim = "Discover reads the owners of a page of listed courses in one call: each listed course's owner name, title and affiliation only; nothing for an unlisted or archived course, never a co-author, at most 50 courses a call."
+oracle = "invariant"
+bound_to = [
+  "apps/web/src/lib/profile-details.sql.test.ts :: one call answers for every listed course on the page: its owner's name, title and affiliation only",
+  "apps/web/src/lib/profile-details.sql.test.ts :: nothing for a course that isn't listed or is archived; never a co-author, even asking as one",
+  "apps/web/src/lib/profile-details.sql.test.ts :: at most 50 courses a call (Discover's largest page): 50 answer, 51 are refused",
+  "apps/web/src/lib/profile-details.sql.test.ts :: its result has no other profile column (no bio, web page, is_admin, email)",
+]
+note = "Migration 0106 (discovery_course_owners); the same rule as 0105's discovery_course_owner."
+
+[[claim]]
+id = "PD.9"
+claim = "A Discover course card names its owner (display name, else GitHub name, never an email), then their title and affiliation when filled in, on one line cut with an ellipsis; the owners of a results page are read in one call; the description is clamped to about three lines and an empty one shows nothing."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/course-owners.test.ts :: one call for a page of results, keyed by course; unknown or malformed rows are dropped",
+  "apps/web/src/lib/course-owners.test.ts :: never more than the function's bound in one call; no ids, no call; a failure is an empty answer",
+  "apps/web/src/lib/course-owners.test.ts :: the author line: name, then title and affiliation; the GitHub name when there is no display name; never an email",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: names the owner, then their title and affiliation when filled in, instead of the course's own credit",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: falls back to the GitHub name, never an email address, then to the course's own credit",
+  "apps/web/src/app/portal/discovery-ui.test.tsx :: shows the description clamped to three lines, and nothing at all without one",
+]
+
+# ─── A course theme per kind of page (owner 2026-11-26) ─────────────────
+
+[[claim]]
+id = "TH.1"
+claim = "The theme goes into a page through the orz text format's header writer: only the header's theme line changes or is added; the body and every other header line stay byte for byte, on the real study guide and slides starters, and a body that looks like a header is never touched."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: a study guide starter (no theme) gets one theme line in its header; its body and every other header line are unchanged, and a second change round-trips",
+  "packages/package-ops/src/course-theme.test.ts :: a slides starter's own theme is replaced in place; the slides, the ratio and the order of the header lines stay",
+  "packages/package-ops/src/course-theme.test.ts :: a body that looks like a header (a theme line, a {{nyml}} block in the text) is never touched: only the real header is",
+]
+
+[[claim]]
+id = "TH.2"
+claim = "Apply rewrites every page of the chosen kind (as the course type places it), pages with their own theme too, and no other file; a page already on the theme is untouched; the theme is stored in the course's private options; an unknown kind, a course changed meanwhile or nothing to change is refused with nothing written."
+oracle = "invariant"
+bound_to = [
+  "packages/package-contract/src/site-type/page-kinds.test.ts :: a kind's pages are the files its definition places (a unit pattern with a slug, a site path), never a look-alike elsewhere",
+  "packages/package-contract/src/site-type/page-kinds.test.ts :: the course's themes per kind are kept under options.themes, ids only",
+  "packages/package-ops/src/course-theme.test.ts :: every page of the kind gets the theme, the one with its own theme too; one already on it is untouched; no other file is written; the default is stored",
+  "packages/package-ops/src/course-theme.test.ts :: a page of the kind missing from what was read (the course changed meanwhile) refuses the whole change",
+  "packages/package-ops/src/course-theme.test.ts :: an unknown kind is refused; nothing to change is refused with a plain reason",
+]
+
+[[claim]]
+id = "TH.3"
+claim = "Applying a theme is an edit: with the course option on, a completed page it changes is a draft again (a page already on the theme keeps its status); the stored theme never goes public."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: with 'an edit returns a completed page to draft' on, a completed page it changes is a draft again; a completed page already on the theme stays completed",
+  "packages/package-ops/src/course-theme.test.ts :: the default stays private: Publish's public settings never carry options",
+]
+
+[[claim]]
+id = "TH.4"
+claim = "New pages of a kind with a course theme start with it (added chapters, started parts); such a page still counts as not started."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: added chapters' parts start with their kind's theme, kinds without one as the starter is; a started part from the overview too",
+  "packages/package-ops/src/course-theme.test.ts :: a started page with its course theme in the header still counts as the empty page; any other change doesn't",
+]
+
+[[claim]]
+id = "TH.5"
+claim = "The themes offered for each kind are the installed editors' own (orz-mdhtml, orz-slides, orz-paged) and all fit the operation's id form; only a kind id and a theme id pass; the assistant can't apply a theme."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/carrier-themes.test.ts :: each kind lists its carrier's own themes (orz-mdhtml, orz-slides, orz-paged), with each carrier's default among them and a swatch where the kit gives colours",
+  "packages/package-ops/src/course-theme.test.ts :: only a kind id and a theme id in the carriers' form pass; the assistant's hand-in can't apply a theme",
+]
+
+[[claim]]
+id = "TH.6"
+claim = "At 200 pages Apply is one commit (201 files), each page read once; more than the bound is refused before anything is written; only the owner or deputy applies; a page open in an editor while it lands keeps both the person's text and the theme (plan files too), and a person who changed the page's own settings meanwhile keeps their version on top with the themed one kept aside."
+oracle = "scenario"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: only when the page's settings alone changed meanwhile and the incoming change kept them: never when a body changed on both sides or the incoming settings changed",
+  "packages/package-ops/src/course-theme.test.ts :: 200 study guides: one commit of 201 files (the pages and the settings), each page read once, no other page touched",
+  "packages/package-ops/src/course-theme.test.ts :: more pages than the bound are refused before anything is written",
+  "packages/package-ops/src/course-theme.test.ts :: a co-author can't apply a theme; nothing is written",
+  "packages/package-ops/src/course-theme.test.ts :: an editor open on a page while the theme lands: its later save keeps both the person's text and the theme",
+  "packages/package-ops/src/course-theme.test.ts :: a concept map (never combined) open while the theme lands: the person's text goes in under the new settings, with no 'both changed'",
+  "packages/package-ops/src/course-theme.test.ts :: a person who changed the page's own settings meanwhile (their own theme) keeps their version on top; the themed one is kept aside, nothing lost",
+]
+note = "The bound is 500 pages per Apply (MAX_THEME_PAGES); real GitHub cost past 50 reads is one archive (adaptive-reads), not measured live."
+
+[[claim]]
+id = "TH.7"
+claim = "After Apply the overview says what it did in the change's own words (how many pages now use the theme, how many already did), or why nothing changed."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/theme-outcome.test.ts :: the change's own line after it lands, why nothing changed when refused, a calm line while on its way; nothing after ten minutes",
+]
+
+[[claim]]
+id = "TH.8"
+claim = "A course option this Alembic doesn't know is kept and written back unchanged by every course-settings write (course operations and the committer's own status write); known options keep their strict checks; a manifest of the older shape still works."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-theme.test.ts :: an unknown option survives every course-settings write (setOption, applyTheme, addChapters) value for value; the known ones are still checked",
+  "packages/package-ops/src/course-theme.test.ts :: a save that returns a completed page to draft (the committer's own settings write) keeps unknown options too",
+]
+note = "v3 courses' settings are written only by applyCourseOp and the committer's followStatus; updateManifest is the v1/v2 package manifest's writer and has no options."
+
+# ─── Course details in Course options (owner 2026-11-26) ───────────────
+
+[[claim]]
+id = "CD.1"
+claim = "Course options → Course details shows one field per detail the course's site type definition declares, in its order, with its label, kind (line, text, web address) and limit, pre-filled from the settings; Alembic names no detail itself, and a type with none shows none."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: one field per detail the type declares, in its order, with its label, kind and limit, pre-filled from the settings",
+  "packages/package-ops/src/course-details.test.ts :: a type of its own (other ids, labels, a web address) gets exactly its fields; a type with none, none",
+]
+
+[[claim]]
+id = "CD.2"
+claim = "What was typed is checked on the server against the definition: each field's limit in characters (line endings made plain), its kind (a web address is https), no control or direction characters; nothing is cut silently; only details that differ from what the form was filled with are sent."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: each field's limit (after line endings are made plain), its kind, and no control characters; nothing is cut silently",
+  "packages/package-ops/src/course-details.test.ts :: a text keeps its line breaks; a line is one line; only what differs from what the form was filled with is sent; unknown ids are ignored",
+]
+
+[[claim]]
+id = "CD.3"
+claim = "Saving is the setCourseDetails course operation: it writes only alembic.json, changes only the named details (an emptied one goes), keeps every other detail and every option (also ones this build doesn't know), refuses a change that changes nothing, and its line names what changed (\"Course details updated (description)\")."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: only alembic.json is written; the named details change, an emptied one goes, every other detail and option is kept; History's line names them",
+  "packages/package-ops/src/course-details.test.ts :: nothing that would change is refused (no empty commit); a rename still reads as before, now in words",
+  "packages/package-ops/src/course-details.test.ts :: a detail the course's type doesn't declare is refused, whatever the client sent",
+]
+
+[[claim]]
+id = "CD.4"
+claim = "In the committer the owner's or deputy's save is one commit of alembic.json alone whose first line History shows; a co-author's is refused with nothing written."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: the owner's or deputy's save: one commit of alembic.json alone; History reads the line it wrote; other details and options untouched",
+  "packages/package-ops/src/course-details.test.ts :: a co-author can't change the details; nothing is written",
+  "packages/package-ops/src/course-details.test.ts :: the same details twice: the second is refused with a plain reason, no second commit",
+]
+
+[[claim]]
+id = "CD.5"
+claim = "The details go public only through Publish: the public settings carry them as saved (what Discover, /p/{id} and the website read; one source) and never the options, statuses, add-on data or the working repository."
+oracle = "invariant"
+bound_to = [
+  "packages/package-ops/src/course-details.test.ts :: the public settings Publish writes (what Discover, the course page and the website read) carry the details as saved; never the options, statuses or add-on data",
+  "apps/worker/src/front-page.test.ts :: a description typed in paragraphs keeps them on the front page, each as text (no heading, list or markup)",
+]
+
+[[claim]]
+id = "CD.6"
+claim = "Under Course details: the save hint \"Shows on Discover after your next Publish.\" and the last save's line (saving, History's line plus the hint, or why nothing was saved) for ten minutes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: on its way; done with History's line and when it shows; refused with the reason; gone after ten minutes",
+]
+
+[[claim]]
+id = "CD.7"
+claim = "The editor is the owner's or deputy's, its fields come from detailFields, the server action checks with checkCourseDetails and queues one setCourseDetails operation; it has no other write."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: owner or deputy only; fields from the type (detailFields), checked on the server (checkCourseDetails), saved as one setCourseDetails operation",
+]
+
+[[claim]]
+id = "CD.8"
+claim = "Publish compares the working title and details with the last Publish's public settings and offers a Publish (\"Publish will update the course's details on Discover, its public page and its website.\") when only they changed and something is on the website."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/details-outcome.test.ts :: compared with what the last Publish put up: title and details, order and empty values aside",
+  "apps/web/src/lib/details-outcome.test.ts :: the button is offered once something is on the website, and the line says what Publish does",
+]
+
+
+[[claim]]
+id = "CH.1"
+claim = "The Chapters panel says how the person's last chapter action went: on its way (or waiting while changes made on GitHub are checked), done with History's line and where it shows next (the website at the next Publish), or why nothing changed; for ten minutes after it ends."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: on its way; waiting for changes made on GitHub; done with History's line and where it shows; refused with the reason",
+]
+
+[[claim]]
+id = "CH.2"
+claim = "Removed chapters lists each chapter removed and not listed again or brought back since (the newest removal of a place), with Bring it back (a restoreChapter from the version before that removal, keyed by the removal)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a done removal not listed again and not restored since; the newest removal of a place only; a listed place never",
+]
+
+[[claim]]
+id = "CH.3"
+claim = "The confirmation before a removal says how many pages go, which are private, which are on the website now and that the next Publish takes them off, what stays (other pages in its folders, pictures), what happens to typing in it and to a hand-out, and how to bring it back."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: how many pages, which are private, which are on the website and when they come off, what stays, how to bring it back",
+]
+
+[[claim]]
+id = "CH.4"
+claim = "After a published chapter is renamed or moved, Publish offers a Publish (\"Publish will update the chapters' titles and order on the website.\"); a chapter not on the website changes nothing there."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a published chapter renamed or moved is something new to put up; an unpublished chapter's change isn't",
+]
+
+[[claim]]
+id = "CH.5"
+claim = "Rename, move, remove and bring back are the owner's or deputy's (as the committer's own check), each one course operation keyed by a per-page nonce, the verb and the chapter's place name; the controls render only for them."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: owner or deputy only (the committer's own check), each action one course operation keyed by a per-page nonce and the chapter's place name",
+]
+
+[[claim]]
+id = "CH.6"
+claim = "A removal is asked first (a modal, Keep it focused, the title the person saw sent along); the buttons wait while a chapter change is on its way."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/chapter-outcome.test.ts :: a removal is asked first, Keep it focused; the buttons wait while a chapter change is on its way",
+]
+
+[[claim]]
+id = "CH.7"
+claim = "The course operations: History's lines name the place and titles; a move names its neighbour, not a position; a repeat changes nothing; a removal drops its pages' statuses and a restore brings them back; a removal of a chapter renamed or replaced meanwhile is refused; the last chapter may be removed."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: History's lines name the place and the titles",
+  "packages/package-ops/src/course-ops.test.ts :: a move names the neighbour, not a position: a chapter added or moved meanwhile doesn't misplace it",
+  "packages/package-ops/src/course-ops.test.ts :: a second click (or a late copy) changes nothing and writes nothing",
+  "packages/package-ops/src/course-ops.test.ts :: a move's neighbour is shape-checked: one at most, a place name, never itself",
+  "packages/package-ops/src/course-ops.test.ts :: removing a chapter drops its pages' statuses, so a new chapter at the same place starts as drafts; restoring brings them back",
+  "packages/package-ops/src/course-ops.test.ts :: a removal names the title the person saw: a chapter renamed or replaced at that place meanwhile isn't removed",
+  "packages/package-ops/src/course-ops.test.ts :: the last chapter may be removed (the type asks for none at least): the course is then empty",
+]
+
+[[claim]]
+id = "CH.8"
+claim = "Bring it back puts a removed chapter at its old place: right after the chapter that was before it (by place name, read from the version before the removal), first if it was first, else at its old index clamped to the list, else (no record) at the end; History's line says where (\"as chapter 3\" / \"at the end: its old place is gone\")."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-ops.test.ts :: right after the chapter that was before it, wherever that one is now",
+  "packages/package-ops/src/course-ops.test.ts :: it was first: first again",
+  "packages/package-ops/src/course-ops.test.ts :: the chapter before it removed meanwhile: its old index, clamped to the list",
+  "packages/package-ops/src/course-ops.test.ts :: no record of its place (an older snapshot): at the end, and the line says why",
+]
+
+[[claim]]
+id = "FP.1"
+claim = "Course options → Front page offers orz-site 0.4's four templates (or Default, the simple list) and its blocks; the chapter list's kinds of page come from the course's site type definition (unitLinks, default the first two); a stored choice keeps unknown blocks; a client's choice is shape-checked."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: the chapter list's kinds are the type's website unit documents (unitLinks), with their folders and labels; default the first two",
+  "packages/package-ops/src/front-page.test.ts :: the default is no template (the simple list) with the announcement off; a stored choice keeps unknown blocks in place, adds missing known ones switched off, the title first",
+  "packages/package-ops/src/front-page.test.ts :: a choice from a client is checked: a template orz-site has, distinct block ids, the title present, kinds well formed",
+]
+
+[[claim]]
+id = "FP.2"
+claim = "Save is one setFrontPage course operation (owner or deputy): one commit of alembic.json, options.frontPage = { template, blocks }, every other option and unknown blocks/options kept, History's line (\"Front page: Cards template; Chapters list study guides and slides\"), a repeat refused, a kind the type lacks refused, never from the assistant."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: only alembic.json is written; options.frontPage = { template, blocks }; every other option, an unknown block and a known block's unknown option are kept; History's line",
+  "packages/package-ops/src/front-page.test.ts :: History's words follow the choice; the same choice again is refused (no empty commit); a kind the type lacks is refused",
+  "packages/package-ops/src/front-page.test.ts :: the assistant can't set it (Course options only)",
+  "packages/package-ops/src/front-page.test.ts :: the owner's or deputy's save: one commit of alembic.json alone, History reads its line; a co-author's is refused",
+]
+
+[[claim]]
+id = "FP.3"
+claim = "The website build passes orz-site index.template/blocks/data from the run's recorded choice and the course's facts (details, About you with the GitHub name as fallback, the About page's opening only while published, This semester, licence, citation from CITATION.cff or built, adapt link for an open licence, the publish date, chapters with their pages), every text fitted to orz-site's rules; and the credit \"Made with Alembic\" → https://alembic.orz.how on every course, template or not."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: the credit on every course, template or not; no template: the credit only",
+  "packages/package-ops/src/front-page.test.ts :: a template: blocks in orz-site's shape (kinds as folders, labels from the type); data from the course, its published files and About you",
+  "packages/package-ops/src/front-page.test.ts :: fallbacks: no About you → the GitHub name; an About page not published → no about; no citation file → one built from the facts; a closed licence → no adapt link",
+  "packages/package-ops/src/front-page.test.ts :: the description wins over About's opening (orz-site shows one): both are passed; the about block off reads no opening",
+  "packages/package-ops/src/front-page.test.ts :: subtitle and term only when the course has them (a type that declares them); else the current term's title; This semester from the add-on's published pages; the announcement only when its block is on",
+  "packages/package-ops/src/front-page.test.ts :: every text fits orz-site's rules (no control or format character, bounded); hrefs percent-encoded",
+  "packages/package-ops/src/front-page.test.ts :: the About page's opening is its first paragraph of prose; a citation file's fields; the newest announcement",
+  "apps/worker/src/front-page.test.ts :: the credit on every course (also over the course's own settings); a template sets index.template/blocks/data with the index on",
+  "apps/worker/src/front-page.test.ts :: the simple list Alembic writes ends with the credit, as orz-site ends its own index",
+  "apps/worker/src/front-page.test.ts :: the facts for a build come from the public tree, the run's recorded choice, About you and the publish date",
+]
+
+[[claim]]
+id = "FP.4"
+claim = "The live preview beside the choices is drawn in the browser by orz-site's own buildSite with the config from the same frontPageSiteConfig the website build uses (pages behind the links are header-only stand-ins; fonts inlined; links inert)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/front-page-preview.test.ts :: the live preview is drawn by orz-site from the same config the website build uses",
+]
+
+[[claim]]
+id = "FP.5"
+claim = "Publish records the chosen front page with the run (results.frontPage; never public) and offers a Publish (\"Publish will update the website's front page.\") when only it changed since the last run; a front page the website couldn't use is said on Publish."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/front-page.test.ts :: compared with what the last run recorded; key order doesn't matter; a run before front pages counts as none",
+  "packages/package-ops/src/publish-job.front-page.test.ts :: the choice from options.frontPage (null when none); never in the public settings; a front-page-only change is recorded without a commit",
+  "apps/web/src/lib/front-page-outcome.test.ts :: the button is offered once something is on the website, and the line says what Publish does",
+  "apps/web/src/lib/front-page-outcome.test.ts :: a front page the website couldn't use is said on Publish (the simple list was built)",
+]
+
+[[claim]]
+id = "FP.6"
+claim = "On the real substrate (orz-site 0.4, carriers 1.4): a template gives orz-site's plain front page with the chapters, instructor, licence, adapt link and the credit, Alembic's own index out and every page's bar home to it; no template keeps the simple list ending with the credit; a front page orz-site refuses falls back to the simple list, never stopping the website."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/site-build.real.test.ts :: a template: index.html is orz-site's plain front page (chapters, instructor, licence, adapt link, the credit), Alembic's own index stays out, every page's bar links home to it",
+  "apps/worker/src/site-build.real.test.ts :: no template: Alembic's simple list as before, ending with the credit line",
+  "apps/worker/src/site-build.real.test.ts :: a front page orz-site refuses never stops the website: the simple list is built instead, and said",
+]
+
+[[claim]]
+id = "FP.7"
+claim = "The panel's wiring: owner or deputy only, the shape checked on the server, one setFrontPage operation and nothing else written; its outcome line (saving, done with History's line and \"It shows on the website after your next Publish.\", refused with the reason) for ten minutes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/front-page-outcome.test.ts :: on its way; done with History's line and when it shows; refused with the reason; gone after ten minutes",
+  "apps/web/src/lib/front-page-outcome.test.ts :: owner or deputy only; the shape checked on the server; saved as one setFrontPage operation; nothing else written",
+]
+
+# The course's private files and new private pages (owner request 2026-12-03): the Private tab takes any kind of file
+# under private/files/ and starts private pages. PF tags.
+
+[[claim]]
+id = "PF.1"
+claim = "Whatever name a file had on the person's computer, an upload lands as one file directly in private/files/ under a safe name ('name (2).ext' when taken); a replacement may only name a file already directly in private/files/."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/private-files.test.ts :: every name, however hostile, becomes one safe file directly in private/files/",
+  "apps/web/src/lib/private-files.test.ts :: a new file goes directly in private/files/ under a safe, free name",
+  "apps/web/src/lib/private-files.test.ts :: a replacement must name a file in private/files/ or one folder in it; anything else is refused",
+]
+
+[[claim]]
+id = "PF.2"
+claim = "A private file is in the private space by place: never public, never projectable, never writable by Publish, refused for the public repo by the commit-plan check; private/files/ is Alembic's own place no type definition may claim."
+oracle = "conformance"
+bound_to = [
+  "packages/package-contract/src/private-files.test.ts :: never public, never projectable, never writable by Publish; always the private repo",
+  "packages/package-contract/src/private-files.test.ts :: is Alembic's own place: in every course's private subfolders, and no type definition may place anything there",
+]
+
+[[claim]]
+id = "PF.3"
+claim = "The committer puts a blob at a private/files/ path only when the upload ledger has it as a private file ('file'); a picture's ledger row, an unknown blob, or a 'file' blob anywhere else is refused."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/course-committer.test.ts :: any kind lands in private/files/ (text kinds too) when the ledger has it as a private file",
+  "packages/package-ops/src/course-committer.test.ts :: refused: a blob the ledger has only as a picture, one it doesn't have, and a 'file' blob anywhere outside private/files/",
+  "apps/web/src/lib/private-files.test.ts :: the figures' upload never takes a private file (any kind there is the Private tab's own upload)",
+]
+
+[[claim]]
+id = "PF.4"
+claim = "No path takes a private file to the public side or another course: Publish (even with a status saying completed), Adapt, bring-in (kept private), Door C (a private edit)."
+oracle = "adversarial"
+bound_to = [
+  "packages/package-ops/src/publish-job.test.ts :: files of any kind under private/files/, even marked completed in the settings, are never in any public commit",
+  "packages/package-ops/src/private-files.leak.test.ts :: are never copied into an adapted course, whatever their kind",
+  "packages/package-ops/src/private-files.leak.test.ts :: stay private in the new course: kept only in the private part, never projectable",
+  "packages/package-ops/src/private-files.leak.test.ts :: are private edits like any private file; the names Alembic can't accept are undone",
+]
+
+[[claim]]
+id = "PF.5"
+claim = "Private files are never handed out to a computer and never taken back from one (said as left out); a returned folder without them deletes none."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/private-files.leak.test.ts :: are never in the hand-out zip (instructor pages still are)",
+  "packages/package-ops/src/private-files.leak.test.ts :: are never taken back from a folder, and a folder without them deletes none",
+]
+
+[[claim]]
+id = "PF.6"
+claim = "A private file is only ever downloaded: always Content-Disposition attachment, nosniff, a sandbox policy, no shared caching, and .html/.svg/.js/… as application/octet-stream; never in the editor's preview addresses or the course-file route."
+oracle = "adversarial"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: always an attachment, nosniff, sandboxed, not cached by others; pages and pictures that could run code are octet-stream",
+  "apps/web/src/lib/private-files.test.ts :: the editor's preview addresses never include a private file, even for people who may read private pages",
+]
+
+[[claim]]
+id = "PF.7"
+claim = "Largest private file is the operator's setting (Admin → Credit; 25 MB while none, 1–95 MB); an upload over it is refused with both sizes said."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: refuses over the limit (saying both sizes), empty files, and people who can't edit private pages",
+  "apps/web/src/lib/private-files.sql.test.ts :: Largest private file: 25 MB until set, the newest setting after, 1–95 only, alongside the other settings",
+]
+
+[[claim]]
+id = "PF.8"
+claim = "Offline: a private file is never kept on a device, pictures among them too; a page among them only when instructor-only pages are kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: offline: private files' pictures never; text pages among them only with instructor pages on",
+]
+
+[[claim]]
+id = "PF.9"
+claim = "Folders (owner 2026-12-05): a private file is in private/files/ (Unsorted) or in one folder there; a folder is only a tag (no empty folders); a folder name, typed or chosen, can never leave private/files/, go deeper or reach another private area; uploads, moves (one commit, the same blob, owner or deputy, the version seen) and downloads keep to it; old download addresses still work."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/private-files.test.ts :: a new file goes in the folder chosen (one level, safe name, free name in that folder); never anywhere else",
+  "apps/web/src/lib/private-files.test.ts :: a move goes to one folder or Unsorted, from the version seen, under a free name; never anywhere else",
+  "apps/web/src/lib/private-files.test.ts :: a download names one private file by the address's parts (old addresses still work); never anything else",
+  "packages/package-ops/src/course-committer.test.ts :: moved into a folder and back (owner 2026-12-05): one commit, the same blob, the old place gone; owner or deputy, the version seen",
+  "packages/package-contract/src/private-files.test.ts :: every folder name, however hostile, is null (Unsorted) or exactly one safe segment inside private/files/",
+  "packages/package-contract/src/private-files.test.ts :: the names people type",
+  "packages/package-contract/src/private-files.test.ts :: a file's folder: null directly in private/files/, the first part otherwise; never for other paths",
+  "packages/package-contract/src/private-files.test.ts :: privateFilePath keeps one level; the one-argument form is unchanged",
+  "packages/package-contract/src/private-files.test.ts :: an existing folder is reused whatever its letter case",
+]

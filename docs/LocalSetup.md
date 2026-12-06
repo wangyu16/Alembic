@@ -74,8 +74,12 @@ Create `apps/web/.env.local` (gitignored) with the values from step 1:
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
 
-# For the M3 AI features (draft a section, generate worksheets)
-GEMINI_API_KEY=<key from https://aistudio.google.com/apikey>
+# AI asks (optional locally): the credit ledger + Alembic's metered gateway (ledger-v3 §11).
+# GEMINI_API_KEY no longer powers workspace asks; without these two, AI asks say
+# "isn't available on this site right now". Also needs migrations through 0093
+# and a credit price (credit_prices).
+DATABASE_URL=<direct Postgres URL>
+TRY_GATEWAY_URL=<URL of a running apps/gateway>
 ```
 
 Restart `pnpm dev:web` after editing `.env.local` so the new values load.

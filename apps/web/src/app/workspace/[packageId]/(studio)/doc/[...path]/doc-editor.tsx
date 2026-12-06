@@ -1,0 +1,145 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { EmbeddedEditor, type EmbeddedEditorHandle } from "@/lib/orz-editor/embedded-editor";
+import type { OrzKind } from "@/lib/orz-editor/kit";
+import { browserSupabase } from "@/lib/supabase/browser";
+import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
+import { sendSync } from "@/lib/device-save/send-sync";
+import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
+import { keepingSessionUser } from "@/lib/offline/stored-session";
+
+export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; front?: { theme: string | null }; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
+  const ed = useRef<EmbeddedEditorHandle>(null);
+  const others = usePresence(p.packageId, p.path);
+  const assetMap = useMemo(() => new Map(p.assets ?? []), [p.assets]);
+
+  // A course kept on this device (Door F stage 2) keeps this page as it opened, so offline it starts from here.
+  useEffect(() => { noteKeptVersion(p.packageId, p.path, p.text, p.version); }, [p.packageId, p.path, p.text, p.version]);
+
+  // The commit the text on screen comes from: a version row of an older commit never replaces it (audit round 1 L1).
+  const have = useRef<string | undefined>(p.commit);
+  // `have` came from a co-author's version (not this editor's own save): only then can an own save be older than it,
+  // and only then is it asked about (one GitHub question, not one per save).
+  const haveFromOthers = useRef(false);
+  const take = (row: { version: string; commit_sha: string }) =>
+    readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current).then((text) => {
+      if (text === null) return;
+      have.current = row.commit_sha;
+      haveFromOthers.current = true;
+      ed.current?.applyRemote(text, row.version);
+      noteKeptVersion(p.packageId, p.path, text, row.version);
+    });
+
+  // Live updates (A8): a new version of this document (a co-author's sync, an edit on GitHub) comes in while it is open.
+  useEffect(() => {
+    const sb = browserSupabase();
+    let channel: ReturnType<typeof sb.channel> | null = null;
+    let gone = false;
+    void (async () => {
+      // Subscribe as the signed-in person (RLS: members only), not before the session is loaded.
+      const { data } = await sb.auth.getSession();
+      if (gone || !data.session) return;
+      await sb.realtime.setAuth(data.session.access_token);
+      channel = sb
+        .channel(`doc:${p.packageId}:${p.path}`)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "doc_versions", filter: `package_id=eq.${p.packageId}` }, (msg: { new: unknown }) => {
+          const row = msg.new as { path?: string; version?: string; commit_sha?: string };
+          if (row.path !== p.path || !row.version || !row.commit_sha) return;
+          if (row.commit_sha === have.current) return;
+          void take({ version: row.version, commit_sha: row.commit_sha });
+        })
+        .subscribe((state: string) => {
+          if (state !== "SUBSCRIBED" || gone) return;
+          // Catch up (audit r5 MEDIUM-2): a version recorded after this page was made, before we listened.
+          void sb.from("doc_versions").select("version, commit_sha").eq("package_id", p.packageId).eq("path", p.path)
+            .gt("recorded_at", p.renderedAt).order("recorded_at", { ascending: false }).limit(1)
+            .then(({ data: rows }: { data: unknown[] | null }) => {
+              const row = rows?.[0] as { version: string; commit_sha: string } | undefined;
+              if (!row || row.version === p.version) return;
+              if (row.commit_sha === have.current) return;
+              void take(row);
+            });
+        });
+    })();
+    return () => { gone = true; if (channel) void sb.removeChannel(channel); };
+  }, [p.packageId, p.path]);
+
+  return (
+    <div className="flex h-full flex-col">
+      {others.length ? (
+        <div data-testid="presence" className="notice rounded-none border-x-0 border-t-0 px-3 py-1.5 font-medium" role="status">
+          Also here: {others.join(", ")}
+        </div>
+      ) : null}
+      <div className="min-h-0 flex-1">
+    <EmbeddedEditor
+      ref={ed}
+      kind={p.kind}
+      packageId={p.packageId}
+      docPath={p.path}
+      text={p.text}
+      baseVersion={p.version}
+      isPrivate={p.isPrivate}
+      plain={p.plain === true}
+      {...(p.front ? { front: p.front } : {})}
+      {...(p.nonce ? { nonce: p.nonce } : {})}
+      assetUrls={assetMap}
+      bar={p.bar}
+      savedAt={p.savedAt ?? null}
+      {...(p.historyHref ? { historyHref: p.historyHref } : {})}
+      readCourseText={(path) => readCourseTextAction(p.packageId, path)}
+      syncStatus={(id) => syncStatusAction(p.packageId, id)}
+      ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
+      mintUid={() => mintUidAction()}
+      sync={(a) => sendSync(a)}
+      {...(p.userId ? { userId: p.userId } : {})}
+      onLanded={(t, own) => {
+        // The copy kept for offline use follows: with the version the course holds of it when that is known, so an edit
+        // made offline later goes from it (else the version it was edited from stays, as before).
+        if (own) noteKeptVersion(p.packageId, p.path, t, own.version); else noteKeptLanded(p.packageId, p.path, t);
+        // The text on screen is now this commit's: its own live update, and any older one, is not brought in again.
+        // Never backwards: a newer commit the editor already knows (a co-author's) stays (audit 1 LOW-4a).
+        if (own?.commit && !own.behind) { have.current = own.commit; haveFromOthers.current = false; }
+      }}
+      sessionUser={async () => keepingSessionUser()}
+    />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Who else has this document open (A8 presence): a private Realtime channel
+ * only course members may join (migration 0058); each person shares only the
+ * name they sign in with. One entry per person, however many tabs.
+ */
+function usePresence(packageId: string, path: string): string[] {
+  const [others, setOthers] = useState<string[]>([]);
+  useEffect(() => {
+    const sb = browserSupabase();
+    let channel: ReturnType<typeof sb.channel> | null = null;
+    let gone = false;
+    void (async () => {
+      const { data } = await sb.auth.getSession();
+      if (gone || !data.session) return;
+      await sb.realtime.setAuth(data.session.access_token);
+      const me = data.session.user.id;
+      const meta = data.session.user.user_metadata as { user_name?: unknown; name?: unknown };
+      const name = String(meta.user_name ?? meta.name ?? "A co-author").slice(0, 60);
+      const ch = sb.channel(`presence:${packageId}:${path}`, { config: { private: true, presence: { key: me } } });
+      channel = ch;
+      ch.on("presence", { event: "sync" }, () => {
+        const state = ch.presenceState() as Record<string, Array<{ name?: unknown }>>;
+        const names = Object.entries(state)
+          .filter(([key]) => key !== me)
+          .map(([, metas]) => String(metas[0]?.name ?? "A co-author").slice(0, 60));
+        setOthers([...new Set(names)].sort());
+      }).subscribe((status: string) => {
+        if (status === "SUBSCRIBED") void ch.track({ name });
+      });
+    })();
+    return () => { gone = true; if (channel) void sb.removeChannel(channel); };
+  }, [packageId, path]);
+  return others;
+}

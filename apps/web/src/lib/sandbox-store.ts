@@ -64,6 +64,10 @@ export class SupabaseSandboxStore implements PackageStore {
       .maybeSingle();
     if (error) throw new Error(`Could not load the package: ${error.message}`);
     if (!data) return null;
+    // A v3 course isn't an older-model package (cleanup K1): its settings never pass the older schema, so every
+    // older-model path sees it as not found and refuses in plain words, instead of failing with a server error.
+    // Its own actions (rename, archive, delete) don't come through here.
+    if (isV3Row(data.manifest)) return null;
     return {
       packageId: data.id,
       ownerId: data.owner_id,
@@ -245,3 +249,7 @@ export class SupabaseSandboxStore implements PackageStore {
     return (data?.length ?? 0) > 0 ? "ok" : "conflict";
   }
 }
+
+/** A v3 course's row (its settings say schemaVersion 3). */
+export const isV3Row = (manifest: unknown): boolean => !!manifest && typeof manifest === "object" && (manifest as { schemaVersion?: unknown }).schemaVersion === 3;
+

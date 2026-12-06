@@ -3,7 +3,8 @@ import {
   getKindByExtension,
   hasCarrier,
 } from "@alembic/carriers";
-import { parseStudyGuide, type StudyGuideBlock } from "@alembic/package-contract";
+import { type StudyGuideBlock } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 
 /**
  * Import classification (M12). Lossless re-import is the carrier payoff: a file

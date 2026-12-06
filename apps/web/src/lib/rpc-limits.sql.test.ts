@@ -44,15 +44,21 @@ describe("L4a the anonymously callable discovery functions run under a statement
         order by 1, 2`,
     );
     // The inventory: the four search entry points and the two listability
-    // predicates the public read policies call, plus 0026's deferral pair
+    // predicates the public read policies call (0096 adds the consent one,
+    // portal_registrations: discover-v3 audit r1 L6), plus 0026's deferral pair
     // (authenticated only — the registry flush documents_apply calls them;
     // begin sets a transaction-local flag, end drains only the calling
     // transaction's own queued refreshes), plus 0029_loop_r2c_1's owner flush
     // (authenticated only; a no-op for another owner's package; ≤ ~2 s of
-    // chunked work per call, under the role's 8 s timeout). A new one needs review.
+    // chunked work per call, under the role's 8 s timeout), plus 0105's course page owner (one listed course's owner
+    // row: a primary-key lookup and the listability predicate), plus 0106's
+    // Discover card owners (the same per listed course, at most 50 ids a call). A new one needs review.
     expect([...new Set(fns.map((f) => f.fn))].sort()).toEqual([
+      "discovery_consent_listable",
       "discovery_course_facets",
       "discovery_course_listable",
+      "discovery_course_owner",
+      "discovery_course_owners",
       "discovery_defer_begin",
       "discovery_defer_end",
       "discovery_element_facets",

@@ -1,0 +1,13 @@
+-- 0108: a stopped call's usage is marked as an estimate (assistant-sessions-v3 §14.3, G-1; owner approval 2026-11-30).
+--
+-- WHY. When the person stops a reply, the harness closes its request and the gateway now cancels the call upstream at
+-- once (it used to read the abandoned reply to its end, holding the job's one-call lock). The call's final usage never
+-- arrives, so the gateway charges the exact input from message_start plus the output it passed on so far, with a small
+-- margin. That number is an estimate, and the record says so.
+--
+-- WHAT. gateway_usage.estimated: true for a call charged by that rule (or by the older max_tokens rule when a stream
+-- ended with no final usage); false (the default) for usage Anthropic reported. Existing rows read as reported.
+-- Service role only, as the table (0052).
+--
+-- READ-ONLY PRE-CHECK: none (one column with a default). DEPLOY ORDER: before the gateway build that writes it.
+alter table public.gateway_usage add column if not exists estimated boolean not null default false;

@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { BusyButton } from "@/components/busy-button";
 import {
   MAX_PACKAGE_ZIP_BYTES,
   MAX_PACKAGE_ZIP_LABEL,
   packageTooLargeMessage,
-} from "@alembic/package-ops";
+} from "@alembic/package-ops/package-size"; // client-safe subpath (the index holds server code, A5)
 
 interface Issue {
   path?: string;
@@ -234,7 +235,7 @@ export function PopulatePackageBanner({ packageId }: { packageId: string }) {
               Built a course package offline? Upload the{" "}
               <code className="text-xs">.zip</code> to fill this course in —
               study guides, slides, and{" "}
-              <span className="text-ink">images and all</span>. You&apos;ll see
+              <span className="text-ink">images and all</span>. You’ll see
               exactly what it adds before anything changes.
             </p>
           </div>
@@ -305,20 +306,20 @@ export function PopulatePackageBanner({ packageId }: { packageId: string }) {
           <div className="mt-4 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/5 p-3">
             <p className="text-sm text-ink">{phase.message}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
+              <BusyButton
                 className="btn btn-primary"
-                onClick={() => void run(phase.stagingPath, phase.emptyFirst)}
+                pending="Continuing…"
+                onClick={() => run(phase.stagingPath, phase.emptyFirst)}
               >
                 Continue the upload
-              </button>
-              <button
-                type="button"
+              </BusyButton>
+              <BusyButton
                 className="btn"
-                onClick={() => void cancelUpload(phase.stagingPath)}
+                pending="Stopping…"
+                onClick={() => cancelUpload(phase.stagingPath)}
               >
                 Stop here
-              </button>
+              </BusyButton>
             </div>
           </div>
         )}
@@ -408,7 +409,7 @@ function ConfirmPlan({
       {warnings.length > 0 && (
         <div className="mt-3 rounded-lg border border-edge bg-elevated p-3">
           <p className="text-xs font-medium text-muted">
-            Worth knowing (this won&apos;t stop the upload):
+            Worth knowing (this won’t stop the upload):
           </p>
           <ul className="mt-1 space-y-1 text-sm text-muted">
             {warnings.map((w, i) => (
@@ -424,7 +425,7 @@ function ConfirmPlan({
         <div className="mt-3 rounded-lg border border-danger/40 bg-danger/5 p-3">
           <p className="text-sm text-ink">
             This course already has {counts.blockers} file
-            {counts.blockers === 1 ? "" : "s"} that this package doesn&apos;t
+            {counts.blockers === 1 ? "" : "s"} that this package doesn’t
             include. Uploading now would mix the two together.
           </p>
           <FileList label="Already here" paths={diff.blockers} total={counts.blockers} />

@@ -1,0 +1,216 @@
+/**
+ * Manifest schemaVersion 3 (docs/specs/v3/package-contract-v3.md §6).
+ *
+ * Two schemas: the WORKING manifest (in the private working repo; may name
+ * both repositories) and the PUBLIC manifest (written by Publish; must never
+ * name the working repo, and lists only the chapters present in the public
+ * tree). Alembic's own fields only (mechanism): what the course says about
+ * itself is in `details`, by the site type definition's detail ids (FD-10).
+ * The old model's fields (`discipline`, `courseContext`, `accessibility`,
+ * `adaptedFrom`, …) are dropped (SITE-TYPE-CONTRACT §12).
+ */
+
+import { z } from "zod";
+import { RepoRefSchema } from "./manifest";
+import { isReservedChapterSlug } from "./contract-v3";
+import { SITE_TYPES, siteTypeKeyOf } from "./site-type";
+import { profileFor } from "./profile";
+
+export const MANIFEST_SCHEMA_VERSION_V3 = 3;
+
+export const ChapterModeSchema = z.enum(["draft", "package"]);
+export type ChapterMode = z.infer<typeof ChapterModeSchema>;
+
+/** A licence id; which ones a site may use is its site type's (`licences.choices`), checked by the operations. */
+export const LicenceIdSchema = z.string().regex(/^[A-Za-z0-9.-]+$/).max(40);
+/** The course's details by the definition's detail ids (`details`); values are text, bounded. */
+const DetailsSchema = z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), z.string().max(10_000));
+
+const base = z.object({
+  /** Stable platform-wide id (not the repo name). */
+  packageId: z.string().min(1),
+  title: z.string().min(1),
+  license: LicenceIdSchema,
+  details: DetailsSchema.optional(),
+  publicRepo: RepoRefSchema.optional(),
+  privateRepo: RepoRefSchema.optional(),
+  /** The website's orz theme id (presentation). */
+  theme: z.string().max(60).optional(),
+  createdAt: z.iso.datetime(),
+});
+
+/** Older manifests' names (SITE-TYPE-CONTRACT §14): `chapters` is `units`, `coursewerk: {version}` is `harness`. */
+function renameLegacy(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const m = { ...(raw as Record<string, unknown>) };
+  if ("chapters" in m) {
+    if (m.units === undefined) m.units = m.chapters;
+    delete m.chapters;
+  }
+  if ("coursewerk" in m) {
+    const cw = m.coursewerk as { version?: unknown } | null;
+    if (m.harness === undefined && cw && typeof cw.version === "string") m.harness = { name: "coursewerk", version: cw.version };
+    delete m.coursewerk;
+  }
+  return m;
+}
+
+/**
+ * Older manifests kept some details at the top level (a description, an audience): any top-level text whose key is
+ * one of the site type's detail ids moves into `details` (the definition decides which; Alembic names none). Other
+ * fields of the old model are dropped when the manifest is read.
+ */
+function liftDetails(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const m = { ...(raw as Record<string, unknown>) };
+  // The course's own type's detail ids; a type Alembic doesn't carry lifts nothing (never the default type's ids).
+  const ids = (SITE_TYPES.get(siteTypeKeyOf(m))?.definition.details ?? []).map((d) => d.id);
+  const details = m.details && typeof m.details === "object" && !Array.isArray(m.details) ? { ...(m.details as Record<string, unknown>) } : {};
+  for (const id of ids) {
+    if (typeof m[id] === "string") {
+      if (details[id] === undefined && (m[id] as string).trim()) details[id] = m[id];
+      delete m[id];
+    }
+  }
+  if (Object.keys(details).length) m.details = details;
+  return m;
+}
+
+/** An add-on's id (SITE-TYPE-CONTRACT §10). */
+const AddonIdSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);
+/** The most one add-on may keep in `addonData` (its JSON text). */
+export const MAX_ADDON_DATA_BYTES = 16_384;
+function fitsAddonData(v: unknown): boolean {
+  if (v === undefined) return false;
+  try {
+    const text = JSON.stringify(v);
+    return typeof text === "string" && new TextEncoder().encode(text).length <= MAX_ADDON_DATA_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+const ChapterRefV3Schema = z.object({
+  // Reserved slugs are the course's own type's: checked on the whole manifest (`unitSlugs`).
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  title: z.string().min(1),
+  /** Retired (2026-10-30: page status replaced chapter modes); still read so older manifests parse, never written. */
+  mode: ChapterModeSchema.optional(),
+});
+export type ChapterRefV3 = z.infer<typeof ChapterRefV3Schema>;
+
+/** A page kind's id (the site type's document id) or a carrier theme id: lowercase words and digits joined by hyphens. */
+export const ThemeKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60);
+
+/**
+ * `options.frontPage` (owner 2026-11-28). Shapes only (a template or block id another build knows is kept): which
+ * templates and blocks exist is orz-site's, checked when a person saves (`setFrontPage`).
+ */
+export const FrontPageOptionSchema = z.looseObject({
+  template: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40).nullable(),
+  blocks: z.array(z.looseObject({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+    on: z.boolean().optional(),
+    kinds: z.array(ThemeKeySchema).min(1).max(10).optional(),
+  })).max(50),
+});
+export type FrontPageOption = z.infer<typeof FrontPageOptionSchema>;
+
+const v3Fields = {
+  schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
+  /** The site's units in order (SITE-TYPE-CONTRACT §14: `chapters` before 2026-11-02, still read). */
+  units: z.array(ChapterRefV3Schema).default([]),
+  /** The site type and major version this course follows (family SITE-TYPE-CONTRACT §3), e.g. "oer-course@1"; Alembic's. */
+  type: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*@\d+$/).optional(),
+  /** The type package's tools this site runs, and their version (SITE-TYPE-CONTRACT §14: `coursewerk` before, still read); Alembic's. */
+  harness: z.object({ name: z.string().regex(/^[a-z0-9-]{1,40}$/), version: z.string().min(1).max(80) }).strict().optional(),
+  /** Each file's status (family SITE-TYPE-CONTRACT §7): path → completed | withdrawn; a page not listed is a draft. Never public. */
+  status: z.record(z.string().min(1).max(300), z.enum(["completed", "withdrawn"])).optional(),
+  /**
+   * Add-ons switched on (SITE-TYPE-CONTRACT §10): `{ id, major }`; older courses list ids only (read as they are,
+   * rewritten in the new shape only by an add-on change). An id Alembic doesn't carry is kept.
+   */
+  addons: z.array(z.union([AddonIdSchema, z.object({ id: AddonIdSchema, major: z.number().int().min(1).max(999) }).strict()])).max(10).optional(),
+  /**
+   * Each add-on's own data (extension-seams-v3 §8), by add-on id: kept exactly as it is on every write, for add-ons
+   * Alembic doesn't carry too. At most 16 KB per add-on. Never public.
+   */
+  addonData: z.record(AddonIdSchema, z.unknown().refine(fitsAddonData, { message: "an add-on's data is JSON of at most 16 KB" })).refine((r) => Object.keys(r).length <= 10, { message: "at most 10 add-ons' data" }).optional(),
+  /** The course's terms, and the current one (course-website-addon §2). */
+  terms: z.array(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), title: z.string().min(1).max(100) }).strict()).max(60).optional(),
+  currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
+  /**
+   * Alembic's per-course options (owner/deputy). Never public. `editReturnsToDraft`: a saved edit to a completed page
+   * makes it a draft again. `themes` (2026-11-26, additive): the theme new pages of each kind start with, by the course
+   * type's document id (a kind's id → a theme id); set by Apply in Course options (`applyTheme`), which also
+   * puts it in every page of that kind. A theme id is the carrier's (orz-mdhtml, orz-slides, orz-paged).
+   * Options this Alembic doesn't know (an older or newer build's, an add-on's) are kept as they are and written back
+   * unchanged, never refused (extensible by design, owner 2026-11-26); the ones it knows are checked strictly.
+   */
+  options: z.looseObject({
+    editReturnsToDraft: z.boolean().optional(),
+    themes: z.record(ThemeKeySchema, ThemeKeySchema).refine((r) => Object.keys(r).length <= 100, { message: "at most 100 page kinds" }).optional(),
+    /**
+     * The website's front page (owner 2026-11-28; set by Course options → Front page, `setFrontPage`): `template` (an
+     * orz-site template id, null = the simple list) and `blocks` in order (`{ id, on?, kinds? }`, kinds = the course
+     * type's document ids). Ids and options this build doesn't know are kept as they are (a newer build's).
+     */
+    frontPage: FrontPageOptionSchema.optional(),
+  }).optional(),
+};
+
+function unitSlugs(m: { type?: string | undefined; units: Array<{ slug: string }> }, ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  // The course's own type's reserved slugs (a type Alembic doesn't carry has none here; it is refused where it's used).
+  const key = siteTypeKeyOf(m);
+  const reserved = SITE_TYPES.has(key) ? profileFor(m).reservedUnitSlugs : [];
+  for (const [i, c] of m.units.entries()) {
+    if (isReservedChapterSlug(c.slug, reserved)) ctx.addIssue({ code: "custom", path: ["units", i, "slug"], message: "This chapter slug is reserved" });
+    if (seen.has(c.slug)) ctx.addIssue({ code: "custom", message: `Duplicate chapter slug "${c.slug}"` });
+    seen.add(c.slug);
+  }
+}
+
+/** The working-repo manifest. */
+export const WorkingManifestV3Schema = z.preprocess((raw) => liftDetails(renameLegacy(raw)), base.extend(v3Fields).superRefine(unitSlugs));
+export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
+
+/**
+ * The public-repo manifest: strict (no unknown keys can carry anything out),
+ * and with no repository references at all — the public copy needs none and
+ * must never reveal the working repo's name (R16).
+ */
+export const PublicManifestV3Schema = base
+  .omit({ privateRepo: true, publicRepo: true })
+  .extend(v3Fields)
+  .omit({ status: true, options: true, addons: true, addonData: true })
+  .strict()
+  .superRefine(unitSlugs);
+
+/** One of the course's details (the definition's detail id), or undefined. */
+export function courseDetail(m: { details?: Record<string, string> | undefined }, id: string): string | undefined {
+  const v = m.details?.[id];
+  return typeof v === "string" && v.trim() ? v : undefined;
+}
+export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
+
+/**
+ * Build the public manifest from the working one and the chapters present in
+ * the assembled public tree (publisher §3 step 8): titles and order from the
+ * working manifest, filtered to `publishedSlugs`.
+ */
+export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>): PublicManifestV3 {
+  // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
+  // (repositories, statuses, options, add-ons and their data).
+  const w = working;
+  return PublicManifestV3Schema.parse({
+    schemaVersion: w.schemaVersion, packageId: w.packageId, title: w.title, license: w.license, createdAt: w.createdAt,
+    ...(w.details ? { details: w.details } : {}),
+    ...(w.type ? { type: w.type } : {}),
+    ...(w.harness ? { harness: w.harness } : {}),
+    ...(w.theme ? { theme: w.theme } : {}),
+    ...(w.terms ? { terms: w.terms } : {}),
+    ...(w.currentTerm ? { currentTerm: w.currentTerm } : {}),
+    units: w.units.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
+  });
+}

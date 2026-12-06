@@ -20,6 +20,7 @@ import { signInHref } from "@/lib/safe-next";
 import { reportOutcomeFor } from "@/lib/report-return";
 import type { AdaptTarget } from "./element-adapt";
 import { CourseResult, ElementResult, Pager, ResultCount, SearchForm } from "./discovery-ui";
+import { SharedFromSites } from "./shared-from-sites";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,7 @@ export default async function PortalPage({
       return (
         <Shell query={query}>
           <p role="alert" className="text-muted">
-            That&rsquo;s a lot of searches in a short time. Please wait{" "}
+            That’s a lot of searches in a short time. Please wait{" "}
             {gate.retryAfterSeconds} seconds and try again.
           </p>
         </Shell>
@@ -80,7 +81,7 @@ export default async function PortalPage({
     return (
       <Shell query={query}>
         <p role="alert" className="text-muted">
-          Search isn&rsquo;t available right now. Please try again in a moment.
+          Search isn’t available right now. Please try again in a moment.
         </p>
       </Shell>
     );
@@ -112,6 +113,7 @@ export default async function PortalPage({
         <ItemListJsonLd courses={page.hits as CourseHit[]} />
       )}
       <SearchForm query={query} facets={page.facets} />
+      {query.scope === "elements" ? <SharedFromSites q={query.q ?? null} /> : null}
       <ResultCount query={query} total={page.facets.total} />
       {page.hits.length === 0 ? (
         nothingListed ? (
@@ -131,6 +133,7 @@ export default async function PortalPage({
             <CourseResult
               key={c.package_id}
               c={c}
+              owner={page.owners[c.package_id] ?? null}
               back={here}
               reportOutcome={reportOutcomeFor(sp, c.package_id)}
             />
@@ -167,9 +170,6 @@ function Shell({ query, children }: { query: DiscoveryQuery; children: React.Rea
       <link rel="alternate" type="application/ld+json" href="/feed/courses.jsonld" title="Listed courses (LRMI feed)" />
       <header className="flex flex-col gap-3">
         <h1 className="font-serif text-4xl leading-[1.1] tracking-tight text-ink">
-          <span aria-hidden className="mr-3 font-mono text-[0.7em] text-faint select-none">
-            #
-          </span>
           Discover.
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed text-muted text-pretty">
@@ -205,14 +205,14 @@ function Shell({ query, children }: { query: DiscoveryQuery; children: React.Rea
 function EmptyIndex({ scope }: { scope: DiscoveryQuery["scope"] }) {
   return scope === "elements" ? (
     <p className="text-muted">
-      No shared files yet — in your workspace, open a course&rsquo;s Assets,
-      open a figure, plot, or explanation worth reusing, and tick{" "}
-      <span className="text-ink">Discoverable</span>.
+      No shared files yet. To share a figure or a section of your own, open its
+      page in your workspace and press{" "}
+      <span className="text-ink">Share…</span> (once the page is published).
     </p>
   ) : (
     <p className="text-muted">
-      No courses have been listed yet — be the first: publish a package, then
-      choose <span className="text-ink">List publicly</span>.
+      No courses on Discover yet. A course appears here by itself once its
+      owner publishes it with an open licence and its website is built.
     </p>
   );
 }

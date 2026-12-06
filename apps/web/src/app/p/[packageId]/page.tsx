@@ -9,9 +9,12 @@ import {
   cachedAdaptations,
   cachedCourse,
   cachedCourseElements,
-  cachedListedCourseChapters,
+  cachedCourseOwner,
+  type CourseOwner,
+  cachedListedCourseShape,
 } from "@/lib/discovery-cache";
 import { chapterLinks } from "@/lib/course-chapter-links";
+import { titleLine, websiteLabel } from "@/lib/profile-details";
 import {
   A11Y_LABELS,
   capitalize,
@@ -22,6 +25,7 @@ import {
   spaceLabel,
 } from "@/lib/discovery-labels";
 import { appBaseUrl } from "@/lib/app-url";
+import { LocalDate } from "@/lib/local-time";
 import { signInHref } from "@/lib/safe-next";
 import { reportOutcomeFor } from "@/lib/report-return";
 import { recordDiscoveryEvent } from "@/lib/record-discovery-event";
@@ -61,12 +65,15 @@ export default async function CoursePage({
   const course = await cachedCourse(packageId);
   if (!course) notFound();
 
-  const [elements, adaptations, source, manifestChapters] = await Promise.all([
+  const [elements, adaptations, source, shape, owner] = await Promise.all([
     cachedCourseElements(course.package_id),
     cachedAdaptations(course.package_id),
     course.adapted_from_package_id ? cachedCourse(course.adapted_from_package_id) : null,
-    course.chapter_titles.length > 0 ? cachedListedCourseChapters(course.package_id) : null,
+    cachedListedCourseShape(course.package_id),
+    cachedCourseOwner(course.package_id),
   ]);
+  // A v3 course (discover-v3 DV.9): titles only, and Adapt is the new model's whole-course copy.
+  const manifestChapters = shape.chapters;
   // Each chapter's page on the student site, when it can be trusted.
   const chapterHrefs = chapterLinks(course.site_url, course.chapter_titles, manifestChapters);
 
@@ -81,7 +88,7 @@ export default async function CoursePage({
     data: { user },
   } = await session.auth.getUser();
   let targets: CourseAdaptTarget[] = [];
-  if (user) {
+  if (user && !shape.v3) {
     const { data } = await session
       .from("packages")
       .select("id, title, manifest")
@@ -153,11 +160,12 @@ export default async function CoursePage({
           {course.discipline && <span>{capitalize(course.discipline)}</span>}
           {course.level && <span>{capitalize(course.level)}</span>}
           {ctx["instructor"] && <span>{ctx["instructor"]}</span>}
+          {ctx["audience"] && <span>For {ctx["audience"]}</span>}
           {identity.length > 0 && <span>{identity.join(" · ")}</span>}
           <span>{plural(course.chapter_count, "chapter")}</span>
           {badge && <span className={badge.className}>{badge.label}</span>}
           <span>
-            Updated <time dateTime={course.updated_at}>{updated.toISOString().slice(0, 10)}</time>
+            Updated <LocalDate at={course.updated_at} />
           </span>
         </p>
         {course.description && <ClampedDescription text={course.description} />}
@@ -179,7 +187,7 @@ export default async function CoursePage({
 
       <section aria-labelledby="inside" className="flex flex-col gap-3">
         <h2 id="inside" className="font-serif text-2xl text-ink">
-          What&rsquo;s inside
+          What’s inside
         </h2>
         {course.chapter_titles.length > 0 ? (
           <ol className="list-decimal space-y-1 pl-6 text-sm text-ink">
@@ -241,6 +249,8 @@ export default async function CoursePage({
         </section>
       )}
 
+      {owner ? <AuthorCard owner={owner} /> : null}
+
       <section aria-labelledby="cite" className="flex flex-col gap-2">
         <h2 id="cite" className="font-serif text-2xl text-ink">
           How to cite
@@ -249,7 +259,7 @@ export default async function CoursePage({
           {citation}
         </blockquote>
         <p className="text-sm text-muted">
-          License:{" "}
+          Licence:{" "}
           {deed ? (
             <a href={deed} target="_blank" rel="noreferrer license" className="link">
               {licenseLabelOf(course.license)}
@@ -309,9 +319,13 @@ export default async function CoursePage({
         <h2 id="adapt-h" className="font-serif text-2xl text-ink">
           Adapt this course
         </h2>
+        {shape.v3 ? (
+          <V3Adapt packageId={course.package_id} signedIn={Boolean(user)} />
+        ) : (
+        <>
         <p className="text-sm text-muted">
           Copy the sections of one of its chapters into one of your own chapters, then make them
-          fit your students. Attribution and the license travel with them.
+          fit your students. Attribution and the licence travel with them.
         </p>
         {!user ? (
           <p className="text-sm">
@@ -321,7 +335,7 @@ export default async function CoursePage({
             >
               Sign in
             </Link>{" "}
-            to adapt it into your own course. You&rsquo;ll come back here afterwards.
+            to adapt it into your own course. You’ll come back here afterwards.
           </p>
         ) : targets.length === 0 ? (
           <p className="text-sm text-muted">
@@ -338,11 +352,13 @@ export default async function CoursePage({
             targets={targets}
           />
         )}
+        </>
+        )}
       </section>
 
       <footer className="flex flex-wrap items-start justify-between gap-2 text-xs text-faint">
         <span>
-          Listed <time dateTime={course.listed_at}>{course.listed_at.slice(0, 10)}</time>
+          Listed <LocalDate at={course.listed_at} />
         </span>
         <ReportControl
           packageId={course.package_id}
@@ -352,5 +368,68 @@ export default async function CoursePage({
         />
       </footer>
     </main>
+  );
+}
+
+/**
+ * Adapt for a v3 course (adapt-suggest-update-v3 §6 decision 3, discover-v3 DV.9): the same whole-course copy as the
+ * workspace's "Adapt a published course", opened there with this course chosen.
+ */
+function v3AdaptHref(packageId: string): string {
+  return `/workspace?adapt=${encodeURIComponent(packageId)}#adapt`;
+}
+
+function V3Adapt({ packageId, signedIn }: { packageId: string; signedIn: boolean }) {
+  const href = v3AdaptHref(packageId);
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Make your own copy of the whole course to change for your students. It is credited to this course, and its
+        licence travels with it.
+      </p>
+      <p className="text-sm">
+        {signedIn ? (
+          <Link href={href} className="btn btn-primary btn-sm" data-testid="adapt-v3">
+            Adapt the whole course
+          </Link>
+        ) : (
+          <>
+            <Link href={signInHref(href)} className="link" data-testid="adapt-v3">
+              Sign in
+            </Link>{" "}
+            to adapt it into a course of your own.
+          </>
+        )}
+      </p>
+    </>
+  );
+}
+
+/**
+ * The course's owner, as they describe themselves (Settings → About you; migration 0105). Only the owner: who else
+ * works on a course is not public. Shown only when they wrote something beyond their name.
+ */
+function AuthorCard({ owner }: { owner: CourseOwner }) {
+  const line = titleLine(owner);
+  const site = websiteLabel(owner.website);
+  if (!line && !owner.bio && !site) return null;
+  const name = owner.display_name || owner.github_username;
+  return (
+    <section aria-labelledby="author" className="flex flex-col gap-1 rounded-xl border border-edge p-4" data-testid="course-author">
+      <h2 id="author" className="font-serif text-2xl text-ink">
+        About the author
+      </h2>
+      {name && <p className="font-medium text-ink">{name}</p>}
+      {line && <p className="text-sm text-muted">{line}</p>}
+      {owner.bio && <p className="whitespace-pre-line text-sm text-ink [overflow-wrap:anywhere]">{owner.bio}</p>}
+      {site && (
+        <p className="text-sm">
+          <a href={owner.website!} target="_blank" rel="noopener noreferrer nofollow ugc" className="link">
+            {site}
+            <span className="sr-only"> (opens in a new tab)</span> ↗
+          </a>
+        </p>
+      )}
+    </section>
   );
 }

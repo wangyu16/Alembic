@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { parseStudyGuide, serializeStudyGuide, sha256Hex } from "@alembic/package-contract";
+import { serializeStudyGuide, sha256Hex } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { loadStudyGuide, loadSlidesDeck, writeThrough } from "@alembic/package-ops";
 import { slidesSourceFromBlocks, deckThemeFromSource, withDeckTheme } from "@alembic/renderer";
 import { createSupabaseServerClient } from "@/lib/supabase/server";

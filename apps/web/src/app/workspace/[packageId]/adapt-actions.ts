@@ -5,10 +5,10 @@ import { redirect } from "next/navigation";
 import {
   LicenseSchema,
   serializeStudyGuide,
-  parseStudyGuide,
   type License,
   DOC_ID_SOURCE,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import {
   adaptBlocksInto,
   adaptGivenBlocksInto,
@@ -517,7 +517,7 @@ export async function adaptElementAction(
       return { ok: false, error: "That file isn't shared." };
     }
     const sourceLicense = (srcPkg?.manifest as { license?: License } | null)?.license;
-    if (!sourceLicense) return { ok: false, error: "Couldn't read the source's license." };
+    if (!sourceLicense) return { ok: false, error: "Couldn't read the source's licence." };
 
     // A carrier is a self-contained HTML doc (text); decode the bytes as UTF-8.
     const sourceBytes = (await fetchDocBytes(db, doc))?.toString("utf8") ?? null;

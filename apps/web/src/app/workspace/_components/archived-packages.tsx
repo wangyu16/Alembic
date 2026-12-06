@@ -1,4 +1,5 @@
 "use client";
+import { LocalDate } from "@/lib/local-time";
 
 import { useState, useTransition } from "react";
 import { restorePackageAction } from "../lifecycle-actions";
@@ -29,10 +30,10 @@ export function ArchivedPackages({ packages }: { packages: ArchivedPackage[] }) 
       {open && (
         <>
           <p className="mt-2 text-sm text-muted">
-            Archived packages are hidden from your workspace and unlisted from the
-            public index. Their published sites stay live — restore anytime. To
-            delete one for good, delete its repositories on GitHub; Alembic clears
-            it from here once it sees them gone.
+            Archived courses are hidden from your workspace and taken off Discover.
+            Their websites stay online, and you can restore them at any time. To
+            delete a course for good, delete it in your GitHub account (its private
+            and public copies); Alembic clears it from here once they are gone.
           </p>
           <ul className="panel mt-3 divide-y divide-[var(--edge-soft)]">
             {packages.map((pkg) => (
@@ -54,7 +55,7 @@ function ArchivedRow({ pkg }: { pkg: ArchivedPackage }) {
       <div>
         <div className="font-medium text-ink">{pkg.title}</div>
         <div className="text-xs text-faint">
-          archived {new Date(pkg.archivedAt).toLocaleDateString()}
+          archived <LocalDate at={pkg.archivedAt} />
         </div>
       </div>
       <div className="flex items-center gap-2">

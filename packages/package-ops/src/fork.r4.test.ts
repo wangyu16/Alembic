@@ -21,10 +21,10 @@ import { describe, expect, it } from "vitest";
 import {
   assertPathAllowedInEitherContract,
   formatBlockMarker,
-  parseStudyGuide,
   repoForPath,
   validateBlockIds,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { embedSource, extractSource } from "@alembic/carriers";
 import { forkPackage } from "./adaptation";
 import { extractEmbeddedUid, remintEmbeddedUid } from "./document-registry";
@@ -128,13 +128,18 @@ describe("fork time is linear (loop r4, HIGH-2)", () => {
     let text = `## A${formatBlockMarker("blk-aaaaaaaa1")}\n\n${ticks}\n\n${links}\n\n${dataUri}\n`;
     while (text.length < 2_000_000) text += `${"word ".repeat(200)}#blk-aaaaaaaa1 \`code\`\n`;
     const html = `<!doctype html><html><body>${dataUri}<pre>${ticks}</pre></body></html>`;
-    const t0 = performance.now();
-    const r = fork([
-      ["study-guide/ch1.md", text],
+    const files = (ch1: string): Array<[string, string]> => [
+      ["study-guide/ch1.md", ch1],
       ["study-guide/ch2.md", `## B${formatBlockMarker("blk-aaaaaaaa1")}\n`],
       ["materials/photo.jpg", photo],
       ["slides/deck.slides.html", html],
-    ]);
+    ];
+    // The first call's one-time costs (orz-markdown's parser, built on the first split since A5, and the first
+    // compilation of the scans) are not the claim: warm up once on a text of the same shape, not the same text
+    // (the section split of a text is cached, and the timed call must split its own).
+    fork(files(`${text}warm\n`));
+    const t0 = performance.now();
+    const r = fork(files(text));
     const ms = performance.now() - t0;
     expect(ms).toBeLessThan(1000);
     expect(get(r, "materials/photo.jpg")).toBe(photo);
@@ -220,16 +225,18 @@ describe("code and links, as the study-guide parser reads them (loop r4, MEDIUM-
       parserIdsFresh(src, out);
     }
 
-    // A heading the parser counts is re-minted even right after a list item's
-    // indented fence, and a fence closed the parser's way (~~~~ by ~~~).
+    // Code is orz-markdown's (A5 audit L2): a fence opened right after a list item (indented less than its
+    // content) and a ~~~~ fence (not closed by ~~~) hold the `##` line, so the parser reads no heading there and
+    // its marker is code, untouched; every heading the parser does read is re-minted.
     for (const src of [
       [`## Intro${M(I)}`, "", "1. Write:", "  ```", `## Example${M("blk-example00001")} see #blk-example00001`, "  ```"],
       [`## Intro${M(I)}`, "", "~~~~", "~~~", `## Ex${M("blk-example00001")}`, "~~~~"],
     ].map((l) => l.join("\n"))) {
       const r = fork([["study-guide/ch1.md", src]]);
       const out = get(r, "study-guide/ch1.md");
-      const ex = newId(r, "study-guide/ch1.md", "blk-example00001");
-      expect(out).toContain(`${M(ex)}`);
+      expect(r.lineage.some((l) => l.sourceBlockId === "blk-example00001")).toBe(false);
+      expect(out).toContain(M("blk-example00001"));
+      expect(out.split("\n")[0]).toBe(`## Intro${M(newId(r, "study-guide/ch1.md", I))}`);
       parserIdsFresh(src, out);
     }
   });
