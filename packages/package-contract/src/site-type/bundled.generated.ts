@@ -6,7 +6,7 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "definition": {
       "schema": "alembic.site-type/1",
       "type": "oer-course",
-      "version": "1.0.0-dev.9",
+      "version": "1.0.0-dev.10",
       "names": {
         "site": "course",
         "unit": "chapter",
@@ -181,6 +181,9 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
         "private": "private/coursewerk",
         "public": "provenance/coursewerk"
       },
+      "sources": {
+        "registry": "private/coursewerk/sources.json"
+      },
       "details": [
         {
           "id": "description",
@@ -330,6 +333,26 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
             "chapter",
             "course"
           ]
+        },
+        {
+          "id": "use-as-source",
+          "title": "Use as a source",
+          "summary": "Checks the course's facts against this file, or every file in this folder (also ones added later).",
+          "instruction": "The instructor started this from Alembic: \"Use as a source\", on a file or a folder in Private, with the Coursewerk release in assistant/ (assistant/VERSION). It is the instructor's own decision: from now on the course's facts are checked against this file, or every file in this folder, including files added to it later.\n\nThe whole job is ONE command. It gets the course, records the decision in the instructor's name with the request's own words, reads the files once to see which can be read as text, saves the course, and prints a short summary. Run it in the foreground and wait for it, with the request's Scope line copied exactly:\nnode assistant/scripts/sources_job.mjs --add --scope-line \"<the request's Scope line, e.g. Scope: files private/files/Textbooks/>\"\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. Never run it a second time.\n\nThen write your last message from its output alone: one or two plain sentences for the instructor. Say what is now a source (the file, or the folder and how many files it holds), that the Thorough check will check facts against it, and name any file that could not be read as text and why (for example a scanned PDF without a text layer). If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files' paths, scripts or codes.",
+          "who": "lead",
+          "scopes": [
+            "files"
+          ]
+        },
+        {
+          "id": "stop-source",
+          "title": "Stop using as a source",
+          "summary": "The course's facts are no longer checked against this file or folder. The file itself stays where it is.",
+          "instruction": "The instructor started this from Alembic: \"Stop using as a source\", on a file or a folder in Private, with the Coursewerk release in assistant/ (assistant/VERSION). It is the instructor's own decision: the course's facts are no longer checked against this file, or the files in this folder. The files themselves stay where they are.\n\nThe whole job is ONE command. It gets the course, records the decision in the instructor's name with the request's own words, saves the course, and prints a short summary. Run it in the foreground and wait for it, with the request's Scope line copied exactly:\nnode assistant/scripts/sources_job.mjs --remove --scope-line \"<the request's Scope line, e.g. Scope: files private/files/Textbooks/>\"\nRun nothing else: do not read other files first, do not do the job steps of assistant/CLAUDE.md yourself (the command does them), and change nothing in the course. Never run it a second time.\n\nThen write your last message from its output alone: one or two plain sentences for the instructor. Say that it is no longer a source (or that it was not one), and that facts checked against it earlier will be checked again when the Thorough check next runs. If it failed (\"ok\": false), say plainly what its message says and that nothing else was done. Never mention commands, files' paths, scripts or codes.",
+          "who": "lead",
+          "scopes": [
+            "files"
+          ]
         }
       ]
     },
@@ -353,11 +376,11 @@ export const BUNDLED_TYPE_PACKAGES: Readonly<Record<string, { definition: unknow
     "vendor": {
       "source": "type-package",
       "repo": "orz-coursewerk",
-      "tag": "v1.3.3",
-      "commit": "ad1a631",
-      "version": "1.0.0-dev.9",
-      "copiedAt": "2026-12-05T15:05:50.301Z",
-      "checksum": "0dd50f1831812a8fd48095a983876f579912eab2e3b7792b7169550f09010669"
+      "tag": "v1.4.0",
+      "commit": "990408c",
+      "version": "1.0.0-dev.10",
+      "copiedAt": "2026-12-06T02:02:26.582Z",
+      "checksum": "225aa401eb103067276e76eb7799114c6f031029a3a86df42483dab580cb6fd1"
     }
   }
 };
