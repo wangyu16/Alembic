@@ -1,76 +1,249 @@
 # One course map (v3) — design and build plan
 
-**Status:** design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course map",
-`orz-family/output/course-map-mockup`); build plan proposed, waiting for the owner's approval.
+**Status:** draft 4, 2026-12-06 (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
+map", `orz-family/output/course-map-mockup`). Draft 1 was read by three context-free reviewers (an implementer, a
+workshop teacher, an adversary), draft 2 by two more (implementer, adversary); draft 3 resolves both rounds (§9). Decisions the elephant took on the owner's
+behalf, for the owner to confirm, are marked **[confirm]**.
 
-## 1. What was decided (owner, 2026-12-06)
+## 1. The visibility rule (hard rules first)
 
-1. **One map.** The studio's left panel is the only map of the course. Clicking a page opens it in the editor and
-   preview; clicking a section heading opens that section's page with its items and the operations that belong there.
-   No overview page repeats the panel. The course's name opens the course home: website status, Publish, completion,
-   what waits in Needs you.
-2. **Sections, in order:** Course · Chapters · This semester (when the course website is on) · Pictures & media ·
-   **Private** (a highlighted box) · Settings. Tools that aren't content stay in the top bar (Publish, Needs you,
-   Assistant) and ⋯ (People & sharing, History & snapshots).
-3. **Must-haves are always listed** (the course type's): a missing one shows as "not started" with Start. **Freedom is
-   in one place per section:** ✎ Add at its end. Chapters' five pages are fixed: no extra pages per chapter.
-4. **One fact, one home.** Course description = the course map's **Summary** (shown on Discover, the front page,
-   Settings read-only with "Edit in the course map"). Chapters (titles, order) = the **Chapters** list; the course map's
-   chapter sequence follows it. Instructor = **About you**. **About this course** holds only what it alone knows
-   (how the course runs, contact, office hours, location, policies). Course number, level, audience, licence =
-   Settings → Details & licence (the licence becomes settable). Term = This semester.
-5. **This semester:** no home page (the front page comes from Settings → Look → Front page). A catalogue of common
-   items switched on or off, each with the editor that fits it — Announcements (dated list), Syllabus (sections),
-   Schedule (table, topics linked to chapters), Assignments (list with due dates), Office hours (fields), Links &
-   resources (list), Past exams (collection of files or pages) — plus the teacher's own pages (plain Markdown), all in
-   a free order that is the website's order. Switching an item off hides it; nothing is deleted. Files uploaded to a
-   term item are public, in the term's folder (`current/<term>/files/…`).
-6. **The visibility rule.** Workshop slogan: **"Only Private is private; everything else is public."** Precisely:
-   Private never leaves the course's private repository; everything else goes to the public repository when it is
-   marked completed and published — listed on the website or not. Drafts stay unpublished. Planning pages (course map,
-   concept maps, assessment guides) are **public, not listed** — so other teachers can adapt them. Every section shows
-   it plainly: Private in a highlighted box with the rule; other sections marked public; the first upload into a public
-   place says the file will be public.
-7. **Marks, one set everywhere:** ● completed · ○ draft · dashed: not started · eye-off: public, not listed on the
-   website · lock: Private.
+**Workshop slogan:** "Only Private is private; everything else is public."
 
-## 2. Who builds what (FD-09/FD-10: Alembic is mechanism, Coursewerk is content)
+**Precisely:**
 
-| Piece | Alembic (mechanism) | Coursewerk (content / course type) |
+- **V1. What is private: a place, never a flag.** A file is private if and only if its path is under `private/`
+  (the Private box: Pages, Exams, Files, and the course type's own records there). Nothing else is private. Moving a
+  page into or out of Private moves its file between those places.
+- **V2. Private never leaves.** Nothing under `private/` ever reaches the public repository, the website, Discover,
+  a derived detail or a generated block — not transiently, not by any flag, option or role. (The existing two-repo
+  invariant, restated for the new mechanisms.)
+- **V3. What is public — a closed list.** At each Publish the public repository receives exactly these, and nothing
+  else whatever its path:
+  (a) **pages** outside `private/` in the places the course type and Alembic define (course-wide pages, chapter
+  documents and extra chapter pages that exist, term pages) that are **completed** — their latest saved text;
+  (b) **term items that are on**, of the **current term**, while the **course website is on** (their pages and files);
+  (c) **Pictures & media** files (`assets/…`);
+  (d) files Alembic generates for the public copy: the **filtered manifest** (no statuses, options, private entries,
+  term items that are off, or assistant settings — as today), the licence and citation files, and the website build.
+  Drafts stay unpublished: saved in the course with every change and History, seen by the course's people, never
+  published. Anything else outside `private/` (none exists today; a file a teacher might commit directly on GitHub) is
+  never published until the course type or Alembic gives it a place.
+- **V4. The public copy mirrors the course at each Publish.** The public repository is Alembic's output only: after a
+  Publish it holds exactly V3's list, minus the items held back in that Publish (V5). So a page set back to draft, moved into Private or removed, a term item switched
+  off, an earlier term, or anything no longer on V3's list **leaves the public copy at the next Publish**; a file put in
+  the public repository by hand is replaced. Wherever a teacher takes something already published off the public side,
+  Alembic says: "Earlier published versions stay in your course's public history on GitHub." The public repository
+  receives content only — never the private repository's history or commit messages.
+- **V5. Publish is the teacher's decision (Tier 3).** Only the owner or deputy publishes. Its dialog lists every page
+  and file that will **become public for the first time** (highlighted, each with its own tick, so any can be held
+  back), **change**, or **leave**, grouped as *on the website* / *public, not listed* / *leaving*; it marks what was
+  changed since the last Publish by someone other than the publisher or by the assistant, what came out of Private, and
+  a description that will change. The assistant may edit and mark pages completed (the dialog shows it) but never
+  publishes, never moves anything out of Private, never switches a term item on and never starts a term. Moving or
+  duplicating something out of Private is the owner's or deputy's, and the dialog marks it "came out of Private".
+  Text pasted from a private page into a public one can't be told apart by Alembic (it never reads content to decide):
+  that is the teacher's responsibility, and the dialog's "changed by" marks are the safeguard.
+  **Holding back:** an unticked item is not published in that Publish; nothing is stored; it is listed again as
+  first-time at the next Publish. Outside the step-1 migration, first-time items start **ticked** (the teacher already
+  marked them completed or switched them on); in the migration, see §6.1. A completed page stays completed when it is
+  edited (as today; Settings → Editing can make an edit return it to draft), so its latest saved text goes out at the
+  next Publish, with who changed it shown in the dialog.
+  **Taking something off now:** "Take it off the website now" is a removal-only Publish: it deletes only the named paths
+  from the public copy, adds and changes nothing, is exempt from V4's "exactly", neither needs nor sets
+  `visibility: 2` (§6.1), and is offered only to the owner or deputy (anyone else is told the page leaves at the next
+  Publish).
+- **V6. Assets and moves.** A picture or file added from a Private page is saved under Private (Files); one added from
+  a public page goes to Pictures & media (or the term's folder). Moving a page into Private offers to move with it the
+  pictures only that page uses, and offers "Take it off the website now" (a Publish that only removes). Moves are by
+  the document's id: an editor or the assistant still open on the old place can't save there — it is told where the
+  page went (the write path's version rule). The course type's must-have documents can't be moved into Private. A
+  public page that links to a private page or file can't be ticked in the Publish dialog until the link is removed (so
+  no private name or path is ever published; the private one is never copied).
+- **V7. Public places say so, every time.** Every upload area and content section outside Private (not Settings) carries the word **Public**
+  (a persistent label, not a one-time notice); Past exams is named "Past exams (public)". The eye-off mark never
+  appears without the words "public, not listed".
+
+**Planning pages** (the course type's documents with `website: false`; for Coursewerk the course map, concept maps
+and assessment guides) are **public, not listed**: published when completed, kept off the website's menus, so other
+teachers can adapt the course. SITE-TYPE-CONTRACT draft 19 changes the meaning of `website: false` from "not
+published" to "not listed".
+
+## 2. The left panel is the only map
+
+The studio's left panel is the only map of the course. Clicking a page opens it in the editor and preview; clicking a
+section heading opens that section's page with its items and operations. The course's name opens the **course home**:
+website status (published when, what changed since), Publish, completion (completed must-have pages ÷ all must-have
+pages), what waits in Needs you. No overview page repeats the panel.
+
+Sections, in order, with what each holds (for a Coursewerk course):
+
+| Section | Must-haves (from the course type) | What the teacher may add (✎ Add, at the section's end) |
 |---|---|---|
-| Visibility rule | Publish copies every completed non-private page to the public repo; `website: false` now means "not listed", not "not published"; orz-site builds exclude unlisted pages | — (its planning pages simply become public) |
-| One map | Panel, section pages, course home, Settings page, marks, ✎ Add spots, People & sharing / History & snapshots | — |
-| Description from the Summary | A type may declare a detail as **derived from a document section** (`details[].from: { doc, heading }`); Alembic reads it, shows it read-only, uses it on Discover and the front page | Declares `description ← course-map / "Summary"`; the course map starter says the Summary is public |
-| Chapters ↔ course map | A type may declare a **generated block** in a document (a heading whose list Alembic rewrites from the chapter list with a declared line template), updated in the same saved change as any chapter operation — free, immediate, no AI | Declares the course map's "Chapter sequence" as that block with its line format; its checks read it as before |
-| About this course | — | New starter: how the course runs, contact, office hours, location, policies |
-| This semester catalogue | Item kinds and their editors (list, sections, table, fields, collection, page); order and on/off in the manifest's term; public term files under `current/<term>/files/`; no semester home page | Nothing required; it may later suggest items for its course types |
-| Licence | Settable in Settings (the licence and citation files follow) | — |
+| **Course** (public) | About this course; Course map (planning) | Any course-wide page |
+| **Chapters** (public) | Per chapter, the type's unit documents: Concept map (planning), Study guide, Slides, Practice questions, Assessment guide (planning) | Chapters (add, rename, reorder, remove, bring back) — no extra pages inside a chapter |
+| **This semester** (public; listed only while the course website is on) | — | Common items switched on, own pages (§5) |
+| **Pictures & media** (public) | — | Upload |
+| **Private** (highlighted box) | Pages, Exams, Files | Private pages, exam pages, folders and files |
+| **Settings** | Details & licence · Look (themes, front page) · Website · Editing · On your computer | — |
 
-All new type fields are additive (SITE-TYPE-CONTRACT draft 19); a type that declares none keeps today's behaviour.
+Must-haves are always listed; a missing one shows "not started" with Start. Existing extra pages already inside a
+chapter (from before) stay listed under that chapter, marked "extra", and are published as before; no new ones are
+offered. Tools that aren't content: top bar (Publish, Needs you, Assistant) and ⋯ (People & sharing, History &
+snapshots, a course-wide History).
 
-## 3. Order of work (each step tested, on testing first, then production with the owner's go)
+**Marks** (one set, everywhere): ● completed · ○ draft · dashed ○ not started (expected by the type) · eye-off **with
+the words "public, not listed"** · lock: Private. Whether a completed page has reached the public copy yet is shown in
+the course home ("changed since last Publish") and the Publish dialog, not as a mark.
 
-1. **Visibility rule** (small, important): Publish puts completed unlisted pages in the public repo; Private box and
-   public labels in today's UI; the first-public-upload notice. Contract draft 19 (§7 meaning of `website: false`).
-2. **One map, structure:** the panel's new sections and marks; section pages for Course, Chapters (chapter management
-   moves here from the overview), each chapter, Private (Pages, Exams, Files), Pictures & media; the course home; the
-   Settings page (Details & licence, Look, Website, Editing, On your computer); ⋯ People & sharing, History & snapshots
-   (a course-wide History). The old overview's tabs and cards go.
-3. **One fact, one home:** derived details (description from the Summary), the course map's generated chapter block,
-   instructor from About you, the About starter — with Coursewerk's site type (dev.11) and release.
-4. **This semester catalogue:** item kinds and editors, order and on/off, term files, the semester home page retired.
-5. **Existing courses** (§4), then a closed-loop round (UI rules UI-1..UI-4, layout at three sizes, a blind check of
-   "can a new teacher find X") before production.
+## 3. One fact, one home
 
-## 4. What changes for courses that already exist
+| Fact | Its one home (where it is edited) | Shown read-only in |
+|---|---|---|
+| Course title | Settings → Details | everywhere |
+| Description | **Course map → Summary** (derived detail, §4.1) | Discover, front page, Settings |
+| Chapters (titles, order) | **Chapters** | panel, website, the course map's chapter sequence (generated block, §4.2) |
+| Instructor (name, title, affiliation, bio) | **About you** — the course owner's profile in Alembic | front page, Discover, About this course |
+| How the course runs, contact, where it meets | **About this course** | front page "About" link |
+| Office hours, grading, term policies | **This semester** (Office hours; Syllabus) | — |
+| Course number, level, audience | Settings → Details | front page, Discover |
+| Licence | Settings → Details & licence (owner only; from the type's licence list; takes effect at the next Publish; recorded in History) | licence and citation files, website, Discover |
+| Term (name, current) | This semester | front page |
 
-- **Planning pages become public at the next Publish** (completed ones): the owner's General Chemistry and Chemistry
-  of Macromolecules — said in the Publish dialog the first time.
-- **Course map chapter sequence** is rewritten from the chapter list the first time a chapter changes (or by one
-  "Bring the course map up to date" click); the old text stays in History.
-- **Home page (`home.md`):** no longer listed; the file is kept (History), the front page comes from Settings.
-- **Existing term pages** appear as the teacher's own pages, in their current order; common items start switched off,
-  so nothing changes until the teacher switches one on (the existing Syllabus page can be adopted as the Syllabus
-  item).
-- **Description:** a course whose course map has a Summary uses it; otherwise the description typed in Course details
-  stays until the Summary exists (shown with a hint to move it).
+About this course no longer repeats the description, the instructor, office hours or term policies; its new starter
+(Coursewerk) says what belongs there. **[confirm]** office hours and term policies live only in This semester.
+
+## 4. The two new course-type mechanisms (exact)
+
+### 4.1 Derived detail — `details[].from: { doc, heading }`
+
+- `doc` is the id of one of the type's documents (`documents[].id`, scope `site`); `heading` is the exact text of a
+  level-2 heading (`## Summary`), matched exactly, case-sensitive. A `doc` whose path is under `private/` is refused by
+  the schema (V2).
+- **What is taken:** the text between that heading and the next heading of level ≤ 2 (headings inside code fences
+  don't count), as plain text (markup and block-id attributes removed, paragraphs kept), cut at the detail's `max` in
+  characters at a word boundary with "…". An empty or missing section, or two such headings, gives nothing.
+- **When:** at each Publish, from the **version being published** (completed); the result is stored in the course's
+  manifest details, so Discover and the website read the stored value. A draft course map, or one not yet published,
+  never feeds it (V3); the previously stored value stays.
+- **Fallback and the one-home switch:** until a published Summary gives text, the description typed before stays. The
+  first Publish that yields a Summary offers "Use your course map's Summary as the description (your old text is shown
+  so you can copy anything into the Summary first)"; the choice is stored with the detail (`source: "typed" | "from"`).
+  Once switched, Settings shows the description read-only with "Edit in the course map" (opens the course map at its
+  Summary). A course map set back to draft keeps the stored value until it publishes again (the dialog says so).
+
+### 4.2 Generated block — `documents[].generated: { heading, line }`
+
+- Declared on one site document (Coursewerk: the course map, heading "Chapter sequence", line
+  `"{n}. **{slug}** — {title}"`; variables `{n}` (1-based position), `{slug}`, `{title}`).
+- **Its region, and nothing else:** the region is marked in the file by the pair
+  `<!-- generated: chapters -->` … `<!-- /generated -->` directly under the heading (chapters is the only source today;
+  the field stays generic). Alembic writes only when there is exactly one well-formed pair there; otherwise it skips the
+  block, the chapter operation still goes through, and Needs you says the course map's chapter list needs repairing.
+  Text outside the markers is never touched. If the region differs from what Alembic last wrote there (someone edited
+  inside it), the rewrite still happens and Needs you says "Edits inside the course map's chapter list were replaced;
+  the earlier text is in History" (the last generated text's hash is kept with the manifest's generated-block record). Lines are keyed by chapter slug, so a line's block id (if any) stays with
+  its chapter; a new line gets none unless the type requires one. `{title}` is written as plain text (Markdown and HTML
+  characters escaped; a title can't contain a marker).
+- **When:** in the same saved change as any chapter operation (add, rename, move, remove, bring back), through the
+  normal write path: an editor open on the course map meets it as any concurrent change (combined, or both kept —
+  never overwritten blindly). The page's status is unchanged; a completed course map publishes the new list at the
+  next Publish.
+- **First time on an existing course:** never as a side effect. The Chapters page offers "Bring the course map's chapter
+  list up to date", showing before and after; on confirming, the markers are added around the list under the heading
+  and the list is generated. Missing heading: offered as "Add the chapter list to the course map". Two such headings:
+  refused, with a message. **[confirm]** notes inside the old list are not kept (per-chapter notes belong in each
+  chapter's concept map); the old text stays in History and the preview shows what goes.
+
+All new type fields are additive (SITE-TYPE-CONTRACT draft 19). A type that declares neither keeps today's
+description and course-map behaviour; the panel, the visibility rule and This semester change for every course.
+
+## 5. This semester
+
+- **Data:** terms are a list in the manifest, one of them current: `{ id, name, items }` — `id` is a stable slug (the
+  folder name, unchanged when the term is renamed), `items: [{ id, kind, title, on }]` in display order (the website's
+  order). An item's file is always `current/<term id>/<item id>.md` (there is no separate path, so nothing can point
+  elsewhere); `id` is a lowercase slug; each common kind at most once per term, own pages any number. Kinds: `announcements` (dated list), `syllabus` (sections), `schedule` (table; topics link to a chapter by
+  slug; a removed chapter shows the row unlinked), `assignments` (list with due dates), `office-hours` (fields), `links`
+  (list), `past-exams` (collection), `page` (the teacher's own Markdown page). Each item is one Markdown file in the
+  term's folder `current/<term>/<id>.md`, written in a plain, documented form its editor reads and writes (so it
+  publishes and reads as an ordinary page); uploaded files go under `current/<term>/files/<id>/`.
+- **Publishing:** an item that is **on** is public at Publish (its page and its files) while the course website is on;
+  its page is listed on the website in the item order. Switching it **off** removes it from the public copy at the next
+  Publish (V4); its content stays in the course. Term items have no draft/completed status: on means published at the
+  next Publish **[confirm]**; their changes since the last Publish are listed in the dialog with who made them.
+- **No term home page:** the front page comes from Settings → Look → Front page. An existing `home.md` is no longer
+  listed and is not published (a retired page); the file stays in the course.
+- **Terms:** only the owner or deputy starts a term. A new term starts a new folder; "start from <last term>" copies its
+  items' titles, kinds, order and contents (not uploaded files: a copied Past exams starts empty), all **switched off**
+  until the teacher switches each on. Renaming a term keeps its folder. Only the current term is published (V3b);
+  earlier terms leave the public copy and stay in the course.
+- **Website off:** term items are not published and This semester is not listed in the panel; their content stays.
+  Turning the website on lists the items that are on as "becoming public" in the next Publish.
+
+## 6. Order of work
+
+Each step is tested, shown on testing, and goes to production only with the owner's go.
+
+1. **Visibility rule (with its migration safeguards):** V1–V7 and the mirror (V4); the Publish dialog (V5) with
+   first-time-public items highlighted and individually ticked at every Publish; on an existing course's first Publish
+   under the new rule (until the manifest records `visibility: 2`, set only by a confirmed Publish; cancelling leaves it
+   unset), every path that would become public for the first time — not in the public repository now — is listed with a
+   tick (planning pages pre-ticked, everything else unticked) and a "Move to Private" action; unticked ones are held back
+   (V5) and listed again next time; the dialog says plainly that what is ticked becomes public; moves by document id and the stale-editor refusal (V6); the Private box and persistent Public labels in
+   today's UI. Term pages and their files keep today's rule, for every term as today, until step 4. `home.md` is unchanged until step
+   2. Contract draft 19 (`website: false` = not listed).
+2. **One map:** the panel (§2), section pages, course home, Settings page (licence settable, front page under Look,
+   which takes over from `home.md`: `home.md` is retired from listing and Publish in this step), ⋯ People & sharing, History & snapshots with a course-wide History.
+   The old overview's tabs and cards go.
+3. **One fact, one home:** §4.1 and §4.2 in Alembic; Coursewerk site type dev.11 declares them and the new About starter
+   (release with the owner's OK).
+4. **This semester (§5).**
+5. **Closed loop:** UI rules UI-1..UI-4, layout at three sizes, and a blind "can a new teacher find X / tell what is
+   public" round, before production.
+
+## 7. What changes for courses that already exist
+
+- **Step 1:** at the first Publish under the new rule, every path that would become public for the first time is listed
+  for the teacher's choice before anything is published (§6.1). Nothing becomes public without that confirmation.
+- **Course map chapter list:** unchanged until the teacher confirms "Bring … up to date" (§4.2).
+- **Home page (`home.md`):** retired in step 2 with Look → Front page: no longer listed or published; kept in the course.
+- **Existing term pages (step 4):** shown as the teacher's own pages (`kind: page`) in their current order; those
+  completed or already published start **on** (no change on the website), drafts start **off** (listed as "becoming
+  public" only when the teacher switches them on). Common items start off. An existing Syllabus page can be adopted as the
+  Syllabus item only if its content maps to the editor without loss; otherwise it stays an own page.
+- **Description:** stays as typed until a published Summary exists and the teacher accepts the switch (§4.1).
+- **Extra chapter pages:** stay listed under their chapter, marked "extra" (§2).
+
+## 8. Teacher-facing words
+
+Never shown to teachers: repository, path, `website: false`, manifest. Shown: **Public** / **Private** / "public, not
+listed" / "on the website" / "Completed (publishes next time)" / "Draft (not published)". The course map document keeps
+its name; the left panel is called "the course list" or just the panel in help texts, never "map" (avoids two "maps").
+
+## 9. Review record (draft 1 → draft 2)
+
+Reviewers (context-free, 2026-12-06): implementer (8 HIGH, 12 MEDIUM, 5 LOW), workshop teacher (9 HIGH, 8 MEDIUM, 3
+LOW), adversary (5 HIGH, 8 MEDIUM, 4 LOW). Resolved: what makes a page private (V1); leaving the public copy (V4); the
+`website: false` audit and its timing (§6.1, §7); Publish approval and the assistant's limits (V5); derived details
+read only published, non-private versions (V2, §4.1); generated block boundaries, keys, conflicts and first run
+(§4.2); term data model, when term files go public, switching off, rollover, website off (§5); assets of private
+pages (V6); persistent public labels (V7); one home for office hours and policies (§3); the five chapter pages named
+and extra pages kept (§2); `home.md` retired from Publish (§5); licence: owner only, from the type's list, at Publish
+(§3); front page during steps 2–4 (§6.2); words for teachers (§8). Marked **[confirm]**: office hours and term policies
+only in This semester; notes in the old chapter list not kept; term items publish when on (no draft status).
+
+Round 2 (draft 2): implementer (6 HIGH: files that aren't pages, private content outside `private/`, assets of moved
+pages, term files before step 4, migration scope and marker, website off) and adversary (4 HIGH: V3 as an allow-list,
+the public manifest, draft term pages switched on, stale editors at a moved path). Resolved in draft 3: V3 is a closed
+list and the public manifest a filtered projection (V3d; verified today: the published manifest holds no statuses,
+options or private entries, and a working repository holds nothing outside `private/` but the type's places and
+generated files); the mirror's scope and hand-made files (V4); first-time-public ticks at every Publish and who
+changed what (V5); asset moves, stale editors, must-have documents can't move into Private (V6); the step-1 marker
+`visibility: 2` and its scope over all paths (§6.1); term ids, file paths, one per kind, copied items off, earlier terms
+and website off (§5); draft term pages start off (§7); derived-detail storage, truncation and fences (§4.1);
+generated-block malformed markers, escaping and block ids (§4.2); `home.md` retired in step 2 with the front page.
+
+Final check (draft 3): 2 HIGH (what "held back" means; the removal-only Publish against V4 and the migration gate) and 5
+MEDIUM (term files before step 4, copies out of Private, links naming private files, edits to completed pages, edits
+inside the generated block). Resolved in draft 4 (V4, V5, V6, §4.2, §6.1). No design hole left open; the remaining
+trust boundary (text pasted from Private by a person) is stated in V5.
