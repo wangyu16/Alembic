@@ -19,17 +19,21 @@ export function FilesTaskMenu({ packageId, path, name, tasks }: { packageId: str
   const [state, action] = useActionState<FilesTaskState, FormData>(startFilesTaskAction, {});
   if (!tasks.length) return null;
   return (
-    <div className="flex basis-full flex-col gap-1" data-testid="files-tasks" data-path={path}>
-      <form action={action} className="flex flex-wrap items-center gap-2">
-        <input type="hidden" name="packageId" value={packageId} />
-        <input type="hidden" name="scope" value="files" />
-        <input type="hidden" name="path" value={path} />
-        {tasks.map((t) => (
-          <SubmitButton key={t.id} name="task" value={t.id} pending="Starting…" className={`btn btn-ghost btn-sm ${TAP}`} title={`${t.summary} (${name})`}>
-            {t.title}
-          </SubmitButton>
-        ))}
-      </form>
+    <div className="flex flex-col gap-1" data-testid="files-tasks" data-path={path}>
+      {/* One small menu per file or folder (rows stay clean however many tasks the type offers; owner 2026-12-05). */}
+      <details className="group/tasks relative">
+        <summary className={`btn btn-ghost btn-sm list-none [&::-webkit-details-marker]:hidden ${TAP}`} aria-label={`Ask the assistant about ${name}`}>Assistant…</summary>
+        <form action={action} className="panel absolute right-0 z-20 mt-1 flex w-max max-w-[min(18rem,calc(100vw-2rem))] flex-col gap-1 p-1 shadow-lg">
+          <input type="hidden" name="packageId" value={packageId} />
+          <input type="hidden" name="scope" value="files" />
+          <input type="hidden" name="path" value={path} />
+          {tasks.map((t) => (
+            <SubmitButton key={t.id} name="task" value={t.id} pending="Starting…" className={`btn btn-ghost btn-sm justify-start text-left ${TAP}`} title={`${t.summary} (${name})`}>
+              {t.title}
+            </SubmitButton>
+          ))}
+        </form>
+      </details>
       {state.message ? (
         <p key={state.at} className={`text-xs ${state.ok ? "text-ok" : "text-warn"}`} role="status" data-testid="files-task-outcome">
           {state.message}{state.ok ? <> <a className="underline" href={`/workspace/${encodeURIComponent(packageId)}/assistant`}>Open Assistant</a></> : null}
