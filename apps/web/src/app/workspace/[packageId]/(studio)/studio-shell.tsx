@@ -482,7 +482,6 @@ function MoreMenu({ base, packageId, online, hasPrivate, handle, theme, onGoto, 
         <MenuLink href={`${base}/course`}>Course overview</MenuLink>
         {online ? <MenuLink href={`${base}/sharing`}>Course sharing</MenuLink> : off("Course sharing")}
         {online ? <MenuLink href={`${base}/people`}>People</MenuLink> : off("People")}
-        {online ? <MenuLink href={`${base}/sources`}>Sources</MenuLink> : off("Sources")}
         <div className="my-1 border-t border-edge-soft" />
         <MenuLink href="/workspace">All your courses</MenuLink>
         <MenuLink href="/portal">Discover</MenuLink>

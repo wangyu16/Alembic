@@ -5,6 +5,8 @@
  * release. Alembic writes no task itself and can't order release names: "differs" is the whole rule. Pure.
  */
 import { DEFAULT_SITE_TYPE, siteType } from "./index";
+import { normalizePath } from "../path-hygiene";
+import { isPrivateFilesPath, PRIVATE_FILES_FOLDER } from "../private-files";
 import type { AssistantRelease } from "./assistant-releases";
 import type { SiteType, TaskDefinition } from "./schema";
 
@@ -37,13 +39,17 @@ export function updateOffer(recorded: Harness | undefined, release: AssistantRel
 
 /**
  * Where a ready-made task can be started (owner 2026-12-01): the whole course, or one chapter (a unit of the course)
- * the person picks. Alembic's words for a scope are fixed and content-neutral; what a task does with it is the type
- * package's instruction.
+ * the person picks; or (contract draft 18, owner 2026-12-05) one of the course's private files or folders, from Private
+ * → Files. Alembic's words for a scope are fixed and content-neutral; what a task does with it is the type package's
+ * instruction.
  */
-export const TASK_SCOPES = ["chapter", "course"] as const;
+export const TASK_SCOPES = ["chapter", "course", "files"] as const;
 export type TaskScopeId = (typeof TASK_SCOPES)[number];
-/** The scope a job was started on. `title`: the chapter's title as the course writes it. */
-export type TaskScope = { kind: "course" } | { kind: "chapter"; slug: string; title: string };
+/**
+ * The scope a job was started on. `title`: the chapter's title as the course writes it. `path`: a private file
+ * (`private/files/…`) or one folder of them (`private/files/<folder>/`, ending in "/").
+ */
+export type TaskScope = { kind: "course" } | { kind: "chapter"; slug: string; title: string } | { kind: "files"; path: string };
 
 /**
  * The scopes Alembic offers for a task, in its own fixed order (chapter first): the declared ones it knows; none
@@ -54,21 +60,52 @@ export function taskScopes(task: Pick<TaskDefinition, "scopes">): TaskScopeId[] 
   return known.length ? known : ["course"];
 }
 
+/** The definition's tasks this person may start on a private file or folder (those whose scopes include `files`). */
+export function fileTasksFor(role: string, def: SiteType = def0()): TaskDefinition[] {
+  return tasksFor(role, def).filter((t) => taskScopes(t).includes("files"));
+}
+
+/**
+ * The path a `files` scope may name, or null: a private file (`private/files/<name>`, or deeper, as a file made outside
+ * Alembic may be) or one folder of them written with its trailing slash (`private/files/<folder>/`). By the path's
+ * shape only (whether it exists is the caller's to check). Refused: anything outside `private/files/`, `..` or `.`
+ * segments, empty segments, `private/files/` itself, a deeper folder, control characters, a path not in NFC.
+ */
+export function filesScopePath(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 400) return null;
+  const folder = raw.endsWith("/");
+  const bare = folder ? raw.slice(0, -1) : raw;
+  try { normalizePath(bare); } catch { return null; }
+  if (!isPrivateFilesPath(bare)) return null;
+  if (folder && bare.slice(PRIVATE_FILES_FOLDER.length + 1).includes("/")) return null; // one folder level only
+  return raw;
+}
+
 /** A slug or title written into one line of the job's request: no line breaks, no runs of spaces, bounded. */
 const oneLine = (s: string, max: number) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
 /**
  * The job's scope line, in the one documented form a type package's instruction reads (SITE-TYPE-CONTRACT, tasks):
- * `Scope: chapter <slug> (<title>)` or `Scope: the whole course`.
+ * `Scope: chapter <slug> (<title>)`, `Scope: the whole course` or `Scope: files <path>` (a folder's path ends in "/").
+ * A files path that isn't one (`filesScopePath`) throws: the caller checks it first.
  */
 export function taskScopeLine(scope: TaskScope): string {
+  if (scope.kind === "files") {
+    const path = filesScopePath(scope.path);
+    if (path === null) throw new Error("not a private file or folder");
+    return `Scope: files ${path}`;
+  }
   return scope.kind === "chapter" ? `Scope: chapter ${oneLine(scope.slug, 120).replace(/\s/g, "-")} (${oneLine(scope.title, 200)})` : "Scope: the whole course";
 }
 
 /** The scope a job's request names (the line `taskScopeLine` wrote), or null when it names none. */
 export function taskScopeOf(request: string): TaskScope | null {
-  const m = /^Scope: (?:chapter (\S+) \((.*)\)|(the whole course))$/m.exec(request);
+  const m = /^Scope: (?:chapter (\S+) \((.*)\)|(the whole course)|files (.+))$/m.exec(request);
   if (!m) return null;
+  if (m[4] !== undefined) {
+    const path = filesScopePath(m[4]);
+    return path === null ? null : { kind: "files", path };
+  }
   return m[3] ? { kind: "course" } : { kind: "chapter", slug: m[1]!, title: m[2]! };
 }
 

@@ -127,6 +127,26 @@ export class R2SourceStore implements SourceStore {
     return { sha256: hash.digest("hex"), sizeBytes: n };
   }
 
+  /**
+   * A stored file's bytes, at most `maxBytes` (null: not found, or larger than that). For moving a person's old sources
+   * into the course's private files (owner 2026-12-05); the bytes are only copied, never looked into.
+   */
+  async read(key: string, maxBytes: number): Promise<Uint8Array | null> {
+    const got = await this.send("GET", key);
+    if (got.res.statusCode === 404) { got.res.resume(); return null; }
+    if (got.res.statusCode !== 200) { got.res.resume(); throw new R2Error(got.res.statusCode ?? 0, "reading a file"); }
+    const declared = Number(got.res.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > maxBytes) { got.res.destroy(); return null; }
+    const parts: Buffer[] = [];
+    let n = 0;
+    for await (const c of got.res as AsyncIterable<Buffer>) {
+      n += c.length;
+      if (n > maxBytes) { got.res.destroy(); return null; }
+      parts.push(c);
+    }
+    return new Uint8Array(Buffer.concat(parts, n));
+  }
+
   async delete(key: string): Promise<void> {
     const { res } = await this.send("DELETE", key);
     res.resume();

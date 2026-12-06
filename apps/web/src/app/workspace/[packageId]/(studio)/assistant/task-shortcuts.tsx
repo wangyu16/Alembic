@@ -15,17 +15,19 @@ export function TaskShortcuts({ packageId, from, tasks, credit, chapters = [], h
   here?: string | null;
   unit?: string; open?: boolean;
 }) {
-  if (!tasks.length) return null;
+  // A task that runs only on a private file or folder (scope `files`) starts from Private → Files, not here.
+  const here_ = tasks.map((t) => ({ t, scopes: taskScopes(t).filter((s): s is "chapter" | "course" => s !== "files") })).filter((x) => x.scopes.length);
+  if (!here_.length) return null;
   const short = credit.limit === null;
   return (
     <details className="panel mt-4 p-3 text-sm" open={open} data-testid="assistant-tasks">
-      <summary className="summary-tap cursor-pointer font-medium">Ready-made tasks <span className="text-muted">({tasks.length})</span></summary>
+      <summary className="summary-tap cursor-pointer font-medium">Ready-made tasks <span className="text-muted">({here_.length})</span></summary>
       <p className={`mt-2 text-xs ${short ? "text-warn" : "text-muted"}`}>{credit.line}{short ? <> <a className="underline" href="/workspace/credit">Add credit</a> (credit set aside for work in progress comes back when it ends)</> : null}</p>
       <ul className="mt-3 grid gap-3">
-        {tasks.map((t) => (
+        {here_.map(({ t, scopes }) => (
           <li key={t.id} className="border-t border-edge pt-3 first:border-t-0 first:pt-0">
             <TaskStarter packageId={packageId} from={from} panel={panel} short={short} chapters={chapters} here={here} unit={unit}
-              task={{ id: t.id, title: t.title, summary: t.summary, scopes: taskScopes(t) }} />
+              task={{ id: t.id, title: t.title, summary: t.summary, scopes }} />
           </li>
         ))}
       </ul>

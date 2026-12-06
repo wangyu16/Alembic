@@ -133,3 +133,4 @@ export function editsForPath(path: string): import("./edits").Edits {
 
 export * from "./website";
 export * from "./tasks";
+export * from "./sources-register";

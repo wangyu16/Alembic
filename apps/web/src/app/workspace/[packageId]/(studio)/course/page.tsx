@@ -9,7 +9,7 @@ import { directDb, v3Enabled } from "@/lib/db";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels, startDocumentsHint, startDocumentsText, unitPlaceholder } from "@/lib/site-type-words";
-import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, PAST_EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, PRIVATE_FILES_FOLDER, privateFileFolder, privatePageKinds, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
+import { WorkingManifestV3Schema, pagesOfKind, addonDef, addonOn, addonsOn, can, COURSE_WEBSITE, EXAMS_FOLDER, PAST_EXAMS_FOLDER, HOME_PAGE, isOnWebsite, isPage, profileFor, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type AddonEntry, type FrontPageOption, isServerOnlyPath, isPrivateFilesPath, PRIVATE_FILES_FOLDER, privateFileFolder, privatePageKinds, fileTasksFor, registeredSourcePaths, sourceMarks, type SourceMarks, statusOf, termFolder, type Role, type StatusMap } from "@alembic/package-contract";
 import { chapterParts } from "@alembic/package-ops";
 import { SubmitButton } from "../../../submit-button";
 import { RefreshWhile } from "../publish/refresh-while";
@@ -272,6 +272,16 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
   const deletedFiles = [...gone.values()].filter((g) => g.old && ![...g.shas].some((x) => treeShas.has(x)))
     .slice(0, 30).map((g) => ({ name: g.path.split("/").pop()!, folder: privateFileFolder(g.path), history: historyHref(g.path) }));
   const privateLimit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
+  // Sources the teacher registers (contract draft 18): only when the course type keeps a register. Its file tasks (e.g.
+  // "Use as a source") for the people who may start them, and a Source mark on what the register names, read at the
+  // head (missing or unreadable: no marks). Alembic never writes the register and never reads a file to decide.
+  const fileTasks = def?.sources && can(role as Role, "agent.talk") ? fileTasksFor(role as string, def).map((t) => ({ id: t.id, title: t.title, summary: t.summary })) : [];
+  let marks: SourceMarks | null = null;
+  if (def?.sources) {
+    let text: string | null = null;
+    try { text = await c.client.getFileAtRef(coords, def.sources.registry, head); } catch (e) { if (githubBusy(e)) throw e; text = null; }
+    marks = sourceMarks(registeredSourcePaths(text) ?? [], paths.filter(isPrivateFilesPath));
+  }
   // Private, in one place (owner 2026-12-05): its pages, its exams (with answer keys), its files.
   const privateExams = o.private.filter((x) => x.path.startsWith(`${EXAMS_FOLDER}/`));
   const privatePages = o.private.filter((x) => !x.path.startsWith(`${EXAMS_FOLDER}/`));
@@ -507,7 +517,7 @@ async function CourseHomeV3Inner({ params, searchParams }: { params: Promise<{ p
               files={privateFiles} deleted={deletedFiles} limitBytes={privateLimit}
               mayEdit={can(role as Role, "edit.private")} mayDelete={can(role as Role, "delete.private")}
               startAction={startPrivatePageAction.bind(null, packageId)} deleteAction={deletePrivateFileAction.bind(null, packageId)}
-              moveAction={movePrivateFileAction.bind(null, packageId)} />
+              moveAction={movePrivateFileAction.bind(null, packageId)} fileTasks={fileTasks} marks={marks} />
           ),
         },
         ...(site.on ? [{

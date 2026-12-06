@@ -19,7 +19,9 @@ vi.mock("@/lib/course-type", async () => {
   return { courseDefinition: async () => defOverride ?? siteType(DEFAULT_SITE_TYPE).definition };
 });
 vi.mock("@/lib/chapter-titles", () => ({ chapterTitles: async () => [{ slug: "05-gases", title: "Gases" }, { slug: "06-thermo", title: "Thermochemistry" }] }));
-const { startAssistantAction, startTaskAction } = await import("./actions");
+let headFiles: string[] | null = ["private/files/Textbooks/chem.pdf", "private/files/Textbooks/bio.pdf", "private/files/loose.pdf"];
+vi.mock("@/lib/private-files-head", () => ({ privateFilePathsAtHead: async () => headFiles }));
+const { startAssistantAction, startTaskAction, startFilesTaskAction } = await import("./actions");
 const { tasksFor, taskRequest } = await import("@alembic/package-contract");
 
 const form = (o: Record<string, string>) => { const f = new FormData(); f.set("packageId", "pkg-x"); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
@@ -116,5 +118,64 @@ describe("[CTX-1] the whole course, the page as context (owner 2026-12-05)", () 
     queued.length = 0;
     await expect(startAssistantAction(form({ task: "List all chapters." }))).rejects.toThrow(/redirect/);
     expect(queued[0]![2]).toBe("List all chapters.");
+  });
+});
+
+describe("[SRC-4] a task on one private file or folder (scope files, contract draft 18)", () => {
+  const use = { id: "use-source", title: "Use as a source", summary: "Registers it.", instruction: "Register the scope.", scopes: ["files"], who: "lead" };
+  const both = { id: "check", title: "Check", summary: "Checks.", instruction: "Check the scope.", scopes: ["chapter", "course"] };
+  beforeEach(async () => {
+    revalidated.length = 0;
+    headFiles = ["private/files/Textbooks/chem.pdf", "private/files/Textbooks/bio.pdf", "private/files/loose.pdf"];
+    const { siteType, DEFAULT_SITE_TYPE } = await import("@alembic/package-contract");
+    defOverride = { ...siteType(DEFAULT_SITE_TYPE).definition, tasks: [use, both] };
+  });
+  const files = (o: Record<string, string>) => startFilesTaskAction({}, form({ task: "use-source", ...o }));
+
+  it("[SRC-4a] a file or a folder the course has: queued with the exact scope line, answered in place (no redirect)", async () => {
+    const a = await files({ path: "private/files/Textbooks/chem.pdf" });
+    expect(a).toMatchObject({ ok: true, message: expect.stringMatching(/“Use as a source” started/) });
+    const b = await files({ path: "private/files/Textbooks/" });
+    expect(b.ok).toBe(true);
+    expect(queued.map((q) => q[2])).toEqual([
+      "Task from the course type: Use as a source.\n\nScope: files private/files/Textbooks/chem.pdf\n\nRegister the scope.",
+      "Task from the course type: Use as a source.\n\nScope: files private/files/Textbooks/\n\nRegister the scope.",
+    ]);
+    expect(queued[0]![3]).toEqual({ taskId: "use-source", source: "type" });
+    expect(revalidated).toContainEqual(["/workspace/pkg-x/course"]);
+  });
+  it("[SRC-4b] [adversarial] refused, nothing queued: .., outside private/files, the instructor's pages, a folder without its slash, gone", async () => {
+    for (const path of [
+      "private/files/../instructor/key.md", "private/files/Textbooks/../../alembic.json", "private/instructor/key.md", "private/instructor/",
+      "alembic.json", "private/files/", "private/files/Textbooks", "private/files/Textbooks//chem.pdf", "/private/files/loose.pdf", "",
+    ]) {
+      const r = await files({ path });
+      expect(r.ok, path).toBe(false);
+    }
+    expect((await files({ path: "private/files/Textbooks" })).message).toMatch(/no longer in the course/); // a folder without "/" is a file name, and no such file
+    expect((await files({ path: "private/files/gone.pdf" })).message).toMatch(/no longer in the course/);
+    expect((await files({ path: "private/files/Empty/" })).message).toMatch(/no longer in the course/);
+    expect((await files({ path: "private/instructor/key.md" })).message).toMatch(/Pick one of the course's private files/);
+    expect((await startFilesTaskAction({}, form({ task: "use-source" }))).message).toMatch(/Pick one of the course's private files/);
+    headFiles = null;
+    expect((await files({ path: "private/files/loose.pdf" })).message).toMatch(/can't be read right now/);
+    expect(queued).toEqual([]);
+  });
+  it("[SRC-4c] a files task can't run on a chapter or the course, and a chapter task can't run on files", async () => {
+    await expect(startTaskAction(form({ task: "use-source" }))).rejects.toThrow(/Pick one of the course's private files/);
+    await expect(startTaskAction(form({ task: "use-source", scope: "course" }))).rejects.toThrow(/runs on a private file or folder/);
+    expect((await startFilesTaskAction({}, form({ task: "check", path: "private/files/loose.pdf" }))).message).toMatch(/one chapter at a time/);
+    expect(queued).toEqual([]);
+  });
+  it("[SRC-4d] who: a lead task is not a co-author's", async () => {
+    fake.rpc = async () => ({ data: "co-author" });
+    try {
+      expect((await files({ path: "private/files/loose.pdf" })).message).toMatch(/isn't available to you/);
+      expect(queued).toEqual([]);
+    } finally { fake.rpc = async () => ({ data: "owner" }); }
+  });
+  it("[SRC-4e] chapter and course tasks behave as before", async () => {
+    await expect(startTaskAction(form({ task: "check", scope: "chapter", chapter: "05-gases" }))).rejects.toThrow(/redirect \/workspace\/pkg-x\/assistant$/);
+    expect(queued[0]![2]).toBe("Task from the course type: Check.\n\nScope: chapter 05-gases (Gases)\n\nCheck the scope.");
   });
 });

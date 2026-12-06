@@ -347,6 +347,23 @@ private file, 300 MB in all); it writes exams only under `private/exams/`. A pas
 exam released to students is a public page of the term (`current/<term>/past-exams/`,
 course-website add-on). Which files are *sources* for checking facts is the course
 type's (Coursewerk) to record, never inferred from a folder by Alembic.
+**Sources the teacher registers (family SITE-TYPE-CONTRACT draft 18, 2026-12-05).** A
+type that declares `sources: { registry }` (a `.json` file under its `records.private`)
+gets, in Private → Files, its tasks whose `scopes` include `files` on each file and
+each folder (e.g. "Use as a source"; who as for any task). Starting one queues the job
+with the line `Scope: files <path>` (a folder: `private/files/<folder>/`, its trailing
+slash; checked on the server: the path's shape and that it is in the course now).
+Alembic reads the register at the head only to show **Source** (a file named),
+**Source (folder)** (a file in a named folder, added later too) and named paths that
+are gone ("missing"); a missing or unreadable register shows nothing. It never writes
+the register and never reads a file to decide. A type without `sources` shows none
+of this. **The old per-person Sources page is retired** (owner 2026-12-05: "all
+private files in one place"): it is no longer in the studio's menu, and `/sources`
+says "Sources moved to Private → Files", with, for a person who still has rows in
+the old `sources` table, **Move my sources to Private → Files**: their files into
+`private/files/Sources/` through `storePrivateFile`, their links and books onto one
+private page "Links and books" through the write path, then each row marked removed
+(never deleted; its stored file kept). Idempotent and safe to re-run.
 
 **11.7 The course's private files (owner 2026-12-03).** The Private tab takes
 any kind of file (PDF, Word, Excel, PowerPoint, data, archives, pictures …)

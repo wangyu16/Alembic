@@ -238,6 +238,8 @@ const shownTask = (j: Pick<Job, "task" | "task_id" | "task_source">, def: SiteTy
   const title = def ? jobTaskTitle(j, def) : jobTaskTitle({ task: j.task });
   if (!title) return j.task.replace(/^(Scope: [^\n]*?) \([^)\n]*\.md\)/, "$1");
   const scope = taskScopeOf(j.task);
-  const where = scope?.kind === "chapter" ? ` on ${(def?.names.unit ?? "chapter").toLowerCase()} “${scope.title}”` : scope ? " on the whole course" : "";
+  const where = scope?.kind === "chapter" ? ` on ${(def?.names.unit ?? "chapter").toLowerCase()} “${scope.title}”`
+    : scope?.kind === "files" ? (scope.path.endsWith("/") ? ` on the folder “${scope.path.slice(0, -1).split("/").pop()}”` : ` on “${scope.path.split("/").pop()}”`)
+    : scope ? " on the whole course" : "";
   return `${title}${where} (a ready-made task)`;
 };

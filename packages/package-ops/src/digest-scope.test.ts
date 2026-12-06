@@ -37,3 +37,13 @@ describe("which open questions a hand-in replaces (owner 2026-12-03)", () => {
     expect(questionsReplaced(after, [q("asked-again")], GASES, chapterOf)).toEqual([]);
   });
 });
+
+describe("[SRC-5] a job on one private file or folder (scope files, contract draft 18)", () => {
+  it("replaces only the questions it asks again; chapter and course-wide questions stay", () => {
+    const chapterOf = (p: string) => (p.startsWith("units/05/") ? "05" : null);
+    const open = [{ id: "d1", answered: [], questions: [{ id: "q1", refs: ["units/05/text.md"] }, { id: "q2" }, { id: "q3" }] }];
+    expect(questionsReplaced(open, [{ id: "q3" }], { kind: "files", path: "private/files/Textbooks/" }, chapterOf)).toEqual([{ id: "d1", replace: ["q3"] }]);
+    expect(questionsReplaced(open, [{ id: "q9" }], { kind: "files", path: "private/files/a.pdf" }, chapterOf)).toEqual([]);
+    expect(questionsReplaced(open, [], { kind: "course" }, chapterOf)).toEqual([{ id: "d1", replace: ["q1", "q2", "q3"] }]);
+  });
+});

@@ -13,6 +13,9 @@
  * place's `ref`), each mapped to its chapter by the course type's layout (`chapterSlugOf`); a path of no chapter adds
  * none. Alembic reads no content: what a question is about is where it points.
  *
+ * A job on one private file or folder (`Scope: files <path>`, contract draft 18) replaces only the questions it asks
+ * again: the others are about the course's pages, which it didn't work on.
+ *
  * A job on the whole course, or with no scope, replaces every unanswered question, as before. Answered questions are
  * never replaced (their answers are the person's, read back by the agent).
  */
@@ -49,8 +52,10 @@ export function questionsReplaced(
     const answered = new Set(d.answered);
     const replace = d.questions.filter((q) => {
       if (answered.has(q.id)) return false;
-      if (!scope || scope.kind !== "chapter") return true;
+      if (!scope || scope.kind === "course") return true;
       if (restated.has(q.id)) return true;
+      // A job on one private file or folder (scope files, contract draft 18) replaces only what it asks again.
+      if (scope.kind === "files") return false;
       const chapters = questionChapters(q, chapterOf);
       return [...chapters].every((c) => c === scope.slug);
     }).map((q) => q.id);

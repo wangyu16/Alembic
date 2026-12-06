@@ -94,24 +94,23 @@ export default function AssistantPage() {
         </p>
       </GuideSection>
 
-      <GuideSection heading="What it may read: Sources">
+      <GuideSection heading="What it may read: your private files">
         <p>
-          <strong>Sources</strong>, in the <strong>⋯</strong> menu, holds the files, links
-          and books you work from: <strong>Add a file</strong>, <strong>Add a link</strong>{" "}
-          or <strong>Describe a book</strong>. Sources are never part of the website.
+          The files you work from (PDFs, pictures, notes, data) go in the course overview’s{" "}
+          <strong>Private</strong> tab, under <strong>Files</strong>, in folders you choose. They
+          are kept with the course for the people working on it and are never part of the
+          website; the assistant reads them as references and never changes them.
         </p>
         <ul>
           <li>
-            A file you add is yours alone until you tick{" "}
-            <strong>Share with the course</strong> (after confirming its licence or the
-            publisher’s permission allows it).
+            When the course type offers it, a file or a whole folder has a button such as{" "}
+            <strong>Use as a source</strong>: the course type then checks facts against it, and
+            it shows a <strong>Source</strong> mark (a folder counts for every file in it, now
+            and later).
           </li>
           <li>
-            The assistant reads a source only if you tick{" "}
-            <strong>The assistant may read it</strong>.
-          </li>
-          <li>
-            <strong>Open</strong> opens it; <strong>Remove</strong> deletes a file for good.
+            The old <strong>Sources</strong> page is gone: if you still had files, links or books
+            there, it offers <strong>Move my sources to Private → Files</strong>.
           </li>
         </ul>
       </GuideSection>

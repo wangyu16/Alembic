@@ -4,11 +4,12 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEven
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Folder } from "lucide-react";
-import { STARTER_PRIVATE_FOLDERS } from "@alembic/package-contract";
+import { PRIVATE_FILES_FOLDER, STARTER_PRIVATE_FOLDERS, type SourceMarks } from "@alembic/package-contract";
 import { LocalDate } from "@/lib/local-time";
 import { sizeLabel } from "@/lib/size-label";
 import { FoldSection } from "@/components/fold-section";
 import { SubmitButton } from "../../../submit-button";
+import { FilesTaskMenu, type FileTask } from "./files-task-menu";
 
 /** One of the course's private files (not a page): listed with its size and when it was added, to download. */
 export interface PrivateFileRow {
@@ -56,9 +57,10 @@ const TAP = "min-h-11 sm:min-h-9 pointer-coarse:min-h-11";
  * in the editor; files are only ever downloaded. Never published. Files are grouped by folder (owner 2026-12-05: a
  * folder is only a tag, one level), each a group that opens and closes (remembered per course in this browser; a folder
  * of up to five files starts open, a bigger one closed, the only group open), Unsorted last; a new file goes to the folder chosen, and
- * "Move to…" moves one (owner or deputy).
+ * "Move to…" moves one (owner or deputy). When the course type keeps a sources register (contract draft 18), each file
+ * and folder offers the type's file tasks (e.g. "Use as a source") and shows a Source mark on what the register names.
  */
-export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams, examCount = 0, examAction, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction }: {
+export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams, examCount = 0, examAction, kinds, files, deleted, mayEdit, mayDelete, limitBytes, startAction, deleteAction, moveAction, fileTasks = [], marks = null }: {
   packageId: string;
   /** The private pages' links (rendered by the overview). */
   pages: ReactNode;
@@ -80,6 +82,10 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams,
   startAction: (form: FormData) => Promise<void>;
   deleteAction: (path: string, sha: string, form: FormData) => Promise<void>;
   moveAction: (path: string, sha: string, form: FormData) => Promise<void>;
+  /** The course type's tasks this person may start on a file or folder (scope `files`; only when the type keeps a register). */
+  fileTasks?: FileTask[];
+  /** What the course type's sources register names, read at the course's head; null: the type keeps none (nothing shows). */
+  marks?: SourceMarks | null;
 }) {
   const router = useRouter();
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -272,13 +278,23 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams,
                     <Folder className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
                     <span className={`min-w-0 truncate font-medium ${g.folder === null ? "text-muted" : ""}`} title={label}>{label}</span>
                     <span className="shrink-0 text-xs text-muted">{g.files.length === 1 ? "1 file" : `${g.files.length} files`}</span>
+                    {g.folder !== null && marks?.folders.includes(g.folder) ? <span className="badge badge-accent shrink-0 text-xs" data-testid="source-badge" title="The course type has this folder as a source: every file in it, now and later">Source</span> : null}
                     <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-muted transition-transform duration-200 group-open/folder:rotate-180" strokeWidth={1.75} aria-hidden />
                   </summary>
                   <ul className="divide-y divide-edge-soft border-t border-edge-soft px-3 text-sm">
+                    {g.folder !== null && fileTasks.length ? (
+                      <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" data-testid="private-folder-tasks">
+                        <span className="text-xs text-muted">The whole folder:</span>
+                        <FilesTaskMenu packageId={packageId} path={`${PRIVATE_FILES_FOLDER}/${g.folder}/`} name={`the folder “${g.folder}”`} tasks={fileTasks} />
+                      </li>
+                    ) : null}
                     {g.files.map((f) => (
                       <li key={f.path} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" data-testid="private-file">
                         <span className="min-w-0 flex-1 basis-48">
-                          <span className="block truncate font-medium" title={f.name}>{f.name}</span>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="block truncate font-medium" title={f.name}>{f.name}</span>
+                            {marks?.files[f.path] ? <span className="badge badge-accent shrink-0 text-xs" data-testid="source-badge">{marks.files[f.path] === "folder" ? "Source (folder)" : "Source"}</span> : null}
+                          </span>
                           <span className="block text-xs text-muted">
                             {f.size !== null ? sizeLabel(f.size) : ""}{f.size !== null && f.at ? " · " : ""}{f.at ? <>added <LocalDate at={f.at} /></> : null}
                           </span>
@@ -291,6 +307,7 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams,
                           {mayDelete ? <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} onClick={() => setMoving(f)} data-testid="private-move" aria-label={`Move ${f.name} to another folder`}>Move to…</button> : null}
                           {mayDelete ? <button type="button" className={`btn btn-danger btn-sm ${TAP}`} onClick={() => setAsking(f)} data-testid="private-delete" aria-label={`Delete ${f.name}`}>Delete</button> : null}
                         </span>
+                        {fileTasks.length ? <FilesTaskMenu packageId={packageId} path={f.path} name={f.name} tasks={fileTasks} /> : null}
                       </li>
                     ))}
                   </ul>
@@ -299,6 +316,11 @@ export function PrivatePanel({ packageId, pages, hasPages, pageCount = 0, exams,
             })}
           </div>
         ) : <p className="mt-3 text-sm text-muted" data-testid="private-files-empty">No files yet.</p>}
+        {marks?.missing.length ? (
+          <p className="mt-2 text-xs text-muted [overflow-wrap:anywhere]" data-testid="sources-missing">
+            Sources no longer here (missing): {marks.missing.map((p) => (p.endsWith("/") ? `the folder “${p.slice(PRIVATE_FILES_FOLDER.length + 1, -1)}”` : `“${p.slice(PRIVATE_FILES_FOLDER.length + 1)}”`)).join(", ")}.
+          </p>
+        ) : null}
         {deleted.length ? (
           <details className="mt-3 text-sm" data-testid="private-deleted">
             <summary className={`inline-flex cursor-pointer items-center text-muted ${TAP}`}>Deleted files ({deleted.length})</summary>

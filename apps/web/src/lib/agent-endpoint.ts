@@ -191,7 +191,7 @@ async function replaceOpenQuestions(ctx: AgentCtx, h: HandIn): Promise<void> {
   const { sql, claims } = ctx;
   const job = (await sql.query<{ task: string | null }>(`select task from public.agent_jobs where id = $1`, [claims.job_id])).rows[0];
   const scope = taskScopeOf(job?.task ?? "");
-  if (!scope || scope.kind !== "chapter") {
+  if (!scope || scope.kind === "course") {
     await sql.query(
       `update public.needs_you set state = 'superseded' where package_id = $1 and kind = 'question' and origin = 'agent' and state in ('waiting','shown') and $2::uuid = any (addressed_to) and payload->>'digest' = 'true'`,
       [claims.package_id, claims.invoker_id],

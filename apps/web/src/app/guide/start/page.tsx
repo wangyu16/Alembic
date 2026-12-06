@@ -125,7 +125,7 @@ export default function StartPage() {
           shows what is waiting for a decision, with how many; the sparkle,{" "}
           <strong>Assistant</strong>, asks for help; <strong>Publish…</strong> puts pages on
           the website. The <strong>⋯</strong> menu holds the rest: the course overview,
-          Course sharing, People and Sources; All your courses, Discover and this guide;
+          Course sharing and People; All your courses, Discover and this guide;
           Theme (light or dark); what this device keeps for working offline (with{" "}
           <strong>Keep on this device</strong> and <strong>Install as an app</strong>); and
           Sign out. The button at the left edge opens the{" "}

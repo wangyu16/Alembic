@@ -130,6 +130,12 @@ export const SiteTypeSchema = z.object({
     theme: Id.optional(),
   }).strict().optional(),
   tasks: z.array(TaskDef).max(20).optional(),
+  /**
+   * Sources the teacher registers (contract draft 18, owner 2026-12-05): where the type keeps its register of which
+   * private files are sources. A JSON file under the type's own `records.private` (the type's record, never Alembic's:
+   * Alembic only reads it, to mark what it names, and never writes it).
+   */
+  sources: z.object({ registry: SitePath }).strict().optional(),
   rules: Rules.optional(),
 }).strict();
 
@@ -200,6 +206,7 @@ export function siteTypeProblems(def: SiteType): string[] {
   if (def.assets && def.assets.public.startsWith("private/")) out.push("assets.public can't be under private/");
   const others = [...(def.folders ?? []).map((f) => f.path), ...(def.private ?? []).map((p) => p.path), ...(def.rootFiles ?? []).map((r) => r.name)];
   if (def.records) others.push(def.records.private, def.records.public);
+  if (def.sources) others.push(def.sources.registry);
   for (const p of others) if (placeholders(p).length) out.push(`${p}: only documents, unit folders and assets use placeholders`);
 
   // Privacy by place.
@@ -208,6 +215,13 @@ export function siteTypeProblems(def: SiteType): string[] {
   if (def.records) {
     if (!under(def.records.private, "private")) out.push("records.private must be under private/");
     if (under(def.records.public, "private")) out.push("records.public can't be under private/");
+  }
+  // The sources register (draft 18): a JSON file in the type's own private records, which only its tools write.
+  if (def.sources) {
+    const reg = def.sources.registry;
+    if (!def.records) out.push("sources.registry needs records: the register is one of the type's records");
+    else if (reg === def.records.private || !under(reg, def.records.private)) out.push(`sources.registry must be a file under records.private (${def.records.private}/)`);
+    if (!reg.endsWith(".json") || reg.endsWith("/")) out.push("sources.registry: the register is a .json file");
   }
 
   // Alembic's paths and the front page are off limits.

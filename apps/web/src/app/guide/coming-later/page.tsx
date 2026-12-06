@@ -47,8 +47,8 @@ export default function ComingLaterPage() {
           your course in one step.
         </p>
         <p>
-          <strong>Meanwhile:</strong> add them under <strong>Sources</strong>, allow the
-          assistant to read them, and ask it to draft from them; or copy the text across
+          <strong>Meanwhile:</strong> add them under <strong>Private → Files</strong> in the course
+          overview, and ask the assistant to draft from them; or copy the text across
           and format it (see <Link href="/guide/formats">Writing formats</Link>). A whole
           course made on your computer can be brought in at once (see{" "}
           <Link href="/guide/computer">Working on your computer</Link>).

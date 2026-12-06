@@ -718,6 +718,21 @@
         "additionalProperties": false
       }
     },
+    "sources": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?!\\/)(?!.*\\/\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000-\\u001f]+$"
+        }
+      },
+      "required": [
+        "registry"
+      ],
+      "additionalProperties": false
+    },
     "rules": {
       "maxItems": 50,
       "type": "array",
