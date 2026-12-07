@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, isTermFilePath, normalizePath, privateTermsOf, termItemTitle, termPlace, type Role } from "@alembic/package-contract";
+import { can, hasDirectiveBraces, isTermFilePath, normalizePath, privateTermsOf, termItemTitle, termPlace, type Role } from "@alembic/package-contract";
 import { termFollowers } from "@/lib/page-move-server";
 import { enqueueSync, parseCourseOp, SyncRefused, type CourseOp } from "@alembic/package-ops";
 import { courseOpLanded, queueCourseOp } from "@/lib/course-op";
@@ -57,6 +57,7 @@ export async function startTermAction(packageId: string, nonce: string, form: Fo
   const title = String(form.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
   const from = String(form.get("from") ?? "");
   if (!title) back(packageId, null, "Give the term a name, for example “Spring 2027”; nothing was started.", "terms");
+  if (hasDirectiveBraces(title)) back(packageId, null, "A term’s name can’t hold “{{” or “}}”; nothing was started.", "terms");
   await run(packageId, null, { op: "addTerm", title, makeCurrent: form.get("current") === "on", ...(from ? { copyFrom: from } : {}) }, nonce, "start",
     `“${title}” is started.`, `“${title}” is being started. ${SOON}`, "terms");
 }
@@ -68,6 +69,7 @@ export async function setCurrentTermAction(packageId: string, term: string, nonc
 export async function renameTermAction(packageId: string, term: string, nonce: string, form: FormData): Promise<void> {
   const title = String(form.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
   if (!title) back(packageId, term, "Give the term a name; nothing was changed.", "terms");
+  if (hasDirectiveBraces(title)) back(packageId, term, "A term’s name can’t hold “{{” or “}}”; nothing was changed.", "terms");
   await run(packageId, term, { op: "renameTerm", term, title }, nonce, `rename-term:${term}`, `Renamed to “${title}”.`, SOON, "terms");
 }
 
@@ -147,10 +149,10 @@ export async function forgetPrivateTermAction(packageId: string, place: string, 
  * Mark a draft page of an item that is on completed (closed-loop round 1, O-H1): it goes out as it is now at the next
  * Publish (a draft keeps its last published version, or stays out). Owner or deputy, on This semester.
  */
-export async function completeTermPageAction(packageId: string, term: string, rawPath: string, nonce: string): Promise<void> {
+export async function completeTermPageAction(packageId: string, term: string, rawPath: string, itemOn: boolean, nonce: string): Promise<void> {
   let path = "";
   try { path = normalizePath(rawPath); } catch { back(packageId, term, "That page can't be marked here."); }
   if (termPlace(path)?.term !== term || !/\.md$/i.test(path)) back(packageId, term, "That page can't be marked here.");
   await run(packageId, term, { op: "setStatus", paths: [path], status: "completed" }, nonce, `complete:${path}`,
-    "Marked completed: it goes out as it is now at your next Publish.", SOON);
+    itemOn ? "Marked completed: it goes out as it is now at your next Publish." : "Marked completed: it goes out as it is now once its item is switched on and you Publish.", SOON);
 }

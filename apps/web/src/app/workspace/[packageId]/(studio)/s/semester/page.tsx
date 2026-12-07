@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
-import { can, canWritePath, privatePagesFolder, privateTermFiles, privateTermRecordPlaced, privateTermsOf, termItemFilesFolder, termOverflow, termsWithItems, TERM_FILE_MAX_BYTES, TERM_ITEM_TITLE_MAX, type TermEntry } from "@alembic/package-contract";
+import { can, canWritePath, privatePagesFolder, privateTermFiles, privateTermRecordPlaced, privateTermsOf, termItemFilesFolder, isTermPicture, termOverflow, termPlace, termStatusRead, termsWithItems, TERM_FILE_MAX_BYTES, TERM_ITEM_TITLE_MAX, type TermEntry } from "@alembic/package-contract";
 import { othersLinks } from "@/lib/page-move-server";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext, docLink } from "@/lib/course-section-data";
@@ -36,9 +36,12 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
   // The public copy's paths: an older term's item that is on the website now starts on (course-map-v3 §7).
   const { data: pubRows } = await supabase.from("published_files").select("path").eq("package_id", packageId).like("path", "current/%");
   const published = new Set(((pubRows ?? []) as Array<{ path: string }>).map((r) => r.path));
-  const settings = ctx.settings as { terms?: TermEntry[]; currentTerm?: string; status?: Record<string, "completed" | "withdrawn">; privateTerms?: unknown };
+  const settings = ctx.settings as { terms?: TermEntry[]; currentTerm?: string; status?: Record<string, "completed" | "withdrawn">; privateTerms?: unknown; options?: { termPagesStatus?: unknown } };
+  // Statuses as Publish reads them: pages of items switched on before term pages kept a status count as completed until
+  // the first term operation writes them (closed-loop round 2, L5).
+  const status = termStatusRead({ terms: settings.terms, currentTerm: settings.currentTerm, status: ctx.status, options: settings.options }, paths, published);
   // Item titles from their pages' headers (one title, one home, owner 2026-12-07), read once per version.
-  const terms = termsWithItems({ terms: settings.terms, currentTerm: settings.currentTerm, status: ctx.status }, paths, published, (p) => ctx.pageTitles.get(p));
+  const terms = termsWithItems({ terms: settings.terms, currentTerm: settings.currentTerm, status }, paths, published, (p) => ctx.pageTitles.get(p));
   // Terms moved to Private (their record in the settings), with what is still in their folders there.
   // A record only comes back from the places Alembic made for it (closed-loop round 1, P-L2); its files are listed.
   const pagesFolder = ctx.def ? privatePagesFolder(ctx.def) : null;
@@ -50,7 +53,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
   const isCurrent = !!term && term.slug === site.current;
   const upcoming = term?.standing === "upcoming";
   // A term page that is a draft inside an item that is on (O-H1): marked in its row.
-  const rows = term ? catalogueRows(term.slug, term.items, paths, ctx.status, published) : [];
+  const rows = term ? catalogueRows(term.slug, term.items, paths, status, published) : [];
   // An older term with more pages than a term lists (O-L2): said plainly, never dropped silently.
   const stored = (settings.terms ?? []).find((t) => t.slug === term?.slug);
   const overflow = term && stored && !Array.isArray(stored.items) ? termOverflow(stored, paths) : [];
@@ -154,7 +157,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
                             <a className="underline [overflow-wrap:anywhere]" href={docLink(packageId, d.path)}>{d.path.slice(`current/${term.slug}/`.length)}</a>
                             <span className="badge">{d.state === "kept" ? "Draft: the website keeps the last published version" : "Draft: not published until marked completed"}</span>
                             {mayLead ? (
-                              <form action={completeTermPageAction.bind(null, packageId, term.slug, d.path, nonce)}>
+                              <form action={completeTermPageAction.bind(null, packageId, term.slug, d.path, r.on, nonce)}>
                                 <SubmitButton className="btn btn-ghost btn-sm pointer-coarse:min-h-11" pending="Marking…" disabled={busy}>Mark completed</SubmitButton>
                               </form>
                             ) : null}
@@ -215,7 +218,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
               {loose.map((p) => (
                 <li key={p} className="flex flex-wrap items-center gap-2 text-muted" data-testid="term-loose-file">
                   <span className="[overflow-wrap:anywhere]">{p.slice(`current/${term.slug}/`.length)}</span>
-                  <span className="text-xs">in this term’s folder, no item’s{/\.(md)$/i.test(p) ? " (a page without a place: not published)" : " (public while any item is on)"}</span>
+                  <span className="text-xs">in this term’s folder, no item’s{/\.(md)$/i.test(p) ? " (a page without a place: not published)" : isTermPicture(p) && termPlace(p)?.how !== "files" ? " (a picture: public only while a page of an item that is on shows it)" : " (not published)"}</span>
                 </li>
               ))}
             </ul>

@@ -1008,6 +1008,10 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       }
       // This semester (course-map-v3 §5): what is public now (an older term's items start on when published: §7), the
       // folder of a term moved to Private by blob, and an item's page for its rename.
+      // A term page's status (closed-loop round 2, L5): the public copy's paths too, for the one-time rule.
+      if (op.op === "setStatus" && op.paths.some((p) => p.startsWith("current/")) && store.publishedPaths) {
+        ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
+      }
       if (TERM_OPS.has(op.op)) {
         if (store.publishedPaths) ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
         // A whole term into Private or back out (owner 2026-12-07): every file in its folders by blob, and its pages'

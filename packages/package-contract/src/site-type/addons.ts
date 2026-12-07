@@ -53,7 +53,8 @@ export interface AddonDef {
    * May Publish take this file (K1.30)? Files outside its places: yes. `on`: whether the course has it on. `paths`: the
    * course's files (an add-on may read its places from them; Publish passes them).
    */
-  allowsPublish(path: string, m: AddonManifest, on: boolean, paths?: Iterable<string>): boolean;
+  /** `figures`: loose term pictures an on item's page shows (closed-loop round 2, M2; read by the caller from texts). */
+  allowsPublish(path: string, m: AddonManifest, on: boolean, paths?: Iterable<string>, figures?: ReadonlySet<string>): boolean;
   /** Switching it on: the manifest's other changes and the files it starts (never over a file that is there). */
   switchOn(m: AddonManifest, paths: ReadonlySet<string>, newUid: () => string, now?: Date): { manifest: { terms?: TermEntry[]; currentTerm?: string }; writes: Array<{ path: string; content: string }> };
   /** The history line for switching it on or off. */
@@ -111,12 +112,12 @@ const courseWebsite: AddonDef = {
   // Exams are private files, listed with the rest under Private (owner 2026-12-05: "all private files are in one
   // place"); editors still write them (pathClass above). This semester has Past exams, public, in the term's folder.
   owns: (path) => path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`),
-  allowsPublish(path, m, on, paths) {
+  allowsPublish(path, m, on, paths, figures) {
     if (path === HOME_PAGE) return false; // retired: never published (it leaves the public copy at the next Publish)
     // course-map-v3 §5 (step 4): a term item's page and files while it is on, current and earlier terms alike (the
     // public archive); every term-shaped folder is the add-on's, declared or not (a term prepared on GitHub stays out);
     // loose files directly under current/ and a course that never had terms keep their ordinary files.
-    return termPathPublishes(path, m, on, paths);
+    return termPathPublishes(path, m, on, paths, undefined, figures);
   },
   switchOn(m, _paths, _newUid, now = new Date()) {
     // A first term, if the course has none yet (no home page any more: the front page is Settings → Look's).
@@ -204,8 +205,8 @@ export function addonsAfter(m: { addons?: ReadonlyArray<AddonEntry> | undefined 
 }
 
 /** May Publish take this file? Every carried add-on's rule (on or off) must allow it (K1.30). */
-export function addonsAllowPublish(path: string, m: AddonManifest, paths?: Iterable<string>): boolean {
-  return ADDONS.every((a) => a.allowsPublish(path, m, addonOn(m, a.id), paths));
+export function addonsAllowPublish(path: string, m: AddonManifest, paths?: Iterable<string>, figures?: ReadonlySet<string>): boolean {
+  return ADDONS.every((a) => a.allowsPublish(path, m, addonOn(m, a.id), paths, figures));
 }
 
 /** The class of a path in a carried add-on's places, or null. */

@@ -20,6 +20,7 @@ import {
   checkSvg,
   fileKind,
   forPublish,
+  termFigureCandidates,
   definitionOf,
   UnknownCourseType,
   type SiteType,
@@ -33,7 +34,7 @@ import {
   detailSourceOf,
 } from "@alembic/package-contract";
 import type { CleanText } from "./raw-html";
-import { assembleByFile, privateLinkTargets, prunePublicManifest, publishCandidate, unitOf, type Finding, type TreeFile } from "./publisher";
+import { assembleByFile, privateLinkTargets, prunePublicManifest, publishCandidate, termFigures, unitOf, type Finding, type TreeFile } from "./publisher";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -355,8 +356,22 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   // Placed files only (a chapter file whose chapter isn't listed is unplaced: kept in the course, not published), and the
   // add-ons' rules (the course website's files only while it is on, term files only for the current term; K1.30): the
   // same test the Publish page uses (`publishCandidate`).
+  // Loose pictures in a term's folder (an older term's figures) go out only when an on item's page that goes out shows
+  // them (closed-loop round 2, M2): those pages are read here (only when a term has such a picture).
+  const allPaths = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000").map((e) => e.path);
+  const publishedPaths = new Set(previously.map((f) => f.path));
+  const figureCands = termFigureCandidates(manifest, allPaths, publishedPaths);
+  const figureTexts = new Map<string, string>();
+  if (figureCands.pictures.length) {
+    const read = await mapLimit(figureCands.pages, READ_CONCURRENCY, (pg) => w.readFile(W, pg.path));
+    for (const [k, pg] of figureCands.pages.entries()) {
+      const c = read[k];
+      if (c) figureTexts.set(pg.path, "text" in c ? c.text : c.decoded);
+    }
+  }
+  const figures = termFigures(figureCands, figureTexts, publishedPaths);
   const toRead = tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000")
-    .map((e) => ({ e, unit: publishCandidate(e.path, manifest, chapters, everPublished, def) }))
+    .map((e) => ({ e, unit: publishCandidate(e.path, manifest, chapters, everPublished, def, figures) }))
     .filter((x): x is { e: TreeEntry; unit: string } => x.unit !== null);
   // Held back in this Publish (V5): what the person unticked; with the dialog, anything first-time it didn't show;
   // without it, first-time planning pages (the rule before draft 19). Only a first-time file can be held (fileFate).

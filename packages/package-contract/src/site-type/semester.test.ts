@@ -104,7 +104,7 @@ describe("[TS.3] an older term's folder is read as items, with no file lost (§7
     expect(loose.sort()).toEqual(["current/fall-2026/Odd Name.md", "current/fall-2026/figs/plot.png"]);
     expect([...owned, ...loose].sort()).toEqual(files.filter((p) => p.startsWith("current/fall-2026/")).sort());
   });
-  it("as published: an on item's pages and files; a loose picture while any item is on; a loose page never", () => {
+  it("as published: an on item's pages and files; a loose picture only when an on item's page shows it (round 2, M2); a loose page never", () => {
     const m = { terms: [term], currentTerm: "fall-2026", status };
     const pub = (p: string) => termPathPublishes(p, m, true, files);
     expect(pub("current/fall-2026/syllabus.md")).toBe(true);
@@ -112,7 +112,8 @@ describe("[TS.3] an older term's folder is read as items, with no file lost (§7
     expect(pub("current/fall-2026/files/past-exams/mt1.pdf")).toBe(true);
     expect(pub("current/fall-2026/schedule.md")).toBe(false);
     expect(pub("current/fall-2026/notes-draft.md")).toBe(false);
-    expect(pub("current/fall-2026/figs/plot.png")).toBe(true);
+    expect(pub("current/fall-2026/figs/plot.png")).toBe(false); // no page shows it (closed-loop round 2, M2)
+    expect(termPathPublishes("current/fall-2026/figs/plot.png", m, true, files, undefined, new Set(["current/fall-2026/figs/plot.png"]))).toBe(true);
     expect(pub("current/fall-2026/Odd Name.md")).toBe(false);
     // forPublish writes the items out and gives on items' pages "completed" (stored term statuses don't apply).
     const f = forPublish({ ...m, units: [] } as { terms: TermEntry[]; currentTerm: string; status?: Record<string, "completed" | "withdrawn">; units: never[] }, files);
@@ -153,7 +154,7 @@ describe("[TS.4] what publishes", () => {
     expect(pub("current/spring-2026/old.md")).toBe(false);
     expect(pub("current/winter-2027/syllabus.md")).toBe(false);
     expect(pub("current/fall-2026/syllabus.md", false)).toBe(false);
-    expect(pub("current/fall-2026/files/unknown/x.pdf")).toBe(true); // a loose file of a term with items on (no item: the term's)
+    expect(pub("current/fall-2026/files/unknown/x.pdf")).toBe(false); // uploaded files of an id that is no item: never (round 2, M2)
   });
   it("a term moved to Private is no longer a term: its old folder, if anything were left, publishes nothing", () => {
     const moved = { terms: [terms[1]!], currentTerm: "fall-2026" };

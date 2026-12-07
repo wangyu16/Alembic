@@ -340,13 +340,14 @@ describe("[TS.17] Publish: items on (current and earlier terms) and their files;
     const legacy = {
       "alembic.json": pubManifest({ terms: [{ slug: "spring-2026", title: "Spring 2026" }, { slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026",
         status: { "study-guide/gases.md": "completed", "current/fall-2026/syllabus.md": "completed", "current/spring-2026/syllabus.md": "completed" } }),
-      "study-guide/gases.md": "# Gases", "current/fall-2026/syllabus.md": "fall", "current/fall-2026/draft.md": "DRAFT", "current/fall-2026/fig.png": "png",
+      "study-guide/gases.md": "# Gases", "current/fall-2026/syllabus.md": "fall ![f](fig.png)", "current/fall-2026/draft.md": "DRAFT", "current/fall-2026/fig.png": "png", "current/fall-2026/unshown.png": "png2",
       "current/spring-2026/syllabus.md": "spring",
     };
     const pub = new FakePublic();
     await runPublish(input(), working(legacy), pub, new FakeStore());
-    expect(pub.file("current/fall-2026/syllabus.md")).toBe("fall");
-    expect(pub.file("current/fall-2026/fig.png")).toBe("png");
+    expect(pub.file("current/fall-2026/syllabus.md")).toBe("fall ![f](fig.png)");
+    expect(pub.file("current/fall-2026/fig.png")).toBe("png"); // a figure the published page shows keeps working
+    expect(pub.file("current/fall-2026/unshown.png")).toBeUndefined(); // no page shows it (closed-loop round 2, M2)
     expect(pub.file("current/spring-2026/syllabus.md")).toBeUndefined();
     expect(pub.file("current/fall-2026/draft.md")).toBeUndefined();
     // Every term file is accounted for: an item's or loose (kept in the course either way).
@@ -565,10 +566,10 @@ describe("[R1.P-M2] a term item's page moved into Private switches its item off 
 });
 
 describe("[R1.O-H1] switching an item on marks its pages completed; a draft inside an on item never goes out as it is now", () => {
-  it("setTermItem on / addTermItem write completed statuses for the item's pages", () => {
+  it("setTermItem on / addTermItem write completed statuses for the item's own page (round 2, M1: never the drafts in its folder)", () => {
     const text = manifest({ terms: [FALL], currentTerm: "fall-2026" });
     const r = applyCourseOp(text, new Set([...FILES, "current/fall-2026/lab-safety/extra.md"]), { op: "setTermItem", term: "fall-2026", id: "lab-safety", on: true }, uid);
-    expect(r.ok && r.manifest.status).toEqual({ "current/fall-2026/lab-safety.md": "completed", "current/fall-2026/lab-safety/extra.md": "completed" });
+    expect(r.ok && r.manifest.status).toEqual({ "current/fall-2026/lab-safety.md": "completed" });
     const a = applyCourseOp(text, new Set(FILES), { op: "addTermItem", term: "fall-2026", title: "Field trip" }, uid);
     expect(a.ok && a.manifest.status).toEqual({ "current/fall-2026/field-trip.md": "completed" });
   });

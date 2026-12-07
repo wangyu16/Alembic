@@ -207,6 +207,11 @@ const v3Fields = {
      * type's document ids). Ids and options this build doesn't know are kept as they are (a newer build's).
      */
     frontPage: FrontPageOptionSchema.optional(),
+    /**
+     * Every on term item's own page has its status written (closed-loop round 2 on course map v3, L5; set by the first
+     * term operation): until then, such a page already public with no status reads as completed (`termStatusRead`).
+     */
+    termPagesStatus: z.literal(true).optional(),
   }).optional(),
 };
 

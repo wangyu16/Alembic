@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPlace, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
+import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPagesStatusWritten, termPlace, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
 import { semesterHref } from "@/lib/semester-view";
 import { pageName } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
@@ -73,8 +73,11 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   // A term item's page (course-map-v3 §5): its item is on (public at the next Publish) or off; while on, the page's own
   // status decides what goes out (closed-loop round 1, O-H1: a draft keeps its last published version).
   let termItem: { term: string; title: string; on: boolean; current: boolean } | null = null;
+  // The one-time rule for items switched on before term pages kept a status (closed-loop round 2, L5).
+  let termRuleReads = false;
   try {
-    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean; themes?: Record<string, unknown> }; type?: unknown; terms?: TermEntry[]; currentTerm?: string; addons?: AddonEntry[] };
+    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean; themes?: Record<string, unknown>; termPagesStatus?: unknown }; type?: unknown; terms?: TermEntry[]; currentTerm?: string; addons?: AddonEntry[] };
+    termRuleReads = !termPagesStatusWritten(m);
     courseThemes = m.options?.themes;
     const at = termPlace(path);
     if (at?.id && at.how === "page" && addonOn(m, COURSE_WEBSITE)) {
@@ -95,8 +98,10 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   // A status change the worker has not applied yet is what the page shows (a reload never seems to undo it).
   const { data: waiting } = await supabase.from("write_queue").select("idem_key").eq("package_id", packageId).eq("kind", "courseop")
     .in("status", ["queued", "processing", "retry"]).like("idem_key", "%status:%").order("seq", { ascending: true }).limit(50);
-  const pageStatus = pendingStatus(((waiting ?? []) as Array<{ idem_key: string }>).map((w) => w.idem_key), path) ?? statusOf(statusMap, path);
   const { data: pubRow } = await supabase.from("published_files").select("path").eq("package_id", packageId).eq("path", path).maybeSingle();
+  // An on item's own page already public with no status, before the first term operation wrote it (L5): completed.
+  const legacyCompleted = termRuleReads && !!termItem?.on && !!pubRow && statusMap?.[path] === undefined;
+  const pageStatus = pendingStatus(((waiting ?? []) as Array<{ idem_key: string }>).map((w) => w.idem_key), path) ?? (legacyCompleted ? "completed" : statusOf(statusMap, path));
   // What of this page can be shared on its own (element-sharing-v3): its figures and its sections with a block id.
   const shareables = isPage(path) ? shareablesOf(path, text) : [];
   let shareRows: ShareRow[] = [];

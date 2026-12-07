@@ -17,7 +17,7 @@ import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
 import { coursePageTitles } from "@/lib/course-page-titles";
-import { cameOutSince, changedSinceBy, pagesLinkingPrivate, termChangesSince, type ChangedBy } from "@/lib/publish-marks";
+import { cameOutSince, changedSinceBy, pagesLinkingPrivate, termChangesSince, termFiguresAt, type ChangedBy } from "@/lib/publish-marks";
 import { publishTermSection } from "@/lib/semester-view";
 import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "@/lib/derived-details-view";
 import { setDetailSourceAction } from "../course/actions";
@@ -113,9 +113,11 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const published = new Map(publishedList.map((r) => [r.path, { unit: r.unit, blobSha: r.blob_sha, sourceBlob: r.source_blob }]));
   // What Publish would do with every file: the job's own rule (publishPlan → fileFate). Pages that would go up are read
   // once per version for links into Private (V6, path detection only); the plan is then made with them.
-  const plan0 = publishPlan({ manifest, working: blobs, published });
+  // Loose term pictures go out only when an on item's page that goes out shows them (closed-loop round 2, M2).
+  const termFigures = await termFiguresAt(c.client, { owner: c.owner, repo: c.name }, manifest, blobs, new Set(published.keys()));
+  const plan0 = publishPlan({ manifest, working: blobs, published, termFigures });
   const linksPrivate = await pagesLinkingPrivate(c.client, { owner: c.owner, repo: c.name }, blobs, plan0.filter((x) => x.fate === "up" && isPage(x.path)).map((x) => x.path));
-  const plan = linksPrivate.size ? publishPlan({ manifest, working: blobs, published, linksPrivate }) : plan0;
+  const plan = linksPrivate.size ? publishPlan({ manifest, working: blobs, published, linksPrivate, termFigures }) : plan0;
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
   const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
   // A term item's page or file by its catalogue name (course-map-v3 §5): "This semester · Syllabus", "Fall 2025 · Past exams: mt1.pdf".

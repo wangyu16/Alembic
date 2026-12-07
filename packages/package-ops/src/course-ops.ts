@@ -8,7 +8,7 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { commonTermItem, freeTermItemId, freeTermSlug, hasDirectiveBraces, isCommonTermKind, isTermItemId, itemPublicPaths, MAX_PRIVATE_TERMS, MAX_TERM_ITEMS, privatePagesFolder, privateTermFiles, privateTermFileTo, privateTermPlaces, privateTermRecordPlaced, privateTermsOf, storedTermItem, termItemPath, termItemTitle, termOverflow, termPlace, termsWithItems, type PrivateTermRecord, type TermItem } from "@alembic/package-contract";
+import { commonTermItem, freeTermItemId, legacyOnPages, termPagesStatusWritten, freeTermSlug, hasDirectiveBraces, isCommonTermKind, isTermItemId, itemPublicPaths, MAX_PRIVATE_TERMS, MAX_TERM_ITEMS, privatePagesFolder, privateTermFiles, privateTermFileTo, privateTermPlaces, privateTermRecordPlaced, privateTermsOf, storedTermItem, termItemPath, termItemTitle, termOverflow, termPlace, termsWithItems, type PrivateTermRecord, type TermItem } from "@alembic/package-contract";
 import { adoptGeneratedBlock, derivedDetails, generatedDocument, regenerate, coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
@@ -215,7 +215,8 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       return typeof r.addon === "string" && addonDef(r.addon) && typeof r.on === "boolean" ? { op: "setAddon", addon: r.addon, on: r.on } : null;
     case "addTerm": {
       const title = oneLine(r.title, 100);
-      if (!title) return null;
+      // A term's name is shown on the website as written: never a directive (closed-loop round 2, L4, as renameTerm).
+      if (!title || hasDirectiveBraces(title)) return null;
       if (r.copyFrom !== undefined && !slugOk(r.copyFrom)) return null;
       return { op: "addTerm", title, ...(r.copyFrom ? { copyFrom: r.copyFrom as string } : {}), ...(r.makeCurrent === true ? { makeCurrent: true } : {}) };
     }
@@ -459,6 +460,13 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
     // Statuses follow their files (deleted or moved term files lose theirs); pages switched on are completed.
     const gone = writes.filter((w) => "content" in w && w.content === null).map((w) => w.path);
     let status: Record<string, "completed" | "withdrawn"> | null = gone.length ? followFiles(m.status, { deletes: gone }) : null;
+    // The one-time rule (closed-loop round 2, L5): pages of items switched on before term pages kept a status are
+    // written completed by the first term operation that knows the public copy, which then marks it done.
+    if (ctx.termPublished !== undefined && !termPagesStatusWritten(m)) {
+      const legacy = legacyOnPages(m, paths, new Set(ctx.termPublished)).filter((p) => !gone.includes(p));
+      if (legacy.length) status = setStatuses(status ?? m.status, legacy, "completed");
+      next = { ...next, options: { ...(m.options ?? {}), termPagesStatus: true } };
+    }
     if (completed.length) status = setStatuses(status ?? m.status, completed.filter((p) => !gone.includes(p)), "completed");
     if (status) {
       next = { ...next, status };
@@ -579,10 +587,20 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
         writes.push({ path: page, content: termItemText(item, newUid()) });
         stored.delete(`${t.slug}/${item.id}`);
       }
-      // On: its pages are completed (published at the next Publish, O-H1); off: their statuses stay (they don't apply).
-      if (op.on) completed.push(...new Set([...itemPages(t.slug, item.id), page]));
+      // On: only the item's own page is marked completed (closed-loop round 2, M1): a page the teacher took off the website
+      // stays off, and the other pages in its folder keep their status (a draft there is never published by a switch:
+      // it waits until it is marked completed, and the line says so). Off: statuses stay (they don't apply).
+      let held = "";
+      if (op.on) {
+        const own = statusOf(m.status, page);
+        if (own !== "withdrawn") completed.push(page);
+        const drafts = itemPages(t.slug, item.id).filter((p) => p !== page && statusOf(m.status, p) === "draft").length;
+        const offs = itemPages(t.slug, item.id).filter((p) => p !== page && statusOf(m.status, p) === "withdrawn").length + (own === "withdrawn" ? 1 : 0);
+        held = [drafts ? `; ${plural(drafts, "draft")} in it ${drafts === 1 ? "stays" : "stay"} off the website until marked completed` : "",
+          offs ? `; ${plural(offs, "page")} in it taken off the website ${offs === 1 ? "stays" : "stay"} off until brought back` : ""].join("");
+      }
       return done(terms.map((x) => (x.slug === t.slug ? { ...x, items } : x)),
-        op.on ? `Switched on ${q(item.title)} in ${q(t.title, 80)} (public at the next Publish)` : `Switched off ${q(item.title)} in ${q(t.title, 80)} (it leaves the website at the next Publish; nothing is deleted)`);
+        op.on ? `Switched on ${q(item.title)} in ${q(t.title, 80)} (public at the next Publish${held})` : `Switched off ${q(item.title)} in ${q(t.title, 80)} (it leaves the website at the next Publish; nothing is deleted)`);
     }
     case "addTermItem": {
       const t = termOf(op.term);
@@ -699,7 +717,9 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       records = records.filter((r) => r !== rec);
       for (const i of rec.items) if (i.title) stored.set(`${rec.slug}/${i.id}`, i.title);
       const items: TermItem[] = rec.items.map((i) => ({ id: i.id, kind: i.kind, title: i.title ?? i.id, on: false }));
-      const at = Math.min(rec.at, terms.length);
+      // Back as an earlier term (round 2, L3): never after the current term (that would make it upcoming).
+      const current = terms.findIndex((x) => x.slug === m.currentTerm);
+      const at = Math.min(rec.at, current >= 0 ? current : terms.length);
       const next = [...terms.slice(0, at), { slug: rec.slug, title: rec.title, items }, ...terms.slice(at)];
       return done(next, `Moved the term ${q(rec.title)} back out of Private as an earlier term (${plural(moves.length, "file")})${followLine(followed.length)}; its items are switched off: switch on what students should see`);
     }
@@ -990,8 +1010,11 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
         if (!takesStatus(p)) return { ok: false, reason: `${p.split("/").pop()} is instructor-only and never published` };
         if ((op.status === "draft" || op.status === "completed") && !isPage(p)) return { ok: false, reason: `${p.split("/").pop()} isn't a page; take it off the website instead` };
       }
-      const status = setStatuses(m.status, present, op.status);
-      next = { ...m, status };
+      // A term page's status while the one-time rule still reads (closed-loop round 2, L5): the rule's pages are written
+      // completed first, so a page set to draft now stays a draft (the rule never reads it again).
+      const legacy = ctx.termPublished !== undefined && !termPagesStatusWritten(m) && present.some((p) => p.startsWith("current/")) ? legacyOnPages(m, paths, new Set(ctx.termPublished)) : null;
+      const status = setStatuses(legacy?.length ? setStatuses(m.status, legacy, "completed") : m.status, present, op.status);
+      next = { ...m, status, ...(legacy ? { options: { ...(m.options ?? {}), termPagesStatus: true as const } } : {}) };
       if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
       break;
     }

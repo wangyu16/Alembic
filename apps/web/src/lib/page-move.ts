@@ -79,9 +79,14 @@ export function outOfPrivatePlaces(i: {
   const name = i.path.split("/").pop() ?? i.path;
   const { stem, ending } = splitName(i.path);
   if (i.origin && !isPrivate(i.origin) && !i.taken.has(i.origin) && splitName(i.origin).ending.toLowerCase() === ending.toLowerCase() && i.mayWrite(i.origin)) {
-    // Back into This semester (P-M2): the item it lands on is switched off in the same commit, so the label says so.
-    const term = termPlace(i.origin) !== null;
-    out.push({ id: "origin", label: `Back where it was${i.originLabel ? `: ${i.originLabel}` : ""}${term ? ", switched off until you switch it on" : ""}`, path: i.origin });
+    // Back into This semester (P-M2): onto an item's page, that item is switched off in the same commit; into an item's
+    // folder (closed-loop round 2, L5), it lands as a draft there and its item stays as it is; anywhere else in a term's
+    // folder it has no place (never listed, never published). The label says which.
+    const at = termPlace(i.origin);
+    const how = at === null ? "" : at.how === "page" ? ", switched off until you switch it on"
+      : at.how === "folder" ? ", as a draft in its item (published only once marked completed, while its item is on)"
+        : ", kept in the term’s folder but not listed in This semester and not published";
+    out.push({ id: "origin", label: `Back where it was${i.originLabel ? `: ${i.originLabel}` : ""}${how}`, path: i.origin });
   }
   // A course page: plain pages only (slides and printable pages have no place there), its name made a free slug.
   if (ending.toLowerCase() === ".md") {

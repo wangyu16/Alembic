@@ -7,7 +7,8 @@ import "server-only";
  *   queue's finished rows (each row's per-file outcomes, kept for good; Alembic's own system rows are not counted).
  */
 import type { GitHubClient, RepoCoords } from "@alembic/github-bridge";
-import { mapLimit, privateLinkTargets } from "@alembic/package-ops";
+import { forPublish, termFigureCandidates, type WorkingManifestV3 } from "@alembic/package-contract";
+import { mapLimit, privateLinkTargets, termFigures } from "@alembic/package-ops";
 import { directDb } from "./db";
 import { cameOutOfPrivate } from "./page-move";
 
@@ -33,6 +34,24 @@ export async function pagesLinkingPrivate(client: Pick<GitHubClient, "getBlob">,
     if (links) out.add(path);
   });
   return out;
+}
+
+/**
+ * The loose term pictures that would go out (closed-loop round 2, M2), as the job decides: those an on item's page that
+ * goes out shows, read from the pages at their blobs (only when a term has a loose picture). An unreadable page shows
+ * nothing here (the job reads it again).
+ */
+export async function termFiguresAt(client: Pick<GitHubClient, "getBlob">, coords: RepoCoords, manifest: WorkingManifestV3, blobs: ReadonlyMap<string, string>, published: ReadonlySet<string>): Promise<Set<string>> {
+  const m = forPublish(manifest, blobs.keys(), published);
+  const c = termFigureCandidates(m, blobs.keys(), published);
+  if (!c.pictures.length) return new Set();
+  const texts = new Map<string, string>();
+  await mapLimit(c.pages, 8, async (pg) => {
+    const sha = blobs.get(pg.path);
+    if (!sha) return;
+    try { texts.set(pg.path, Buffer.from(await client.getBlob(coords, sha)).toString("utf8")); } catch { /* the job decides */ }
+  });
+  return termFigures(c, texts, published);
 }
 
 /** Who changed a file since the last Publish, when it wasn't (only) the publisher: the assistant, or another person. */

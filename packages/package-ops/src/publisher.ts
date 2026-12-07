@@ -13,6 +13,7 @@ import {
   coursePageTitleOf,
   addonsAllowPublish,
   forPublish,
+  termFigureCandidates,
   withTermTitles,
   assertPublishWritable,
   fileKind,
@@ -182,12 +183,30 @@ export function fileFate(i: FateInput): FileFate {
  * private, not generated, not under a chapter the course doesn't have), and allowed by the add-ons (the course
  * website's files only while it is on; term files only for the current term).
  */
-export function publishCandidate(path: string, manifest: WorkingManifestV3, chapters: ReadonlySet<string>, everPublished: ReadonlySet<string>, def: SiteType = definitionOf(manifest)): string | null {
+export function publishCandidate(path: string, manifest: WorkingManifestV3, chapters: ReadonlySet<string>, everPublished: ReadonlySet<string>, def: SiteType = definitionOf(manifest), figures?: ReadonlySet<string>): string | null {
   if (fileKind(path) === null) return null;
   const u = unitOf(path, chapters, everPublished, def);
   if (u.kind === "none" || u.kind === "orphan" || (u.kind === "chapter" && !chapters.has(u.slug))) return null;
-  if (!addonsAllowPublish(path, manifest)) return null;
+  if (!addonsAllowPublish(path, manifest, undefined, figures)) return null;
   return unitKey(u);
+}
+
+/**
+ * The loose term pictures that publish (closed-loop round 2, M2): those an on item's page that goes out shows, read from
+ * the pages' texts (`texts`: path → text; a page not read shows nothing). A page that goes out as it is now
+ * (`kept: false`) brings its pictures; a kept draft (its last published version stays) keeps only pictures already
+ * public (`published`), never a new one. Path detection only (`linkTargets`).
+ */
+export function termFigures(c: ReturnType<typeof termFigureCandidates>, texts: ReadonlyMap<string, string>, published: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  if (!c.pictures.length) return out;
+  const pictures = new Set(c.pictures);
+  for (const pg of c.pages) {
+    const text = texts.get(pg.path);
+    if (text === undefined) continue;
+    for (const t of linkTargets(pg.path, text)) if (pictures.has(t) && (!pg.kept || published.has(t))) out.add(t);
+  }
+  return out;
 }
 
 export interface PlanInput {
@@ -200,6 +219,8 @@ export interface PlanInput {
   held?: ReadonlySet<string>;
   /** Pages whose current text links to a path under private/. */
   linksPrivate?: ReadonlySet<string>;
+  /** Loose term pictures an on item's page shows (`termFigures`; without it none publishes, closed-loop round 2, M2). */
+  termFigures?: ReadonlySet<string>;
 }
 
 export interface PlannedFile extends FileFate {
@@ -225,7 +246,7 @@ export function publishPlan(i0: PlanInput): PlannedFile[] {
   const out: PlannedFile[] = [];
   const seen = new Set<string>();
   for (const [path, blob] of i.working) {
-    const unit = publishCandidate(path, i.manifest, chapters, everPublished, def);
+    const unit = publishCandidate(path, i.manifest, chapters, everPublished, def, i.termFigures);
     if (unit === null) continue;
     seen.add(path);
     const pub = i.published.get(path);
@@ -415,6 +436,9 @@ export function prunePublicManifest(pm: unknown, remaining: ReadonlySet<string>,
   if (Array.isArray(out.terms)) {
     out.terms = (out.terms as Array<Record<string, unknown> | null>).flatMap((t) => {
       if (!t || typeof t.slug !== "string") return [];
+      // A term written before step 4 (no `items`): the website lists its pages from the public tree, so it stays as it
+      // is (closed-loop round 2, L1): an empty list would hide every page of it from the menu.
+      if (!Array.isArray(t.items)) return [t];
       const items = Array.isArray(t.items) ? (t.items as Array<{ id?: unknown } | null>).filter((i) => typeof i?.id === "string" && itemPublicPaths(t.slug as string, i.id, remaining).length) : [];
       return items.length || t.slug === out.currentTerm ? [{ ...t, items }] : [];
     });

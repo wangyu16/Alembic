@@ -190,3 +190,15 @@ describe("[R1.O-M1] out of Private into This semester never lands on a stored it
     expect(outOfPrivatePlaces({ path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true, origin: "pages/notes.md", term: null })[0]!.label).not.toMatch(/switched off/);
   });
 });
+
+describe("[R2.L5] back where it was inside an item's folder: it lands as a draft and its item stays as it is (closed-loop round 2)", () => {
+  const base = { taken: new Set<string>(), mayWrite: () => true, term: null };
+  it("the label says what happens; never that it is switched off", () => {
+    const folder = outOfPrivatePlaces({ ...base, path: "private/instructor/midterm.md", origin: "current/fall-2025/past-exams/midterm.md" })[0]!;
+    expect(folder).toMatchObject({ id: "origin", path: "current/fall-2025/past-exams/midterm.md" });
+    expect(folder.label).toMatch(/as a draft in its item/);
+    expect(folder.label).not.toMatch(/switched off/);
+    const loose = outOfPrivatePlaces({ ...base, path: "private/instructor/Odd Name.md", origin: "current/fall-2025/Odd Name.md" })[0]!;
+    expect(loose.label).toMatch(/not listed in This semester and not published/);
+  });
+});

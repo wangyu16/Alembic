@@ -28,7 +28,8 @@ export interface CatalogueRow {
   files: string[];
   /**
    * Its pages that are drafts while it is on (closed-loop round 1, O-H1): `kept` (the website keeps the last published
-   * version) or `unpublished` (stays out until marked completed). Empty when it is off.
+   * version) or `unpublished` (stays out until marked completed). Off (round 2, M1): the drafts in its folder, each
+   * `unpublished` (switching it on marks only its own page completed).
    */
   drafts: Array<{ path: string; state: Exclude<TermPageState, "completed" | "withdrawn"> }>;
   /** A common item's form and line ("dated list"; what it is); an own page: none. */
@@ -46,9 +47,14 @@ export function catalogueRows(slug: string, items: readonly TermItem[], paths: I
     const owned = itemPublicPaths(slug, i.id, all).filter((p) => p !== page);
     const c = commonTermItem(i.kind);
     const on = listed && i.on;
-    const drafts = on ? [page, ...owned.filter((p) => isPage(p))].filter((p): p is string => !!p && isPage(p))
-      .map((p) => ({ path: p, state: termPageState(status, p, published) }))
-      .filter((d): d is CatalogueRow["drafts"][number] => d.state === "kept" || d.state === "unpublished") : [];
+    // On: its pages that are drafts. Off (closed-loop round 2, M1): the drafts in its folder, which switching it on
+    // leaves off the website (only its own page is marked completed by the switch), so the teacher sees them first.
+    const drafts = on
+      ? [page, ...owned.filter((p) => isPage(p))].filter((p): p is string => !!p && isPage(p))
+        .map((p) => ({ path: p, state: termPageState(status, p, published) }))
+        .filter((d): d is CatalogueRow["drafts"][number] => d.state === "kept" || d.state === "unpublished")
+      : listed ? owned.filter((p) => isPage(p) && termPageState(status, p, published) !== "completed" && termPageState(status, p, published) !== "withdrawn")
+        .map((p) => ({ path: p, state: "unpublished" as const })) : [];
     return {
       id: i.id, title: i.title, kind: i.kind, listed, on, page, drafts,
       pages: owned.filter((p) => isPage(p) && termPlace(p)?.how === "folder"),
@@ -62,7 +68,10 @@ export function catalogueRows(slug: string, items: readonly TermItem[], paths: I
   return [...listed, ...missing];
 }
 
-/** Files in a term folder no item owns (an older term's pictures …): kept in the course, published while any item is on. */
+/**
+ * Files in a term folder no item owns (an older term's pictures …): kept in the course; a picture is published only while
+ * a page of an on item that goes out shows it, anything else never (closed-loop round 2, M2).
+ */
 export function looseTermFiles(slug: string, items: readonly TermItem[], paths: Iterable<string>): string[] {
   const ids = new Set(items.map((i) => i.id));
   return [...paths].filter((p) => {

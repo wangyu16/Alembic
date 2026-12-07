@@ -185,7 +185,42 @@ export function termFileName(raw: string): string | null {
 }
 
 /** The working manifest's parts this reads. */
-export interface SemesterManifest { terms?: ReadonlyArray<TermEntry> | undefined; currentTerm?: string | undefined; status?: StatusMap | undefined }
+export interface SemesterManifest { terms?: ReadonlyArray<TermEntry> | undefined; currentTerm?: string | undefined; status?: StatusMap | undefined; options?: { termPagesStatus?: unknown } | undefined }
+
+/**
+ * Items switched on before term pages kept a status (step 4, before closed-loop round 1) wrote none for their pages, so
+ * they read as drafts though on meant published (closed-loop round 2, L5). One-time rule: until a term operation has
+ * written them (alembic.json `options.termPagesStatus`), an on item's own page with no status that is in the public copy
+ * counts as completed (stored items only: an older term's items aren't stored, their on comes from their statuses); the first term operation writes it so and sets the option. After that, statuses are read as
+ * they are (a page set back to draft stays a draft).
+ */
+export const termPagesStatusWritten = (m: SemesterManifest): boolean => m.options?.termPagesStatus === true;
+
+/** The pages the one-time rule marks completed (none once written; none without the public copy's paths). */
+export function legacyOnPages(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): string[] {
+  if (termPagesStatusWritten(m) || !published?.size) return [];
+  const all = [...paths];
+  const has = new Set(all);
+  const out: string[] = [];
+  // Only items stored on (switched under step 4): an older term's items aren't stored and read their on from their
+  // pages' statuses, so a page there that is public with no status was set back to draft and stays one.
+  for (const t of m.terms ?? []) {
+    if (!Array.isArray(t.items) || !isSlug(t.slug)) continue;
+    for (const i of t.items) {
+      if (i.on !== true || !isTermItemId(i.id)) continue;
+      const page = termItemPath(t.slug, i.id);
+      if (has.has(page) && published.has(page) && m.status?.[page] === undefined) out.push(page);
+    }
+  }
+  return out;
+}
+
+/** The statuses as the one-time rule reads them (`legacyOnPages` completed); the stored ones once written. */
+export function termStatusRead(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): StatusMap | undefined {
+  const legacy = legacyOnPages(m, paths, published);
+  if (!legacy.length) return m.status;
+  return { ...(m.status ?? {}), ...Object.fromEntries(legacy.map((p) => [p, "completed" as const])) };
+}
 
 const nameOf = (id: string) => { const s = id.replace(/-+/g, " ").trim(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Page"; };
 
@@ -302,11 +337,14 @@ export const termsWritten = (m: SemesterManifest): boolean => (m.terms ?? []).ev
  * Is a term path public at Publish? `on`: the course website is on. Every term-shaped folder (`current/<slug>/`) is the
  * add-on's, declared or not (a term prepared on GitHub stays out); loose files directly under `current/` are ordinary
  * (an older course's own files), and so is every `current/` folder of a course that never had terms. In a declared
- * term: an item's page and files while the item is on; a loose file (not a page) while any of the term's items is on
- * (an older term's pictures); a loose page never (it has no place). `paths`: the course's files, to read an older term's
- * items from its folder (without them, the term's stored items, else the page's own status).
+ * term: an item's page and files while the item is on; uploaded files under `files/<id>/` of an id that is no item:
+ * never (closed-loop round 2, M2); a loose page never (it has no place); any other loose file (an older term's
+ * picture, in the term folder or a folder without pages) only when it is a picture an on item's page that goes out
+ * shows (`figures`, from `termFigureCandidates`, read by the caller from the pages' texts; without it: never). `paths`:
+ * the course's files, to read an older term's items from its folder (without them, the term's stored items, else the
+ * page's own status).
  */
-export function termPathPublishes(path: string, m: SemesterManifest, on: boolean, paths?: Iterable<string>, published?: ReadonlySet<string>): boolean {
+export function termPathPublishes(path: string, m: SemesterManifest, on: boolean, paths?: Iterable<string>, published?: ReadonlySet<string>, figures?: ReadonlySet<string>): boolean {
   const term = termOfPath(path);
   if (!term) {
     // V3's closed list (round 1, P-L5): outside current/, not the add-on's to decide; directly under current/, an older
@@ -330,11 +368,50 @@ export function termPathPublishes(path: string, m: SemesterManifest, on: boolean
   if (place.id) {
     const item = items.find((i) => i.id === place.id);
     if (item) return item.on;
+    // Uploaded files of an id that is no item (round 2, M2): they belong to nothing that is on.
+    if (place.how === "files") return false;
     // A page or folder of pages the term can't list (past its MAX_TERM_ITEMS, round 1 O-L2): never published.
-    if (place.how !== "files" && itemIdsInFolder(term, all).has(place.id)) return false;
+    if (itemIdsInFolder(term, all).has(place.id)) return false;
   }
   if (isPage(path)) return false;
-  return items.some((i) => i.on);
+  return isTermPicture(path) && (figures?.has(path) ?? false);
+}
+
+/** A picture's ending (an older term's figures, kept loose in its folder). */
+export const isTermPicture = (path: string): boolean => /\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(path);
+
+/**
+ * What decides which loose pictures of a term publish (closed-loop round 2, M2): the loose pictures of every term that
+ * publishes (current and earlier, with an item on), and the pages whose links decide (the pages of its on items that
+ * go out: `completed` as they are now; `kept`: a draft already public, whose last published version shows only
+ * pictures already public). The caller reads those pages' texts and keeps the pictures they show (package-ops
+ * `termFigures`). Empty when no term has a loose picture (nothing to read).
+ */
+export function termFigureCandidates(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): { pictures: string[]; pages: Array<{ path: string; kept: boolean }> } {
+  const all = [...paths];
+  const pictures: string[] = [];
+  const pages: Array<{ path: string; kept: boolean }> = [];
+  const status = termPublishStatus(m, all, published);
+  for (const t of termsWithItems(m, all, published)) {
+    if (t.standing === "upcoming" || !t.items.some((i) => i.on)) continue;
+    const ids = new Set(t.items.map((i) => i.id));
+    const loose = all.filter((p) => {
+      const at = termPlace(p);
+      return at?.term === t.slug && !isPage(p) && isTermPicture(p) && at.how !== "files" && (!at.id || !ids.has(at.id));
+    });
+    if (!loose.length) continue;
+    pictures.push(...loose);
+    for (const i of t.items) {
+      if (!i.on) continue;
+      for (const p of itemPublicPaths(t.slug, i.id, all)) {
+        if (!isPage(p)) continue;
+        const st = termPageState(status, p, published);
+        if (st === "completed") pages.push({ path: p, kept: false });
+        else if (st === "kept") pages.push({ path: p, kept: true });
+      }
+    }
+  }
+  return { pictures, pages };
 }
 
 /**
@@ -350,11 +427,13 @@ export function termPublishStatus(m: SemesterManifest, paths: Iterable<string>, 
   const status: Record<string, "completed" | "withdrawn"> = {};
   for (const [p, s] of Object.entries(m.status ?? {})) if (!termOfPath(p)) status[p] = s;
   const terms = new Map(termsWithItems(m, all, published).map((t) => [t.slug, t]));
+  // Pages of items switched on before term pages kept a status (round 2, L5): completed until written.
+  const read = termStatusRead(m, all, published);
   for (const p of all) {
     const place = termPlace(p);
     if (!place || !place.id) continue;
     const item = terms.get(place.term)?.items.find((i) => i.id === place.id);
-    const s = m.status?.[p];
+    const s = read?.[p];
     if (item?.on && s) status[p] = s;
   }
   return status;
@@ -382,7 +461,8 @@ export function forPublish<M extends SemesterManifest>(m: M, paths: Iterable<str
   const all = [...paths];
   const terms = termsWithItems(m, all, published, titleOf).map((t) => ({ slug: t.slug, title: t.title, items: t.items }));
   const status = termPublishStatus(m, all, published);
-  const out = { ...m, terms } as M;
+  // The one-time rule is applied in `status` (round 2, L5): marked so, it is never applied again to this in-memory copy.
+  const out = { ...m, terms, options: { ...(m.options ?? {}), termPagesStatus: true } } as M;
   if (Object.keys(status).length) (out as SemesterManifest).status = status; else delete (out as SemesterManifest).status;
   return out;
 }

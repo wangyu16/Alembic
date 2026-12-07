@@ -319,6 +319,25 @@ file, which stays). **Website:** "Earlier semesters" is linked (menu, front page
 generates the archive, never to a course file at `current/earlier-semesters.md`. Files deeper under `current/` that
 aren't in a term-shaped folder have no place and never publish (a course that never used the add-on keeps its folders).
 
+*As built (closed-loop round 2, 2026-12-07, on `phase5/workspace-v3`, not deployed; §9 has the round):* **Switching on**
+marks only the item's own page `<id>.md` completed, never a page taken off the website (withdrawn); the other pages in
+its folder keep their status, and the line names the drafts that stay off ("2 drafts in it stay off the website until
+marked completed"); the catalogue marks the drafts in an item that is off too. **Files in a term's folder that are no
+item's:** `files/<id>/` of an id that is no item never publishes; a loose file publishes only when it is a picture (png,
+jpg, gif, webp, avif, svg) that a page of an on item going out shows (completed: as it is now; a kept draft: only
+pictures already public) — read by Publish and the Publish page from those pages' texts (`termFigureCandidates` +
+`termFigures`; replaces "a loose picture publishes while any item of its term is on" above); anything else loose never.
+**Links:** file includes (`{{md|markdown|md-include …}}`, orz-markdown's own list, the same orz-site reads through the
+kit's `includeTargets`) and CSS `url(…)` in a style (`{{attrs[style="…"]}}`, raw HTML `style=`) are links for the
+private-link check, the page and term moves, the copies of a started term and the kept-figure scan; the rewrite reads
+each address as its reader does (Markdown escapes and character references, reference definitions in a quote or a list
+or with the address on the next line, balanced parentheses). **Items switched on before term pages kept a status**
+(step 4 on testing): until the first term operation (or a status change of a term page) writes it, an on, stored
+item's own page that is public with no status reads as completed (`termStatusRead`); that operation writes those pages
+completed and sets alembic.json `options.termPagesStatus: true` (never public), after which statuses read as stored. A
+public manifest term without `items` (written before step 4) is left as it is by a removal-only Publish; a term moved
+back out of Private lands before the current term; a new term's name can't hold `{{`/`}}`.
+
 ## 6. Order of work
 
 Each step is tested, shown on testing, and goes to production only with the owner's go.
@@ -479,4 +498,26 @@ package-ops `semester-ops.test.ts` and `publisher.round1.test.ts`, worker `semes
 - **Improvements:** the Publish dialog's "This semester on the website" lists each publishing term's items that are on
   with their pages and marks a draft inside an on item (and an upcoming term as not public); "Forget this term…" for a
   term in Private whose folders are gone.
+
+**Closed-loop round 2 (2026-12-07)** on round 1's result (e20e9e5e): 3 MEDIUM, 5 LOW, all fixed (§5 as-built round 2);
+every fix has a test that fails on the old code (checked by reverting the sources; tests tagged `R2.*`: package-contract
+`semester.round2.test.ts`, package-ops `semester.round2.test.ts`, renderer `link-addresses.round2.test.ts`, web
+`semester-view.test.ts`, `page-move.test.ts`; round-1 tests whose claim changed updated).
+- **M1** (switching on marked every page in the item completed, over `withdrawn`, publishing unreviewed drafts) — fixed:
+  only its own page, never a withdrawn one; the line names the drafts that stay off; the catalogue marks drafts of off
+  items ("Mark completed" says it goes out once the item is switched on).
+- **M2** (`files/<id>/` of a non-item and loose files published while any item was on) — fixed: the stricter rule that
+  keeps older terms' figures working: a loose picture only when a page of an on item that goes out shows it; tested
+  through a whole term's round trip into Private and back (nothing of it out while its items are off).
+- **M3** (includes and CSS `url()` not read as links) — fixed in both readings (`includeAddresses` = the kit's
+  `includeTargets`; style values in the token stream and raw HTML) and in the rewrite; include targets read literally.
+- **L1** (`prunePublicManifest` gave a pre-step-4 term `items: []`, hiding its pages) — fixed: left as it is.
+- **L2** (the rewrite missed entity/escaped addresses and reference definitions in a quote, a list, or on the next line)
+  — fixed; the §9 round-1 claim is now a test over a corpus of forms: every address orz-markdown reads before a move is
+  read at the same file after it, and another page's links follow a moved file whatever form names it.
+- **L3** (a term moved back out of Private could land after the current term, upcoming) — fixed: before it.
+- **L4** (`addTerm` took `{{`/`}}`) — fixed, as `renameTerm`; the forms say so in words.
+- **L5** (items switched on under step 4 looked like drafts) — fixed by the one-time rule above; the page-move label for
+  a page going back into an item's folder now says it lands as a draft and its item stays as it is (a loose place: not
+  listed, not published).
 

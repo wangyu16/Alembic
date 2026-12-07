@@ -107,3 +107,12 @@ describe("[R1] closed-loop round 1: This semester's views", () => {
     expect(rowWords(m.semester!.upcoming[0]!.rows[0]!)).toBe("Syllabus, on: public once its term is current");
   });
 });
+
+describe("[R2.M1] the catalogue marks the drafts in an item that is off too: switching it on leaves them off (closed-loop round 2)", () => {
+  it("an off item's folder drafts are listed (its own page is not: switching on marks it completed)", () => {
+    const paths = ["current/fall-2026/past-exams.md", "current/fall-2026/past-exams/midterm.md", "current/fall-2026/past-exams/exam2-key.md", "current/fall-2026/past-exams/old.md"];
+    const items = [{ id: "past-exams", kind: "past-exams" as const, title: "Past exams", on: false }];
+    const status = { "current/fall-2026/past-exams/midterm.md": "completed" as const, "current/fall-2026/past-exams/old.md": "withdrawn" as const };
+    expect(catalogueRows("fall-2026", items, paths, status, new Set())[0]!.drafts).toEqual([{ path: "current/fall-2026/past-exams/exam2-key.md", state: "unpublished" }]);
+  });
+});
