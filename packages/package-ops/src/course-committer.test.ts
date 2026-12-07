@@ -977,3 +977,59 @@ describe("the course's private files (owner 2026-12-03): any kind, only in priva
     expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(1)}`);
   });
 });
+
+describe("[R3] This semester's one-time rule in the committer (closed-loop round 3 on course map v3)", () => {
+  const TERM_M = (extra: Record<string, unknown> = {}) => `${JSON.stringify({ schemaVersion: 3, packageId: P, title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-29T00:00:00Z", units: [], addons: ["course-website"],
+    terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }, { id: "schedule", kind: "schedule", on: true }] }], currentTerm: "fall-2026", ...extra }, null, 2)}\n`;
+  function termSetup(published: () => Promise<string[]>, extra: Record<string, unknown> = { options: { editReturnsToDraft: true } }) {
+    const repo = new FakeRepo({ "alembic.json": TERM_M(extra), "current/fall-2026/syllabus.md": base, "current/fall-2026/schedule.md": "# Schedule\n" });
+    const q = new MemQueue() as MemQueue & { publishedPaths(p: string): Promise<string[]> };
+    q.publishedPaths = published;
+    q.roles.set("owner", "owner");
+    q.remember(base);
+    return { repo, q };
+  }
+  const PUBLIC = ["current/fall-2026/syllabus.md", "current/fall-2026/schedule.md"];
+  const op = (id: string, o: unknown): Omit<QueueRow, "attempts"> => ({ id, packageId: P, kind: "courseop", actorId: "owner", invokerId: null, payload: { files: [], op: o } });
+
+  it("[R3.L2] an edit returns a term page read as completed by the rule to draft: the rule is written first, the edited page stays a draft", async () => {
+    const { repo, q } = termSetup(async () => PUBLIC);
+    q.add(sync("e1", "owner", "current/fall-2026/syllabus.md", base, sg("edited", "two", "three")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("e1")).toBe("done");
+    const m = JSON.parse(repo.file("alembic.json")!);
+    expect(m.status).toEqual({ "current/fall-2026/schedule.md": "completed" });
+    expect(m.options).toEqual({ editReturnsToDraft: true, termPagesStatus: true });
+  });
+  it("[R3.L2] with the option off the edit keeps the rule as it is (nothing written)", async () => {
+    const { repo, q } = termSetup(async () => PUBLIC, {});
+    q.add(sync("e2", "owner", "current/fall-2026/syllabus.md", base, sg("edited", "two", "three")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("e2")).toBe("done");
+    expect(repo.file("alembic.json")).toBe(TERM_M({}));
+  });
+  it("[R3.L3] a save while the public copy can't be read lands, and writes nothing of the rule (no flag)", async () => {
+    const { repo, q } = termSetup(async () => { throw new Error("connection reset"); });
+    q.add(sync("e3", "owner", "current/fall-2026/syllabus.md", base, sg("edited", "two", "three")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("e3")).toBe("done");
+    expect(JSON.parse(repo.file("alembic.json")!).options).toEqual({ editReturnsToDraft: true });
+  });
+  it("[R3.L3] a term operation or a term page's status while the public copy can't be read: tried again, nothing written", async () => {
+    const { repo, q } = termSetup(async () => { throw new Error("connection reset"); });
+    q.add(op("s1", { op: "setStatus", paths: ["current/fall-2026/syllabus.md"], status: "draft" }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("s1")).toBe("retry");
+    expect(repo.file("alembic.json")).toBe(TERM_M({ options: { editReturnsToDraft: true } }));
+    expect(repo.commits.length).toBe(1);
+  });
+  it("[R3.L3] an empty public copy never sets the flag (a term operation and a term page's status)", async () => {
+    for (const o of [{ op: "setStatus", paths: ["current/fall-2026/syllabus.md"], status: "completed" }, { op: "renameTerm", term: "fall-2026", title: "Fall 2026 (MWF)" }]) {
+      const { repo, q } = termSetup(async () => []);
+      q.add(op("x", o));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("x"), o.op).toBe("done");
+      expect(JSON.parse(repo.file("alembic.json")!).options, o.op).toEqual({ editReturnsToDraft: true });
+    }
+  });
+});

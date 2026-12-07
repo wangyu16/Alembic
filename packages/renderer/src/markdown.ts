@@ -60,6 +60,17 @@ export function linkAddresses(source: string): string[] {
 }
 
 /**
+ * The addresses of a Markdown text's reference definitions (`[label]: address`), as orz-markdown itself reads them,
+ * used or not (closed-loop round 3 on course map v3): a definition no link uses yet is still an address the page holds.
+ * Never a footnote (`[^1]: …`), never a line that only looks like a definition (`[Note]: remember this`), never in code.
+ */
+export function definitionAddresses(source: string): string[] {
+  const env: { references?: Record<string, { href?: string }> } = {};
+  md.parse(source, env);
+  return Object.values(env.references ?? {}).map((r) => r.href ?? "").filter(Boolean);
+}
+
+/**
  * The file includes of a Markdown text (`{{md …}}`, `{{markdown …}}`, `{{md-include …}}`: orz-markdown's own list), as
  * its parser finds them (never in code), each target as written (closed-loop round 2 on course map v3, M3). Path
  * detection only: nothing is read or included (D-39).

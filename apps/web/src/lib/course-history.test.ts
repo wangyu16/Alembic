@@ -100,3 +100,28 @@ describe("course-wide History (course-map-v3 §2)", () => {
     expect(list[2]).toMatchObject({ summary: COURSE_CREATED, who: { kind: "alembic" } });
   });
 });
+
+describe("course-wide History: pages by their titles; a page moved to Private said so (browser check 2026-12-07)", () => {
+  const moved = commit("a", "Moved pages/lab-safety.md to Private\n\nAlembic-Door: courseop\nAlembic-Actor: u1",
+    [{ path: "pages/lab-safety.md", status: "removed" }, { path: "private/pages/lab-safety.md", status: "added" }, mod("alembic.json")]);
+  const gone = commit("b", "Removed pages/old.md\n\nAlembic-Door: courseop\nAlembic-Actor: u1", [{ path: "pages/old.md", status: "removed" }]);
+  const titled = commit("c", "Saved pages/field-trips.md\n\nAlembic-Door: sync\nAlembic-Actor: u1", [mod("pages/field-trips.md")]);
+
+  it("a page with a header title is named by it (as the panel names it); without one, by its file name", () => {
+    const [e] = courseHistory([titled], { ...base, ours: new Set([sha("c")]), mayPrivate: true, titles: new Map([["pages/field-trips.md", "Field trips to the plant"]]) });
+    expect(e!.pages[0]!.label).toBe("Field trips to the plant");
+    const [f] = courseHistory([titled], { ...base, ours: new Set([sha("c")]), mayPrivate: true });
+    expect(f!.pages[0]!.label).toBe("Field trips");
+  });
+
+  it("moved into Private: said to people who may see Private; a page removed outright stays removed; others see it removed", () => {
+    const [m, g] = courseHistory([moved, gone], { ...base, ours: new Set([sha("a"), sha("b")]), mayPrivate: true });
+    expect(m!.pages.find((p) => p.path === "pages/lab-safety.md")).toMatchObject({ removed: true, movedToPrivate: true });
+    expect(m!.pages.find((p) => p.path === "private/pages/lab-safety.md")).toMatchObject({ removed: false, private: true });
+    expect(g!.pages[0]!.movedToPrivate).toBeUndefined();
+    const [n] = courseHistory([moved], { ...base, ours: new Set([sha("a")]), mayPrivate: false });
+    expect(n!.pages.find((p) => p.path === "pages/lab-safety.md")).toMatchObject({ removed: true });
+    expect(n!.pages.find((p) => p.path === "pages/lab-safety.md")!.movedToPrivate).toBeUndefined();
+    expect(JSON.stringify(n)).not.toMatch(/private\//);
+  });
+});

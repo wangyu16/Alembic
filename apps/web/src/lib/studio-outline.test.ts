@@ -104,3 +104,17 @@ describe("[R1.P-M1] terms after the current one are upcoming in the outline (clo
     expect(o.semester!.upcoming![0]!.items[0]).toMatchObject({ termOn: true, termLater: true });
   });
 });
+
+describe("Publish names the course's pages as the panel does (browser check 2026-12-07)", () => {
+  it("an own page by its header title, the type's pages by their names; never a file name where a title is known", async () => {
+    const { courseNamesOf } = await import("./studio-outline");
+    const p = [...paths, "pages/lab-safety.md"];
+    const m = { ...manifest, pages: [{ path: "pages/lab-safety.md", title: "stored, ignored" }] };
+    const names = courseNamesOf(p, m, new Map([["pages/lab-safety.md", "Lab safety rules"]]));
+    expect(names.get("pages/lab-safety.md")).toBe("Lab safety rules");
+    expect(names.get("README.md")).toBe(outlineFrom(p, m).course.find((i) => i.path === "README.md")!.label);
+    // The same names the panel's outline has.
+    const panel = outlineFrom(p, m, undefined, new Map([["pages/lab-safety.md", "Lab safety rules"]])).course;
+    expect([...names]).toEqual(panel.map((i) => [i.path, i.label]));
+  });
+});

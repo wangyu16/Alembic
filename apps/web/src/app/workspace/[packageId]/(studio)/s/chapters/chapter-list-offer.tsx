@@ -19,7 +19,7 @@ export async function ChapterListOffer({ ctx, mayEdit }: { ctx: CourseContext; m
   const page = gen.doc.label.toLowerCase();
   const units = ctx.chapters.map((c) => ({ slug: c.slug, title: c.title }));
   const region = findGeneratedRegion(text, gen.spec.heading);
-  const open = <Link prefetch={false} className="underline" href={docLink(ctx.packageId, gen.doc.path)}>Open the {page}</Link>;
+  const open = <Link prefetch={false} className="inline-flex min-h-6 items-center underline" href={docLink(ctx.packageId, gen.doc.path)}>Open the {page}</Link>;
   if (region.state === "ok" && generatedUpToDate(text, gen.spec, units)) {
     return <p className="mt-3 text-xs text-muted" data-testid="chapter-list-ok">The {page}’s chapter list follows these chapters by itself.</p>;
   }

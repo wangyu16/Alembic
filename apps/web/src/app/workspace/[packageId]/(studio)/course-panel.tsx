@@ -40,14 +40,14 @@ export function CoursePanel({ ref, outline, packageId, title, pathname, current,
           className="min-w-0 flex-1 truncate rounded-md px-1.5 py-1 font-serif text-[15px] leading-5 text-ink hover:bg-elevated aria-[current=page]:text-accent" title="The course home and its settings" data-testid="panel-home">
           {title}
         </Link>
-        <button type="button" onClick={onGoto} className="rounded p-1 text-muted hover:bg-elevated hover:text-ink" title="Go to a page or a section (⌘K)">
+        <button type="button" onClick={onGoto} className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-elevated hover:text-ink pointer-coarse:size-11" title="Go to a page or a section (⌘K)">
           <Search aria-hidden className="size-3.5" /><span className="sr-only">Go to…</span>
         </button>
-        <button type="button" onClick={onPin} className="rounded p-1 text-muted hover:bg-elevated hover:text-ink" title={pinned ? "Unpin the course list" : "Keep the course list open beside the page"}>
+        <button type="button" onClick={onPin} className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-elevated hover:text-ink pointer-coarse:size-11" title={pinned ? "Unpin the course list" : "Keep the course list open beside the page"}>
           {pinned ? <PinOff aria-hidden className="size-3.5" /> : <Pin aria-hidden className="size-3.5" />}
           <span className="sr-only">{pinned ? "Unpin" : "Pin"}</span>
         </button>
-        <button type="button" onClick={onClose} className="rounded p-1 text-muted hover:bg-elevated hover:text-ink" title="Close">
+        <button type="button" onClick={onClose} className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted hover:bg-elevated hover:text-ink pointer-coarse:size-11" title="Close">
           <X aria-hidden className="size-3.5" /><span className="sr-only">Close</span>
         </button>
       </div>
@@ -161,10 +161,10 @@ function Section({ href, label, here, meta, isPublic, icon, testId, children }: 
     <div className="mt-2 first:mt-0" data-testid={testId}>
       <Link prefetch={false} href={href} aria-current={here ? "page" : undefined}
         className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide ${here ? "bg-[var(--accent-soft)] text-accent" : "text-muted hover:bg-elevated hover:text-ink"}`}>
-        <span>{label}</span>
-        {isPublic ? <span className="rounded border border-edge px-1 text-[9.5px] leading-4 tracking-wide" title="Public: published when completed">Public</span> : null}
+        <span className="shrink-0 whitespace-nowrap">{label}</span>
+        {isPublic ? <span className="shrink-0 rounded border border-edge px-1 text-[9.5px] leading-4 tracking-wide" title="Public: published when completed">Public</span> : null}
         {icon}
-        {meta ? <span className="ml-auto truncate text-[11px] font-normal normal-case tracking-normal">{meta}</span> : null}
+        {meta ? <span className="ml-auto min-w-0 truncate text-[11px] font-normal normal-case tracking-normal" title={meta}>{meta}</span> : null}
       </Link>
       {children}
     </div>

@@ -234,7 +234,7 @@ export function StudioShell(p: {
               <ChevronRight aria-hidden className={`hidden size-3.5 shrink-0 ${here.unit ? "md:block" : "xl:block"}`} />
               {inHistory ? (
                 <><a href={docHref(p.packageId, docPath!)} className="hidden truncate py-0.5 leading-5 hover:text-accent sm:inline-block">{here.label}</a><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">History</span></>
-              ) : <span className="shrink-0 whitespace-nowrap text-ink">{here.label}</span>}
+              ) : <span className="min-w-0 truncate whitespace-nowrap text-ink" title={here.label}>{here.label}</span>}
             </>
           ) : section ? (
             <><ChevronRight aria-hidden className="hidden size-3.5 shrink-0 sm:block" /><span className="truncate text-ink">{section}</span></>

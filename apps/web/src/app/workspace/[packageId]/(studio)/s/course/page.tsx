@@ -17,7 +17,8 @@ export const dynamic = "force-dynamic";
  * Course (course-map-v3 §2): the pages about the whole course. The course type's course-wide documents are always
  * listed (a missing one "not started", with Start); then the course's own pages (owner 2026-12-06: any title, added
  * here, renamed, put in order and removed by the owner or deputy), then any other course-wide file. What each is comes
- * from the course type (its group's name) and its place (on the website, or public, not listed).
+ * from the course type (its group's name) and its place (on the website, or public, not listed). A missing one is
+ * started from its own row (one Start, never a second one under "Add a course page").
  */
 async function CourseSectionInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string }> }) {
   const sw = stopwatch("section course");
@@ -40,7 +41,6 @@ async function CourseSectionInner({ params, searchParams }: { params: Promise<{ 
     if (!d || d.who === "fixed") return false;
     return d.who === "lead" ? can(role, "edit.course-files") : can(role, "edit.materials");
   };
-  const missing = rows.filter((r) => r.mark === "missing" && r.doc && mayStart(r.doc));
   const lead = can(role, "edit.course-files");
   const own = rows.filter((r) => r.own);
   const nonce = randomUUID();
@@ -67,15 +67,6 @@ async function CourseSectionInner({ params, searchParams }: { params: Promise<{ 
       <span id="own-pages" className="sr-only" />
       <section id="add" className="mt-6 scroll-mt-20" aria-labelledby="add-course-page">
         <h2 id="add-course-page" className="font-medium">✎ Add a course page</h2>
-        {missing.length ? (
-          <div className="mt-2 flex flex-wrap gap-2" data-testid="course-wide-missing">
-            {missing.map((r) => (
-              <form key={r.doc} action={startSiteDocAction.bind(null, packageId, r.doc!)}>
-                <SubmitButton className="btn btn-ghost btn-sm pointer-coarse:min-h-11" pending="Starting…">{`Start ${r.label}`}</SubmitButton>
-              </form>
-            ))}
-          </div>
-        ) : null}
         {lead ? (
           <form action={addCoursePageAction.bind(null, packageId, nonce)} className="mt-2 flex flex-wrap items-end gap-2" data-testid="add-course-page-form">
             <label className="min-w-0 flex-1 basis-64 text-sm text-muted">

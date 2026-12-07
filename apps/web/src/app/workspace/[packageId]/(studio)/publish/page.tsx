@@ -13,7 +13,7 @@ import { RefreshWhile } from "./refresh-while";
 import { chaptersChangedSincePublish, detailsChangedSincePublish, allLiveLine, chaptersOnWebsiteLine, discoverLine, keptLine, nothingNew, publishedSuffix, publishSummary, SITE_BUILDING_LINE, siteView } from "@/lib/publish-view";
 import { untouchedStarters } from "@/lib/untouched-starters";
 import { creditedByHandle } from "@/lib/display-name";
-import { courseOutline } from "@/lib/course-outline";
+import { courseNamesOf } from "@/lib/studio-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
 import { coursePageTitles } from "@/lib/course-page-titles";
@@ -118,11 +118,12 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const plan0 = publishPlan({ manifest, working: blobs, published, termFigures });
   const linksPrivate = await pagesLinkingPrivate(c.client, { owner: c.owner, repo: c.name }, blobs, plan0.filter((x) => x.fate === "up" && isPage(x.path)).map((x) => x.path));
   const plan = linksPrivate.size ? publishPlan({ manifest, working: blobs, published, linksPrivate, termFigures }) : plan0;
-  // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
-  const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
-  // A term item's page or file by its catalogue name (course-map-v3 §5): "This semester · Syllabus", "Fall 2025 · Past exams: mt1.pdf".
-  // Their titles from their pages' headers as they are now, i.e. as they would go out (one title, one home, owner 2026-12-07).
+  // The course's own pages' and term items' titles from their pages' headers as they are now, i.e. as they would go
+  // out (one title, one home, owner 2026-12-07); each version read once (the panel's cached reads).
   const itemTitles = await coursePageTitles(c.client, { owner: c.owner, repo: c.name }, [...blobs].map(([path, sha]) => ({ path, sha })));
+  // Whole-course pages by the names the panel shows ("About this course", "Course map", an own page's title), never a file name.
+  const courseNames = courseNamesOf([...blobs.keys()], manifest, itemTitles);
+  // A term item's page or file by its catalogue name (course-map-v3 §5): "This semester · Syllabus", "Fall 2025 · Past exams: mt1.pdf".
   const termNames = termsWithItems(manifest, blobs.keys(), new Set(published.keys()), (p) => itemTitles.get(p));
   const termLabel = (path: string): string | null => {
     const at = termPlace(path);
@@ -220,17 +221,25 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       </>
     );
   };
-  const fileItem = (x: PlannedFile, tick?: boolean, after?: React.ReactNode) => (
+  const fileItem = (x: PlannedFile, tick?: boolean, after?: React.ReactNode) => {
+    const name = isPage(x.path) ? <a href={docHref(packageId, x.path)} className="part">{namedFile(x.path)}</a> : <span>{namedFile(x.path)}</span>;
+    return (
     <li key={x.path} className="flex flex-wrap items-center gap-2">
-      {tick === undefined ? null : <input type="checkbox" name="tick" value={x.path} defaultChecked={tick} className="size-4" aria-label={`Publish ${namedFile(x.path)}`} />}
-      {isPage(x.path) ? <a href={docHref(packageId, x.path)} className="part">{namedFile(x.path)}</a> : <span>{namedFile(x.path)}</span>}
+      {/* The tick with its name in one label: the whole line (at least 24px high) ticks it; the page's link still opens it. */}
+      {tick === undefined ? name : (
+        <label className="inline-flex min-h-6 min-w-0 cursor-pointer items-center gap-2 py-0.5 pointer-coarse:min-h-11" data-testid="publish-tick">
+          <input type="checkbox" name="tick" value={x.path} defaultChecked={tick} className="size-4 shrink-0" aria-label={`Publish ${namedFile(x.path)}`} />
+          {name}
+        </label>
+      )}
       {byMark(x.path)}
       {after}
     </li>
-  );
+    );
+  };
   // A first-time page can go to Private instead (§6.1), from its move page; never offered for the course type's own pages.
   const moveLink = (path: string) => (isPage(path) && !intoPrivateRefusal(def, path)
-    ? <a className="text-xs text-muted underline" href={`/workspace/${packageId}/move/${path.split("/").map(encodeURIComponent).join("/")}`} data-testid="publish-move-to-private">Move to Private…</a>
+    ? <a className="inline-flex min-h-6 items-center text-xs text-muted underline" href={`/workspace/${packageId}/move/${path.split("/").map(encodeURIComponent).join("/")}`} data-testid="publish-move-to-private">Move to Private…</a>
     : undefined);
   // Credited by a GitHub handle (G9 critic 4: Discover showed "By yuwanglouisiana-oss"): the owner is offered their name.
   const { data: me } = role === "owner" ? await supabase.from("profiles").select("display_name, github_username").eq("id", user!.id).maybeSingle() : { data: null };

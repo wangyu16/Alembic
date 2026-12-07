@@ -44,9 +44,9 @@ export function RuleBanner({ privateHref, children }: { privateHref?: string; ch
   );
 }
 
-/** How the last action went (its redirect's `?m=`), near the controls. */
-export function Outcome({ message }: { message?: string }) {
-  return message ? <p className="notice mb-4 text-sm" role="status" data-testid="section-message">{message}</p> : null;
+/** How the last action went (its redirect's `?m=`), near the controls (`className`: its margins there; default below it). */
+export function Outcome({ message, className = "mb-4" }: { message?: string; className?: string }) {
+  return message ? <p className={`notice text-sm ${className}`} role="status" data-testid="section-message">{message}</p> : null;
 }
 
 /** One page in a section's list: its mark in words, what it is, and Open (or what starts it, when it is missing). */
@@ -56,9 +56,12 @@ export function PageRow({ packageId, row, what, start, extra }: { packageId: str
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-edge-soft px-4 py-2.5 first:border-t-0" data-testid="section-row" data-mark={row.mark}>
       <span className="min-w-0 flex-1 basis-56">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <MarkDot mark={row.mark} said={false} />
-          {missing ? <span className="font-medium italic text-muted">{row.label}</span>
-            : <a className="font-medium text-ink hover:text-accent" href={docLink(packageId, row.path)}>{row.label}</a>}
+          {/* The mark stays beside the title (never alone on a line above it); a long title wraps by itself. */}
+          <span className="flex min-w-0 items-center gap-2" data-testid="row-title">
+            <MarkDot mark={row.mark} said={false} />
+            {missing ? <span className="min-w-0 font-medium italic text-muted [overflow-wrap:anywhere]">{row.label}</span>
+              : <a className="min-w-0 font-medium text-ink [overflow-wrap:anywhere] hover:text-accent" href={docLink(packageId, row.path)}>{row.label}</a>}
+          </span>
           {row.planning ? <NotListed /> : null}
           {row.private ? <PrivateMark /> : null}
           {row.extra ? <span className="rounded-full border border-edge px-1.5 text-[11px] text-muted" title="A page added inside this chapter before; it is published as before">extra</span> : null}

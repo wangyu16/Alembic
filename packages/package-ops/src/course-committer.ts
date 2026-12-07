@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, legacyOnPages, setStatuses, termPagesStatusWritten, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, CHAPTER_OPS, TERM_ITEM_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -624,7 +624,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       }
       // A status follows its file in the same commit (SITE-TYPE-CONTRACT §7): moves carry it, deletes drop it,
       // a restored file gets back the status it had.
-      const statusWrite = await followStatus(row, repo, head, top);
+      const statusWrite = await followStatus(row, repo, head, top, store);
       if (statusWrite) top.push(statusWrite);
       const files: FileOutcome[] = [...special.outcomes, ...decisions.map(({ file, d }) => ({
         path: file.path,
@@ -845,7 +845,17 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
 }
 
 /** The new alembic.json when files in this commit move, go or come back with a status, or move in or out of the course pages' list; null when neither changes. */
-async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[]): Promise<ChainEntry | null> {
+/**
+ * The public copy's paths under `current/` for This semester's one-time rule (closed-loop round 2, L5): `undefined`
+ * when the store can't say (no such read), `null` when the read failed (closed-loop round 3: fail closed; the rule's
+ * flag is never written on a guess, the next operation tries again).
+ */
+async function termPublishedOf(store: QueueStore, packageId: string): Promise<string[] | null | undefined> {
+  if (!store.publishedPaths) return undefined;
+  try { return (await store.publishedPaths(packageId)).filter((p) => p.startsWith("current/")); } catch { return null; }
+}
+
+async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[], store: QueueStore): Promise<ChainEntry | null> {
   if (top.some((e) => e.path === "alembic.json")) return null; // a settings write of its own decides the statuses
   const moves = row.payload.files.filter((f) => f.movedFrom).map((f) => ({ from: normalizePath(f.movedFrom!), to: f.path }));
   const moved = new Set(moves.map((m) => m.from));
@@ -860,8 +870,20 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
   if (text === null) return null;
   let manifest: Record<string, unknown>;
   try { manifest = JSON.parse(text) as Record<string, unknown>; } catch { return null; }
-  const draftAgain = (manifest.options as { editReturnsToDraft?: boolean } | undefined)?.editReturnsToDraft === true
-    ? edited.filter((p) => (manifest.status as StatusMap | undefined)?.[p] === "completed") : [];
+  const draftOn = (manifest.options as { editReturnsToDraft?: boolean } | undefined)?.editReturnsToDraft === true;
+  let stored = manifest.status as StatusMap | undefined;
+  // A term page read as completed by the one-time rule (round 2, L5) is completed for "an edit returns to draft" too
+  // (closed-loop round 3): the rule is written first (its pages completed, its flag set), then the edited page goes
+  // back to draft and stays one. Only on a public copy read for sure: a failed read writes nothing of the rule.
+  let ruleWritten = false;
+  if (draftOn && repo.listPaths && !termPagesStatusWritten(manifest) && edited.some((p) => p.startsWith("current/") && stored?.[p] === undefined)) {
+    const published = await termPublishedOf(store, row.packageId);
+    if (published?.length) {
+      const legacy = legacyOnPages(manifest, await repo.listPaths(head), new Set(published));
+      if (legacy.length) { stored = setStatuses(stored, legacy, "completed"); ruleWritten = true; }
+    }
+  }
+  const draftAgain = draftOn ? edited.filter((p) => stored?.[p] === "completed") : [];
   const restored: Array<{ path: string; status: "completed" | "withdrawn" | undefined }> = [];
   for (const f of restoring) {
     if ((await repo.readFile(head, f.path)) !== null) continue; // an existing file keeps its status; only a file that comes back gets its old one
@@ -869,7 +891,7 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
     try { then = (JSON.parse((await repo.readFile(f.restoreOf!, "alembic.json")) ?? "{}") as { status?: StatusMap }).status; } catch { then = undefined; }
     restored.push({ path: f.path, status: then?.[f.path] });
   }
-  const next = followFiles(manifest.status as StatusMap | undefined, { moves, deletes: [...deletes, ...draftAgain], restored });
+  const next = followFiles(stored, { moves, deletes: [...deletes, ...draftAgain], restored }) ?? (ruleWritten ? { ...stored } : null);
   // A course page's place in the list follows it too (owner 2026-12-06): moved out of Private into pages/, it joins
   // the list's end, so it is listed (by its own title) at once; moved into Private or deleted, it leaves the list.
   const pages = followCoursePages(manifest.pages, { moves, deletes });
@@ -887,6 +909,7 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
     if (!pages.length) delete out.pages;
   }
   if (terms) out.terms = terms;
+  if (ruleWritten) out.options = { ...((manifest.options as Record<string, unknown> | undefined) ?? {}), termPagesStatus: true };
   if (!WorkingManifestV3Schema.safeParse(out).success) return null;
   return { path: "alembic.json", content: `${JSON.stringify(out, null, 2)}\n` };
 }
@@ -1009,11 +1032,13 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       // This semester (course-map-v3 §5): what is public now (an older term's items start on when published: §7), the
       // folder of a term moved to Private by blob, and an item's page for its rename.
       // A term page's status (closed-loop round 2, L5): the public copy's paths too, for the one-time rule.
-      if (op.op === "setStatus" && op.paths.some((p) => p.startsWith("current/")) && store.publishedPaths) {
-        ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
+      // A failed read (closed-loop round 3) never lets the operation decide without it: it tries again shortly.
+      if ((op.op === "setStatus" && op.paths.some((p) => p.startsWith("current/"))) || TERM_OPS.has(op.op)) {
+        const published = await termPublishedOf(store, row.packageId);
+        if (published === null) return { status: "retry", error: "the website's files couldn't be read; trying again shortly", retryAfterSeconds: 30 };
+        if (published !== undefined) ctx.termPublished = published;
       }
       if (TERM_OPS.has(op.op)) {
-        if (store.publishedPaths) ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
         // A whole term into Private or back out (owner 2026-12-07): every file in its folders by blob, and its pages'
         // texts (their links are written for their new places). Bounded: a term this big is refused, never half-moved.
         let folders: string[] = [];

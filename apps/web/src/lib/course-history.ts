@@ -36,6 +36,8 @@ export interface CourseHistoryPage {
   label: string;
   /** The change removed it (or moved it away). */
   removed: boolean;
+  /** The change moved it into Private (only said to people who may see Private; to others it is removed). */
+  movedToPrivate?: boolean;
   private: boolean;
 }
 
@@ -65,6 +67,8 @@ export interface CourseHistoryOptions {
   chapters?: ChapterTitles | null;
   /** The course's settings (its `type` names the pages). */
   course?: { type?: unknown } | null;
+  /** Pages' titles from their headers (course pages and term items' pages, as the panel names them), by path. */
+  titles?: ReadonlyMap<string, string> | null;
   /** The list reaches the course's first change (fewer than a full page came back). */
   complete?: boolean;
 }
@@ -81,6 +85,8 @@ function serverOnly(path: string): boolean {
     return false; // an odd name: shown by its file name (privacy was decided before)
   }
 }
+
+const fileName = (path: string) => path.split("/").pop() ?? path;
 
 const RESTORED_DATE = / from (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)$/;
 
@@ -110,7 +116,12 @@ export function courseHistory(commits: readonly CommitWithFiles[], opts: CourseH
         continue;
       }
       seen.add(f.path);
-      pages.push({ path: f.path, label: pageName(f.path, opts.chapters, opts.course), removed, private: isPrivatePlace(f.path) });
+      pages.push({ path: f.path, label: opts.titles?.get(f.path) ?? pageName(f.path, opts.chapters, opts.course), removed, private: isPrivatePlace(f.path) });
+    }
+    // A page moved into Private: removed here and added under private/ with the same file name, in the same change.
+    if (opts.mayPrivate) {
+      const intoPrivate = new Set(c.files.filter((f) => f.status !== "removed" && isPrivatePlace(f.path)).map((f) => fileName(f.path)));
+      for (const p of pages) if (p.removed && p.path && !p.private && intoPrivate.has(fileName(p.path))) p.movedToPrivate = true;
     }
     const hidden = !opts.mayPrivate && (touchedPrivate || c.truncated);
     // Only private pages (with the course's machinery at most): nothing of it is shown to them.

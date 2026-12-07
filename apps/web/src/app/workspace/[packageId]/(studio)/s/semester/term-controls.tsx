@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SubmitButton } from "../../../../submit-button";
 
@@ -8,22 +8,52 @@ import { SubmitButton } from "../../../../submit-button";
  * This semester's small controls (course-map-v3 §5): rename in place, and a confirmation before anything goes (an item,
  * a file, a term moved to Private). Thin client: every action is a server action named by ids, never by position.
  */
-export function RenameInPlace({ action, title, label, max, note, busy, testId }: {
+export interface RenameProps {
   action: (form: FormData) => Promise<void>; title: string; label: string; max: number; note?: string; busy: boolean; testId?: string;
-}) {
+}
+
+const RenameOpen = createContext<{ open: () => void; label: string; busy: boolean; refocus: boolean } | null>(null);
+
+/**
+ * A row's actions, with Rename among them (`<RenameButton />`): while renaming, the form takes the actions' place on a
+ * line of its own (the row's full width, as the Course page's own pages do), so it never runs past the row on a phone;
+ * Cancel or Escape brings the actions back, Rename focused. Without `rename` it is just the actions.
+ */
+export function RowActions({ rename, className, children }: { rename?: RenameProps; className?: string; children: React.ReactNode }) {
   const [editing, setEditing] = useState(false);
+  const [refocus, setRefocus] = useState(false);
+  // The new name came back (the page refreshed after Save): the form closes, the row shows it.
+  const shown = rename?.title;
+  useEffect(() => { setEditing(false); }, [shown]);
+  if (rename && editing) return <RenameForm {...rename} onDone={() => { setEditing(false); setRefocus(true); }} />;
+  return (
+    <RenameOpen.Provider value={rename ? { open: () => { setRefocus(false); setEditing(true); }, label: rename.label, busy: rename.busy, refocus } : null}>
+      <span className={className}>{children}</span>
+    </RenameOpen.Provider>
+  );
+}
+
+/** Rename, inside `RowActions` (nothing elsewhere, or when the row can't be renamed). */
+export function RenameButton() {
+  const ctx = useContext(RenameOpen);
+  const ref = useRef<HTMLButtonElement>(null);
+  const refocus = ctx?.refocus ?? false;
+  useEffect(() => { if (refocus) ref.current?.focus(); }, [refocus]);
+  if (!ctx) return null;
+  return <button ref={ref} type="button" className="btn btn-ghost btn-sm pointer-coarse:min-h-11" disabled={ctx.busy} onClick={ctx.open} aria-label={`Rename ${ctx.label}`}>Rename</button>;
+}
+
+function RenameForm({ action, title, label, max, note, busy, testId, onDone }: RenameProps & { onDone: () => void }) {
   const [value, setValue] = useState(title);
-  useEffect(() => { if (!editing) setValue(title); }, [editing, title]);
   const clean = value.replace(/\s+/g, " ").trim();
   const btn = "btn btn-ghost btn-sm pointer-coarse:min-h-11";
-  if (!editing) return <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)} aria-label={`Rename ${label}`}>Rename</button>;
   return (
-    <form action={action} className="flex w-full flex-wrap items-center gap-2" data-testid={testId}>
+    <form action={action} className="flex w-full min-w-0 flex-wrap items-center gap-2" data-testid={testId}>
       <input type="hidden" name="was" value={title} />
       <input name="title" value={value} onChange={(e) => setValue(e.target.value)} maxLength={max} required autoFocus aria-label={`New name for ${label}`}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setEditing(false); } }} className="input min-w-0 flex-1 basis-48 pointer-coarse:min-h-11" />
+        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onDone(); } }} className="input min-w-0 flex-1 basis-48 pointer-coarse:min-h-11" />
       <SubmitButton className="btn btn-primary btn-sm pointer-coarse:min-h-11" pending="Saving…" disabled={busy || !clean || clean === title}>Save</SubmitButton>
-      <button type="button" className={btn} onClick={() => setEditing(false)}>Cancel</button>
+      <button type="button" className={btn} onClick={onDone}>Cancel</button>
       {note ? <p className="w-full text-xs text-muted">{note}</p> : null}
     </form>
   );

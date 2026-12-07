@@ -9,7 +9,7 @@ import { enqueueSync, parseCourseOp, SyncRefused, type CourseOp } from "@alembic
 import { courseOpLanded, queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
-import { semesterHref } from "@/lib/semester-view";
+import { semesterHref, tidyApostrophes } from "@/lib/semester-view";
 
 /**
  * This semester's operations (course-map-v3 §5, step 4): owner or deputy, each one course operation through the
@@ -47,7 +47,7 @@ async function run(packageId: string, term: string | null, raw: CourseOp, nonce:
   if (out.state === "refused") back(packageId, term, `Nothing was changed: ${out.why ?? "the course didn't take it"}.`, at);
   if (out.state === "waiting") back(packageId, term, waiting, at);
   const said = typeof (out as { result: Record<string, unknown> }).result.summary === "string" ? ((out as { result: Record<string, unknown> }).result.summary as string) : ok;
-  back(packageId, term, said, at);
+  back(packageId, term, tidyApostrophes(said), at);
 }
 
 const SOON = "It is on its way; this page updates in a few seconds.";

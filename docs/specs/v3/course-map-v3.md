@@ -521,3 +521,28 @@ every fix has a test that fails on the old code (checked by reverting the source
   a page going back into an item's folder now says it lands as a draft and its item stays as it is (a loose place: not
   listed, not published).
 
+
+**Closed-loop round 3 (2026-12-07)** on round 2's result (83b81f4b): 1 MEDIUM, 3 LOW, all fixed; every fix has a test
+that fails on the old code (checked by reverting the sources; tests tagged `R3.*`: package-ops
+`link-rewrite.round3.test.ts` and `course-committer.test.ts`; web `page-move.test.ts` updated, see M1).
+- **M1** (a move or a copy rewrote text that only looks like a link: a footnote `[^1]: Smith, J. Chemistry (2020).`,
+  `[Note]: remember this`, `[Answer]:` and the next line, `src=` or `[a](b.md)` in a code span or fenced block, `f[a,b](t)`
+  in math) — fixed: the rewrite changes an address only where orz-markdown itself reads one (`readByParser` in
+  `link-rewrite.ts`: each written address swapped for a marker and the parser asked whether it reads the marker there:
+  links, images, raw HTML, CSS `url()`, includes, and reference definitions used or not (`definitionAddresses` in
+  `@alembic/renderer`); an address with a character that can change the parse around it is asked alone and must also be
+  among the addresses read in the text as it is); a label starting with `^` is never rewritten. The private-link check
+  stays broad (it still reads the look-alikes: reading more is safe there). Corpus test: footnotes, `[x]:` prose, code
+  spans, fenced/tilde/indented code, inline and display math stay byte for byte after a move, a copy and another page's
+  retarget; real links beside them still follow; round 2's 18-form corpus still passes. *Changed claim:* `![a](x.png
+  =300x "A")` (a size with a title) is text to orz-markdown, never a picture, so a move leaves it; the web test now uses
+  the forms the parser reads (`=300x`, and `"A"`).
+- **L1** (`decodeEntities` read `&num`/`&lt`/`&dash` without `;` and wrote the decoded query back) — fixed: only
+  references closed by `;`; the query and anchor after the address are copied back exactly as written (found by unit:
+  a plain `?`/`#`, `&num;`, or Markdown's `\#`). Tests: `href="x.md?a=1&num=2"`, `[x](a.md?q=1&lt=2)`, `cats&dash.png`.
+- **L2** (with "an edit returns a completed page to draft" on, a term page read as completed by the one-time rule was not
+  set back to draft by an edit) — fixed: the save writes the rule first (its pages completed, `options.termPagesStatus`)
+  and the edited page goes back to draft, in the same commit; only on a public copy read for sure.
+- **L3** (`termPagesStatus` set without a sure read of the public copy) — fixed, fail closed: a failed read sets nothing
+  (a save lands without the rule; a term operation or a term page's status tries again shortly), and an empty public copy
+  never sets the flag (it can't tell which pages the rule names; the next operation that can does).

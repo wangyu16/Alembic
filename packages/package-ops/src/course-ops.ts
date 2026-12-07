@@ -462,7 +462,9 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
     let status: Record<string, "completed" | "withdrawn"> | null = gone.length ? followFiles(m.status, { deletes: gone }) : null;
     // The one-time rule (closed-loop round 2, L5): pages of items switched on before term pages kept a status are
     // written completed by the first term operation that knows the public copy, which then marks it done.
-    if (ctx.termPublished !== undefined && !termPagesStatusWritten(m)) {
+    // Only on a public copy read for sure and holding term pages (closed-loop round 3): an empty or unread copy can't
+    // tell which pages the rule names, so the flag waits for an operation that can.
+    if (ctx.termPublished?.length && !termPagesStatusWritten(m)) {
       const legacy = legacyOnPages(m, paths, new Set(ctx.termPublished)).filter((p) => !gone.includes(p));
       if (legacy.length) status = setStatuses(status ?? m.status, legacy, "completed");
       next = { ...next, options: { ...(m.options ?? {}), termPagesStatus: true } };
@@ -547,7 +549,7 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       }
       const makeCurrent = op.makeCurrent || !m.currentTerm;
       return done([...terms, { slug, title: op.title, items }],
-        `Started the term ${q(op.title)}${from ? ` from ${q(from.title)}'s items (all switched off)` : ""}${makeCurrent ? "; it is the current term" : "; it is upcoming: not public until you make it current"}`,
+        `Started the term ${q(op.title)}${from ? ` from ${q(from.title)}’s items (all switched off)` : ""}${makeCurrent ? "; it is the current term" : "; it is upcoming: not public until you make it current"}`,
         makeCurrent ? { currentTerm: slug } : {});
     }
     case "setCurrentTerm": {
@@ -1012,7 +1014,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       }
       // A term page's status while the one-time rule still reads (closed-loop round 2, L5): the rule's pages are written
       // completed first, so a page set to draft now stays a draft (the rule never reads it again).
-      const legacy = ctx.termPublished !== undefined && !termPagesStatusWritten(m) && present.some((p) => p.startsWith("current/")) ? legacyOnPages(m, paths, new Set(ctx.termPublished)) : null;
+      const legacy = ctx.termPublished?.length && !termPagesStatusWritten(m) && present.some((p) => p.startsWith("current/")) ? legacyOnPages(m, paths, new Set(ctx.termPublished)) : null;
       const status = setStatuses(legacy?.length ? setStatuses(m.status, legacy, "completed") : m.status, present, op.status);
       next = { ...m, status, ...(legacy ? { options: { ...(m.options ?? {}), termPagesStatus: true as const } } : {}) };
       if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
@@ -1085,7 +1087,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       // The typed value is kept as it is either way (the teacher may copy from it; switching back shows it again).
       next = { ...m, detailSources: { ...(m.detailSources ?? {}), [op.id]: op.source } };
       summary = op.source === "from"
-        ? `The ${d.detail.label.toLowerCase()} now comes from the ${d.docLabel.toLowerCase()}'s “${oneLine(d.heading, 80)}” (from the next Publish)`
+        ? `The ${d.detail.label.toLowerCase()} now comes from the ${d.docLabel.toLowerCase()}’s “${oneLine(d.heading, 80)}” (from the next Publish)`
         : `The ${d.detail.label.toLowerCase()} is typed in Settings again`;
       break;
     }

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { COMMON_TERM_ITEMS } from "@alembic/package-contract";
-import { catalogueRows, linkersInto, looseTermFiles, publishTermSection, semesterHref } from "./semester-view";
+import { catalogueRows, linkersInto, looseTermFiles, outcomePart, privateTermLine, publishTermSection, semesterHref, tidyApostrophes } from "./semester-view";
 import { checkTermUpload, termFileTarget } from "./term-file-store";
 import { panelModel, rowWords } from "./course-panel";
 import type { StudioOutline } from "./studio-outline";
@@ -26,7 +26,7 @@ describe("[TS.20] the catalogue", () => {
     expect(looseTermFiles("fall-2026", items, paths)).toEqual(["current/fall-2026/figs/a.png"]);
   });
   it("its address keeps the term and the outcome", () => {
-    expect(semesterHref("p1", "spring-2026", "Done.", "terms")).toBe("/workspace/p1/s/semester?term=spring-2026&m=Done.#terms");
+    expect(semesterHref("p1", "spring-2026", "Done.", "terms")).toBe("/workspace/p1/s/semester?term=spring-2026&m=Done.&at=terms#terms");
     expect(semesterHref("p1", null)).toBe("/workspace/p1/s/semester");
   });
 });
@@ -114,5 +114,30 @@ describe("[R2.M1] the catalogue marks the drafts in an item that is off too: swi
     const items = [{ id: "past-exams", kind: "past-exams" as const, title: "Past exams", on: false }];
     const status = { "current/fall-2026/past-exams/midterm.md": "completed" as const, "current/fall-2026/past-exams/old.md": "withdrawn" as const };
     expect(catalogueRows("fall-2026", items, paths, status, new Set())[0]!.drafts).toEqual([{ path: "current/fall-2026/past-exams/exam2-key.md", state: "unpublished" }]);
+  });
+});
+
+describe("This semester's outcome line and words (browser check 2026-12-07)", () => {
+  it("[UI-3] an action's outcome is said in the part it was made in: the redirect names the part in the query too", () => {
+    const href = semesterHref("p1", null, "Renamed to “Fall”.", "terms");
+    expect(new URL(href, "https://x").searchParams.get("at")).toBe("terms");
+    expect(href.endsWith("#terms")).toBe(true);
+    // A plain link to a part (no outcome line) carries no `at`.
+    expect(semesterHref("p1", "fall-2026", undefined, "catalogue")).toBe("/workspace/p1/s/semester?term=fall-2026#catalogue");
+    expect(["terms", "own", "files", "catalogue"].map((a) => outcomePart(a))).toEqual(["terms", "own", "files", "catalogue"]);
+    expect([undefined, "", "evil", "TERMS"].map((a) => outcomePart(a))).toEqual(["catalogue", "catalogue", "catalogue", "catalogue"]);
+  });
+
+  it("one kind of apostrophe after a curly-quoted name; other text unchanged", () => {
+    expect(tidyApostrophes("Started the term “Fall 2026” from “Summer 2026”'s items (all switched off)")).toBe("Started the term “Fall 2026” from “Summer 2026”’s items (all switched off)");
+    expect(tidyApostrophes("The syllabus's “Grading” stays")).toBe("The syllabus's “Grading” stays");
+    expect(tidyApostrophes("“A”’s items")).toBe("“A”’s items");
+  });
+
+  it("a term in Private with nothing of it there is worded for that case, never as pages that went", () => {
+    expect(privateTermLine(0, "private/instructor/semesters/fall-2025/")).toBe("no pages or files of it in Private");
+    expect(privateTermLine(0, "x/")).not.toMatch(/no longer/);
+    expect(privateTermLine(1, "private/instructor/semesters/fall-2025/")).toBe("1 file · pages in private/instructor/semesters/fall-2025");
+    expect(privateTermLine(3, "p/")).toBe("3 files · pages in p");
   });
 });

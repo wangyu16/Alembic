@@ -158,3 +158,11 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
     },
   };
 }
+
+/**
+ * The whole-course pages by the names the panel shows (the course's own pages by their header titles, the course type's
+ * by their names), path → name: Publish names its pages with these, so a page is called the same everywhere.
+ */
+export function courseNamesOf(paths: readonly string[], manifest: unknown, pageTitles?: ReadonlyMap<string, string>): Map<string, string> {
+  return new Map(outlineFrom(paths, manifest, undefined, pageTitles).course.map((x) => [x.path, x.label]));
+}

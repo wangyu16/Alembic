@@ -79,13 +79,15 @@ describe("[CM2b.7] links follow the move", () => {
     const from = "current/fall-2026/notes.md";
     const to = "private/instructor/notes.md";
     const text = [
-      "# Notes", "", "![a](../../assets/notes/a.png =300x \"A\")", "![c](<../../assets/shared/my c.png>)", "<img src='../../assets/shared/c%20d.png'>",
+      "# Notes", "", "![a](../../assets/notes/a.png =300x)", "![t](../../assets/notes/a.png \"A\")", "![c](<../../assets/shared/my c.png>)", "<img src='../../assets/shared/c%20d.png'>",
       "[guide](../../study-guide/gases.md#gases)", "[root](/study-guide/gases.md)", "[web](https://example.org/x.png)", "[here](#top)", "",
       "[ref]: ../../assets/notes/a.png", "",
     ].join("\n");
     const moved = new Map([["assets/notes/a.png", "private/instructor/figures/notes/a.png"]]);
     const out = rewriteLinksForMove(text, from, to, moved);
-    expect(out).toContain("![a](figures/notes/a.png =300x \"A\")");
+    // A size and a title as orz-markdown reads them (`=300x "A"` together is text to it, never a picture: round 3 left it).
+    expect(out).toContain("![a](figures/notes/a.png =300x)");
+    expect(out).toContain("![t](figures/notes/a.png \"A\")");
     expect(out).toContain("![c](<../../assets/shared/my c.png>)");
     expect(out).toContain("<img src='../../assets/shared/c%20d.png'>");
     expect(out).toContain("[guide](../../study-guide/gases.md#gases)");
@@ -113,6 +115,7 @@ describe("[CP.16] links to a moved page follow it (owner 2026-12-06)", () => {
       "See [safety](lab-safety.md#goggles) and [again](./lab-safety.md?v=2#top).",
       "Unrelated [x](./other.md) and [y](../README.md) and [web](https://e.org/lab-safety.md).",
       "<a href=\"lab-safety.md\">raw</a>",
+      "", // a definition can't interrupt a paragraph: without the blank line it is text, and a move leaves it (round 3)
       "[ref]: lab-safety.md",
       "[anchor only](#lab-safety)",
     ].join("\n");

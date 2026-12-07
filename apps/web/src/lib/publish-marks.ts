@@ -10,6 +10,7 @@ import type { GitHubClient, RepoCoords } from "@alembic/github-bridge";
 import { forPublish, termFigureCandidates, type WorkingManifestV3 } from "@alembic/package-contract";
 import { mapLimit, privateLinkTargets, termFigures } from "@alembic/package-ops";
 import { directDb } from "./db";
+import { tidyApostrophes } from "./semester-view";
 import { cameOutOfPrivate } from "./page-move";
 
 const linksByBlob = new Map<string, boolean>();
@@ -132,7 +133,7 @@ export async function termChangesSince(packageId: string, since: string | null):
         order by w.finished_at asc
         limit 50`,
       [packageId, since]);
-    return rows.filter((r) => typeof r.summary === "string" && r.summary).map((r) => ({ summary: r.summary!, who: r.who, at: r.at }));
+    return rows.filter((r) => typeof r.summary === "string" && r.summary).map((r) => ({ summary: tidyApostrophes(r.summary!), who: r.who, at: r.at }));
   } catch {
     return [];
   }

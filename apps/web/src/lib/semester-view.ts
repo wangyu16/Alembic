@@ -5,13 +5,40 @@
  */
 import { COMMON_TERM_ITEMS, commonTermItem, isPage, itemPublicPaths, termItemPath, termPageState, termPlace, type StatusMap, type TermItem, type TermPageState } from "@alembic/package-contract";
 
-/** This semester's address: a term (none: the current one), an outcome line, a part of the page. */
+/**
+ * This semester's address: a term (none: the current one), an outcome line, a part of the page. With an outcome line the
+ * part is named in the query too (`at`), so the page says the outcome inside that part, where the person looks (UI-3):
+ * the part after `#` never reaches the server.
+ */
 export function semesterHref(packageId: string, term: string | null, msg?: string, at?: string): string {
   const q = new URLSearchParams();
   if (term) q.set("term", term);
   if (msg) q.set("m", msg);
+  if (msg && at) q.set("at", at);
   const s = q.toString();
   return `/workspace/${packageId}/s/semester${s ? `?${s}` : ""}${at ? `#${at}` : ""}`;
+}
+
+/** The parts of This semester an action comes back to. */
+export type SemesterPart = "catalogue" | "own" | "files" | "terms";
+
+/** The part whose outcome line it is (`?at=`; none or anything else: the catalogue, where most actions are). */
+export function outcomePart(at: string | undefined): SemesterPart {
+  return at === "own" || at === "files" || at === "terms" ? at : "catalogue";
+}
+
+/**
+ * A stored line with one kind of apostrophe: an ASCII one right after a curly-quoted name (“Summer 2026”'s items, in
+ * lines written before 2026-12-07) is said ’, as everywhere else.
+ */
+export function tidyApostrophes(text: string): string {
+  return text.replace(/([”’])'(?=s\b)/g, "$1’");
+}
+
+/** A term in Private, in one line: its files and where its pages are, or that none of it is in Private (now). */
+export function privateTermLine(count: number, pagesFolder: string): string {
+  if (count === 0) return "no pages or files of it in Private";
+  return `${count === 1 ? "1 file" : `${count} files`} · pages in ${pagesFolder.replace(/\/$/, "")}`;
 }
 
 export interface CatalogueRow {

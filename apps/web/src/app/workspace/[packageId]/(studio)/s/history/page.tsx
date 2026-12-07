@@ -94,10 +94,10 @@ async function HistorySectionInner({ params, searchParams }: { params: Promise<{
                     {e.pages.map((p) => (
                       <li key={p.path ?? "settings"} className="inline-flex items-center gap-1">
                         {p.private ? <Lock aria-hidden className="size-3 text-accent" /> : null}
-                        <a className="underline" href={p.path ? historyLink(packageId, p.path) : settingsHref}
+                        <a className="inline-flex min-h-6 items-center underline" href={p.path ? historyLink(packageId, p.path) : settingsHref}
                           title={p.path ? `${p.label}: its History` : "Settings"}>{p.label}</a>
                         {p.private ? <span className="sr-only">(Private)</span> : null}
-                        {p.removed ? <span className="text-muted">(removed)</span> : null}
+                        {p.removed ? <span className="text-muted">{p.movedToPrivate ? "(moved to Private)" : "(removed)"}</span> : null}
                       </li>
                     ))}
                     {e.morePages ? <li className="text-muted">and {e.morePages} more</li> : null}

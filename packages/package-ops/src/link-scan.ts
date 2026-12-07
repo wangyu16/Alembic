@@ -31,7 +31,8 @@ const STYLE = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const CSS_URL = /\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi;
 
 export type WrittenKind = "inline-angle" | "inline" | "attr-dq" | "attr-sq" | "attr" | "ref-angle" | "ref" | "include" | "css-dq" | "css-sq" | "css";
-export interface WrittenLink { raw: string; at: number; kind: WrittenKind }
+/** `label`: a reference definition's label as written (`[label]:`), for the rewrite to skip footnotes (`[^1]:`). */
+export interface WrittenLink { raw: string; at: number; kind: WrittenKind; label?: string }
 
 /** Every address as written in the text, with where it stands (`at`: its first character). */
 export function writtenLinks(text: string): WrittenLink[] {
@@ -46,7 +47,8 @@ export function writtenLinks(text: string): WrittenLink[] {
     const from = g <= 1 ? whole.indexOf("](") + 2 : g <= 4 ? whole.indexOf("=") + 1 : whole.indexOf("]:") + 2;
     const k = whole.indexOf(raw, from);
     if (k < 0) continue;
-    out.push({ raw, at: m.index! + k, kind: kinds[g]! });
+    const label = g >= 5 ? /\[([^\]\n]+)\]:/.exec(whole)?.[1] : undefined;
+    out.push({ raw, at: m.index! + k, kind: kinds[g]!, ...(label !== undefined ? { label } : {}) });
   }
   for (const m of text.matchAll(INCLUDE)) out.push({ raw: m[1]!, at: m.index! + m[0].lastIndexOf(m[1]!), kind: "include" });
   for (const st of text.matchAll(STYLE)) {
@@ -78,9 +80,13 @@ export function writtenAddress(w: Pick<WrittenLink, "raw" | "kind">): string {
 }
 
 const NAMED: Readonly<Record<string, string>> = { amp: "&", sol: "/", period: ".", colon: ":", lt: "<", gt: ">", quot: '"', apos: "'", num: "#", quest: "?", percnt: "%", bsol: "\\", lowbar: "_", hyphen: "-", dash: "-" };
-/** HTML character references in an attribute value (a browser decodes them before it reads the address). */
+/**
+ * HTML character references in an attribute value (a browser decodes them before it reads the address). Only references
+ * closed by ";" (closed-loop round 3): `?a=1&num=2` and `cats&dash.png` are read as written, as markdown-it reads them
+ * and as a browser reads them in an attribute.
+ */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]{2,8}));?/g, (whole, dec?: string, hex?: string, name?: string) => {
+  return s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]{2,8}));/g, (whole, dec?: string, hex?: string, name?: string) => {
     const cp = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
     if (cp !== null) return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
     return NAMED[name!.toLowerCase()] ?? whole;
