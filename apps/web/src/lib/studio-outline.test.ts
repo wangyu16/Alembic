@@ -118,3 +118,14 @@ describe("Publish names the course's pages as the panel does (browser check 2026
     expect([...names]).toEqual(panel.map((i) => [i.path, i.label]));
   });
 });
+
+describe("a private page by its header title (browser re-check 2026-12-07)", () => {
+  it("the breadcrumb and the panel name a page moved into Private by its title, not its file name", () => {
+    const path = "private/instructor/grading-policy-late-work.md";
+    const p = [...paths, path];
+    const before = outlineFrom(p, manifest).private.find((i) => i.path === path);
+    expect(before, "the page is listed under Private").toBeTruthy();
+    const o = outlineFrom(p, manifest, undefined, new Map([[path, "Grading policy, late work, and accommodations"]]));
+    expect(o.private.find((i) => i.path === path)!.label).toBe("Grading policy, late work, and accommodations");
+  });
+});

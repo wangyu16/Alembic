@@ -147,7 +147,7 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
       upcoming: (wsOutline.section.upcoming ?? []).map((t) => ({ slug: t.slug, title: t.title, items: t.items.map((i) => ({ ...termRow(i), termLater: true as const })) })),
     } : null,
     assets,
-    private: o.private.map((x) => item(x.label, x.path)),
+    private: o.private.map((x) => item(pageTitles?.get(x.path) ?? x.label, x.path)),
     ...(harness ? { harness } : {}),
     typeKey,
     courseExpected: o.courseExpected.map(expect),
