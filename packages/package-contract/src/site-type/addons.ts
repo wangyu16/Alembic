@@ -11,7 +11,7 @@ import type { PathClass } from "../profile/types";
 import {
   COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, TERM_ROOT, TERM_STARTERS, termSlug,
 } from "./addon-course-website";
-import { itemPublicPaths, termItemsOf, termPathPublishes, websiteEarlierTerms, websiteTermItems, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type TermEntry, type TermItem, type TermTitleOf } from "./semester";
+import { itemPublicPaths, termArchiveLinked, termItemsOf, termStanding, termPathPublishes, websiteTermItems, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type TermEntry, type TermItem, type TermTitleOf } from "./semester";
 import type { StatusMap } from "./status";
 
 /** An add-on's entry in a manifest: the old id string, or the contract's `{ id, major }`. */
@@ -62,7 +62,7 @@ export interface AddonDef {
    * Its places in the outline while it is on: files listed first among the course's, and its own section (the current
    * term's items that exist, in order, and the earlier terms', course-map-v3 §5).
    */
-  outline(m: AddonManifest, docs: readonly string[], titleOf?: TermTitleOf): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[]; items?: OutlineTermItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineTermItem[] }> } };
+  outline(m: AddonManifest, docs: readonly string[], titleOf?: TermTitleOf): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[]; items?: OutlineTermItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineTermItem[] }>; upcoming?: Array<{ slug: string; title: string; items: OutlineTermItem[] }> } };
   /** Recommended pages offered as one-click starters. */
   readonly starters: readonly AddonStarter[];
   /**
@@ -130,10 +130,14 @@ const courseWebsite: AddonDef = {
     // Item titles from their pages' headers (one title, one home: `titleOf`, read once per version by the caller).
     const current = m.currentTerm ? (m.terms ?? []).find((t) => t.slug === m.currentTerm) : undefined;
     const items = current ? outlineItems(current, docs, m.status, true, titleOf) : [];
-    const earlier = (m.terms ?? []).filter((t) => t.slug !== m.currentTerm).map((t) => ({ slug: t.slug, title: t.title, items: outlineItems(t, docs, m.status, false, titleOf) })).reverse();
+    // Earlier terms (before the current one: the public archive), newest first; terms after it are upcoming, never
+    // public until current (closed-loop round 1, P-M1), listed apart in the order they will come.
+    const others = (stand: string) => (m.terms ?? []).filter((t) => termStanding(m, t.slug) === stand).map((t) => ({ slug: t.slug, title: t.title, items: outlineItems(t, docs, m.status, false, titleOf) }));
+    const earlier = others("earlier").reverse();
+    const upcoming = others("upcoming").filter((t) => t.slug !== m.currentTerm);
     return {
       course: [], // its home page is retired: never listed
-      section: { title: current?.title ?? null, paths: items.map((i) => i.path), items, earlier },
+      section: { title: current?.title ?? null, paths: items.map((i) => i.path), items, earlier, upcoming },
     };
   },
   starters: TERM_STARTERS,
@@ -150,7 +154,7 @@ const courseWebsite: AddonDef = {
       for (const i of items) lines.push(`- [${clean(i.title)}](${target(i.path)})`);
       lines.push("");
     }
-    if (websiteEarlierTerms(m, paths).length) lines.push(`[${clean(TERM_ARCHIVE_TITLE)}](${target(TERM_ARCHIVE_PAGE)})`, "");
+    if (termArchiveLinked(m, paths)) lines.push(`[${clean(TERM_ARCHIVE_TITLE)}](${target(TERM_ARCHIVE_PAGE)})`, "");
     return lines;
   },
 };

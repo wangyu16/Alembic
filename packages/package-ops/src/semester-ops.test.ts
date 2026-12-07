@@ -285,8 +285,10 @@ describe("[TS.17] Publish: items on (current and earlier terms) and their files;
     { slug: "spring-2026", title: "Spring 2026", items: [it_("syllabus", true, "syllabus", "Syllabus"), it_("old-notes", false, "page", "Old notes")] },
     { slug: "fall-2026", title: "Fall 2026", items: [it_("syllabus", true, "syllabus", "Syllabus"), it_("schedule", false, "schedule", "Schedule"), it_("past-exams", true, "past-exams", "Past exams")] },
   ];
+  // Items on have their pages completed (switching on marks them; closed-loop round 1, O-H1).
+  const ON = { "study-guide/gases.md": "completed", "current/fall-2026/syllabus.md": "completed", "current/fall-2026/past-exams.md": "completed", "current/spring-2026/syllabus.md": "completed" };
   const files = (t = terms, extra: Record<string, string> = {}) => ({
-    "alembic.json": pubManifest({ terms: t, currentTerm: "fall-2026" }), "study-guide/gases.md": "# Gases",
+    "alembic.json": pubManifest({ terms: t, currentTerm: "fall-2026", status: ON }), "study-guide/gases.md": "# Gases",
     "current/fall-2026/syllabus.md": "fall syllabus", "current/fall-2026/schedule.md": "DRAFT SCHEDULE", "current/fall-2026/past-exams.md": "past exams",
     "current/fall-2026/files/past-exams/mt1.pdf": PDF, "current/fall-2026/files/schedule/plan.pdf": PDF,
     "current/spring-2026/syllabus.md": "spring syllabus", "current/spring-2026/old-notes.md": "OLD NOTES",
@@ -419,7 +421,8 @@ describe("[TS.19] item titles come from the page header; a stored title is only 
   });
   it("Publish: the public manifest (the website's menu, archive and front page) carries the header title as published, never a stale stored one; an edit shows at the next Publish", async () => {
     const terms = [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", title: "Stale syllabus", on: true }, { id: "notes", kind: "page", title: "Stale notes", on: true }] }];
-    const files = (syl: string) => ({ "alembic.json": pubManifest({ terms, currentTerm: "fall-2026" }), "study-guide/gases.md": "# Gases", "current/fall-2026/syllabus.md": syl, "current/fall-2026/notes.md": "plain, no title" });
+    const status = { "study-guide/gases.md": "completed", "current/fall-2026/syllabus.md": "completed", "current/fall-2026/notes.md": "completed" };
+    const files = (syl: string) => ({ "alembic.json": pubManifest({ terms, currentTerm: "fall-2026", status }), "study-guide/gases.md": "# Gases", "current/fall-2026/syllabus.md": syl, "current/fall-2026/notes.md": "plain, no title" });
     const pub = new FakePublic();
     const st = new FakeStore();
     const input = (k: number) => ({ runId: id(k), packageId: "pkg-1", by: "owner", role: "owner" as const });
@@ -483,22 +486,24 @@ describe("[TS.20] a term moved to Private, and back out", () => {
     const repo = new Repo(base);
     const q = new Queue();
     q.add(qop("m1", "owner", { op: "moveTermToPrivate", term: "spring-2026" }));
-    q.add(qop("a1", "owner", { op: "addTerm", title: "Spring 2026" })); // a new term takes the slug
+    q.add(qop("a1", "owner", { op: "addTerm", title: "Spring 2026" })); // a new term with its name: its folder is made free (round 1, O-L1)
     await drainCourse(P, "w", q, repo);
     expect(q.rows.map((r) => r.status)).toEqual(["done", "done"]);
+    expect(JSON.parse(repo.file("alembic.json")!).terms.map((t: { slug: string }) => t.slug)).toEqual(["fall-2026", "spring-2026-2"]);
     for (const actor of ["co", "stranger"]) q.add(qop(`x-${actor}`, actor, { op: "moveTermOutOfPrivate", place: "spring-2026" }));
-    q.add(qop("b1", "deputy", { op: "moveTermOutOfPrivate", place: "spring-2026" }));
     const chains = repo.chains.length;
     await drainCourse(P, "w", q, repo);
-    expect(q.rows.slice(2).map((r) => r.status)).toEqual(["refused", "refused", "refused"]);
+    expect(q.rows.slice(2).map((r) => r.status)).toEqual(["refused", "refused"]);
     expect(q.rows[2]!.result).toEqual({ reason: "only the owner or deputy changes This semester" });
-    expect((q.rows[4]!.result as { reason: string }).reason).toMatch(/^the term “Spring 2026” uses its place in This semester now/);
     expect(repo.chains.length).toBe(chains);
-    // Files in its place (put there on GitHub), with no term: refused too.
+    // A term using its slug (made on GitHub): refused.
     const m = JSON.parse(repo.file("alembic.json")!);
+    const clash = { ...m, terms: [...m.terms, { slug: "spring-2026", title: "Spring 2026 (GitHub)", items: [] }] };
+    expect((applyCourseOp(JSON.stringify(clash), new Set([...repo.commits.get(repo.headSha)!.keys()]), { op: "moveTermOutOfPrivate", place: "spring-2026" }, uid) as { reason: string }).reason).toMatch(/^the term “Spring 2026 \(GitHub\)” uses its place in This semester now/);
+    // Files in its place (put there on GitHub), with no term: refused too.
     const noTerm = { ...m, terms: m.terms.filter((t: { slug: string }) => t.slug !== "spring-2026") };
     const at = new Set([...repo.commits.get(repo.headSha)!.keys()]);
-    expect(applyCourseOp(JSON.stringify(noTerm), at, { op: "moveTermOutOfPrivate", place: "spring-2026" }, uid).ok).toBe(false);
+    expect((applyCourseOp(JSON.stringify(noTerm), new Set([...at, "current/spring-2026/stray.md"]), { op: "moveTermOutOfPrivate", place: "spring-2026" }, uid) as { reason: string }).reason).toMatch(/^files are in its place in This semester now/);
     // Its folders emptied in Private: nothing to bring back.
     const empty = new Set([...at].filter((p) => !p.startsWith("private/") && !p.startsWith("current/spring-2026/")));
     expect(applyCourseOp(JSON.stringify(noTerm), empty, { op: "moveTermOutOfPrivate", place: "spring-2026" }, uid)).toEqual({ ok: false, reason: "its pages and files are no longer in Private (private/instructor/semesters/spring-2026), so there is nothing to bring back" });
@@ -509,7 +514,7 @@ describe("[TS.20] a term moved to Private, and back out", () => {
     const terms = [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }] }];
     const privateTerms = [{ place: "spring-2026", slug: "spring-2026", title: "Secret Spring", at: 0, pages: "private/instructor/semesters/spring-2026/", files: "private/files/semesters/spring-2026/", items: [{ id: "syllabus", kind: "syllabus", on: true }] }];
     const files = {
-      "alembic.json": pubManifest({ terms, privateTerms, currentTerm: "fall-2026" }), "study-guide/gases.md": "# Gases",
+      "alembic.json": pubManifest({ terms, privateTerms, currentTerm: "fall-2026", status: { "study-guide/gases.md": "completed", "current/fall-2026/syllabus.md": "completed" } }), "study-guide/gases.md": "# Gases",
       "current/fall-2026/syllabus.md": page("Fall syllabus"),
       "private/instructor/semesters/spring-2026/syllabus.md": page("SECRET SYLLABUS"), "private/files/semesters/spring-2026/files/past-exams/mt1.pdf": PDF,
     };
@@ -520,5 +525,224 @@ describe("[TS.20] a term moved to Private, and back out", () => {
     expect(all.some((p) => p.startsWith("private/") || p.includes("spring-2026"))).toBe(false);
     expect(pub.file("alembic.json")).not.toMatch(/Secret Spring|privateTerms|spring-2026|SECRET/);
     expect(pub.file("current/fall-2026/syllabus.md")).toBeDefined();
+  });
+});
+
+/* -------------------------------------------------------------------------- *
+ * Closed-loop round 1 on course map v3 (2026-12-07)
+ * -------------------------------------------------------------------------- */
+
+const syncMove = (id: string, actor: string, from: string, to: string, sha: string): Omit<QueueRow, "attempts"> =>
+  ({ id, packageId: P, kind: "sync", actorId: actor, invokerId: null, payload: { files: [{ path: to, baseVersion: null, text: null, movedFrom: from, baseBlob: sha }] } });
+const shaOf = (p: string) => `blob-${p.length}`.padEnd(40, "0");
+
+describe("[R1.P-M2] a term item's page moved into Private switches its item off in the same commit; back out it stays off", () => {
+  const files = () => ({
+    "alembic.json": manifest({ terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }, { id: "notes", kind: "page", on: true }] }], currentTerm: "fall-2026",
+      status: { "current/fall-2026/syllabus.md": "completed", "current/fall-2026/notes.md": "completed" } }),
+    "current/fall-2026/syllabus.md": page("Syllabus"), "current/fall-2026/notes.md": page("Notes"), "current/fall-2026/files/notes/key.pdf": "PDF",
+  });
+  it("into Private: the item is off (its files leave at the next Publish), its status gone; moved back where it was: still off, a draft", async () => {
+    const repo = new Repo(files());
+    const q = new Queue();
+    q.add(syncMove("mv1", "owner", "current/fall-2026/notes.md", "private/instructor/notes.md", shaOf("current/fall-2026/notes.md")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.rows[0]!.status).toBe("done");
+    let m = JSON.parse(repo.file("alembic.json")!);
+    expect(m.terms[0].items).toEqual([{ id: "syllabus", kind: "syllabus", on: true }, { id: "notes", kind: "page", on: false }]);
+    expect(m.status).toEqual({ "current/fall-2026/syllabus.md": "completed" });
+    // Its uploaded file is no longer a candidate (the item is off): it leaves the public copy at the next Publish.
+    const plan = publishPlan({ manifest: m, working: new Map([...repo.commits.get(repo.headSha)!.keys()].map((p) => [p, `b-${p}`])), published: new Map([["current/fall-2026/files/notes/key.pdf", { unit: "course", sourceBlob: "b-current/fall-2026/files/notes/key.pdf" }]]) });
+    expect(plan.find((x) => x.path === "current/fall-2026/files/notes/key.pdf")).toMatchObject({ fate: "leaves" });
+    // Back "where it was": the item stays off and the page is a draft (nothing becomes public without the owner switching it on).
+    q.add(syncMove("mv2", "owner", "private/instructor/notes.md", "current/fall-2026/notes.md", shaOf("private/instructor/notes.md")));
+    await drainCourse(P, "w", q, repo);
+    expect(q.rows[1]!.status).toBe("done");
+    m = JSON.parse(repo.file("alembic.json")!);
+    expect(m.terms[0].items.find((i: { id: string }) => i.id === "notes").on).toBe(false);
+    expect(m.status["current/fall-2026/notes.md"]).toBeUndefined();
+  });
+});
+
+describe("[R1.O-H1] switching an item on marks its pages completed; a draft inside an on item never goes out as it is now", () => {
+  it("setTermItem on / addTermItem write completed statuses for the item's pages", () => {
+    const text = manifest({ terms: [FALL], currentTerm: "fall-2026" });
+    const r = applyCourseOp(text, new Set([...FILES, "current/fall-2026/lab-safety/extra.md"]), { op: "setTermItem", term: "fall-2026", id: "lab-safety", on: true }, uid);
+    expect(r.ok && r.manifest.status).toEqual({ "current/fall-2026/lab-safety.md": "completed", "current/fall-2026/lab-safety/extra.md": "completed" });
+    const a = applyCourseOp(text, new Set(FILES), { op: "addTermItem", term: "fall-2026", title: "Field trip" }, uid);
+    expect(a.ok && a.manifest.status).toEqual({ "current/fall-2026/field-trip.md": "completed" });
+  });
+  it("Publish of an older term: exam2-key.md (a draft never published, in Past exams which is on) stays out; a published page set back to draft keeps its last published version", async () => {
+    const terms = [{ slug: "fall-2026", title: "Fall 2026" }];
+    const status = (st: Record<string, string>) => pubManifest({ terms, currentTerm: "fall-2026", status: { "study-guide/gases.md": "completed", ...st } });
+    const files = (st: Record<string, string>, syl: string) => ({
+      "alembic.json": status(st), "study-guide/gases.md": "# Gases",
+      "current/fall-2026/past-exams/midterm.md": "MIDTERM", "current/fall-2026/past-exams/exam2-key.md": "ANSWER KEY DRAFT", "current/fall-2026/syllabus.md": syl,
+    });
+    const pub = new FakePublic();
+    const st = new FakeStore();
+    const input = (k: number) => ({ runId: id(k), packageId: "pkg-1", by: "owner", role: "owner" as const });
+    const both = { "current/fall-2026/past-exams/midterm.md": "completed", "current/fall-2026/syllabus.md": "completed" };
+    expect((await runPublish(input(1), working(files(both, "SYLLABUS v1")), pub, st)).status).toBe("committed");
+    expect(pub.file("current/fall-2026/past-exams/midterm.md")).toBe("MIDTERM");
+    expect(pub.file("current/fall-2026/past-exams/exam2-key.md")).toBeUndefined();
+    expect(pub.file("current/fall-2026/syllabus.md")).toBe("SYLLABUS v1");
+    // The syllabus set back to draft and edited: the website keeps v1 until it is marked completed.
+    const out = await runPublish(input(2), working(files({ "current/fall-2026/past-exams/midterm.md": "completed" }, "SYLLABUS v2 DRAFT")), pub, st);
+    expect(out.status).toBe("committed");
+    expect(pub.file("current/fall-2026/syllabus.md")).toBe("SYLLABUS v1");
+    expect(pub.file("current/fall-2026/past-exams/exam2-key.md")).toBeUndefined();
+    expect([...pub.commits.flatMap((c) => [...c.files.values()])].some((t) => t.includes("ANSWER KEY") || t.includes("v2 DRAFT"))).toBe(false);
+  });
+});
+
+describe("[R1.P-M1] Publish never publishes an upcoming term (after the current one), even with items on and completed", () => {
+  it("its pages and its name stay out of the public copy", async () => {
+    const terms = [
+      { slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }] },
+      { slug: "spring-2027", title: "Spring 2027 PLANNING", items: [{ id: "syllabus", kind: "syllabus", on: true }] },
+    ];
+    const files = {
+      "alembic.json": pubManifest({ terms, currentTerm: "fall-2026", status: { "study-guide/gases.md": "completed", "current/fall-2026/syllabus.md": "completed", "current/spring-2027/syllabus.md": "completed" } }),
+      "study-guide/gases.md": "# Gases", "current/fall-2026/syllabus.md": page("Fall"), "current/spring-2027/syllabus.md": page("NEXT TERM PLAN"), "current/spring-2027/files/syllabus/x.pdf": PDF,
+    };
+    const pub = new FakePublic();
+    expect((await runPublish({ runId: id(5), packageId: "pkg-1", by: "owner", role: "owner" }, working(files), pub, new FakeStore())).status).toBe("committed");
+    const all = pub.commits.flatMap((c) => [...c.files.keys()]);
+    expect(all.some((p) => p.includes("spring-2027"))).toBe(false);
+    expect(pub.file("alembic.json")).not.toMatch(/spring-2027|PLANNING/);
+  });
+});
+
+describe("[R1.P-L3] the assistant's hand-in can't mark a term page", () => {
+  it("setStatus on a path in This semester is refused (completed or draft); elsewhere it is still proposed", () => {
+    for (const status of ["completed", "draft"]) {
+      expect(parseHandIn({ changesetId: "round1-p-l3", courseOps: [{ op: "setStatus", paths: ["study-guide/gases.md", "current/fall-2026/past-exams/exam2-key.md"], status }] }, "owner"))
+        .toEqual({ ok: false, reason: "courseOps[0]: This semester's pages are marked by the owner or deputy on its page" });
+    }
+    expect(parseHandIn({ changesetId: "round1-p-l3b", courseOps: [{ op: "setStatus", paths: ["study-guide/gases.md"], status: "completed" }] }, "owner").ok).toBe(true);
+  });
+});
+
+describe("[R1.P-L2] a term record edited to name other private folders never comes back", () => {
+  it("refused, nothing written: a record whose pages folder is every private page", () => {
+    const rec = { place: "spring-2026", slug: "spring-2026", title: "Spring", at: 0, pages: "private/instructor/", files: "private/files/semesters/spring-2026/", items: [] };
+    const paths = new Set(["alembic.json", "private/instructor/answer-key.md", "private/instructor/exam.md"]);
+    const r = applyCourseOp(manifest({ terms: [FALL], currentTerm: "fall-2026", privateTerms: [rec] }), paths, { op: "moveTermOutOfPrivate", place: "spring-2026" }, uid,
+      { termBlobs: [...paths].filter((p) => p !== "alembic.json").map((p) => ({ path: p, blobSha: "b" })), pages: [{ path: "private/instructor/answer-key.md", content: "KEY" }, { path: "private/instructor/exam.md", content: "EXAM" }] });
+    expect(r.ok).toBe(false);
+    expect((r as { reason: string }).reason).toMatch(/^its record names other places in Private/);
+  });
+});
+
+describe("[R1] forget a term in Private whose folders are gone (owner or deputy)", () => {
+  const rec = { place: "spring-2026", slug: "spring-2026", title: "Spring 2026", at: 0, pages: "private/instructor/semesters/spring-2026/", files: "private/files/semesters/spring-2026/", items: [] };
+  it("forgotten only when nothing is left; never by the hand-in", () => {
+    const text = manifest({ terms: [FALL], currentTerm: "fall-2026", privateTerms: [rec] });
+    expect((applyCourseOp(text, new Set([...FILES, "private/instructor/semesters/spring-2026/a.md"]), { op: "forgetPrivateTerm", place: "spring-2026" }, uid) as { reason: string }).reason).toMatch(/still in Private/);
+    const r = applyCourseOp(text, new Set(FILES), { op: "forgetPrivateTerm", place: "spring-2026" }, uid);
+    expect(r.ok && r.manifest.privateTerms).toBeUndefined();
+    expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json"]);
+    expect(parseHandIn({ changesetId: "round1-forget", courseOps: [{ op: "forgetPrivateTerm", place: "spring-2026" }] }, "owner").ok).toBe(false);
+  });
+});
+
+describe("[R1.O-M2] a term started from another: copies' links work from the new folder", () => {
+  it("links to copied pages point at the copies; links to files not copied point back at the earlier term's files", () => {
+    const text = manifest({ terms: [FALL], currentTerm: "fall-2026" });
+    const syl = `${page("Syllabus")}See [schedule](lab-safety.md#week1), [exam](files/past-exams/mt1.pdf), ![fig](figs/a.png) and [gases](../../study-guide/gases.md).\n`;
+    const r = applyCourseOp(text, new Set(FILES), { op: "addTerm", title: "Spring 2027", copyFrom: "fall-2026" }, uid,
+      { termFiles: [{ path: "current/fall-2026/syllabus.md", content: syl }, { path: "current/fall-2026/lab-safety.md", content: page("Lab") }] });
+    expect(r.ok).toBe(true);
+    const copy = (r.ok ? r.writes.find((w) => w.path === "current/spring-2027/syllabus.md") : undefined) as { content: string };
+    expect(copy.content).toContain("[schedule](lab-safety.md#week1)");
+    expect(copy.content).toContain("[exam](../fall-2026/files/past-exams/mt1.pdf)");
+    expect(copy.content).toContain("![fig](../fall-2026/figs/a.png)");
+    expect(copy.content).toContain("[gases](../../study-guide/gases.md)");
+  });
+  it("the committer reads only the copied item pages (no cut before the filter): a big term's later items are copied too", async () => {
+    const many: Record<string, string> = {};
+    for (let k = 0; k < 400; k++) many[`current/fall-2026/aa-file-${String(k).padStart(3, "0")}.png`] = "png";
+    const repo = new Repo({ "alembic.json": manifest({ terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "zz-last", kind: "page", on: true }] }], currentTerm: "fall-2026" }), ...many, "current/fall-2026/zz-last.md": page("Last") });
+    const q = new Queue();
+    q.add(qop("c1", "owner", { op: "addTerm", title: "Spring 2027", copyFrom: "fall-2026" }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.rows[0]!.status).toBe("done");
+    expect(repo.file("current/spring-2027/zz-last.md")).toContain("title: Last");
+  });
+});
+
+describe("[R1.O-M3] a whole term's move rewrites other pages' links in the same commit", () => {
+  const SP = { slug: "spring-2026", title: "Spring 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }] };
+  const files = () => ({
+    "alembic.json": manifest({ terms: [SP, FALL], currentTerm: "fall-2026" }),
+    "current/spring-2026/syllabus.md": page("Old syllabus"), "current/fall-2026/syllabus.md": `${page("Fall")}[last year](../spring-2026/syllabus.md)\n`,
+    "private/instructor/plan.md": `${page("Plan")}[old](../../current/spring-2026/syllabus.md)\n`,
+  });
+  it("into Private: a private page's link follows; a public page's link is never rewritten (named instead); back out: every page's links follow", async () => {
+    const repo = new Repo(files());
+    const q = new Queue();
+    q.add(qop("m1", "owner", { op: "moveTermToPrivate", term: "spring-2026", followers: ["private/instructor/plan.md", "current/fall-2026/syllabus.md"] }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.rows[0]!.status).toBe("done");
+    expect(repo.file("private/instructor/plan.md")).toContain("[old](semesters/spring-2026/syllabus.md)");
+    expect(repo.file("current/fall-2026/syllabus.md")).toContain("[last year](../spring-2026/syllabus.md)"); // public: never pointed into Private
+    expect((q.rows[0]!.result as { summary: string }).summary).toMatch(/links in 1 other page follow it/);
+    q.add(qop("m2", "owner", { op: "moveTermOutOfPrivate", place: "spring-2026", followers: ["private/instructor/plan.md"] }));
+    await drainCourse(P, "w", q, repo);
+    expect(q.rows[1]!.status).toBe("done");
+    expect(repo.file("private/instructor/plan.md")).toContain("[old](../../current/spring-2026/syllabus.md)");
+    expect(repo.file("current/fall-2026/syllabus.md")).toContain("[last year](../spring-2026/syllabus.md)");
+  });
+  it("followers are pages only, bounded", () => {
+    expect(parseCourseOp({ op: "moveTermToPrivate", term: "spring-2026", followers: ["a.png"] })).toBeNull();
+    expect(parseCourseOp({ op: "moveTermToPrivate", term: "spring-2026", followers: ["../x.md"] })).toBeNull();
+    expect(parseCourseOp({ op: "moveTermToPrivate", term: "spring-2026", followers: Array.from({ length: 501 }, (_, k) => `p${k}.md`) })).toBeNull();
+  });
+});
+
+describe("[R1.O-L2] size bounds: never silently dropped, never 'not a valid course'", () => {
+  it("an older term with more than 60 pages: the first 60 are its items, the line says the rest stay unlisted; they never publish", () => {
+    const paths = new Set(["alembic.json", ...Array.from({ length: 65 }, (_, k) => `current/fall-2026/p${String(k).padStart(2, "0")}.md`)]);
+    const text = manifest({ terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" });
+    const r = applyCourseOp(text, paths, { op: "renameTerm", term: "fall-2026", title: "Fall 2026 (MWF)" }, uid);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.manifest.terms![0]!.items!.length).toBe(60);
+    expect(r.ok && r.summary).toMatch(/has 5 more pages or folders than a term lists \(60\); they stay in the course, not listed and not published: p60, p61, p62, p63, p64/);
+  });
+  it("201 pages in pages/: moving one is not refused as an invalid course; the list keeps 200 and says so", () => {
+    const pages = Array.from({ length: 201 }, (_, k) => `pages/p${String(k).padStart(3, "0")}.md`);
+    const text = manifest({ pages: pages.slice(0, 200) });
+    const r = applyCourseOp(text, new Set(["alembic.json", ...pages]), { op: "moveCoursePage", path: "pages/p001.md", before: "pages/p000.md" }, uid, { pages: [] });
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.manifest.pages!.length).toBe(200);
+    expect(r.ok && r.summary).toMatch(/201 pages of its own, more than the 200 its list keeps in order/);
+  });
+});
+
+describe("[R1.O-L3] a rename also renames the page's first heading when it says the old title", () => {
+  it("term item and course page; a heading that says something else is left alone", () => {
+    const lab = "current/fall-2026/lab-safety.md";
+    const text = `{{nyml\nkind: document\nformat: 1\ntitle: Lab safety\nuid: doc_a\n}}\n\n# Lab safety {{attrs[#blk-abc]}}\n\nBody.\n`;
+    const r = applyCourseOp(manifest({ terms: [FALL], currentTerm: "fall-2026" }), new Set(FILES), { op: "renameTermItem", term: "fall-2026", id: "lab-safety", title: "Safety first" }, uid, { pages: [{ path: lab, content: text }] });
+    const after = (r.ok ? r.writes.find((w) => w.path === lab) : undefined) as { content: string };
+    expect(after.content).toContain("title: Safety first\n");
+    expect(after.content).toContain("\n# Safety first {{attrs[#blk-abc]}}\n\nBody.\n");
+    const other = text.replace("# Lab safety", "# Welcome");
+    const r2 = applyCourseOp(manifest({ terms: [FALL], currentTerm: "fall-2026" }), new Set(FILES), { op: "renameTermItem", term: "fall-2026", id: "lab-safety", title: "Safety first" }, uid, { pages: [{ path: lab, content: other }] });
+    expect(((r2.ok ? r2.writes.find((w) => w.path === lab) : undefined) as { content: string }).content).toContain("\n# Welcome {{attrs[#blk-abc]}}\n");
+  });
+});
+
+describe("[R1.O-L1] a new term's folder is made free, never refused for its slug", () => {
+  it("a title whose slug a term or a term in Private uses gets -2; accents fold; a CJK title gets a slug", () => {
+    const rec = { place: "spring-2027", slug: "spring-2027", title: "Spring 2027", at: 0, pages: "private/instructor/semesters/spring-2027/", files: "private/files/semesters/spring-2027/", items: [] };
+    const text = manifest({ terms: [FALL], currentTerm: "fall-2026", privateTerms: [rec] });
+    const slug = (t: string, m = text) => { const r = applyCourseOp(m, new Set(FILES), { op: "addTerm", title: t }, uid); return r.ok ? r.manifest.terms!.at(-1)!.slug : (r as { reason: string }).reason; };
+    expect(slug("Spring  2027!")).toBe("spring-2027-2");
+    expect(slug("Été 2027")).toBe("ete-2027");
+    expect(slug("秋学期")).toBe("term");
+    expect(slug(`${"x".repeat(59)} y`)).toBe("x".repeat(59));
+    expect(slug("Fall 2026")).toMatch(/already a term called/);
   });
 });

@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, CHAPTER_OPS, TERM_ITEM_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -873,7 +873,10 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
   // A course page's place in the list follows it too (owner 2026-12-06): moved out of Private into pages/, it joins
   // the list's end, so it is listed (by its own title) at once; moved into Private or deleted, it leaves the list.
   const pages = followCoursePages(manifest.pages, { moves, deletes });
-  if (!next && !pages) return null;
+  // A term item's page moved into Private switches its item off in the same commit (closed-loop round 1, P-M2): its files
+  // leave the public copy at the next Publish; a page moved out of Private onto an item's page lands off too.
+  const terms = followTermItems(manifest.terms as TermEntry[] | undefined, moves);
+  if (!next && !pages && !terms) return null;
   const out: Record<string, unknown> = { ...manifest };
   if (next) {
     out.status = next;
@@ -883,6 +886,7 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
     out.pages = pages;
     if (!pages.length) delete out.pages;
   }
+  if (terms) out.terms = terms;
   if (!WorkingManifestV3Schema.safeParse(out).success) return null;
   return { path: "alembic.json", content: `${JSON.stringify(out, null, 2)}\n` };
 }
@@ -981,15 +985,16 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         ctx.citation = cff ? await repo.readFile(head, cff) : null;
       }
       // A new term from the last term's pages: their text files (figures stay where they are, still linked).
+      // Only the pages a copy takes (each item's page, `<id>.md`; closed-loop round 1, O-M2), read through mapLimit; never
+      // the uploaded files, never a cut before the filter.
       if (op.op === "addTerm" && op.copyFrom) {
-        const from = `current/${op.copyFrom}/`;
-        const inTerm = paths.filter((p) => p.startsWith(from) && fileKind(p) !== null).slice(0, 300);
-        const tree = repo.treeAt ? await repo.treeAt(head) : null;
-        ctx.termFiles = (await Promise.all(inTerm.map(async (p) => {
-          if (fileKind(p) === "text") return { path: p, content: (await repo.readFile(head, p)) ?? "" };
-          const t = tree?.get(p);
-          return t ? { path: p, blobSha: t.sha } : null; // a figure: its blob, reused as it is
-        }))).filter((f): f is { path: string; content: string } | { path: string; blobSha: string } => f !== null && (!("content" in f) || f.content !== ""));
+        let m: Parameters<typeof termsWithItems>[0] = {};
+        try { m = JSON.parse(manifestText ?? "{}") as typeof m; } catch { m = {}; }
+        const has = new Set(paths);
+        const term = termsWithItems(m, paths).find((t) => t.slug === op.copyFrom);
+        const pages = (term?.items ?? []).map((i) => termItemPath(term!.slug, i.id)).filter((p) => has.has(p));
+        ctx.termFiles = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: (await repo.readFile(head, p)) ?? "" })))
+          .filter((f) => f.content !== "");
       }
       // A theme for one kind of page: every page of that kind as it is at this head (bounded; past ~50 reads the
       // worker reads the commit whole, adaptive-reads). applyCourseOp changes only their headers.
@@ -1009,7 +1014,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         // texts (their links are written for their new places). Bounded: a term this big is refused, never half-moved.
         let folders: string[] = [];
         if (op.op === "moveTermToPrivate") folders = [`current/${op.term}/`];
-        if (op.op === "moveTermOutOfPrivate") {
+        if (op.op === "moveTermOutOfPrivate" || op.op === "forgetPrivateTerm") {
           let rec: ReturnType<typeof privateTermsOf>[number] | undefined;
           try { rec = privateTermsOf((JSON.parse(manifestText ?? "{}") as { privateTerms?: unknown }).privateTerms).find((r) => r.place === op.place); } catch { rec = undefined; }
           if (rec) folders = [rec.pages, rec.files];
@@ -1021,6 +1026,13 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
           if (ctx.termBlobs.length > MAX_TERM_MOVE) return { status: "refused", reason: `that term has more than ${MAX_TERM_MOVE} files; move some of them first` };
           const pages = ctx.termBlobs.filter((f) => /\.md$/i.test(f.path)).map((f) => f.path);
           ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
+            .filter((f): f is { path: string; content: string } => f.content !== null);
+        }
+        // Other pages that link into the moving term (O-M3): named by the caller, read here at the head (bounded by parse).
+        if ((op.op === "moveTermToPrivate" || op.op === "moveTermOutOfPrivate") && op.followers?.length) {
+          const has = new Set(paths);
+          const named = op.followers.filter((p) => has.has(p));
+          ctx.followers = (await mapLimit(named, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
             .filter((f): f is { path: string; content: string } => f.content !== null);
         }
         // An item's title lives in its page's header (owner 2026-12-07): the operations that name an item read it.

@@ -14,13 +14,14 @@ import type { ContentProfile, MediaKind, PathClass, UnitPart } from "../profile/
 import { type SiteType } from "./schema";
 import { addonPathClass, ADDONS } from "./addons";
 import { ALEMBIC_FOLDERS, inCoursePagesPlace } from "./course-pages";
+import { breakBraces } from "./title-text";
 
 /** The figure kinds Alembic accepts (contract §8: Alembic's list, not the type package's). */
 const MEDIA: Readonly<Record<string, MediaKind>> = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
 
 
 /** One line, safe inside a document header and a heading (as the hand-written profile did). */
-const oneLine = (t: string, fallback: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || fallback;
+const oneLine = (t: string, fallback: string) => breakBraces(t.replace(/[\r\n]+/g, " ")).trim().slice(0, 200) || fallback;
 
 /** Fill a starter's `{{title}}` and `{{uid}}` (contract §5 `starter`). */
 export function fillStarter(text: string, title: string, uid: string, fallback = "Untitled chapter"): string {

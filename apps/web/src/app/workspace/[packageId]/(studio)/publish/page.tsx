@@ -18,6 +18,7 @@ import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
 import { coursePageTitles } from "@/lib/course-page-titles";
 import { cameOutSince, changedSinceBy, pagesLinkingPrivate, termChangesSince, type ChangedBy } from "@/lib/publish-marks";
+import { publishTermSection } from "@/lib/semester-view";
 import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "@/lib/derived-details-view";
 import { setDetailSourceAction } from "../course/actions";
 
@@ -130,6 +131,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
     if (!item) return `${where}: ${path.split("/").pop()!}`;
     return at.how === "page" ? `${where} · ${item.title}` : `${where} · ${item.title}: ${path.split("/").pop()!}`;
   };
+  // This semester in the dialog (closed-loop round 1): the items that are on with their pages, a draft inside an on item marked.
+  const termSection = publishTermSection(termNames, blobs.keys(), new Map(plan.map((x) => [x.path, x])));
   const partLabel = (path: string) => courseNames.get(path) ?? termLabel(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
   type Row = { path: string; label: string; status: FileStatus; fate: Fate; listed: boolean; fresh?: boolean };
   const byChapter = new Map<string, Row[]>();
@@ -410,13 +413,38 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
                   <p className="mt-1 text-xs text-muted">Earlier published versions stay in your course’s public history on GitHub.</p>
                 </section>
               ) : null}
+              {termSection.length ? (
+                <section className="mt-3" data-testid="publish-term-section">
+                  <h3 className="font-medium">This semester on the website</h3>
+                  <ul className="mt-1 flex max-h-72 flex-col gap-1.5 overflow-y-auto">
+                    {termSection.map((t) => (
+                      <li key={t.slug} data-testid="publish-term" data-term={t.slug} data-standing={t.standing}>
+                        <span className="font-medium">{t.standing === "current" ? `This semester (${t.title})` : t.standing === "earlier" ? `${t.title} (earlier semester)` : `${t.title} (upcoming: not public until it is current)`}</span>
+                        <ul className="ml-4 list-disc">
+                          {t.items.map((i) => (
+                            <li key={i.id}>{i.title}{i.files ? <span className="text-muted"> · {i.files === 1 ? "1 file" : `${i.files} files`}</span> : null}
+                              {i.pages.some((p) => p.how !== "out" && p.how !== "stays") ? (
+                                <ul className="ml-4 text-xs text-muted">
+                                  {i.pages.filter((p) => p.how !== "out" && p.how !== "stays").map((p) => (
+                                    <li key={p.path} data-testid="publish-term-draft" data-how={p.how}>{p.path.slice(`current/${t.slug}/`.length)}: {p.how === "kept" ? "draft, the website keeps its last published version" : p.how === "held" ? "held back in this Publish" : p.how === "links-private" ? "links into Private, not published as it is" : t.standing === "upcoming" ? "not public yet" : "draft, not published until marked completed"}</li>
+                                  ))}
+                                </ul>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
               {termChanges.length ? (
                 <section className="mt-3" data-testid="publish-term-changes">
                   <h3 className="font-medium">This semester: changed since the last Publish</h3>
                   <ul className="mt-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
                     {termChanges.map((c, k) => <li key={k}>{c.summary}{c.who ? <span className="text-muted"> — {c.who}</span> : null}</li>)}
                   </ul>
-                  <p className="mt-1 text-xs text-muted">Semester items have no draft: what is switched on is published, as it is now.</p>
+                  <p className="mt-1 text-xs text-muted">An item switched on goes out with its completed pages; a page that is a draft inside it keeps its last published version (or stays out) until it is marked completed.</p>
                 </section>
               ) : null}
               {detailNotes.length ? (

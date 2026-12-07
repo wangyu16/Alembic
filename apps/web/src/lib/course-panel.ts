@@ -27,6 +27,8 @@ export interface PanelRow {
   own?: boolean;
   /** A term item (This semester): on = public at the next Publish; off = muted, not published (no draft/completed). */
   termOn?: boolean;
+  /** An upcoming term's item (round 1, P-M1): on, public only once its term is current. */
+  termLater?: true;
   /** To start it when missing: a unit part's id, or a course-wide document's id. */
   part?: string;
   doc?: string;
@@ -44,7 +46,7 @@ export interface PanelModel {
    * This semester, only while the course website is on (null: off): the current term's items that exist, and the
    * earlier terms (a public archive, folded: course-map-v3 §5).
    */
-  semester: { title: string | null; rows: PanelRow[]; earlier: Array<{ slug: string; title: string; rows: PanelRow[] }> } | null;
+  semester: { title: string | null; rows: PanelRow[]; earlier: Array<{ slug: string; title: string; rows: PanelRow[] }>; upcoming: Array<{ slug: string; title: string; rows: PanelRow[] }> } | null;
   media: number;
   private: { pages: number; exams: number; files: number };
   /** Completed must-have pages ÷ all must-have pages (§2: the course home's completion). */
@@ -56,7 +58,7 @@ const markOf = (state: PageState | undefined): PanelMark => (state === "complete
 const rowOf = (i: OutlineItem, extra = false): PanelRow => ({
   label: i.label, path: i.path, mark: markOf(i.state),
   ...(i.planning ? { planning: true } : {}), ...(i.private ? { private: true } : {}), ...(extra || i.extra ? { extra: true } : {}),
-  ...(i.own ? { own: true } : {}), ...(i.termOn !== undefined ? { termOn: i.termOn } : {}),
+  ...(i.own ? { own: true } : {}), ...(i.termOn !== undefined ? { termOn: i.termOn } : {}), ...(i.termLater ? { termLater: true as const } : {}),
 });
 
 /**
@@ -107,6 +109,7 @@ export function panelModel(o: StudioOutline): PanelModel {
     semester: o.semester ? {
       title: o.semester.title, rows: o.semester.items.map((i) => rowOf(i)),
       earlier: (o.semester.earlier ?? []).map((t) => ({ slug: t.slug, title: t.title, rows: t.items.map((i) => rowOf(i)) })),
+      upcoming: (o.semester.upcoming ?? []).map((t) => ({ slug: t.slug, title: t.title, rows: t.items.map((i) => rowOf(i)) })),
     } : null,
     media: o.assets,
     private: counts,
@@ -123,12 +126,13 @@ export function markWords(mark: PanelMark): string {
 export const NOT_LISTED_WORDS = "public, not listed";
 
 /** A row's full description for a screen reader or a tooltip: "Slides, draft", "Course map, draft, public, not listed". */
-export function rowWords(r: Pick<PanelRow, "label" | "mark" | "planning" | "private" | "extra" | "termOn">): string {
-  // A term item has no draft/completed: it is on (public) or off (not published).
-  if (r.termOn !== undefined) return [r.label, r.termOn ? TERM_ON_WORDS : TERM_OFF_WORDS].join(", ");
+export function rowWords(r: Pick<PanelRow, "label" | "mark" | "planning" | "private" | "extra" | "termOn" | "termLater">): string {
+  // A term item is on (public) or off (not published); an upcoming term's item that is on is public only once current.
+  if (r.termOn !== undefined) return [r.label, r.termOn ? (r.termLater ? TERM_LATER_WORDS : TERM_ON_WORDS) : TERM_OFF_WORDS].join(", ");
   return [r.label, markWords(r.mark), r.planning ? NOT_LISTED_WORDS : null, r.extra ? "extra" : null, r.private ? "private" : null].filter(Boolean).join(", ");
 }
 
 /** A term item's two states in words (course-map-v3 §5: on means published at the next Publish). */
 export const TERM_ON_WORDS = "on: public";
 export const TERM_OFF_WORDS = "off: not published";
+export const TERM_LATER_WORDS = "on: public once its term is current";

@@ -6,18 +6,19 @@
  */
 import type { PackageSpace } from "../../spaces";
 import type { ContentProfile, PathClass, UnitPart } from "../types";
+import { breakBraces } from "../../site-type/title-text";
 
 /** The Coursewerk content definitions this mirror follows (format-contracts/deliverables.md; v3 interim rules on top). */
 export const COURSEWERK_CONTENT_VERSION = "0.11.0+alembic-v3-interim";
 
 /** One line, safe inside the document header and a heading. */
-const oneLine = (t: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || "Untitled chapter";
+const oneLine = (t: string) => breakBraces(t.replace(/[\r\n]+/g, " ")).trim().slice(0, 200) || "Untitled chapter";
 
 const header = (title: string, uid: string) => `{{nyml\nkind: document\nformat: 1\ntitle: ${title}\nuid: ${uid}\n}}\n`;
 
 /** A chapter's study guide as it starts. */
 export function firstStudyGuide(chapterTitle: string, uid: string): string {
-  const title = chapterTitle.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ");
+  const title = breakBraces(chapterTitle.replace(/[\r\n]+/g, " "));
   return `${header(title, uid)}\n# ${title}\n\nStart writing here.\n`;
 }
 

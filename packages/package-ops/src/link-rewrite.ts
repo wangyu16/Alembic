@@ -4,6 +4,7 @@
  * detection only (the same addresses `relativeLinks` reads); never a reading of what a page says. Used by a page's move
  * in or out of Private (the web's plan) and by a whole term's move in or out of Private (course-ops).
  */
+import { decodeEntities, writtenLinks } from "./link-scan";
 
 /** A relative address from the folder `fromDir` ("" = the course's root) to `target`. */
 export function relativeHref(fromDir: string, target: string): string {
@@ -13,10 +14,6 @@ export function relativeHref(fromDir: string, target: string): string {
   while (k < a.length && k < b.length - 1 && a[k] === b[k]) k++;
   return [...a.slice(k).map(() => ".."), ...b.slice(k)].join("/");
 }
-
-// The same addresses `relativeLinks` reads: inline links and images (also <with spaces>), src/href attributes, and
-// reference definitions.
-const LINK = /\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+=\d*x\d*)?(?:\s+"[^"]*")?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
 
 /**
  * The page's text with every relative address written for its new place (`to`), and those of moved files (`moved`:
@@ -39,14 +36,17 @@ export function retargetLinks(text: string, pagePath: string, moved: ReadonlyMap
 function rewriteLinks(text: string, from: string, to: string, moved: ReadonlyMap<string, string>, onlyMoved: boolean): string {
   const fromDir = from.split("/").slice(0, -1);
   const toDir = to.split("/").slice(0, -1).join("/");
-  return text.replace(LINK, (whole: string, angle?: string, bare?: string, attr?: string, ref?: string) => {
-    const raw = angle ?? bare ?? attr ?? ref ?? "";
+  // The addresses as written (link-scan: every form the parser reads, with where each stands), rewritten from the end.
+  let out = text;
+  for (const w of writtenLinks(text).reverse()) {
+    const attr = w.kind.startsWith("attr");
+    const raw = attr ? decodeEntities(w.raw) : w.raw;
     const cut = raw.search(/[?#]/);
     const addr = cut < 0 ? raw : raw.slice(0, cut);
     const suffix = cut < 0 ? "" : raw.slice(cut);
     let decoded = addr;
     try { decoded = decodeURIComponent(addr); } catch { /* as written */ }
-    if (!decoded || decoded === "/" || decoded.endsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("//")) return whole;
+    if (!decoded || decoded === "/" || decoded.endsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("//")) continue;
     const rooted = decoded.startsWith("/");
     const dir = rooted ? [] : [...fromDir];
     for (const seg of decoded.split("/")) {
@@ -55,20 +55,21 @@ function rewriteLinks(text: string, from: string, to: string, moved: ReadonlyMap
       else dir.push(seg);
     }
     const target = dir.join("/");
-    if (onlyMoved && !moved.has(target)) return whole;
+    if (onlyMoved && !moved.has(target)) continue;
     const next = moved.get(target) ?? target;
     let href = rooted ? `/${next}` : relativeHref(toDir, next);
-    if (href === decoded) return whole;
+    if (href === decoded) continue;
     // Written as the original was: percent-encoded if it was, else as plain as the place allows.
-    const encoded = addr.includes("%") || (attr !== undefined && /\s/.test(href));
-    if (encoded) href = href.split("/").map((s) => (s === ".." || s === "." ? s : encodeURIComponent(s))).join("/");
+    const encoded = addr.includes("%") || (attr && /\s/.test(href));
+    if (encoded) href = href.split("/").map((seg) => (seg === ".." || seg === "." ? seg : encodeURIComponent(seg))).join("/");
     let written = `${href}${suffix}`;
-    if (bare !== undefined && /[\s()<>]/.test(written)) written = `<${written}>`;
-    // Replace the address where it stands in the match (after "](", "=" or "]:").
-    const at = whole.indexOf(raw, angle !== undefined || bare !== undefined ? whole.indexOf("](") : attr !== undefined ? whole.indexOf("=") : whole.indexOf("]:"));
-    if (at < 0) return whole;
-    const keepAngle = angle !== undefined;
-    return `${whole.slice(0, at)}${keepAngle ? written.replace(/^<|>$/g, "") : written}${whole.slice(at + raw.length)}`;
-  });
+    // A bare address can't hold spaces or brackets: angle brackets then; an unquoted attribute gets quotes.
+    if ((w.kind === "inline" || w.kind === "ref") && /[\s()<>]/.test(written)) written = `<${written}>`;
+    if (w.kind === "attr" && /[\s"'=<>`]/.test(written)) written = `"${written.replace(/"/g, "%22")}"`;
+    if (w.kind === "attr-dq") written = written.replace(/"/g, "%22");
+    if (w.kind === "attr-sq") written = written.replace(/'/g, "%27");
+    if (w.kind === "inline-angle" || w.kind === "ref-angle") written = written.replace(/[<>\n]/g, encodeURIComponent);
+    out = `${out.slice(0, w.at)}${written}${out.slice(w.at + w.raw.length)}`;
+  }
+  return out;
 }
-

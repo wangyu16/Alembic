@@ -20,6 +20,7 @@
  */
 import { readHeader } from "orz-markdown/carrier";
 import { privatePageSlug, privatePageText } from "./private-pages";
+import { titleLine } from "./title-text";
 
 /** The folder of the course's own pages. */
 export const COURSE_PAGES_FOLDER = "pages";
@@ -46,8 +47,7 @@ export function inCoursePagesPlace(path: string): boolean {
 
 /** A page title as typed: one line, no control or format characters, spaces collapsed, at most 200 characters ("" if none). */
 export function coursePageTitle(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").replace(/\}\}/g, "} }").replace(/\s+/g, " ").trim().slice(0, COURSE_PAGE_TITLE_MAX).trim();
+  return titleLine(raw, COURSE_PAGE_TITLE_MAX);
 }
 
 /** The file stem for a title (as private pages': lowercase letters, digits, single hyphens, ≤ 60; "page" if none). */

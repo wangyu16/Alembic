@@ -12,7 +12,7 @@
  *
  * Pure and client-safe: type imports only (the Front page panel runs it in the browser).
  */
-import { websiteEarlierTerms, websiteTermItems, websiteTheme, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { termArchiveLinked, websiteTermItems, websiteTheme, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 
 /** orz-site 0.4's templates, as Course options offers them (the concept's words, owner 2026-11-28). */
 export const FRONT_TEMPLATES = [
@@ -394,7 +394,8 @@ export function frontPageSiteConfig(def: SiteType | undefined, stored: FrontPage
   // page is retired), and last the link to the earlier terms' archive when there is one (course-map-v3 §5).
   const semester: Array<{ label: string; href: string }> = [];
   for (const it of term.items) semester.push({ label: plainLine(it.title, LIMIT.short) ?? "Page", href: pathHref(it.path) });
-  const archive = websiteEarlierTerms(facts.manifest, facts.paths).length ? [{ label: TERM_ARCHIVE_TITLE, href: pathHref(TERM_ARCHIVE_PAGE) }] : [];
+  // Only the archive Alembic generates (P-L6): a course file at that place is never linked under its name.
+  const archive = termArchiveLinked(facts.manifest, facts.paths) ? [{ label: TERM_ARCHIVE_TITLE, href: pathHref(TERM_ARCHIVE_PAGE) }] : [];
   if (semester.length || archive.length) data.semester = [...semester.slice(0, LIMIT.semester - archive.length), ...archive];
   const announcements = term.items.map((it) => it.path).find((p) => /(^|\/)announcements\.md$/i.test(p));
   if (announcements && on("announcement")) {

@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, isTermFilePath, normalizePath, termItemTitle, type Role } from "@alembic/package-contract";
+import { can, isTermFilePath, normalizePath, privateTermsOf, termItemTitle, termPlace, type Role } from "@alembic/package-contract";
+import { termFollowers } from "@/lib/page-move-server";
 import { enqueueSync, parseCourseOp, SyncRefused, type CourseOp } from "@alembic/package-ops";
 import { courseOpLanded, queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -103,14 +104,19 @@ export async function removeTermItemAction(packageId: string, term: string, id: 
 export async function moveTermToPrivateAction(packageId: string, term: string, nonce: string, form: FormData): Promise<void> {
   if (form.get("confirmed") !== "yes") back(packageId, term, "Nothing was moved: confirm it in the box that asks.", "terms");
   const was = String(form.get("was") ?? "");
-  await run(packageId, null, { op: "moveTermToPrivate", term, ...(was ? { was } : {}) }, nonce, `private:${term}`,
+  // The pages that link into it (closed-loop round 1, O-M3): private pages' links follow it in the same commit (the
+  // committer reads them at its head); public pages' links are never pointed into Private (named in the confirmation).
+  const followers = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(term) ? ((await termFollowers(packageId, [`current/${term}/`]).catch(() => null)) ?? []).slice(0, 500) : [];
+  await run(packageId, null, { op: "moveTermToPrivate", term, ...(was ? { was } : {}), ...(followers.length ? { followers } : {}) }, nonce, `private:${term}`,
     "Moved to Private (its pages under Private → Pages, its files under Private → Files → semesters). It leaves the website at your next Publish; earlier published versions stay in your course’s public history on GitHub.", SOON, "terms");
 }
 
 /** Bring a term moved to Private back as an earlier term (owner or deputy; owner 2026-12-07), by its record's place. */
 export async function moveTermOutOfPrivateAction(packageId: string, place: string, nonce: string, form: FormData): Promise<void> {
   if (form.get("confirmed") !== "yes") back(packageId, null, "Nothing was moved: confirm it in the box that asks.", "terms");
-  await run(packageId, null, { op: "moveTermOutOfPrivate", place }, nonce, `out-of-private:${place}`,
+  // Every page that links into its folders in Private follows it back out (O-M3), private pages too.
+  const followers = ((await termFollowers(packageId, (m) => { const r = privateTermsOf(m.privateTerms).find((x) => x.place === place); return r ? [r.pages, r.files] : []; }).catch(() => null)) ?? []).slice(0, 500);
+  await run(packageId, null, { op: "moveTermOutOfPrivate", place, ...(followers.length ? { followers } : {}) }, nonce, `out-of-private:${place}`,
     "Moved back out of Private as an earlier term; its items are switched off until you switch them on.", SOON, "terms");
 }
 
@@ -129,4 +135,22 @@ export async function removeTermFileAction(packageId: string, term: string, rawP
     back(packageId, term, e instanceof SyncRefused ? `Not allowed: ${e.reason}` : "Couldn't reach Alembic.", "files");
   }
   back(packageId, term, "The file is being removed; it goes from the list in a few seconds. If it was on the website, it comes off at your next Publish.", "files");
+}
+
+/** Forget a term kept in Private whose pages and files are no longer there (owner or deputy; closed-loop round 1). */
+export async function forgetPrivateTermAction(packageId: string, place: string, nonce: string, form: FormData): Promise<void> {
+  if (form.get("confirmed") !== "yes") back(packageId, null, "Nothing was changed: confirm it in the box that asks.", "terms");
+  await run(packageId, null, { op: "forgetPrivateTerm", place }, nonce, `forget:${place}`, "Forgotten: it is no longer listed under Terms in Private.", SOON, "terms");
+}
+
+/**
+ * Mark a draft page of an item that is on completed (closed-loop round 1, O-H1): it goes out as it is now at the next
+ * Publish (a draft keeps its last published version, or stays out). Owner or deputy, on This semester.
+ */
+export async function completeTermPageAction(packageId: string, term: string, rawPath: string, nonce: string): Promise<void> {
+  let path = "";
+  try { path = normalizePath(rawPath); } catch { back(packageId, term, "That page can't be marked here."); }
+  if (termPlace(path)?.term !== term || !/\.md$/i.test(path)) back(packageId, term, "That page can't be marked here.");
+  await run(packageId, term, { op: "setStatus", paths: [path], status: "completed" }, nonce, `complete:${path}`,
+    "Marked completed: it goes out as it is now at your next Publish.", SOON);
 }

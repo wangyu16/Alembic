@@ -174,3 +174,19 @@ describe("[CM2b.8] came out of Private (the Publish dialog's mark)", () => {
     expect([...cameOutOfPrivate([{ from: "current/x/a.md", to: "current/y/a.md" }, { from: "private/instructor/figures/a/p.png", to: "private/instructor/figures/b/p.png" }])]).toEqual([]);
   });
 });
+
+describe("[R1.O-M1] out of Private into This semester never lands on a stored item (closed-loop round 1)", () => {
+  it("a stored item whose page isn't there yet keeps its id; the place offered is free of it", () => {
+    const base = { path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true, origin: null };
+    const term = { slug: "fall-2026", title: "Fall 2026", items: ["notes", "notes-2"] };
+    const at = outOfPrivatePlaces({ ...base, term }).find((x) => x.id === "term")!;
+    expect(at.path).toBe("current/fall-2026/notes-3.md");
+    expect(at.label).toMatch(/switched off until you switch it on there/);
+  });
+  it("back where it was in This semester says it lands switched off", () => {
+    const out = outOfPrivatePlaces({ path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true, origin: "current/fall-2025/notes.md", term: null });
+    expect(out[0]).toMatchObject({ id: "origin", path: "current/fall-2025/notes.md" });
+    expect(out[0]!.label).toMatch(/switched off until you switch it on/);
+    expect(outOfPrivatePlaces({ path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true, origin: "pages/notes.md", term: null })[0]!.label).not.toMatch(/switched off/);
+  });
+});

@@ -11,6 +11,7 @@ export { docKey, fillStarter, profileFromDefinition } from "./profile-bridge";
 export * from "./addon-course-website";
 export * from "./addons";
 export * from "./course-pages";
+export * from "./title-text";
 export * from "./semester";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
 export { starterTemplateFor, stillStarter } from "./starter-check";

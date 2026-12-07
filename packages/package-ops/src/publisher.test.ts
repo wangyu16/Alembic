@@ -57,6 +57,8 @@ describe("the public tree by file status (K1.23)", () => {
   const run = (s: StatusMap = status) => assembleByFile({
     working, published, status: s, manifest: manifest(["atoms", "gases"]),
     publishedTexts: new Map([["study-guide/gases.md", "# Gases THEN\n![o](../assets/old.png)\n"]]),
+    // The whole course at W (round 1, P-M4): the deleted figures aren't in it.
+    workingTree: new Map([...working.keys()].map((p) => [p, `w-${p}`])),
   });
   it("[K1.23] completed pages go out as they are now; a draft never published stays off", () => {
     const t = run();

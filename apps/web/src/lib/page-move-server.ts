@@ -9,6 +9,7 @@ import { addonOn, canWritePath, COURSE_WEBSITE, profileFor, privatePagesFolder, 
 import { mapLimit, relativeLinks } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { directDb } from "@/lib/db";
+import { linkersInto } from "@/lib/semester-view";
 import { filesTo, intoPrivateRefusal, linkedFiles, linkFollowers, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, retargetLinks, rewriteLinksForMove, type OutPlace } from "@/lib/page-move";
 
 export type MoveDirection = "in" | "out";
@@ -46,7 +47,7 @@ export interface MovePlan {
 const linksByBlob = new Map<string, string[] | null>();
 
 /** Every other page's links (path detection only), each version read once; a page that can't be read: null. */
-async function othersLinks(read: (sha: string) => Promise<string>, tree: ReadonlyMap<string, string>, except: string): Promise<Map<string, Set<string> | null>> {
+export async function othersLinks(read: (sha: string) => Promise<string>, tree: ReadonlyMap<string, string>, except: string): Promise<Map<string, Set<string> | null>> {
   const out = new Map<string, Set<string> | null>();
   const pages = [...tree.keys()].filter((p) => /\.md$/i.test(p) && p !== except);
   await mapLimit(pages, 8, async (p) => {
@@ -115,8 +116,10 @@ export async function movePlan(packageId: string, path: string, direction: MoveD
     to = privatePlaceFor(privatePagesFolder(def!), path, taken);
   } else {
     const on = addonOn(manifest as { addons?: never }, COURSE_WEBSITE);
-    const terms = Array.isArray(manifest.terms) ? (manifest.terms as Array<{ slug: string; title: string }>) : [];
-    const term = on ? terms.find((t) => t.slug === manifest.currentTerm) ?? null : null;
+    const terms = Array.isArray(manifest.terms) ? (manifest.terms as Array<{ slug: string; title: string; items?: Array<{ id?: unknown }> }>) : [];
+    const cur = on ? terms.find((t) => t.slug === manifest.currentTerm) ?? null : null;
+    // Its stored items' ids too (O-M1): an item whose page isn't there yet keeps its id.
+    const term = cur ? { slug: cur.slug, title: cur.title, items: (cur.items ?? []).map((x) => x?.id).filter((x): x is string => typeof x === "string") } : null;
     places = outOfPrivatePlaces({ path, taken, origin: await originOf(packageId, path), term, mayWrite: (p) => canWritePath(role, p) });
     to = (places.find((p) => p.id === pick) ?? places[0])?.path ?? null;
     if (!to) return { ...base, refusal: "There is no public place for it right now: Alembic doesn't know where it came from, slides and printable pages can't become course pages, and semester pages are off. Turn on semester pages (Settings → Website) to move it to This semester.", to: null, places };
@@ -169,4 +172,27 @@ export async function followerTexts(plan: MovePlan, to: string, withFiles: Reado
 /** The page's text for its new place, with the chosen pictures' links pointing at theirs. */
 export function movedText(plan: MovePlan, to: string, withFiles: ReadonlyArray<{ path: string; to: string }>): string {
   return rewriteLinksForMove(plan.text, plan.path, to, new Map(withFiles.map((f) => [f.path, f.to])));
+}
+
+/**
+ * The pages that link into a term's folders (closed-loop round 1, O-M3), at the course's newest version: for a whole
+ * term's move into or out of Private, so their links follow it in the same commit (the committer reads them again at
+ * its head and rewrites only links to the moved files). `folders`: with their trailing slash. Pages in the folders
+ * themselves move with the term. null: the course can't be read now.
+ */
+export async function termFollowers(packageId: string, folders: readonly string[] | ((manifest: Record<string, unknown>) => readonly string[])): Promise<string[] | null> {
+  const c = await courseRepo(packageId);
+  if (!c) return null;
+  const coords = { owner: c.owner, repo: c.name };
+  const head = await freshHead(packageId, c);
+  if (typeof folders === "function") {
+    let manifest: Record<string, unknown> = {};
+    try { manifest = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as Record<string, unknown>; } catch { manifest = {}; }
+    folders = folders(manifest);
+    if (!folders.length) return [];
+  }
+  const entries = (await c.client.listTreeEntries(coords, head)).entries.filter((e) => e.type === "blob");
+  const tree = new Map(entries.map((e) => [e.path, e.sha]));
+  const links = await othersLinks(async (sha) => Buffer.from(await c.client.getBlob(coords, sha)).toString("utf8"), tree, "");
+  return linkersInto(links, folders).all;
 }

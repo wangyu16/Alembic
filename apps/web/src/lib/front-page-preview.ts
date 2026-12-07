@@ -8,13 +8,14 @@
  * ~1.3 MB each and would only assemble pages nobody sees here). The front page's own fonts are inlined as data
  * addresses (the preview has no site folder), and its links don't navigate inside the preview.
  */
+import { breakBraces } from "@alembic/package-contract";
 import { frontPageSiteConfig, type FrontBlock } from "@alembic/package-ops/front-page";
 import type { FrontPagePreviewFacts } from "./front-page-facts";
 
 type Kind = "md" | "slides" | "paged";
 const kindOf = (p: string): Kind | null => (/\.slides\.md$/i.test(p) ? "slides" : /\.paged\.md$/i.test(p) ? "paged" : /\.md$/i.test(p) ? "md" : null);
 /** One line of header text (no line break, no closing braces). */
-const line = (t: string) => t.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim();
+const line = (t: string) => breakBraces(t.replace(/[\r\n]+/g, " ")).trim();
 
 /** A page as the front page sees it: a header with its title and theme, and a body. */
 export function standInText(title: string, theme?: string): string {

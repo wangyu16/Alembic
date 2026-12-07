@@ -18,6 +18,8 @@ import {
   fileKind,
   inPrivateSpace,
   isPublishGenerated,
+  itemPublicPaths,
+  TERM_ROOT,
   type FileStatus,
   DEFAULT_SITE_TYPE,
   siteType,
@@ -33,6 +35,7 @@ import {
   type StatusMap,
   type WorkingManifestV3,
 } from "@alembic/package-contract";
+import { linkTargets } from "./link-scan";
 
 /* -------------------------------------------------------------------------- *
  * Units
@@ -252,9 +255,12 @@ export function firstTimeTicks(items: ReadonlyArray<Pick<PlannedFile, "path" | "
   return new Set(items.filter((x) => x.first && (underRule || !x.listed)).map((x) => x.path));
 }
 
-/** The targets under private/ that a page's text links to (Markdown links, images, src/href): path detection only. */
+/**
+ * The targets under private/ that a page's text links to (Markdown links, images, src/href): path detection only. A
+ * folder address counts too (`../private/instructor/` names a private place), checked before anything else skips it.
+ */
 export function privateLinkTargets(fromPath: string, text: string): string[] {
-  return relativeLinks(fromPath, text).filter((t) => inPrivateSpace(t) || t === "private" || t.startsWith("private/"));
+  return linkTargets(fromPath, text, { folders: true }).filter((t) => inPrivateSpace(t) || t === "private" || t === "private/" || t.startsWith("private/"));
 }
 
 /* -------------------------------------------------------------------------- *
@@ -268,6 +274,11 @@ export interface FileAssembleInput {
   published: ReadonlyMap<string, TreeFile & { unit: string }>;
   /** Published texts of pages (to keep the deleted figures a kept draft still shows). */
   publishedTexts?: ReadonlyMap<string, string>;
+  /**
+   * Every file in the course at W (path → blob), placed or not (closed-loop round 1, P-M4): a figure a kept draft still
+   * shows is kept only when it is gone from the whole course. Without it, none is kept (fail closed).
+   */
+  workingTree?: ReadonlyMap<string, string>;
   status: StatusMap | undefined;
   manifest: WorkingManifestV3;
   /** Files Publish generates (`.alembic/…`), already computed. */
@@ -355,9 +366,17 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
     const text = i.publishedTexts?.get(path);
     if (text) for (const target of relativeLinks(path, text)) keptLinks.add(target);
   }
+  // Only a file deleted from the course (P-M4): one still in it but not placed (a term item switched off, an upcoming
+  // term, an add-on off) follows its own rule and leaves; never anything under private/ or in This semester's folders
+  // (a term moved to Private, an item off), and never a picture whose content now sits under private/ (moved there).
+  const privateBlobs = new Set([...(i.workingTree ?? new Map<string, string>())].filter(([p]) => p.startsWith("private/") || inPrivateSpace(p)).map(([, b]) => b));
   for (const [path, f] of i.published) {
     if (files.has(path) || i.working.has(path) || isPage(path)) continue;
     if (statusOf(i.status, path) === "withdrawn" || !keptLinks.has(path)) continue;
+    if (!i.workingTree || i.workingTree.has(path)) continue;
+    if (path.startsWith("private/") || inPrivateSpace(path) || path.startsWith(`${TERM_ROOT}/`)) continue;
+    const source = f.sourceBlob ?? f.blobSha;
+    if ((source && privateBlobs.has(source)) || (f.blobSha && privateBlobs.has(f.blobSha))) continue;
     files.set(path, { blobSha: f.blobSha, text: f.text, sourceBlob: f.sourceBlob, origin: "unit", unit: f.unit });
   }
   // Chapters with a page LISTED on the website (a chapter with only planning pages public isn't on the website's lists).
@@ -381,32 +400,37 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   return { files, publishedChapters, kept, held, linksPrivate, derived };
 }
 
+/**
+ * The public manifest after a removal-only Publish (closed-loop round 1, P-L1): only what the public copy still holds
+ * is named — the course's own pages, term items (a term with none left is dropped, the current term kept) and chapters
+ * (`chapters`: those with a page left). Everything else as the last Publish wrote it. Anything not an object: as it is.
+ */
+export function prunePublicManifest(pm: unknown, remaining: ReadonlySet<string>, chapters?: ReadonlySet<string>): unknown {
+  if (!pm || typeof pm !== "object" || Array.isArray(pm)) return pm;
+  const out: Record<string, unknown> = { ...(pm as Record<string, unknown>) };
+  if (Array.isArray(out.pages)) {
+    const pages = out.pages.filter((e) => { const p = typeof e === "string" ? e : (e as { path?: unknown } | null)?.path; return typeof p === "string" && remaining.has(p); });
+    if (pages.length) out.pages = pages; else delete out.pages;
+  }
+  if (Array.isArray(out.terms)) {
+    out.terms = (out.terms as Array<Record<string, unknown> | null>).flatMap((t) => {
+      if (!t || typeof t.slug !== "string") return [];
+      const items = Array.isArray(t.items) ? (t.items as Array<{ id?: unknown } | null>).filter((i) => typeof i?.id === "string" && itemPublicPaths(t.slug as string, i.id, remaining).length) : [];
+      return items.length || t.slug === out.currentTerm ? [{ ...t, items }] : [];
+    });
+  }
+  if (chapters && Array.isArray(out.units)) out.units = (out.units as Array<{ slug?: unknown } | null>).filter((u) => typeof u?.slug === "string" && chapters.has(u.slug));
+  return out;
+}
+
 /* -------------------------------------------------------------------------- *
- * Link check (to a fixpoint)
+ * Links (closed-loop round 1, P-M3: one reading, `link-scan.ts`)
  * -------------------------------------------------------------------------- */
 
-/** Relative links and image/embed sources in Markdown text. */
+/**
+ * The course paths a page's text links to or embeds (Markdown links with any title form, `<…>` with spaces, reference
+ * definitions, images, `src`/`href` in raw HTML quoted or not), read by orz-markdown's own parser and as written.
+ */
 export function relativeLinks(fromPath: string, text: string): string[] {
-  const out = new Set<string>();
-  // Inline links (also <with spaces>), images, src/href attributes (either quote), and reference definitions (G3 L1, r2 L3).
-  // An image may carry the editors' size note after its address ("x.svg =700x", "=x300", "=700x300").
-  const re = /\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+=\d*x\d*)?(?:\s+"[^"]*")?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']|^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm;
-  for (const m of text.matchAll(re)) {
-    let raw = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").split("#")[0]!.split("?")[0]!;
-    try {
-      raw = decodeURIComponent(raw);
-    } catch {
-      /* keep as written */
-    }
-    if (!raw || raw === "/" || raw.endsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) continue;
-    // Root-absolute links resolve from the course root.
-    const dir = raw.startsWith("/") ? [] : fromPath.split("/").slice(0, -1);
-    for (const seg of raw.split("/")) {
-      if (seg === "" || seg === ".") continue;
-      if (seg === "..") dir.pop();
-      else dir.push(seg);
-    }
-    out.add(dir.join("/"));
-  }
-  return [...out];
+  return linkTargets(fromPath, text);
 }

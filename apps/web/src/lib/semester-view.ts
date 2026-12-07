@@ -3,7 +3,7 @@
  * order, then the common items it doesn't list yet (off, to switch on), each with its page and its uploaded files.
  * Pure: from the terms with their items (`termsWithItems`) and the course's files.
  */
-import { COMMON_TERM_ITEMS, commonTermItem, isPage, itemPublicPaths, termItemPath, termPlace, type TermItem } from "@alembic/package-contract";
+import { COMMON_TERM_ITEMS, commonTermItem, isPage, itemPublicPaths, termItemPath, termPageState, termPlace, type StatusMap, type TermItem, type TermPageState } from "@alembic/package-contract";
 
 /** This semester's address: a term (none: the current one), an outcome line, a part of the page. */
 export function semesterHref(packageId: string, term: string | null, msg?: string, at?: string): string {
@@ -26,6 +26,11 @@ export interface CatalogueRow {
   /** Its other pages (an older term's folder) and its uploaded files. */
   pages: string[];
   files: string[];
+  /**
+   * Its pages that are drafts while it is on (closed-loop round 1, O-H1): `kept` (the website keeps the last published
+   * version) or `unpublished` (stays out until marked completed). Empty when it is off.
+   */
+  drafts: Array<{ path: string; state: Exclude<TermPageState, "completed" | "withdrawn"> }>;
   /** A common item's form and line ("dated list"; what it is); an own page: none. */
   form?: string;
   what?: string;
@@ -33,15 +38,19 @@ export interface CatalogueRow {
 }
 
 /** The catalogue of one term: its items in order, then the common items it doesn't list (off). */
-export function catalogueRows(slug: string, items: readonly TermItem[], paths: Iterable<string>): CatalogueRow[] {
+export function catalogueRows(slug: string, items: readonly TermItem[], paths: Iterable<string>, status?: StatusMap, published?: ReadonlySet<string>): CatalogueRow[] {
   const all = [...paths];
   const has = new Set(all);
   const row = (i: TermItem, listed: boolean): CatalogueRow => {
     const page = has.has(termItemPath(slug, i.id)) ? termItemPath(slug, i.id) : null;
     const owned = itemPublicPaths(slug, i.id, all).filter((p) => p !== page);
     const c = commonTermItem(i.kind);
+    const on = listed && i.on;
+    const drafts = on ? [page, ...owned.filter((p) => isPage(p))].filter((p): p is string => !!p && isPage(p))
+      .map((p) => ({ path: p, state: termPageState(status, p, published) }))
+      .filter((d): d is CatalogueRow["drafts"][number] => d.state === "kept" || d.state === "unpublished") : [];
     return {
-      id: i.id, title: i.title, kind: i.kind, listed, on: listed && i.on, page,
+      id: i.id, title: i.title, kind: i.kind, listed, on, page, drafts,
       pages: owned.filter((p) => isPage(p) && termPlace(p)?.how === "folder"),
       files: owned.filter((p) => termPlace(p)?.how === "files" || (termPlace(p)?.how === "folder" && !isPage(p))),
       ...(c ? { form: c.form, what: c.what } : {}),
@@ -60,4 +69,53 @@ export function looseTermFiles(slug: string, items: readonly TermItem[], paths: 
     const at = termPlace(p);
     return at?.term === slug && (!at.id || !ids.has(at.id));
   }).sort();
+}
+
+/**
+ * The pages that link into some folders (a whole term's move, closed-loop round 1, O-M3), from every page's links
+ * (`links`: page → the paths it links to; null: it couldn't be read). `all`: every such page outside the folders (their
+ * links follow the move); `publicLinkers`: those outside Private (into Private their links are never rewritten: the
+ * confirmation names them, their links stop working on the website); `unknown`: some page couldn't be read.
+ */
+export function linkersInto(links: ReadonlyMap<string, ReadonlySet<string> | null>, folders: readonly string[]): { all: string[]; publicLinkers: string[]; unknown: boolean } {
+  const inside = (p: string) => folders.some((f) => p.startsWith(f));
+  const all: string[] = [];
+  let unknown = false;
+  for (const [page, targets] of links) {
+    if (inside(page)) continue;
+    if (targets === null) { unknown = true; continue; }
+    if ([...targets].some(inside)) all.push(page);
+  }
+  all.sort();
+  return { all, publicLinkers: all.filter((p) => p !== "private" && !p.startsWith("private/")), unknown };
+}
+
+/** A page of an item that is on, as the Publish dialog shows it (closed-loop round 1). */
+export interface PublishTermPage { path: string; how: "out" | "stays" | "kept" | "unpublished" | "held" | "links-private" }
+export interface PublishTermSection { slug: string; title: string; standing: "current" | "earlier" | "upcoming"; items: Array<{ id: string; title: string; pages: PublishTermPage[]; files: number }> }
+
+/**
+ * The Publish dialog's This semester section (closed-loop round 1): each term that publishes (current, earlier) with its
+ * items that are on and their pages, each page with what this Publish does with it — goes out, stays, a draft that
+ * keeps its last published version (kept) or stays out (unpublished) — and an upcoming term named as not public yet.
+ * `plan`: the Publish page's plan (`publishPlan`, the job's own rule), by path.
+ */
+export function publishTermSection(terms: ReadonlyArray<{ slug: string; title: string; standing: "current" | "earlier" | "upcoming"; items: readonly TermItem[] }>, paths: Iterable<string>,
+  plan: ReadonlyMap<string, { fate: string; reason?: string }>): PublishTermSection[] {
+  const all = [...paths];
+  return terms.map((t) => ({
+    slug: t.slug, title: t.title, standing: t.standing,
+    items: t.items.filter((i) => i.on).map((i) => {
+      const owned = itemPublicPaths(t.slug, i.id, all);
+      const pages = owned.filter((p) => isPage(p)).map((p): PublishTermPage => {
+        const f = plan.get(p);
+        const how: PublishTermPage["how"] = t.standing === "upcoming" || !f ? "unpublished"
+          : f.fate === "up" ? "out" : f.fate === "stays" ? "stays"
+          : f.reason === "held" ? "held" : f.reason === "links-private" ? "links-private"
+          : f.fate === "kept" ? "kept" : "unpublished";
+        return { path: p, how };
+      });
+      return { id: i.id, title: i.title, pages, files: owned.length - pages.length };
+    }),
+  })).filter((t) => t.items.length);
 }

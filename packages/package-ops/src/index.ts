@@ -49,6 +49,7 @@ export * from "./publish-sql-store";
 export * from "./chapter-parts";
 export * from "./course-ops";
 export * from "./link-rewrite";
+export * from "./link-scan";
 export * from "./course-details";
 export * from "./front-page";
 export * from "./course-harness";

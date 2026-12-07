@@ -116,6 +116,22 @@ export function CoursePanel({ ref, outline, packageId, title, pathname, current,
                     </div>
                   </details>
                 ) : null}
+                {model.semester.upcoming.length ? (
+                  // Upcoming semesters (closed-loop round 1, P-M1): started after the current one, not public until current.
+                  <details className="mt-1" open={model.semester.upcoming.some((t) => t.rows.some((r) => r.path === current))} data-testid="panel-upcoming-semesters">
+                    <summary className="cursor-pointer rounded-md px-2 py-1 text-[13px] text-muted hover:bg-elevated hover:text-ink">Upcoming semesters <span className="text-[11px]">({model.semester.upcoming.length}, not public yet)</span></summary>
+                    <div className="ml-3 border-l border-edge-soft pl-1">
+                      {model.semester.upcoming.map((t) => (
+                        <div key={t.slug} data-testid={`panel-term-${t.slug}`}>
+                          <Link prefetch={false} href={`${sec("semester")}?term=${encodeURIComponent(t.slug)}`} className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] text-ink hover:bg-elevated">
+                            <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                          </Link>
+                          {t.rows.map((r) => <Row key={r.path} r={r} packageId={packageId} current={current} />)}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </Section>
             ) : null}
 
@@ -164,7 +180,7 @@ function Row({ r, packageId, current, missingHref }: { r: PanelRow; packageId: s
       <a href={docHref(packageId, r.path)} aria-current={here ? "page" : undefined} title={words} data-term-on={r.termOn ? "on" : "off"}
         className={`flex items-center gap-2 rounded-md px-2 py-1 ${here ? "bg-[var(--accent-soft)] text-accent" : r.termOn ? "text-ink hover:bg-elevated" : "text-muted hover:bg-elevated"}`}>
         <span className={`min-w-0 flex-1 truncate ${r.termOn ? "" : "opacity-70"}`}>{r.label}</span>
-        <span className="shrink-0 text-[10.5px] text-muted">{r.termOn ? "Public" : "off"}</span>
+        <span className="shrink-0 text-[10.5px] text-muted">{r.termOn ? (r.termLater ? "later" : "Public") : "off"}</span>
         <span className="sr-only">: {words}</span>
       </a>
     );

@@ -67,8 +67,11 @@ export function outOfPrivatePlaces(i: {
   taken: ReadonlySet<string>;
   /** Where it was before it was moved into Private (from the course's own record of the move), if known. */
   origin: string | null;
-  /** The current term while semester pages are on, else null. */
-  term: { slug: string; title: string } | null;
+  /**
+   * The current term while semester pages are on, else null; `items`: the ids its list names (closed-loop round 1,
+   * O-M1: a stored item whose page isn't there yet still holds its id, so a page never lands on it).
+   */
+  term: { slug: string; title: string; items?: readonly string[] } | null;
   mayWrite: (path: string) => boolean;
   originLabel?: string;
 }): OutPlace[] {
@@ -76,7 +79,9 @@ export function outOfPrivatePlaces(i: {
   const name = i.path.split("/").pop() ?? i.path;
   const { stem, ending } = splitName(i.path);
   if (i.origin && !isPrivate(i.origin) && !i.taken.has(i.origin) && splitName(i.origin).ending.toLowerCase() === ending.toLowerCase() && i.mayWrite(i.origin)) {
-    out.push({ id: "origin", label: `Back where it was${i.originLabel ? `: ${i.originLabel}` : ""}`, path: i.origin });
+    // Back into This semester (P-M2): the item it lands on is switched off in the same commit, so the label says so.
+    const term = termPlace(i.origin) !== null;
+    out.push({ id: "origin", label: `Back where it was${i.originLabel ? `: ${i.originLabel}` : ""}${term ? ", switched off until you switch it on" : ""}`, path: i.origin });
   }
   // A course page: plain pages only (slides and printable pages have no place there), its name made a free slug.
   if (ending.toLowerCase() === ".md") {
@@ -86,7 +91,7 @@ export function outOfPrivatePlaces(i: {
   // This semester (course-map-v3 §5): a plain page becomes one of the term's own pages, `<id>.md` (its id a free slug),
   // listed switched off until the owner or deputy switches it on there.
   if (i.term && ending.toLowerCase() === ".md") {
-    const ids = new Set([...i.taken].map((t) => termPlace(t)).filter((x) => x?.term === i.term!.slug && x.id).map((x) => x!.id!));
+    const ids = new Set([...[...i.taken].map((t) => termPlace(t)).filter((x) => x?.term === i.term!.slug && x.id).map((x) => x!.id!), ...(i.term.items ?? [])]);
     const p = `${termFolder(i.term.slug)}${freeTermItemId(stem, ids)}.md`;
     if (!i.taken.has(p) && i.mayWrite(p) && !out.some((x) => x.path === p)) out.push({ id: "term", label: `This semester (${i.term.title}), switched off until you switch it on there`, path: p });
   }

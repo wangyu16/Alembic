@@ -20,6 +20,7 @@ export interface OutlineItem {
   /** An extra page inside a chapter (a unit folder's, from before course-map-v3 §2): listed, marked "extra". */ extra?: boolean;
   /** One of the course's own pages (Course → ✎ Add a course page, owner 2026-12-06): its title is the label. */ own?: boolean;
   /** A term item (This semester, course-map-v3 §5): on (public at Publish) or off (muted); it has no draft/completed. */ termOn?: boolean;
+  /** An item of an upcoming term (closed-loop round 1, P-M1): on, but public only once the term is current. */ termLater?: true;
 }
 /** A document the course type expects (a must-have, course-map-v3 §2), listed whether it exists or not. */
 export interface ExpectedPage { label: string; path: string; planning?: boolean; /** A unit part's id. */ part?: string; /** A course-wide document's id. */ doc?: string }
@@ -36,7 +37,7 @@ export interface StudioOutline {
    * The course-website add-on's section while it is on (its row in the add-on registry): the current term's items that
    * exist, in order, and the earlier terms (a public archive, folded in the panel; course-map-v3 §5).
    */
-  semester: { title: string | null; items: OutlineItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineItem[] }> } | null;
+  semester: { title: string | null; items: OutlineItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineItem[] }>; upcoming?: Array<{ slug: string; title: string; items: OutlineItem[] }> } | null;
   assets: number;
   private: OutlineItem[];
   /** The release of the course type's tools that last brought the course up to date, if recorded (D5/D6). */
@@ -142,6 +143,8 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
       // Term items (step 4): titled by the catalogue, marked on or off (no draft/completed); else the pages by name.
       items: wsOutline.section.items ? wsOutline.section.items.map(termRow) : wsOutline.section.paths.map((p) => item(nice(p), p)),
       earlier: (wsOutline.section.earlier ?? []).map((t) => ({ slug: t.slug, title: t.title, items: t.items.map(termRow) })),
+      // Terms after the current one (closed-loop round 1, P-M1): upcoming, never public until current.
+      upcoming: (wsOutline.section.upcoming ?? []).map((t) => ({ slug: t.slug, title: t.title, items: t.items.map((i) => ({ ...termRow(i), termLater: true as const })) })),
     } : null,
     assets,
     private: o.private.map((x) => item(x.label, x.path)),

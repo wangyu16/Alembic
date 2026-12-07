@@ -202,6 +202,9 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
     // This semester (course-map-v3 V5, §5): the assistant never starts a term, never switches a term item on, never moves
     // a term to Private; the owner or deputy does all of it on This semester.
     if (TERM_OPS.has(op.op)) return { ok: false, reason: `courseOps[${k}]: This semester is changed by the owner or deputy on its page` };
+    // Nor marks a term page completed or draft (closed-loop round 1, P-L3): a term page's status decides whether it goes
+    // out with its item, so marking it is switching it on; the owner or deputy does that on This semester.
+    if (op.op === "setStatus" && op.paths.some((p) => p === "current" || p.startsWith("current/"))) return { ok: false, reason: `courseOps[${k}]: This semester's pages are marked by the owner or deputy on its page` };
     // The teacher's own choices (course-map-v3 §4.1, §4.2): where a detail comes from, and bringing the course type's
     // generated list up to date the first time, are made in Settings and on Chapters, never proposed.
     if (op.op === "setDetailSource") return { ok: false, reason: `courseOps[${k}]: where a course detail comes from is chosen in Settings` };

@@ -11,6 +11,7 @@
  */
 import { PRIVATE_FILES_FOLDER } from "../private-files";
 import { Format, type SiteType } from "./schema";
+import { titleLine } from "./title-text";
 
 export type PageFormat = (typeof Format.options)[number];
 
@@ -41,7 +42,7 @@ export function privatePageSlug(title: string): string {
   return title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "page";
 }
 
-const oneLine = (t: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
+const oneLine = (t: string) => titleLine(t, 200) || "Untitled";
 
 /** A new private page's starting text: its header (FC-18) and its title. */
 export function privatePageText(format: PageFormat, title: string, uid: string): string {

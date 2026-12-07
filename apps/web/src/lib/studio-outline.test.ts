@@ -90,3 +90,17 @@ describe("[TS.22] This semester's items in the outline: titles from their pages'
     expect(JSON.stringify(o)).not.toContain("Stale syllabus");
   });
 });
+
+describe("[R1.P-M1] terms after the current one are upcoming in the outline (closed-loop round 1)", () => {
+  it("earlier terms before it (newest first), upcoming after it; upcoming items marked later", () => {
+    const m = { units: [], addons: [{ id: "course-website", major: 1 }], currentTerm: "fall-2026", terms: [
+      { slug: "spring-2026", title: "Spring 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }] },
+      { slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }] },
+      { slug: "spring-2027", title: "Spring 2027", items: [{ id: "syllabus", kind: "syllabus", on: true }] },
+    ] };
+    const o = outlineFrom(["alembic.json", "current/spring-2026/syllabus.md", "current/fall-2026/syllabus.md", "current/spring-2027/syllabus.md"], m);
+    expect(o.semester!.earlier!.map((t) => t.slug)).toEqual(["spring-2026"]);
+    expect(o.semester!.upcoming!.map((t) => t.slug)).toEqual(["spring-2027"]);
+    expect(o.semester!.upcoming![0]!.items[0]).toMatchObject({ termOn: true, termLater: true });
+  });
+});

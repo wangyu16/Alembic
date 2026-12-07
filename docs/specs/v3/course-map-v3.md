@@ -1,6 +1,6 @@
 # One course map (v3) — design and build plan
 
-**Status:** draft 4, 2026-12-06; steps 1–4 built (step 4 as-built notes in §5, 2026-12-07, incl. the owner decisions of 2026-12-07: term item titles in their pages, a term in Private stays pages and can come back) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
+**Status:** draft 4, 2026-12-06; steps 1–4 built, closed-loop round 1 fixed (§9, §5 as-built round 1, 2026-12-07) (step 4 as-built notes in §5, 2026-12-07, incl. the owner decisions of 2026-12-07: term item titles in their pages, a term in Private stays pages and can come back) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
 map", `orz-family/output/course-map-mockup`). Draft 1 was read by three context-free reviewers (an implementer, a
 workshop teacher, an adversary), draft 2 by two more (implementer, adversary); draft 3 resolves both rounds (§9). Decisions the elephant took on the owner's
 behalf, for the owner to confirm, are marked **[confirm]**.
@@ -298,6 +298,27 @@ when a term uses the slug or files are in its folder, when nothing is left in it
 or deputy; the second request is refused ("no longer in Private"). This semester → Terms lists the terms in Private with
 **Move back out of Private…**.
 
+*As built (closed-loop round 1, 2026-12-07, on `phase5/workspace-v3`, not deployed; §9 has the round):* **Standing:** a
+term is current, **earlier** (before the current one in `terms[]`: the public archive) or **upcoming** (after it; none
+current: all upcoming) — `termStanding`; an upcoming term never publishes (its paths, its name in the public manifest, the
+website's archive), and the panel, Go to, the catalogue and the Publish dialog list it apart as "not public until
+current". **Term pages keep a status** (this replaces "term items have no draft/completed status" above): switching an
+item on (`setTermItem`) and adding an own page (`addTermItem`) mark its pages completed in the same commit, so on still
+means published at the next Publish; a page that is a draft inside an on item (an older term's draft never published,
+a page set back to draft, a page put in its folder later) is never published as it is now: one already public keeps its
+last published version (V4), one never published stays out, until it is marked completed (the catalogue's "Mark
+completed", the page's status control). An older term's folder page can't become its own item (an item's page is always
+`<id>.md`), so a draft inside a folder item is held this way instead of being split off. **Moves:** a term item's page
+moved into Private switches its item off in the same commit (`followTermItems`, as statuses and course pages follow
+their files); a page moved out of Private onto an item's page lands off. A whole term moved into or out of Private
+rewrites the links of the other pages that link into it (into Private: private pages only; public linkers are named in
+the confirmation). A record in `privateTerms` comes back only from the folders `privateTermPlaces` made for its place;
+one whose folders are gone can be forgotten (`forgetPrivateTerm`, owner or deputy). **Start from another term:** the
+copies' links are written for the new folder (to another copied page: its copy; to anything else: the earlier term's
+file, which stays). **Website:** "Earlier semesters" is linked (menu, front page, template block) only when Alembic
+generates the archive, never to a course file at `current/earlier-semesters.md`. Files deeper under `current/` that
+aren't in a term-shaped folder have no place and never publish (a course that never used the add-on keeps its folders).
+
 ## 6. Order of work
 
 Each step is tested, shown on testing, and goes to production only with the owner's go.
@@ -406,3 +427,56 @@ edit-inside check compares with the chapters before the change rather than a sto
 markers are accepted anywhere in the heading's section. Coursewerk v1.4.1 (site type 1.0.0-dev.11) declares both fields
 and the new About starter; it is prepared, not released; Alembic still vendors dev.10, so nothing changes for courses
 until it is vendored.
+
+**Closed-loop round 1 on the as-built steps 1–4 (2026-12-07).** An adversarial audit of `phase5/workspace-v3` at
+f2463a0a (privacy/publish and ops/data); every fix has a test that fails on the old code (checked by reverting the
+sources), adversarial at the public/private boundary (tests tagged `R1.*`: package-contract `semester.round1.test.ts`,
+package-ops `semester-ops.test.ts` and `publisher.round1.test.ts`, worker `semester-site.test.ts`, web
+`semester-view.test.ts`, `studio-outline.test.ts`, `page-move.test.ts`).
+- **P-M1** (a term after the current one published as an earlier semester) — fixed: `termStanding`; upcoming terms never
+  publish, never named in the public manifest or the archive; listed apart as upcoming (§5 as-built round 1).
+- **P-M2 + O-M1** (a term item's page moved into Private left its item on; moved back it published while the UI said
+  draft; the out-of-Private free id ignored stored items) — fixed: `followTermItems` in the committer's `followStatus`;
+  `outOfPrivatePlaces` takes the stored item ids; the move's words say "switched off until you switch it on".
+- **P-M3** (the private-link check missed `'title'`/`(title)`, `<…>` with spaces, unquoted `src`/`href`, folder links) —
+  fixed: `link-scan.ts` joins orz-markdown's token stream (`linkAddresses` in `@alembic/renderer`, the one parser) with
+  the text as written (raw HTML attributes quoted or not, character references decoded, backslashes); folder addresses
+  are checked for Private before anything skips them. The page-move and term-move rewrite and the kept-figure scan use
+  the same reading (a test checks every address the parser reads is one the rewrite sees).
+- **P-M4** (a kept draft kept figures that should leave) — fixed: only a file gone from the whole working tree at W,
+  never under `private/` or `current/`, never one whose content now sits under `private/` (moved there).
+- **P-L1** (a removal-only Publish left removed titles in the public manifest) — fixed: `prunePublicManifest` (pages,
+  term items, chapters with nothing left) committed with the removal.
+- **P-L2** (move back out of Private trusted the record's folders) — fixed: `privateTermRecordPlaced`; the confirmation
+  lists the files that come back.
+- **P-L3** (the assistant could mark term pages) — fixed: the hand-in refuses `setStatus` on `current/…`.
+- **P-L4** (`x{{span.red t}}}` rendered a span) — fixed: `breakBraces`/`titleLine` (no two braces side by side, opening
+  or closing) in every title writer: term items, course pages, private pages, starters, the chapter profile, the
+  website's generated pages, the front-page preview; `renameTerm`/`applyTheme` refuse `{{` too.
+- **P-L5** (files under `current/` outside a term-shaped folder published) — fixed: only files directly under `current/`
+  (a course that never used the add-on keeps its folders, as an earlier closed-loop round 3 decided, 3d2379d8).
+- **P-L6** (a course file at `current/earlier-semesters.md` was linked as the archive) — fixed: `termArchiveLinked`; the
+  menu links the archive only when the worker generated it.
+- **O-H1** (migrating an older term published its drafts) — fixed: term pages keep their status (§5 as-built round 1);
+  the catalogue marks "Draft: the website keeps the last published version" / "Draft: not published until marked
+  completed" with Mark completed. *Deviation:* a draft inside a folder item is held as a draft, not split into an item
+  of its own (an item's page is always `<id>.md`); the effect is the same: never published until marked completed.
+- **O-M2** (a term started from another: copied links broke; only the first 300 files read) — fixed: copies' links
+  written for the new folder; the committer reads only the copied item pages through `mapLimit`.
+- **O-M3** (a whole term's move left other pages' links) — fixed: `followers` on `moveTermToPrivate` /
+  `moveTermOutOfPrivate`, read at the head by the committer; public linkers named in the confirmation.
+- **O-L1** (term slugs: accents, a hyphen at the cut, refusals, CJK titles) — fixed: `termSlug` folds accents and trims;
+  `freeTermSlug` adds -2, -3 … (among terms and terms in Private); a CJK title gets "term" (made free).
+- **O-L2** (more than 60 items in an older term dropped silently; 201 own pages made a move "not a valid course") —
+  fixed: clamped, and the operation's line and the catalogue say what stays unlisted (never published); the course
+  pages' list keeps 200 and says the rest are listed after them.
+- **O-L3** (rename left a first heading saying the old title) — fixed: `withHeaderTitle(..., { was })` renames a first
+  `# heading` equal to the old title (orz-markdown doesn't show the header's title on the page, so the heading stays).
+  There is no private page rename today; it would use the same writer.
+- **O-L4** — *dismissed in this round (2026-12-07):* a rename and the generated chapter list don't count as edits for "an edit
+  returns a completed page to draft": they are titles and Alembic-generated text, not content.
+- **O-L5** (U+200C/U+200D stripped from titles) — fixed: the joiners are kept; other format characters still go.
+- **Improvements:** the Publish dialog's "This semester on the website" lists each publishing term's items that are on
+  with their pages and marks a draft inside an on item (and an upcoming term as not public); "Forget this term…" for a
+  term in Private whose folders are gone.
+

@@ -33,7 +33,7 @@ import {
   detailSourceOf,
 } from "@alembic/package-contract";
 import type { CleanText } from "./raw-html";
-import { assembleByFile, privateLinkTargets, publishCandidate, unitOf, type Finding, type TreeFile } from "./publisher";
+import { assembleByFile, privateLinkTargets, prunePublicManifest, publishCandidate, unitOf, type Finding, type TreeFile } from "./publisher";
 
 /* -------------------------------------------------------------------------- *
  * Seams
@@ -443,7 +443,8 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   }
 
   // 8. Assemble: the person's statuses decide; nothing about content is checked (SITE-TYPE-CONTRACT §7).
-  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, status, manifest, generated, held, linksPrivate, ...(publicDetails ? { publicDetails } : {}) });
+  const workingTree = new Map(tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000").map((e) => [e.path, e.blobSha]));
+  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, workingTree, status, manifest, generated, held, linksPrivate, ...(publicDetails ? { publicDetails } : {}) });
 
   // Records: every file carries its public blob id; a file with neither text nor blob is an error (G3 H2).
   const records: PublishedRecord[] = [];
@@ -582,6 +583,11 @@ async function runRemoval(i: PublishInput, w: WorkingSide, pub: PublicSide, stor
   const units = publicManifest && typeof publicManifest === "object" && Array.isArray((publicManifest as { units?: unknown }).units)
     ? new Set(((publicManifest as { units: Array<{ slug?: unknown }> }).units).map((u) => u.slug).filter((x): x is string => typeof x === "string")) : new Set<string>();
   const published = [...new Set(remaining.filter((f) => f.unit.startsWith("chapter:") && isPage(f.path)).map((f) => f.unit.slice(8)))].filter((s) => units.has(s));
+  // The public manifest names only what is left (P-L1): a removed page's or item's title leaves with it.
+  const left = new Set(remaining.map((f) => f.path));
+  const prunedManifest = prunePublicManifest(publicManifest, left, new Set(published));
+  const manifestChanged = publicManifest !== null && JSON.stringify(prunedManifest) !== JSON.stringify(publicManifest);
+  publicManifest = prunedManifest;
   const W = await w.head();
   await store.insertPendingRun({ id: i.runId, packageId: i.packageId, by: i.by, workingSha: W, publicParent: P, choices: { removeOnly: remove }, intendedFiles: remaining, publicManifest });
   let finished = false;
@@ -589,7 +595,7 @@ async function runRemoval(i: PublishInput, w: WorkingSide, pub: PublicSide, stor
     if (i.stillHeld && !(await i.stillHeld())) return { status: "stopped", reason: "This Publish was taken over by a newer run" };
     let publicSha: string;
     try {
-      publicSha = await pub.commit({ expectedHead: P, message: `Take off the website\n\n${TRAILER}: ${i.runId}`, files: remove.map((path) => ({ path, delete: true as const })) });
+      publicSha = await pub.commit({ expectedHead: P, message: `Take off the website\n\n${TRAILER}: ${i.runId}`, files: [...remove.map((path) => ({ path, delete: true as const })), ...(manifestChanged ? [{ path: "alembic.json", text: JSON.stringify(publicManifest, null, 2) + "\n" }] : [])] });
     } catch (e) {
       if (e instanceof Error && e.name === "HeadMovedError") return { status: "stopped", reason: "The public copy changed on GitHub meanwhile; try again in a moment" };
       throw e;

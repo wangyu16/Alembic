@@ -21,7 +21,7 @@ const paths = ["study-guide/gases.md", "current/fall-2026/syllabus.md", "current
 
 describe("[TS.19] the website", () => {
   it("the menu: this term's items in their order, then the earlier semesters' archive last", () => {
-    const nav = courseNav(m, [...paths, TERM_ARCHIVE_PAGE])!;
+    const nav = courseNav(m, [...paths, TERM_ARCHIVE_PAGE], undefined, { archive: true })!;
     expect(nav.pages).toEqual(["study-guide/gases.md", "current/fall-2026/schedule.md", "current/fall-2026/syllabus.md", TERM_ARCHIVE_PAGE]);
     expect(nav.labels[TERM_ARCHIVE_PAGE]).toBe("Earlier semesters");
     expect(nav.pages).not.toContain("current/spring-2026/syllabus.md"); // earlier terms: in the archive, not the main list
@@ -55,5 +55,33 @@ describe("[TS.19] the website", () => {
     const front = siteFrontPage(files, { template: "classic", blocks: [{ id: "header" }, { id: "semester" }, { id: "chapters" }] }, { owner: null, packageId: "pkg-1", updated: null, siteUrl: "https://x.github.io/c/" });
     const sem = (front.index?.data.semester ?? []) as Array<{ label: string; href: string }>;
     expect(sem.map((s) => s.label)).toEqual(["Schedule", "Syllabus", "Earlier semesters"]);
+  });
+});
+
+describe("[R1.P-L6] the website links \"Earlier semesters\" only to the archive Alembic generates", () => {
+  const files = () => new Map<string, Uint8Array>([["alembic.json", enc(JSON.stringify(m))], ...paths.map((p) => [p, enc("# x")] as [string, Uint8Array])]);
+  it("a course file at that place: kept, and neither the menu, the front page nor a template's block links it as the archive", () => {
+    const own = files();
+    own.set(TERM_ARCHIVE_PAGE, enc("# The teacher's own page"));
+    const out = siteInputFiles(own);
+    expect(new TextDecoder().decode(out.files.get(TERM_ARCHIVE_PAGE))).toBe("# The teacher's own page");
+    expect(out.nav?.pages).not.toContain(TERM_ARCHIVE_PAGE);
+    expect(new TextDecoder().decode(out.files.get("index.md"))).not.toContain("Earlier semesters");
+    const front = siteFrontPage(own, { template: "classic", blocks: [{ id: "header" }, { id: "semester" }] }, { owner: null, packageId: "pkg-1", updated: null, siteUrl: "https://x.github.io/c/" });
+    expect(((front.index?.data.semester ?? []) as Array<{ label: string }>).map((x) => x.label)).not.toContain("Earlier semesters");
+  });
+  it("generated: linked from the menu and the front page", () => {
+    const out = siteInputFiles(files());
+    expect(out.nav?.pages.at(-1)).toBe(TERM_ARCHIVE_PAGE);
+    expect(new TextDecoder().decode(out.files.get("index.md"))).toContain("Earlier semesters");
+  });
+});
+
+describe("[R1.P-L4] titles that try to be a directive stay text on generated pages", () => {
+  it("the front page and the archive break every run of braces", () => {
+    const evil = { ...m, title: "Chem x{{span.red t}}}", terms: [{ ...m.terms[0]!, title: "Spring {{{span.red s}}}" }, m.terms[1]!] };
+    const index = courseIndexText(evil, paths);
+    const archive = termArchiveText(evil, paths)!;
+    for (const t of [index, archive]) expect(t.replace(/^\{\{nyml[\s\S]*?\n\}\}\n/, "")).not.toMatch(/\{\{|\}\}/);
   });
 });

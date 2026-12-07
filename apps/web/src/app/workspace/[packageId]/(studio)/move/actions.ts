@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { can, normalizePath, type Role } from "@alembic/package-contract";
+import { can, normalizePath, termPlace, type Role } from "@alembic/package-contract";
 import { enqueueSync, syncQueueKey, SyncRefused, type RowFile } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
@@ -105,7 +105,10 @@ async function move(packageId: string, rawPath: string, direction: MoveDirection
   if (out.state === "refused") backTo(here, `“${title}” wasn't moved: ${out.why ?? "the course didn't take it"}.`);
   let said = direction === "in"
     ? (out.state === "done" ? `“${title}” is in Private now: never published.` : `“${title}” is being moved into Private; the course list follows in a few seconds.`)
-    : (out.state === "done" ? `“${title}” is out of Private now. It is public: a draft until someone marks it completed, then published at the next Publish.` : `“${title}” is being moved out of Private; the course list follows in a few seconds.`);
+    : termPlace(to)
+      // Into This semester (closed-loop round 1, P-M2): its item is switched off in the same commit.
+      ? (out.state === "done" ? `“${title}” is out of Private now, in This semester: switched off until you switch it on there, then published at the next Publish.` : `“${title}” is being moved out of Private into This semester (switched off until you switch it on there); the course list follows in a few seconds.`)
+      : (out.state === "done" ? `“${title}” is out of Private now. It is public: a draft until someone marks it completed, then published at the next Publish.` : `“${title}” is being moved out of Private; the course list follows in a few seconds.`);
   // "Take it off the website now" (V5): a removal-only Publish of its old public places, once the move has landed.
   if (direction === "in" && form.get("removeNow") === "on") {
     if (!can(role, "publish.later")) said += " It leaves the website at the next Publish.";

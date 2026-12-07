@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { COMMON_TERM_ITEMS } from "@alembic/package-contract";
-import { catalogueRows, looseTermFiles, semesterHref } from "./semester-view";
+import { catalogueRows, linkersInto, looseTermFiles, publishTermSection, semesterHref } from "./semester-view";
 import { checkTermUpload, termFileTarget } from "./term-file-store";
 import { panelModel, rowWords } from "./course-panel";
 import type { StudioOutline } from "./studio-outline";
@@ -63,5 +63,47 @@ describe("[TS.22] the panel: on marked Public, off muted, earlier semesters fold
     expect(m.semester!.earlier.map((t) => [t.slug, t.rows.length])).toEqual([["spring-2026", 1]]);
     // Term items never count in the course's completion.
     expect(m.completion).toEqual({ done: 0, total: 0 });
+  });
+});
+
+describe("[R1] closed-loop round 1: This semester's views", () => {
+  it("[O-H1] the catalogue marks a draft inside an item that is on: kept (published before) or not published", () => {
+    const paths = ["current/fall-2026/past-exams.md", "current/fall-2026/past-exams/midterm.md", "current/fall-2026/past-exams/exam2-key.md", "current/fall-2026/notes.md"];
+    const items = [{ id: "past-exams", kind: "past-exams" as const, title: "Past exams", on: true }, { id: "notes", kind: "page" as const, title: "Notes", on: false }];
+    const status = { "current/fall-2026/past-exams/midterm.md": "completed" as const };
+    const rows = catalogueRows("fall-2026", items, paths, status, new Set(["current/fall-2026/past-exams.md"]));
+    expect(rows[0]!.drafts).toEqual([{ path: "current/fall-2026/past-exams.md", state: "kept" }, { path: "current/fall-2026/past-exams/exam2-key.md", state: "unpublished" }]);
+    expect(rows[1]!.drafts).toEqual([]); // off: nothing goes out anyway
+  });
+  it("[O-M3] the pages that link into a term's folder: all of them follow, the public ones named; unreadable pages said", () => {
+    const links = new Map<string, Set<string> | null>([
+      ["current/fall-2026/syllabus.md", new Set(["current/spring-2026/syllabus.md"])],
+      ["private/instructor/plan.md", new Set(["current/spring-2026/files/past-exams/a.pdf"])],
+      ["current/spring-2026/notes.md", new Set(["current/spring-2026/syllabus.md"])],
+      ["pages/other.md", new Set(["pages/x.md"])],
+      ["pages/broken.md", null],
+    ]);
+    expect(linkersInto(links, ["current/spring-2026/"])).toEqual({ all: ["current/fall-2026/syllabus.md", "private/instructor/plan.md"], publicLinkers: ["current/fall-2026/syllabus.md"], unknown: true });
+  });
+  it("[Publish dialog] items that are on with their pages; a draft inside marked; an upcoming term named as not public", () => {
+    const terms = [
+      { slug: "fall-2026", title: "Fall 2026", standing: "current" as const, items: [{ id: "past-exams", kind: "past-exams" as const, title: "Past exams", on: true }, { id: "notes", kind: "page" as const, title: "Notes", on: false }] },
+      { slug: "spring-2027", title: "Spring 2027", standing: "upcoming" as const, items: [{ id: "syllabus", kind: "syllabus" as const, title: "Syllabus", on: true }] },
+    ];
+    const paths = ["current/fall-2026/past-exams.md", "current/fall-2026/past-exams/key.md", "current/fall-2026/files/past-exams/a.pdf", "current/spring-2027/syllabus.md"];
+    const plan = new Map([["current/fall-2026/past-exams.md", { fate: "up" }], ["current/fall-2026/past-exams/key.md", { fate: "kept", reason: "draft" }]]);
+    const out = publishTermSection(terms, paths, plan);
+    expect(out.map((t) => [t.slug, t.standing, t.items.map((i) => i.id)])).toEqual([["fall-2026", "current", ["past-exams"]], ["spring-2027", "upcoming", ["syllabus"]]]);
+    expect(out[0]!.items[0]).toEqual({ id: "past-exams", title: "Past exams", files: 1, pages: [{ path: "current/fall-2026/past-exams.md", how: "out" }, { path: "current/fall-2026/past-exams/key.md", how: "kept" }] });
+    expect(out[1]!.items[0]!.pages).toEqual([{ path: "current/spring-2027/syllabus.md", how: "unpublished" }]);
+  });
+  it("[P-M1] the panel keeps upcoming terms apart; their items that are on say 'later', never 'public'", () => {
+    const o: StudioOutline = {
+      unitsLabel: "Chapters", course: [], units: [], assets: 0, private: [],
+      semester: { title: "Fall 2026", items: [], earlier: [], upcoming: [{ slug: "spring-2027", title: "Spring 2027", items: [{ label: "Syllabus", path: "current/spring-2027/syllabus.md", state: null, termOn: true, termLater: true }] }] },
+    };
+    const m = panelModel(o);
+    expect(m.semester!.upcoming.map((t) => t.slug)).toEqual(["spring-2027"]);
+    expect(rowWords(m.semester!.upcoming[0]!.rows[0]!)).toBe("Syllabus, on: public once its term is current");
   });
 });

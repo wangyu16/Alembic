@@ -70,7 +70,8 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   let editReturnsToDraft = false;
   let typeKey: string | undefined;
   let courseThemes: Record<string, unknown> | undefined;
-  // A term item's page (course-map-v3 §5): no draft/completed; it is on (public at the next Publish) or off.
+  // A term item's page (course-map-v3 §5): its item is on (public at the next Publish) or off; while on, the page's own
+  // status decides what goes out (closed-loop round 1, O-H1: a draft keeps its last published version).
   let termItem: { term: string; title: string; on: boolean; current: boolean } | null = null;
   try {
     const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean; themes?: Record<string, unknown> }; type?: unknown; terms?: TermEntry[]; currentTerm?: string; addons?: AddonEntry[] };
@@ -127,12 +128,17 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
             {/* The page's own controls: in the studio they sit in its bar, after where the page is. */}
             {/* The page by its name, as History and the bar say it ("Gases · Study guide"), never its file (G9 blind run). */}
             <h1 className="sr-only">{unitPartForPath(path) ? pageName(path, await chapterTitles(packageId)) : docTitle(text) ?? pageName(path)}</h1>
-            {termItem ? (
+            {termItem ? (<>
               <a className={`badge shrink-0 ${termItem.on ? "badge-ok" : ""}`} href={semesterHref(packageId, termItem.current ? null : termItem.term, undefined, "catalogue")} data-testid="term-item-status"
-                title="A semester item has no draft or completed: it is on or off. Switch it on This semester.">
-                {termItem.current ? "This semester" : termItem.title} · {termItem.on ? "On: public at your next Publish" : "Off: not published"}
+                title="A semester item is switched on or off on This semester. While it is on, its page goes out when completed; a draft keeps its last published version.">
+                {termItem.current ? "This semester" : termItem.title} · {termItem.on ? "On" : "Off: not published"}
               </a>
-            ) : isPage(path) ? (
+              {/* An item that is on: its page's status decides what goes out (closed-loop round 1, O-H1). */}
+              {termItem.on ? (
+                <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
+                  canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft} planning={false} />
+              ) : null}
+            </>) : isPage(path) ? (
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}
                 planning={(() => { const d = typeKey ? SITE_TYPES.get(typeKey)?.definition : undefined; return d ? !isOnWebsite(path, d) : false; })()} />

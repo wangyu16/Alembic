@@ -3,6 +3,8 @@
  * folder for any files (recommended pages offered as starters), and a private Exams folder. A small side package
  * within Alembic (owner, 2026-10-30), kept as data: its row in the add-on registry is `addons.ts`. Pure.
  */
+import { breakBraces } from "./title-text";
+
 export const COURSE_WEBSITE = "course-website";
 
 export const HOME_PAGE = "home.md";
@@ -23,7 +25,7 @@ export const TERM_STARTERS: ReadonlyArray<{ id: string; label: string; file: str
   { id: "office-hours", label: "Office hours", file: "office-hours.md", body: "| Who | When | Where |\n|---|---|---|\n|  |  |  |\n" },
 ];
 
-const oneLine = (t: string) => t.replace(/\}\}/g, "} }").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+const oneLine = (t: string) => breakBraces(t.replace(/[\r\n]+/g, " ")).trim().slice(0, 200);
 const page = (title: string, uid: string, body: string) => `{{nyml\nkind: document\nformat: 1\ntitle: ${oneLine(title)}\nuid: ${uid}\n}}\n\n# ${oneLine(title)}\n\n${body}`;
 
 export function homePageStarter(courseTitle: string, uid: string): string {
@@ -33,9 +35,21 @@ export function termPageStarter(label: string, termTitle: string, uid: string, b
   return page(`${label} — ${termTitle}`, uid, body);
 }
 
-/** A term's slug from its title ("Fall 2026" → "fall-2026"). */
+/**
+ * A term's slug from its title ("Fall 2026" → "fall-2026", "Été 2026" → "ete-2026"): letters' accents dropped (NFKD, as
+ * item ids), at most 60 characters with no hyphen left at the cut (closed-loop round 1, O-L1); "term" when nothing is
+ * left (a title in a script without Latin letters: `freeTermSlug` makes it unique).
+ */
 export function termSlug(title: string): string {
-  return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "term";
+  return String(title ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "term";
+}
+
+/** A new term's slug, free among `taken` (the terms' slugs, the folders in use, the terms kept in Private): "-2", "-3" … */
+export function freeTermSlug(title: string, taken: ReadonlySet<string>): string {
+  const base = termSlug(title).slice(0, 55).replace(/-+$/, "") || "term";
+  let slug = termSlug(title);
+  for (let n = 2; taken.has(slug) && n < 1000; n++) slug = `${base}-${n}`;
+  return slug;
 }
 
 /** The term folder of a term. */

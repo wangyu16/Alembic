@@ -98,7 +98,8 @@ describe("[CP.7] rename, move, remove", () => {
     // The old entries' stored titles are dropped: the list is paths only now.
     expect(out.raw).toEqual(["pages/a.md", "pages/b.md", "pages/c.md"]);
     expect(out.texts.get("pages/b.md")).toContain("title: Bees and wasps\n");
-    expect(out.texts.get("pages/b.md")).toContain("# Bee\n\nBody text.\n");
+    // Its first heading said the old title: it says the new one (closed-loop round 1, O-L3); the rest of the body unchanged.
+    expect(out.texts.get("pages/b.md")).toContain("# Bees and wasps\n\nBody text.\n");
     expect(out.paths.has("pages/b.md")).toBe(true);
     expect(out.status).toEqual({ "pages/b.md": "completed" });
   });
@@ -162,7 +163,7 @@ describe("[CP.7a] one title, one home: the page's header", () => {
     const out = run(manifest({ pages: ["pages/a.md"] }), new Set(texts.keys()), [{ op: "renameCoursePage", path: "pages/a.md", title: "New title" }], texts);
     expect(out.results[0]!.ok).toBe(true);
     expect(coursePageTitleOf(out.texts.get("pages/a.md"))).toBe("New title");
-    expect(out.texts.get("pages/a.md")).toMatch(/\}\}\n\n# Old heading\n\nBody\.\n$/);
+    expect(out.texts.get("pages/a.md")).toMatch(/\}\}\n\n# New title\n\nBody\.\n$/); // the heading said the old title (O-L3)
     expect(out.raw).toEqual(["pages/a.md"]);
   });
   it("rename without the page's text (it couldn't be read) changes nothing", () => {

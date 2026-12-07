@@ -24,12 +24,16 @@
  *   since only the current term was published before; else off. A file in a
  *   term folder that isn't any item's stays in the course. The first term operation writes every term's items.
  * - **Publishing** (`termPathPublishes`): while the course website is on, an item's page and files are public when the
- *   item is on, for the current term and earlier terms (the public archive, owner 2026-12-06); an item off, a term
- *   moved to Private (its folder is under `private/` then, V1) or the website off: never. Term items have no
- *   draft/completed status: on means published at the next Publish (the spec's [confirm] default).
+ *   item is on, for the current term and earlier terms (the public archive, owner 2026-12-06; a term after the current
+ *   one is upcoming, never public: closed-loop round 1, P-M1); an item off, a term moved to Private (its folder is under
+ *   `private/` then, V1) or the website off: never. Items are switched on or off; their pages keep a status as every
+ *   page does (round 1, O-H1): switching an item on marks its pages completed, so on means published at the next
+ *   Publish, and a draft inside an on item (an older term's draft, a page set back to draft) keeps its last published
+ *   version or stays out until it is marked completed (`termPublishStatus`).
  */
 import { TERM_ROOT, TERM_STARTERS, termOfPath } from "./addon-course-website";
 import { isPage, statusOf, type StatusMap } from "./status";
+import { titleLine } from "./title-text";
 
 export const TERM_ITEM_KINDS = ["announcements", "syllabus", "schedule", "assignments", "office-hours", "links", "past-exams", "page"] as const;
 export type TermItemKind = (typeof TERM_ITEM_KINDS)[number];
@@ -105,8 +109,7 @@ const isSlug = (s: unknown): s is string => typeof s === "string" && s.length <=
 
 /** An item's title as typed: one line, no control or format characters, at most 120 characters ("" if none). */
 export function termItemTitle(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").replace(/\}\}/g, "} }").replace(/\s+/g, " ").trim().slice(0, TERM_ITEM_TITLE_MAX).trim();
+  return titleLine(raw, TERM_ITEM_TITLE_MAX);
 }
 
 /** An item's page. */
@@ -249,10 +252,26 @@ export function storedTermItem(i: { id: string; kind: TermItemKind; on: boolean 
   return { id: i.id, kind: i.kind, on: i.on, ...(t ? { title: t } : {}) };
 }
 
-/** Every term with its items listed (stored ones first; older terms read from their folders). */
-export function termsWithItems(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>, titleOf?: TermTitleOf): Array<{ slug: string; title: string; items: TermItem[] }> {
+/**
+ * Where a term stands (closed-loop round 1, P-M1): the **current** term; an **earlier** one (before it in the list:
+ * terms are added at the end when started, so the list is their order) — the public archive; or an **upcoming** one
+ * (after it: prepared ahead, never public until it is current). null: not a listed term. Without a current term in the
+ * list, every term is upcoming (nothing of This semester is public).
+ */
+export type TermStanding = "current" | "earlier" | "upcoming";
+export function termStanding(m: { terms?: unknown; currentTerm?: unknown }, slug: string): TermStanding | null {
+  const list = Array.isArray(m.terms) ? (m.terms as Array<{ slug?: unknown } | null>) : [];
+  const k = list.findIndex((t) => t?.slug === slug);
+  if (k < 0) return null;
+  const c = typeof m.currentTerm === "string" ? list.findIndex((t) => t?.slug === m.currentTerm) : -1;
+  if (c < 0) return "upcoming";
+  return k === c ? "current" : k < c ? "earlier" : "upcoming";
+}
+
+/** Every term with its items listed (stored ones first; older terms read from their folders), and where it stands. */
+export function termsWithItems(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>, titleOf?: TermTitleOf): Array<{ slug: string; title: string; items: TermItem[]; standing: TermStanding }> {
   const all = [...paths];
-  return (m.terms ?? []).filter((t) => isSlug(t.slug)).map((t) => ({ slug: t.slug, title: t.title, items: termItemsOf(t, all, m.status, published, t.slug === m.currentTerm, titleOf) }));
+  return (m.terms ?? []).filter((t) => isSlug(t.slug)).map((t) => ({ slug: t.slug, title: t.title, items: termItemsOf(t, all, m.status, published, t.slug === m.currentTerm, titleOf), standing: termStanding(m, t.slug) ?? "upcoming" }));
 }
 
 /**
@@ -264,6 +283,16 @@ export function withTermTitles<M extends SemesterManifest>(m: M, titleOf: TermTi
   return { ...m, terms: (m.terms ?? []).map((t) => (Array.isArray(t.items) && isSlug(t.slug)
     ? { ...t, items: t.items.map((i) => ({ ...i, title: termItemDisplayTitle(t.slug, i, titleOf) })) }
     : t)) } as M;
+}
+
+/**
+ * The pages and folders of pages in a term's folder that its list can't hold (past MAX_TERM_ITEMS; closed-loop round 1,
+ * O-L2): they stay in the course, unlisted and never published, and the operation that writes the items says so.
+ */
+export function termOverflow(term: TermEntry, paths: Iterable<string>): string[] {
+  const all = [...paths];
+  const listed = new Set(termItemsOf(term, all).map((i) => i.id));
+  return [...itemIdsInFolder(term.slug, all).keys()].filter((id) => !listed.has(id)).sort();
 }
 
 /** Has every term its items written (nothing to read from a folder)? */
@@ -279,23 +308,43 @@ export const termsWritten = (m: SemesterManifest): boolean => (m.terms ?? []).ev
  */
 export function termPathPublishes(path: string, m: SemesterManifest, on: boolean, paths?: Iterable<string>, published?: ReadonlySet<string>): boolean {
   const term = termOfPath(path);
-  if (!term) return true;
+  if (!term) {
+    // V3's closed list (round 1, P-L5): outside current/, not the add-on's to decide; directly under current/, an older
+    // course's own files (as before); deeper under current/ but not in a term-shaped folder (`current/Fall_2026/…`,
+    // `current/a b/…`): no place, never published.
+    // A course that never used the add-on keeps its current/ folders (closed-loop round 3, 3d2379d8).
+    if (!path.startsWith(`${TERM_ROOT}/`)) return true;
+    if (!on && !(m.terms ?? []).length) return true;
+    return !path.slice(TERM_ROOT.length + 1).includes("/");
+  }
   if (!on && !(m.terms ?? []).length) return true;
   if (!on) return false;
   const t = (m.terms ?? []).find((x) => x.slug === term);
   if (!t) return false;
+  // Only the current term and earlier ones (the archive); a term after the current one is upcoming: never public (P-M1).
+  if (termStanding(m, term) === "upcoming") return false;
   const place = termPlace(path);
   if (!place) return false;
-  const items = termItemsOf(t, paths ?? [path], m.status, published, t.slug === m.currentTerm);
+  const all = [...(paths ?? [path])];
+  const items = termItemsOf(t, all, m.status, published, t.slug === m.currentTerm);
   if (place.id) {
     const item = items.find((i) => i.id === place.id);
     if (item) return item.on;
+    // A page or folder of pages the term can't list (past its MAX_TERM_ITEMS, round 1 O-L2): never published.
+    if (place.how !== "files" && itemIdsInFolder(term, all).has(place.id)) return false;
   }
   if (isPage(path)) return false;
   return items.some((i) => i.on);
 }
 
-/** The status every publish decision reads for a term path: an on item's page is "completed" (on = published), and stored statuses don't apply. */
+/**
+ * The status every publish decision reads for a term path (closed-loop round 1, O-H1): an on item's pages keep their
+ * recorded status, as every page does. Switching an item on (or adding an own page) marks its pages completed in the
+ * same change (course-ops), so on means published at the next Publish; a page that is a draft inside an on item — an
+ * older term's draft never published, a page that went back to draft, a page put in the item's folder later — is
+ * never published as it is now: one already public keeps its last published version (V4's draft rule, fate "kept")
+ * until it is marked completed, one never published stays out. An off item's paths take no status (they don't go out).
+ */
 export function termPublishStatus(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): StatusMap {
   const all = [...paths];
   const status: Record<string, "completed" | "withdrawn"> = {};
@@ -303,11 +352,25 @@ export function termPublishStatus(m: SemesterManifest, paths: Iterable<string>, 
   const terms = new Map(termsWithItems(m, all, published).map((t) => [t.slug, t]));
   for (const p of all) {
     const place = termPlace(p);
-    if (!place || !place.id || !isPage(p)) continue;
+    if (!place || !place.id) continue;
     const item = terms.get(place.term)?.items.find((i) => i.id === place.id);
-    if (item?.on) status[p] = "completed";
+    const s = m.status?.[p];
+    if (item?.on && s) status[p] = s;
   }
   return status;
+}
+
+/**
+ * A term page's state as This semester and the Publish dialog show it (O-H1): `completed` (goes out with its item),
+ * `kept` (a draft already public: the website keeps its last published version), `unpublished` (a draft never
+ * published: it stays out until marked completed), `withdrawn`.
+ */
+export type TermPageState = "completed" | "kept" | "unpublished" | "withdrawn";
+export function termPageState(status: StatusMap | undefined, path: string, published?: ReadonlySet<string>): TermPageState {
+  const s = statusOf(status, path);
+  if (s === "withdrawn") return "withdrawn";
+  if (!isPage(path) || s === "completed") return "completed";
+  return published?.has(path) ? "kept" : "unpublished";
 }
 
 /**
@@ -333,6 +396,8 @@ export function publicTerms(m: SemesterManifest, publicPaths: ReadonlySet<string
   const out: Array<{ slug: string; title: string; items: TermItem[] }> = [];
   for (const t of m.terms ?? []) {
     if (!isSlug(t.slug)) continue;
+    // An upcoming term (after the current one) is never named, even if something of it were public (P-M1).
+    if (termStanding(m, t.slug) === "upcoming") continue;
     const items = (t.items ?? []).filter((i) => i.on && isTermItemId(i.id) && itemPublicPaths(t.slug, i.id, publicPaths).length).map((i) => ({ id: i.id, kind: i.kind, title: termItemDisplayTitle(t.slug, i), on: true }));
     if (items.length || t.slug === m.currentTerm) out.push({ slug: t.slug, title: t.title, items });
   }
@@ -389,16 +454,28 @@ export function websiteTermItems(m: { terms?: unknown; currentTerm?: unknown }, 
   return out;
 }
 
-/** The earlier terms on the website (every term but the current one with an item in the public copy), newest listed first. */
+/**
+ * The earlier terms on the website (every term before the current one in the list with an item in the public copy),
+ * newest listed first. A term after the current one is upcoming, never in the archive (P-M1), even in a public copy
+ * written before that rule.
+ */
 export function websiteEarlierTerms(m: { terms?: unknown; currentTerm?: unknown }, paths: readonly string[]): Array<{ title: string; items: Array<{ title: string; path: string }> }> {
-  const current = typeof m.currentTerm === "string" ? m.currentTerm : null;
   const out: Array<{ title: string; items: Array<{ title: string; path: string }> }> = [];
   for (const t of websiteTerms(m.terms)) {
-    if (t.slug === current) continue;
+    if (termStanding(m, t.slug) !== "earlier") continue;
     const items = websiteTermItems(m, paths, t.slug);
     if (items.length) out.push({ title: t.title, items });
   }
   return out.reverse();
+}
+
+/**
+ * Does the website link "Earlier semesters" (closed-loop round 1, P-L6)? Only when Alembic generates the archive: there
+ * are earlier terms with published items and the public copy (`paths`, before the website adds its own pages) has no
+ * course file at that place. A course file there is never linked under the archive's name.
+ */
+export function termArchiveLinked(m: { terms?: unknown; currentTerm?: unknown }, paths: readonly string[]): boolean {
+  return !paths.includes(TERM_ARCHIVE_PAGE) && websiteEarlierTerms(m, paths).length > 0;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -450,4 +527,45 @@ export function privateTermFiles(rec: Pick<PrivateTermRecord, "slug" | "pages" |
     out.push({ from: p, to: `${TERM_ROOT}/${rec.slug}/${p.slice(folder.length)}` });
   }
   return out.sort((a, b) => a.from.localeCompare(b.from));
+}
+
+/**
+ * Is a record's place the one Alembic made for it (closed-loop round 1, P-L2)? A record is in alembic.json, which can be
+ * edited on GitHub: one whose folders aren't exactly `privateTermPlaces(...)` for its `place` (say `pages:
+ * "private/instructor/"`, every private page) is never moved back out of Private.
+ */
+export function privateTermRecordPlaced(rec: Pick<PrivateTermRecord, "place" | "pages" | "files">, pagesFolder: string): boolean {
+  const at = privateTermPlaces(pagesFolder, rec.place, []);
+  return rec.pages === at.pages && rec.files === at.files;
+}
+
+/**
+ * The terms after files move (closed-loop round 1, P-M2), as statuses and the course pages' list follow their files: an
+ * item whose page (`current/<term>/<id>.md`) moves into Private is switched off in the same commit (its files leave the
+ * public copy at the next Publish), and a page moved out of Private onto an item's page is that item switched off (it
+ * becomes public only when the owner or deputy switches it on). Only stored items (an older term's are read from its
+ * folder). null when nothing changes.
+ */
+export function followTermItems(terms: ReadonlyArray<TermEntry> | undefined, moves: ReadonlyArray<{ from: string; to: string }>): TermEntry[] | null {
+  if (!terms?.length || !moves.length) return null;
+  const off = new Set<string>();
+  const priv = (p: string) => p === "private" || p.startsWith("private/");
+  for (const { from, to } of moves) {
+    for (const [p, other] of [[from, to], [to, from]] as const) {
+      const at = termPlace(p);
+      if (at?.how === "page" && at.id && priv(other)) off.add(`${at.term}/${at.id}`);
+    }
+  }
+  if (!off.size) return null;
+  let changed = false;
+  const next = terms.map((t) => {
+    if (!Array.isArray(t.items)) return t;
+    const items = t.items.map((i) => {
+      if (!i.on || !off.has(`${t.slug}/${i.id}`)) return i;
+      changed = true;
+      return { ...i, on: false };
+    });
+    return { ...t, items };
+  });
+  return changed ? next : null;
 }

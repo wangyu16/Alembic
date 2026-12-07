@@ -8,13 +8,13 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { commonTermItem, freeTermItemId, isCommonTermKind, isTermItemId, itemPublicPaths, MAX_PRIVATE_TERMS, MAX_TERM_ITEMS, privatePagesFolder, privateTermFiles, privateTermFileTo, privateTermPlaces, privateTermsOf, storedTermItem, termItemPath, termItemTitle, termPlace, termsWithItems, type PrivateTermRecord, type TermItem } from "@alembic/package-contract";
+import { commonTermItem, freeTermItemId, freeTermSlug, hasDirectiveBraces, isCommonTermKind, isTermItemId, itemPublicPaths, MAX_PRIVATE_TERMS, MAX_TERM_ITEMS, privatePagesFolder, privateTermFiles, privateTermFileTo, privateTermPlaces, privateTermRecordPlaced, privateTermsOf, storedTermItem, termItemPath, termItemTitle, termOverflow, termPlace, termsWithItems, type PrivateTermRecord, type TermItem } from "@alembic/package-contract";
 import { adoptGeneratedBlock, derivedDetails, generatedDocument, regenerate, coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
 import { editHeader, readHeader, withoutHeader } from "orz-markdown/carrier";
-import { rewriteLinksForMove } from "./link-rewrite";
+import { retargetLinks, rewriteLinksForMove } from "./link-rewrite";
 
 export type CourseOp =
   /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
@@ -52,9 +52,16 @@ export type CourseOp =
   | { op: "renameTermItem"; term: string; id: string; title: string }
   | { op: "moveTermItem"; term: string; id: string; before?: string; after?: string }
   | { op: "removeTermItem"; term: string; id: string; was?: string }
-  | { op: "moveTermToPrivate"; term: string; was?: string }
+  /**
+   * `followers` (closed-loop round 1, O-M3): other pages that link into the term, found by the caller; the committer
+   * reads them at the head and their links follow the move in the same commit (into Private: private pages only; a
+   * public page that links in is named in the confirmation, never rewritten).
+   */
+  | { op: "moveTermToPrivate"; term: string; was?: string; followers?: string[] }
   /** A term moved to Private, back as an earlier term (owner 2026-12-07), by its record's `place` (alembic.json `privateTerms`). */
-  | { op: "moveTermOutOfPrivate"; place: string }
+  | { op: "moveTermOutOfPrivate"; place: string; followers?: string[] }
+  /** A term record in Private whose folders are gone (deleted or moved on): forgotten (owner or deputy; round 1). */
+  | { op: "forgetPrivateTerm"; place: string }
   /**
    * The course's theme for one kind of page (owner 2026-11-26; owner/deputy): `doc` is the course type's document id,
    * `theme` the carrier's theme id, `name` its name for people. Every page of that kind gets it in its header (pages
@@ -125,7 +132,9 @@ export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "remov
 export const CHAPTER_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addChapters", "renameChapter", "moveChapter", "removeChapter", "restoreChapter"]);
 
 /** The operations on This semester (course-map-v3 §5): owner or deputy; each writes every term's items (migration). */
-export const TERM_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addTerm", "setCurrentTerm", "renameTerm", "setTermItem", "addTermItem", "renameTermItem", "moveTermItem", "removeTermItem", "moveTermToPrivate", "moveTermOutOfPrivate"]);
+export const TERM_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addTerm", "setCurrentTerm", "renameTerm", "setTermItem", "addTermItem", "renameTermItem", "moveTermItem", "removeTermItem", "moveTermToPrivate", "moveTermOutOfPrivate", "forgetPrivateTerm"]);
+/** The most other pages a term move rewrites links in (one commit; the committer reads each once). */
+export const MAX_TERM_FOLLOWERS = 500;
 /** The term operations that name one item: the committer reads that item's page (its title lives in its header). */
 export const TERM_ITEM_OPS: ReadonlySet<CourseOp["op"]> = new Set(["setTermItem", "renameTermItem", "moveTermItem", "removeTermItem"]);
 
@@ -214,7 +223,7 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       return slugOk(r.slug) ? { op: "setCurrentTerm", slug: r.slug } : null;
     case "renameTerm": {
       const title = oneLine(r.title, 100);
-      return slugOk(r.term) && title && !/\}\}/.test(title) ? { op: "renameTerm", term: r.term, title } : null;
+      return slugOk(r.term) && title && !hasDirectiveBraces(title) ? { op: "renameTerm", term: r.term, title } : null;
     }
     case "setTermItem":
       return slugOk(r.term) && isTermItemId(r.id) && typeof r.on === "boolean" ? { op: "setTermItem", term: r.term, id: r.id, on: r.on } : null;
@@ -241,19 +250,26 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
     }
     case "moveTermToPrivate": {
       if (!slugOk(r.term)) return null;
-      if (r.was === undefined) return { op: "moveTermToPrivate", term: r.term };
+      const followers = parseFollowers(r.followers);
+      if (followers === null) return null;
+      const f = followers.length ? { followers } : {};
+      if (r.was === undefined) return { op: "moveTermToPrivate", term: r.term, ...f };
       const was = oneLine(r.was, 100);
-      return was ? { op: "moveTermToPrivate", term: r.term, was } : null;
+      return was ? { op: "moveTermToPrivate", term: r.term, was, ...f } : null;
     }
-    case "moveTermOutOfPrivate":
-      return slugOk(r.place) ? { op: "moveTermOutOfPrivate", place: r.place } : null;
+    case "moveTermOutOfPrivate": {
+      const followers = parseFollowers(r.followers);
+      return slugOk(r.place) && followers !== null ? { op: "moveTermOutOfPrivate", place: r.place, ...(followers.length ? { followers } : {}) } : null;
+    }
+    case "forgetPrivateTerm":
+      return slugOk(r.place) ? { op: "forgetPrivateTerm", place: r.place } : null;
     case "setOption":
       return r.option === "editReturnsToDraft" && typeof r.value === "boolean" ? { op: "setOption", option: r.option, value: r.value } : null;
     case "applyTheme": {
       // Shapes only: which kinds the course has is its type's (applyCourseOp); which themes a carrier has, the kit's (the caller's).
       if (!slugOk(r.doc) || !ThemeKeySchema.safeParse(r.theme).success) return null;
       const name = r.name === undefined ? undefined : oneLine(r.name, 80);
-      if (r.name !== undefined && (!name || /\}\}/.test(name))) return null;
+      if (r.name !== undefined && (!name || hasDirectiveBraces(name))) return null;
       return { op: "applyTheme", doc: r.doc, theme: r.theme as string, ...(name ? { name } : {}) };
     }
     case "setFrontPage": {
@@ -294,6 +310,21 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
   }
 }
 
+/** A term move's other pages (pages only, each once, at most MAX_TERM_FOLLOWERS); null: not such a list. */
+function parseFollowers(raw: unknown): string[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_TERM_FOLLOWERS) return null;
+  const out = new Set<string>();
+  for (const p of raw) {
+    if (typeof p !== "string") return null;
+    let n: string;
+    try { n = normalizePath(p); } catch { return null; }
+    if (!/\.md$/i.test(n)) return null;
+    out.add(n);
+  }
+  return [...out];
+}
+
 /** Plain words for history and the queue's summary. */
 function describe(op: CourseOp, m: WorkingManifestV3): string {
   const title = (slug: string) => m.units.find((c) => c.slug === slug)?.title ?? slug;
@@ -318,6 +349,7 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "removeTermItem": return "Removed a semester item";
     case "moveTermToPrivate": return "Moved a term to Private";
     case "moveTermOutOfPrivate": return "Moved a term back out of Private";
+    case "forgetPrivateTerm": return "Forgot a term kept in Private";
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
     case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
     case "setFrontPage": return "Front page changed"; // the full line is made when it applies
@@ -334,30 +366,61 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
   }
 }
 
+/** The line's note when the course has more own pages than its list keeps in order (O-L2), else "". */
+const pagesPastList = (order: ReadonlyArray<unknown>) => (order.length > MAX_COURSE_PAGES
+  ? `; the course has ${order.length} pages of its own, more than the ${MAX_COURSE_PAGES} its list keeps in order: the other ${order.length - MAX_COURSE_PAGES} are listed after them by name` : "");
+
 /** The manifest with the course's own pages in this order (paths only: a title lives in its page; the key left out when there are none). */
 function withCoursePages(m: WorkingManifestV3, order: ReadonlyArray<{ path: string }>): WorkingManifestV3 {
-  const next = { ...m, pages: order.map((e) => e.path) };
+  // At most MAX_COURSE_PAGES are kept in order (closed-loop round 1, O-L2): pages past it (put in pages/ on GitHub)
+  // stay listed after them by name, as any page the list doesn't name; never a reason to refuse the change.
+  const next = { ...m, pages: order.slice(0, MAX_COURSE_PAGES).map((e) => e.path) };
   if (!next.pages.length) delete (next as { pages?: unknown }).pages;
   return next;
 }
 
 /**
- * A page's text with its header's title changed (FC-18 §9, the kit's header writer); its body never changes. `add`: a
- * page without a header gets one (a course page's title lives only there); else such a page is left as it is.
+ * A page's text with its header's title changed (FC-18 §9, the kit's header writer). `add`: a page without a header
+ * gets one (a course page's title lives only there); else such a page is left as it is. `was` (closed-loop round 1,
+ * O-L3): the title it had; the page's first top heading (`# …`, outside code), when it says exactly that, says the new
+ * title too (orz-markdown never shows the header's title on the page, so the starters' heading is the visible one).
+ * Nothing else in the body changes.
  */
-export function withHeaderTitle(text: string, title: string, opts: { add?: boolean } = {}): string {
+export function withHeaderTitle(text: string, title: string, opts: { add?: boolean; was?: string } = {}): string {
   try {
     if (!opts.add && !readHeader(text)) return text;
     const next = editHeader(text, { title });
     // A header added in front of a page that had none is followed by a blank line: the body is the same after it.
     const body = (t: string) => withoutHeader(t).body.replace(/^(?:\r?\n)+/, "");
-    return body(next) === body(text) ? next : text;
+    if (body(next) !== body(text)) return text;
+    return opts.was ? withFirstHeading(next, opts.was, title) : next;
   } catch {
     return text;
   }
 }
 
-type TermOp = Extract<CourseOp, { op: "addTerm" | "setCurrentTerm" | "renameTerm" | "setTermItem" | "addTermItem" | "renameTermItem" | "moveTermItem" | "removeTermItem" | "moveTermToPrivate" | "moveTermOutOfPrivate" }>;
+/** The text with its first top heading renamed from `was` to `title` when it says exactly `was` (its block id kept). */
+function withFirstHeading(text: string, was: string, title: string): string {
+  const header = /^\uFEFF?\{\{nyml[ \t]*\r?\n[\s\S]*?\r?\n\}\}/.exec(text);
+  const start = header ? header[0].length : 0;
+  let fence: string | null = null;
+  let at = start;
+  for (const line of text.slice(start).split(/(?<=\n)/)) {
+    const f = /^\s*(```|~~~)/.exec(line);
+    if (f) fence = fence === f[1] ? null : fence ?? f[1]!;
+    else if (!fence) {
+      const m = /^( {0,3}#[ \t]+)(.*?)((?:[ \t]*\{\{attrs\[[^\]]*\]\}\})?[ \t]*#*[ \t]*)(\r?\n?)$/.exec(line);
+      if (m) {
+        if (coursePageTitle(m[2]!) !== coursePageTitle(was)) return text;
+        return `${text.slice(0, at)}${m[1]}${title}${m[3]}${m[4]}${text.slice(at + line.length)}`;
+      }
+    }
+    at += line.length;
+  }
+  return text;
+}
+
+type TermOp = Extract<CourseOp, { op: "addTerm" | "setCurrentTerm" | "renameTerm" | "setTermItem" | "addTermItem" | "renameTermItem" | "moveTermItem" | "removeTermItem" | "moveTermToPrivate" | "moveTermOutOfPrivate" | "forgetPrivateTerm" }>;
 
 /** A term item's page: its header and title (as a course page's), and a common item's documented starting form. */
 function termItemText(item: Pick<TermItem, "kind" | "title">, uid: string): string {
@@ -373,7 +436,7 @@ function termItemText(item: Pick<TermItem, "kind" | "title">, uid: string): stri
  * the head); the items are written as `{ id, kind, on }`, a stored title kept only as a fallback.
  */
 function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermOp, newUid: () => string,
-  ctx: { termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; termPublished?: readonly string[]; termBlobs?: ReadonlyArray<{ path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }> },
+  ctx: { termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; termPublished?: readonly string[]; termBlobs?: ReadonlyArray<{ path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }>; followers?: ReadonlyArray<{ path: string; content: string }> },
   def: SiteType):
   { ok: true; manifest: WorkingManifestV3; writes: CourseOpWrite[]; summary: string } | { ok: false; reason: string } {
   const texts = new Map((ctx.pages ?? []).map((f) => [f.path, f.content]));
@@ -384,21 +447,28 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
   for (const t of m.terms ?? []) for (const i of t.items ?? []) if (i.title) stored.set(`${t.slug}/${i.id}`, i.title);
   let records = privateTermsOf(m.privateTerms);
   const writes: CourseOpWrite[] = [];
-  const done = (t: typeof terms, summary: string, extra: Partial<WorkingManifestV3> = {}) => {
-    let next: WorkingManifestV3 = { ...m, ...extra, terms: t.map((x) => ({ slug: x.slug, title: x.title, items: x.items.map((i) => storedTermItem(i, stored.get(`${x.slug}/${i.id}`))) })) };
+  // Pages marked completed in this change (round 1, O-H1): switching an item on, or adding an own page, makes its pages
+  // completed, so "on" publishes them; a draft inside an on item keeps its last published version (or stays out).
+  const completed: string[] = [];
+  const done = (t: ReadonlyArray<{ slug: string; title: string; items: TermItem[] }>, summary: string, extra: Partial<WorkingManifestV3> = {}) => {
+    // A term's list holds at most MAX_TERM_ITEMS (O-L2): never silently dropped — clamped, and the line says so.
+    const over = t.map((x) => ({ x, extra: (m.terms ?? []).find((e) => e.slug === x.slug && !Array.isArray(e.items)) ? termOverflow({ slug: x.slug, title: x.title }, paths) : [] })).filter((o) => o.extra.length);
+    let next: WorkingManifestV3 = { ...m, ...extra, terms: t.map((x) => ({ slug: x.slug, title: x.title, items: x.items.slice(0, MAX_TERM_ITEMS).map((i) => storedTermItem(i, stored.get(`${x.slug}/${i.id}`))) })) };
     if (records.length) next = { ...next, privateTerms: records };
     else delete (next as { privateTerms?: unknown }).privateTerms;
-    // Statuses follow their files (deleted or moved term files lose theirs).
+    // Statuses follow their files (deleted or moved term files lose theirs); pages switched on are completed.
     const gone = writes.filter((w) => "content" in w && w.content === null).map((w) => w.path);
-    if (gone.length) {
-      const status = followFiles(m.status, { deletes: gone });
-      if (status) {
-        next = { ...next, status };
-        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
-      }
+    let status: Record<string, "completed" | "withdrawn"> | null = gone.length ? followFiles(m.status, { deletes: gone }) : null;
+    if (completed.length) status = setStatuses(status ?? m.status, completed.filter((p) => !gone.includes(p)), "completed");
+    if (status) {
+      next = { ...next, status };
+      if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
     }
-    return { ok: true as const, manifest: next, writes, summary };
+    const note = over.map((o) => ` “${oneLine(o.x.title, 80)}” has ${o.extra.length} more ${o.extra.length === 1 ? "page or folder" : "pages or folders"} than a term lists (${MAX_TERM_ITEMS}); ${o.extra.length === 1 ? "it stays" : "they stay"} in the course, not listed and not published: ${o.extra.slice(0, 5).join(", ")}${o.extra.length > 5 ? " …" : ""}.`).join("");
+    return { ok: true as const, manifest: next, writes, summary: note ? `${summary}.${note}` : summary };
   };
+  /** The pages of an item in the course now (its page, its folder's pages). */
+  const itemPages = (term: string, id: string) => itemPublicPaths(term, id, paths).filter((p) => isPage(p));
   const termOf = (slug: string) => terms.find((t) => t.slug === slug);
   const q = (t: string, n = 120) => `“${oneLine(t, n)}”`;
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -425,11 +495,33 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
     }
     return out;
   };
+  /**
+   * Other pages' links to the moved files, in the same commit (O-M3, as a page's move): `ctx.followers` (read by the
+   * committer at the head). Into Private only private pages follow (a public page linking in is named in the
+   * confirmation, never rewritten); out of Private every page does. Returns the pages rewritten.
+   */
+  const follow = (moves: ReadonlyArray<{ from: string; to: string }>, into: boolean): string[] => {
+    const moved = new Map(moves.map((x) => [x.from, x.to]));
+    const done: string[] = [];
+    for (const f of ctx.followers ?? []) {
+      if (moved.has(f.path) || writes.some((w) => w.path === f.path) || !paths.has(f.path)) continue;
+      if (into && !(f.path === "private" || f.path.startsWith("private/"))) continue;
+      const text = retargetLinks(f.content, f.path, moved);
+      if (text === f.content) continue;
+      writes.push({ path: f.path, content: text });
+      done.push(f.path);
+    }
+    return done;
+  };
+  const followLine = (n: number) => (n ? `; links in ${plural(n, "other page")} follow it` : "");
   switch (op.op) {
     case "addTerm": {
-      const slug = termSlug(op.title);
-      if (terms.some((t) => t.slug === slug)) return { ok: false, reason: `there is already a term called ${q(op.title)}` };
+      if (terms.some((t) => t.title.toLowerCase() === op.title.toLowerCase())) return { ok: false, reason: `there is already a term called ${q(op.title)}` };
       if (terms.length >= 60) return { ok: false, reason: "the course already has 60 terms" };
+      // Its folder: the title's slug, made free (O-L1) among the terms and the terms kept in Private (a term moved back
+      // takes its old folder). A folder prepared on GitHub with no term is adopted, never written over.
+      const taken = new Set([...terms.map((t) => t.slug), ...records.map((r) => r.slug)]);
+      const slug = freeTermSlug(op.title, taken);
       // A copy (§5): the items' kinds and order and their pages' text (titles with them, in their headers; a new
       // document id), all switched off; never the uploaded files (a copied Past exams starts empty), never over a file.
       const from = op.copyFrom ? termOf(op.copyFrom) : undefined;
@@ -437,23 +529,26 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       const items: TermItem[] = (from?.items ?? []).map((i) => ({ ...i, on: false }));
       for (const i of items) { const st = stored.get(`${from!.slug}/${i.id}`); if (st) stored.set(`${slug}/${i.id}`, st); }
       const copied = new Map((ctx.termFiles ?? []).flatMap((f) => ("content" in f ? [[f.path, f.content] as const] : [])));
-      for (const i of items) {
-        const fromPath = termItemPath(from!.slug, i.id);
-        const to = termItemPath(slug, i.id);
-        const text = copied.get(fromPath);
-        if (text === undefined || paths.has(to)) continue;
+      // The copies' links (O-M2): a link to another copied page points at its copy; every other relative address is
+      // written for the new folder, so a link to a file not copied (an uploaded exam, a picture) still reaches the
+      // earlier term's file, where it stays.
+      const copies = new Map(items.filter((i) => copied.has(termItemPath(from!.slug, i.id)) && !paths.has(termItemPath(slug, i.id))).map((i) => [termItemPath(from!.slug, i.id), termItemPath(slug, i.id)]));
+      for (const [fromPath, to] of copies) {
+        const text = rewriteLinksForMove(copied.get(fromPath)!, fromPath, to, copies);
         writes.push({ path: to, content: text.replace(/^\uFEFF?\{\{nyml\r?\n[\s\S]*?\r?\n\}\}/, (header) => header.replace(/^uid:[ \t]*[^\s\r]+/m, `uid: ${newUid()}`)) });
       }
       const makeCurrent = op.makeCurrent || !m.currentTerm;
       return done([...terms, { slug, title: op.title, items }],
-        `Started the term ${q(op.title)}${from ? ` from ${q(from.title)}'s items (all switched off)` : ""}${makeCurrent ? "; it is the current term" : ""}`,
+        `Started the term ${q(op.title)}${from ? ` from ${q(from.title)}'s items (all switched off)` : ""}${makeCurrent ? "; it is the current term" : "; it is upcoming: not public until you make it current"}`,
         makeCurrent ? { currentTerm: slug } : {});
     }
     case "setCurrentTerm": {
       const t = termOf(op.slug);
       if (!t) return { ok: false, reason: "that term isn't in the course" };
       if (m.currentTerm === op.slug) return { ok: false, reason: `${q(t.title)} is already the current term` };
-      return done(terms, `Made ${q(t.title)} the current term`, { currentTerm: op.slug });
+      // Terms after it in the list are upcoming (closed-loop round 1, P-M1): they leave the website at the next Publish.
+      const later = terms.slice(terms.findIndex((x) => x.slug === op.slug) + 1).filter((x) => x.items.some((i) => i.on));
+      return done(terms, `Made ${q(t.title)} the current term${later.length ? `; ${later.map((x) => q(x.title, 60)).join(", ")} ${later.length === 1 ? "is" : "are"} upcoming now, not public until current (${later.length === 1 ? "it leaves" : "they leave"} the website at the next Publish)` : ""}`, { currentTerm: op.slug });
     }
     case "renameTerm": {
       const t = termOf(op.term);
@@ -484,6 +579,8 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
         writes.push({ path: page, content: termItemText(item, newUid()) });
         stored.delete(`${t.slug}/${item.id}`);
       }
+      // On: its pages are completed (published at the next Publish, O-H1); off: their statuses stay (they don't apply).
+      if (op.on) completed.push(...new Set([...itemPages(t.slug, item.id), page]));
       return done(terms.map((x) => (x.slug === t.slug ? { ...x, items } : x)),
         op.on ? `Switched on ${q(item.title)} in ${q(t.title, 80)} (public at the next Publish)` : `Switched off ${q(item.title)} in ${q(t.title, 80)} (it leaves the website at the next Publish; nothing is deleted)`);
     }
@@ -500,6 +597,7 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       // title goes in its page's header only.
       const item: TermItem = { id, kind: "page", title: op.title, on: true };
       writes.push({ path: page, content: termItemText(item, newUid()) });
+      completed.push(page);
       return done(terms.map((x) => (x.slug === t.slug ? { ...x, items: [...x.items, item] } : x)), `Added the page ${q(op.title)} to ${q(t.title, 80)}`);
     }
     case "renameTermItem": {
@@ -514,7 +612,7 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       if (paths.has(page)) {
         const text = texts.get(page);
         if (text === undefined) return { ok: false, reason: "that page can't be read right now; nothing was changed, try again" };
-        const after = withHeaderTitle(text, op.title, { add: true });
+        const after = withHeaderTitle(text, op.title, { add: true, was: item.title });
         if (after === text) return { ok: false, reason: "that page's title can't be changed here; change it in the page's own settings" };
         writes.push({ path: page, content: after });
         stored.delete(key);
@@ -569,19 +667,22 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       const w = moveFiles(moves);
       if (!w) return { ok: false, reason: "the course changed while the term was being moved; try again" };
       writes.push(...w);
+      const followed = follow(moves, true);
       const at = terms.findIndex((x) => x.slug === t.slug);
       const rec: PrivateTermRecord = { place: places.place, slug: t.slug, title: t.title, items: t.items.map((i) => storedTermItem(i, stored.get(`${t.slug}/${i.id}`))), pages: places.pages, files: places.files, at };
       records = [...records, rec];
       const pages = moves.filter((x) => x.to.startsWith(places.pages) && /\.md$/i.test(x.to)).length;
       const files = moves.length - pages;
       const where = [pages ? `${plural(pages, "page")} to Private → Pages (${places.pages.replace(/\/$/, "")})` : null, files ? `${plural(files, "file")} to Private → Files → semesters/${places.place}` : null].filter(Boolean).join(", ");
-      return done(terms.filter((x) => x.slug !== t.slug), `Moved the term ${q(t.title)} to Private${where ? `: ${where}` : ""}; it leaves the website at the next Publish`);
+      return done(terms.filter((x) => x.slug !== t.slug), `Moved the term ${q(t.title)} to Private${where ? `: ${where}` : ""}${followLine(followed.length)}; it leaves the website at the next Publish`);
     }
     case "moveTermOutOfPrivate": {
       // Back as an earlier term (owner 2026-12-07): its folder back at current/<slug>/, its items from the record (in
       // their order, all switched off: nothing in Private becomes public without the teacher switching it on).
       const rec = records.find((r) => r.place === op.place);
       if (!rec) return { ok: false, reason: "that term is no longer in Private" };
+      // Only from the folders Alembic made for it (P-L2): a record edited on GitHub to name other private folders is refused.
+      if (!privateTermRecordPlaced(rec, privatePagesFolder(def))) return { ok: false, reason: `its record names other places in Private than the ones Alembic made for it (${privateTermPlaces(privatePagesFolder(def), rec.place, []).pages.replace(/\/$/, "")}), so nothing was moved; move its pages back by hand, page by page` };
       const clash = terms.find((x) => x.slug === rec.slug);
       if (clash) return { ok: false, reason: `the term ${q(clash.title)} uses its place in This semester now (current/${rec.slug}/), so it can't come back; move that one to Private first` };
       if ([...paths].some((p) => p.startsWith(`current/${rec.slug}/`))) return { ok: false, reason: `files are in its place in This semester now (current/${rec.slug}/), so it can't come back` };
@@ -594,12 +695,23 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       const w = moveFiles(moves);
       if (!w) return { ok: false, reason: "the course changed while the term was being moved; try again" };
       writes.push(...w);
+      const followed = follow(moves, false);
       records = records.filter((r) => r !== rec);
       for (const i of rec.items) if (i.title) stored.set(`${rec.slug}/${i.id}`, i.title);
       const items: TermItem[] = rec.items.map((i) => ({ id: i.id, kind: i.kind, title: i.title ?? i.id, on: false }));
       const at = Math.min(rec.at, terms.length);
       const next = [...terms.slice(0, at), { slug: rec.slug, title: rec.title, items }, ...terms.slice(at)];
-      return done(next, `Moved the term ${q(rec.title)} back out of Private as an earlier term (${plural(moves.length, "file")}); its items are switched off: switch on what students should see`);
+      return done(next, `Moved the term ${q(rec.title)} back out of Private as an earlier term (${plural(moves.length, "file")})${followLine(followed.length)}; its items are switched off: switch on what students should see`);
+    }
+    case "forgetPrivateTerm": {
+      // A record whose folders are gone (deleted, or moved on by hand): nothing to bring back, so the owner or deputy may
+      // forget it. Refused while anything is left in its folders (Move back out of Private is the way then).
+      const rec = records.find((r) => r.place === op.place);
+      if (!rec) return { ok: false, reason: "that term is no longer in Private" };
+      const left = privateTermFiles(rec, paths).length;
+      if (left) return { ok: false, reason: `${plural(left, "file")} of it ${left === 1 ? "is" : "are"} still in Private (${rec.pages.replace(/\/$/, "")}); move it back out of Private, or delete those first` };
+      records = records.filter((r) => r !== rec);
+      return done(terms, `Forgot the term ${q(rec.title)} kept in Private (its pages and files were no longer there)`);
     }
   }
 }
@@ -618,7 +730,9 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
    * A term moved to Private, or back out: every file in its folders at the head, by blob (moved as they are), with its
    * pages' texts in `pages` (their links are written for their new place).
    */
-  termBlobs?: ReadonlyArray<{ path: string; blobSha: string }> } = {}): CourseOpResult {
+  termBlobs?: ReadonlyArray<{ path: string; blobSha: string }>;
+  /** A term moved into or out of Private: other pages that link into it, at the head (their links follow, O-M3). */
+  followers?: ReadonlyArray<{ path: string; content: string }> } = {}): CourseOpResult {
   let m: WorkingManifestV3;
   try {
     m = WorkingManifestV3Schema.parse(JSON.parse(manifestText ?? "null"));
@@ -782,7 +896,8 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     case "moveTermItem":
     case "removeTermItem":
     case "moveTermToPrivate":
-    case "moveTermOutOfPrivate": {
+    case "moveTermOutOfPrivate":
+    case "forgetPrivateTerm": {
       const r = applyTermOp(m, paths, op, newUid, ctx, type.definition);
       if (!r.ok) return r;
       next = r.manifest;
@@ -901,10 +1016,11 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       if (text === undefined) return { ok: false, reason: "that page can't be read right now; nothing was changed, try again" };
       const was = coursePageTitleOf(text) || coursePagesInOrder(m.pages, [op.path])[0]!.title;
       if (coursePageTitleOf(text) === op.title) return { ok: false, reason: `that page is already called “${oneLine(op.title, 120)}”` };
-      const after = withHeaderTitle(text, op.title, { add: true });
+      const after = withHeaderTitle(text, op.title, { add: true, was });
       if (after === text) return { ok: false, reason: "that page's title can't be changed here; change it in the page's own settings" };
       writes.push({ path: op.path, content: after });
       next = Array.isArray(m.pages) && m.pages.some((e) => typeof e !== "string") ? withCoursePages(m, courseOrderOf(m.pages).map((path) => ({ path }))) : m;
+      if (next.pages && next.pages.length > MAX_COURSE_PAGES) next = withCoursePages(next, next.pages.map((path) => ({ path: typeof path === "string" ? path : path.path })));
       summary = `Renamed the course page “${oneLine(was, 80)}” to “${oneLine(op.title, 120)}”`;
       break;
     }
@@ -916,7 +1032,8 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       next = withCoursePages(m, r.order);
       const at = r.order.findIndex((e) => e.path === op.path);
       const from = order.findIndex((e) => e.path === op.path);
-      summary = `Moved the course page “${oneLine(r.order[at]!.title, 120)}” ${at < from ? "up" : "down"}`;
+      if (at >= MAX_COURSE_PAGES) return { ok: false, reason: `a course keeps at most ${MAX_COURSE_PAGES} of its own pages in order; move it higher up, or remove some pages` };
+      summary = `Moved the course page “${oneLine(r.order[at]!.title, 120)}” ${at < from ? "up" : "down"}${pagesPastList(r.order)}`;
       break;
     }
     case "removeCoursePage": {
@@ -928,13 +1045,14 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       if (op.was !== undefined && titles.has(op.path) && entry.title !== op.was) return { ok: false, reason: `that page changed meanwhile (it is now called “${oneLine(entry.title, 120)}”), so nothing was removed; look again` };
       writes.push({ path: op.path, content: null });
       next = withCoursePages(m, order.filter((e) => e.path !== op.path));
+      summary = pagesPastList(order.filter((e) => e.path !== op.path));
       // Its status goes with it (a status follows its file); History keeps the page.
       const status = followFiles(m.status, { deletes: [op.path] });
       if (status) {
         next = { ...next, status };
         if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
       }
-      summary = `Removed the course page “${oneLine(entry.title, 120)}”`;
+      summary = `Removed the course page “${oneLine(entry.title, 120)}”${summary}`;
       break;
     }
     case "setDetailSource": {

@@ -117,7 +117,9 @@ describe("[TS.3] an older term's folder is read as items, with no file lost (§7
     // forPublish writes the items out and gives on items' pages "completed" (stored term statuses don't apply).
     const f = forPublish({ ...m, units: [] } as { terms: TermEntry[]; currentTerm: string; status?: Record<string, "completed" | "withdrawn">; units: never[] }, files);
     expect(f.terms?.[0]?.items?.map((i) => i.id)).toEqual(["lab-safety", "notes-draft", "past-exams", "schedule", "syllabus"]);
-    expect(f.status?.["current/fall-2026/past-exams/final-2025.md"]).toBe("completed");
+    // A draft never published inside an on item stays out (closed-loop round 1, O-H1): only completed pages go out.
+    expect(f.status?.["current/fall-2026/past-exams/midterm-2025.md"]).toBe("completed");
+    expect(f.status?.["current/fall-2026/past-exams/final-2025.md"]).toBeUndefined();
     expect(f.status?.["current/fall-2026/schedule.md"]).toBeUndefined();
   });
   it("an earlier term's item starts on only when public now (only the current term was published before: no change on the website)", () => {
@@ -172,11 +174,11 @@ describe("[TS.4] what publishes", () => {
     expect(JSON.stringify(gone)).not.toContain("Spring 2026");
   });
   it("the website: this term's items in their order, and the earlier terms' archive (newest first)", () => {
-    const pm = { terms: publicTerms({ terms: [...terms, { slug: "spring-2025", title: "Spring 2025", items: [item("syllabus", true)] }], currentTerm: "fall-2026" }, new Set(["current/fall-2026/lab-safety.md", "current/fall-2026/syllabus.md", "current/spring-2026/syllabus.md", "current/spring-2025/syllabus.md"])), currentTerm: "fall-2026" };
+    const pm = { terms: publicTerms({ terms: [{ slug: "spring-2025", title: "Spring 2025", items: [item("syllabus", true)] }, ...terms], currentTerm: "fall-2026" }, new Set(["current/fall-2026/lab-safety.md", "current/fall-2026/syllabus.md", "current/spring-2026/syllabus.md", "current/spring-2025/syllabus.md"])), currentTerm: "fall-2026" };
     const paths = ["current/fall-2026/lab-safety.md", "current/fall-2026/syllabus.md", "current/spring-2026/syllabus.md", "current/spring-2025/syllabus.md"];
     expect(websiteTermItems(pm, paths).map((i) => i.path)).toEqual(["current/fall-2026/syllabus.md", "current/fall-2026/lab-safety.md"]);
     // The term started last is listed first (terms are added at the end when started).
-    expect(websiteEarlierTerms(pm, paths).map((t) => t.title)).toEqual(["Spring 2025", "Spring 2026"]);
+    expect(websiteEarlierTerms(pm, paths).map((t) => t.title)).toEqual(["Spring 2026", "Spring 2025"]);
   });
   it("termsWithItems: every term listed with its items", () => {
     expect(termsWithItems(m, []).map((t) => t.items.length)).toEqual([3, 3]);
@@ -218,7 +220,7 @@ describe("[TS.21] titles from pages; a term in Private (owner 2026-12-07)", () =
     expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [ok] }).success).toBe(false); // an item id that leaves
     const good = { ...ok, items: [{ id: "syllabus", kind: "syllabus", on: true }] };
     expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [good] }).success).toBe(true);
-    for (const b of bad.slice(0, 6)) expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [{ ...b, items: [] }] }).success, JSON.stringify(b)).toBe(false);
+    for (const b of bad.slice(0, 6)) expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [{ ...(b as object), items: [] }] }).success, JSON.stringify(b)).toBe(false);
     const w = WorkingManifestV3Schema.parse({ ...base, privateTerms: [good] });
     expect(JSON.stringify(toPublicManifest(w, new Set()))).not.toMatch(/privateTerms|fall-2026/);
     expect(PublicManifestV3Schema.safeParse({ ...base, privateTerms: [good] }).success).toBe(false);
