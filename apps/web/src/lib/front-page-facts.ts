@@ -7,9 +7,9 @@ import "server-only";
  * orz-site's config with the same function the website build uses (`frontPageSiteConfig`) and draws the page with
  * orz-site in the browser. Read when the panel is first shown, not on every load of the course page.
  */
-import { definitionOf, derivedDetails, detailSourceOf, isPage, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
+import { definitionOf, derivedDetails, detailSourceOf, isPage, isCoursePagePath, coursePageTitleOf, coursePagesInOrder, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
 import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "./derived-details-view";
-import { publishPlan, readTextHeader, type OwnerProfile } from "@alembic/package-ops";
+import { pathHref, publishPlan, readTextHeader, type OwnerProfile } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "./course-v3";
 import { createSupabaseServerClient } from "./supabase/server";
 
@@ -22,6 +22,8 @@ export interface FrontPagePreviewFacts {
   texts: Record<string, string>;
   /** Each page's title and theme, for the pages the front page may open first (the first chapter's). */
   pages: Record<string, { title?: string; theme?: string }>;
+  /** The teacher's own course pages going on the website, in order, as the front-page templates list them (orz-site 0.5). */
+  coursePages: Array<{ title: string; href: string }>;
   owner: OwnerProfile | null;
   packageId: string;
   updated: string;
@@ -83,6 +85,10 @@ export async function frontPagePreviewFacts(packageId: string): Promise<FrontPag
     const views = derivedDetailViews(def, m as never, (p) => pageTexts.get(p) ?? null, publicDetailsFrom((pubRow as { public_manifest?: unknown } | null)?.public_manifest ?? null), (p) => goes.has(p));
     details = expectedDetails(m.details, views);
   }
+  // The teacher's own course pages, in their order, titled from their headers (as Publish titles them).
+  const ownPaths = paths.filter(isCoursePagePath);
+  const ownTitles = new Map(await Promise.all(ownPaths.map(async (p) => [p, coursePageTitleOf(await c.repo.readFile(head, p).catch(() => null))] as const)));
+  const coursePages = coursePagesInOrder((m as { pages?: unknown }).pages, ownPaths, (p) => ownTitles.get(p)).map((e) => ({ title: e.title, href: pathHref(e.path) }));
   const owner = ((people ?? []) as Array<{ role: string; display_name: string | null; github_username: string | null; title: string | null; affiliation: string | null; bio: string | null }>).find((r) => r.role === "owner");
   const site = ((runRows?.[0] as { results?: { site?: { url?: unknown } } } | undefined)?.results?.site?.url);
   return {
@@ -91,7 +97,7 @@ export async function frontPagePreviewFacts(packageId: string): Promise<FrontPag
       title: m.title, units: m.units.map(({ slug, title }) => ({ slug, title })), license: m.license,
       ...(details && Object.keys(details).length ? { details } : {}), ...(m.terms ? { terms: m.terms } : {}), ...(m.currentTerm ? { currentTerm: m.currentTerm } : {}),
     },
-    paths, texts, pages,
+    paths, texts, pages, coursePages,
     owner: owner ? { displayName: owner.display_name, githubName: owner.github_username, title: owner.title, affiliation: owner.affiliation, bio: owner.bio } : null,
     packageId,
     updated: new Date().toISOString().slice(0, 10),

@@ -66,7 +66,9 @@ export async function renderFrontPagePreview(
   const config = {
     format: 1, delivery: "cdn", texts: false, sitemap: false,
     links: { missing: "warn" }, includes: { allowedHosts: [], network: false, missing: "warn" },
-    index: { mode: "auto", title: facts.manifest.title.slice(0, 200), ...cfg.index },
+    index: { mode: "auto", title: facts.manifest.title.slice(0, 200), ...cfg.index,
+      // The teacher's own course pages (orz-site 0.5), as the website's front page lists them.
+      ...(facts.coursePages?.length ? { data: { ...cfg.index.data, pages: facts.coursePages } } : {}) },
     credit: cfg.credit,
   };
   let r: Awaited<ReturnType<typeof site.buildSite>>;
