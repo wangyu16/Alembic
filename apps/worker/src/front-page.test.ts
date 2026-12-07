@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_TYPE, siteType } from "@alembic/package-contract";
 import { frontPageSiteConfig } from "@alembic/package-ops";
-import { courseIndexText, courseNav, siteConfig, siteFrontPage } from "./orz-site-builder";
+import { courseIndexText, courseNav, frontCoursePages, knowsFrontPagePages, siteConfig, siteFrontPage, withoutFrontPages } from "./orz-site-builder";
 
 const base = siteType(DEFAULT_SITE_TYPE).definition;
 const m = { title: "Chem", details: { description: "About." }, units: [{ slug: "gases", title: "Gases" }] };
@@ -132,5 +132,46 @@ describe("public, not listed (contract draft 19: website:false documents are pub
     const index = new TextDecoder().decode(out.files.get("index.md")!);
     for (const x of planning) expect(index).not.toContain(x);
     for (const x of planning) expect(out.nav?.pages ?? []).not.toContain(x);
+  });
+});
+
+describe("[FP.7] the front page lists the teacher's own course pages (orz-site 0.5 index.data.pages, owner 2026-12-06)", () => {
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const manifest = {
+    title: "Chem", units: [{ slug: "gases", title: "Gases" }],
+    pages: [{ path: "pages/lab-safety.md", title: "Lab <b>safety</b>\u200b & more" }, { path: "pages/draft.md", title: "Not published" }, { path: "pages/field-trips.md" }, { path: "../x.md", title: "Outside" }],
+  };
+  const files = new Map([
+    ["alembic.json", enc(JSON.stringify(manifest))], ["study-guide/gases.md", enc("# g")],
+    ["pages/lab-safety.md", enc("# Lab")], ["pages/field-trips.md", enc("# Trips")],
+  ]);
+  const facts = { owner: null, packageId: "p1", updated: "2026-12-06", siteUrl: "https://x.github.io/y/" };
+
+  it("[FP.7] published own pages only, in their order, titles as plain text (markup stays text for orz-site to escape), text paths as hrefs", () => {
+    expect(frontCoursePages(manifest, files.keys())).toEqual([
+      { title: "Lab <b>safety</b> & more", href: "pages/lab-safety.md" },
+      { title: "Field trips", href: "pages/field-trips.md" },
+    ]);
+    const c = siteFrontPage(files, { template: "classic", blocks: [{ id: "header" }, { id: "chapters" }] }, facts);
+    expect(c.index!.data.pages).toEqual(frontCoursePages(manifest, files.keys()));
+  });
+
+  it("[FP.7] none published, or no template: no pages key at all (the data is as before)", () => {
+    const none = new Map([...files].filter(([p]) => !p.startsWith("pages/")));
+    expect(siteFrontPage(none, { template: "cards", blocks: [{ id: "header" }] }, facts).index!.data).not.toHaveProperty("pages");
+    expect(siteFrontPage(files, null, facts)).not.toHaveProperty("index");
+  });
+
+  it("[FP.7] only an orz-site that knows the key (0.5 and later) gets it; withoutFrontPages takes it out and nothing else", () => {
+    for (const v of ["0.5.0", "0.5.3", "0.10.0", "1.0.0"]) expect(knowsFrontPagePages(v), v).toBe(true);
+    for (const v of ["0.4.0", "0.4.9", "0.3.0", "", null, undefined, 5, "x"]) expect(knowsFrontPagePages(v), String(v)).toBe(false);
+    const c = siteFrontPage(files, { template: "compact", blocks: [{ id: "header" }] }, facts);
+    const stripped = withoutFrontPages(c)!;
+    expect(stripped.index!.data).not.toHaveProperty("pages");
+    expect({ ...stripped.index!.data, pages: c.index!.data.pages }).toEqual(c.index!.data);
+    expect(stripped.credit).toEqual(c.credit);
+    expect(withoutFrontPages(null)).toBeNull();
+    const plain = { credit: c.credit };
+    expect(withoutFrontPages(plain)).toBe(plain);
   });
 });

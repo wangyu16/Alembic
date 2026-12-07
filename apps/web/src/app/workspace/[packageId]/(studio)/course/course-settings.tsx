@@ -20,6 +20,10 @@ import {
 } from "./actions";
 import { takeBackAction } from "./handout-actions";
 import { CourseDetailsForm } from "./course-details-form";
+import { DerivedDetails } from "./derived-details";
+import { derivedDetailViews, publicDetailsFrom, type DerivedDetailView } from "@/lib/derived-details-view";
+import { textAtCommit } from "@/lib/course-v3";
+import { derivedDetails } from "@alembic/package-contract";
 import { ThemeDefaults, type ThemeKind } from "./theme-defaults";
 import { FrontPagePanel } from "./front-page-panel";
 import { HandoutPanel } from "./handout-panel";
@@ -60,6 +64,23 @@ export function CourseSettings({ ctx, packageId, tab, message }: { ctx: CourseCo
   );
 }
 
+/**
+ * The views of the details the course type takes from a page: the page read at the head (once per version), the
+ * public copy's details from the last committed Publish. None when the type declares none (nothing is read).
+ */
+async function derivedViews(ctx: CourseContext): Promise<DerivedDetailView[]> {
+  const ds = derivedDetails(ctx.def);
+  if (!ds.length || !ctx.repo) return [];
+  const texts = new Map<string, string | null>();
+  for (const d of ds) if (!texts.has(d.path)) texts.set(d.path, ctx.paths.includes(d.path) ? await textAtCommit(ctx.repo.repo, `${ctx.repo.owner}/${ctx.repo.name}`, ctx.head, d.path) : null);
+  const { data } = await ctx.supabase.from("publish_runs").select("public_manifest").eq("package_id", ctx.packageId)
+    .in("status", ["committed", "site-built", "site-failed"]).not("public_sha", "is", null)
+    .order("committed_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
+  const m = (ctx.manifest && typeof ctx.manifest === "object" ? ctx.manifest : {}) as Record<string, unknown>;
+  return derivedDetailViews(ctx.def, { ...m, status: ctx.status, details: ctx.details } as never, (p) => texts.get(p) ?? null,
+    publicDetailsFrom((data as { public_manifest?: unknown } | null)?.public_manifest ?? null));
+}
+
 /** A GitHub rate limit while reading a tab shows as a calm line in Settings, not an error (RC.12). */
 async function SettingsTabBody(props: { ctx: CourseContext; packageId: string; tab: SettingsTab }) {
   try {
@@ -86,7 +107,10 @@ async function SettingsTabInner({ ctx, packageId, tab }: { ctx: CourseContext; p
 
   let body: React.ReactNode = null;
   if (tab === "details") {
-    const detailRows = detailFields(def, details);
+    // Details the course type takes from a page (course-map-v3 §4.1): read-only once the page is their home.
+    const views = await derivedViews(ctx);
+    const fromPage = new Set(views.filter((v) => v.source === "from").map((v) => v.id));
+    const detailRows = detailFields(def, details).filter((d) => !fromPage.has(d.id));
     const license = typeof (ctx.manifest as { license?: unknown }).license === "string" ? (ctx.manifest as { license: string }).license : undefined;
     // An adapted course: the licences its original's allow (the worker re-checks them).
     const upstream = owner && admin ? await admin.from("course_upstreams").select("adopted_licence, licence").eq("package_id", packageId).maybeSingle()
@@ -115,12 +139,13 @@ async function SettingsTabInner({ ctx, packageId, tab }: { ctx: CourseContext; p
           ) : <p className="mt-1">{title}</p>}
           {titleOutcome ? <p className={`mt-2 ${titleOutcome.tone}`} role="status" data-testid="title-outcome">{titleOutcome.text}</p> : null}
         </section>
-        {detailRows.length ? (
+        {detailRows.length || views.length ? (
           <section className="panel scroll-mt-20 p-4 text-sm" id="course-details" aria-labelledby="course-details-h" data-testid="course-details">
             <h3 id="course-details-h" className="text-base font-medium">Course details</h3>
             <p className="text-muted">What the course says about itself: Discover lists it with these, and the course’s public page and its website show them.</p>
             {mayLead ? <CourseDetailsForm fields={detailRows} save={saveCourseDetailsAction.bind(null, packageId)} hint={DETAILS_SAVE_HINT} />
               : <dl className="mt-2 space-y-1">{detailRows.filter((d) => d.value).map((d) => <div key={d.id}><dt className="font-medium">{d.label}</dt><dd className="whitespace-pre-line text-muted">{d.value}</dd></div>)}</dl>}
+            <DerivedDetails packageId={packageId} views={views} mayLead={mayLead} />
             {detailsOutcome ? <p className={`mt-2 ${detailsOutcome.tone}`} role="status" data-testid="details-outcome">{detailsOutcome.text}</p> : null}
           </section>
         ) : null}

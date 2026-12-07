@@ -181,8 +181,30 @@ About this course no longer repeats the description, the instructor, office hour
   refused, with a message. **[confirm]** notes inside the old list are not kept (per-chapter notes belong in each
   chapter's concept map); the old text stays in History and the preview shows what goes.
 
-All new type fields are additive (SITE-TYPE-CONTRACT draft 19). A type that declares neither keeps today's
+All new type fields are additive (SITE-TYPE-CONTRACT draft 21, written 2026-12-06). A type that declares neither keeps today's
 description and course-map behaviour; the panel, the visibility rule and This semester change for every course.
+
+*As built (step 3, 2026-12-06; not yet deployed, no migration):* the pure rules are package-contract's
+`site-type/generated-block.ts` and `site-type/derived-detail.ts`; the schema refuses a `from` on a private, unit or
+non-md document, a `url` detail from a page, and a `generated` block on anything but one site md document or with a line
+that doesn't name `{slug}` exactly once. **§4.1:** the choice is the working `alembic.json` `detailSources` (never
+public); the job decides the public value in `publicDetailsOf` (package-ops `publisher.ts`), reading the public copy's
+`alembic.json` only when a detail is switched; the run's results record how each was filled (`derived: page | kept |
+typed`). Settings → Details shows a switched detail read-only ("Comes from the course map → “Summary”; edit it there",
+Open, "Type it here instead"), else the offer with what the Summary would give; the Publish page offers the switch when
+the course map going out has a Summary and its dialog says when the description changes or stays (course map a draft);
+the front page preview and "details changed since the last Publish" use the same rule. **§4.2:** the five chapter
+operations regenerate the block in their own commit (`applyCourseOp` with the document read at the head by the
+committer; `CHAPTER_OPS`); the queue row's result carries `generated: { outcome: written | repair, replaced? }`, from
+which the worker raises Needs you ("…needs repairing", a `problem`; "Edits inside … were replaced", a `review`; one per
+commit) and the Chapters outcome line says what happened to the list. **Deviation, for the owner:** an edit inside the
+region is noticed by comparing it with what Alembic would have written for the chapters before the change (block ids
+and blank lines aside) instead of keeping the last generated text's hash in the manifest: the same answer, without a
+manifest record that a page edit can't keep in step. The markers may sit anywhere inside the heading's section (not
+only directly under it), so a teacher's sentence above the list doesn't break it. "Bring … up to date" / "Add the
+chapter list …" is the course operation `refreshGeneratedBlock` (owner or deputy; the Chapters page shows the section
+before and after; with the heading and no markers, the section's first list is replaced and the rest of the section
+stays). Starting the course map from a starter with the markers fills them with the chapters.
 
 ## 5. This semester
 
@@ -260,6 +282,12 @@ Each step is tested, shown on testing, and goes to production only with the owne
   public" only when the teacher switches them on). Common items start off. An existing Syllabus page can be adopted as the
   Syllabus item only if its content maps to the editor without loss; otherwise it stays an own page.
 - **Description:** stays as typed until a published Summary exists and the teacher accepts the switch (§4.1).
+  *As built (step 3):* the switch is offered in Settings → Details and on the Publish page; nothing changes until the
+  teacher presses it, and the typed text is kept (switching back shows it again).
+- **Course map chapter list (step 3, as built):** a course map without the markers is never changed by a chapter
+  operation; the Chapters page offers "Bring the course map's chapter list up to date" (or "Add the chapter list to the
+  course map" when it has no such heading) with the section before and after. A course map whose markers are broken
+  is left as it is; the Chapters page and Needs you say so.
 - **Extra chapter pages:** stay listed under their chapter, marked "extra" (§2).
 - **Own course pages (2026-12-06):** nothing changes for an existing course (no `pages` list: none listed; no
   migration). A course type that placed something under `pages/` would now be refused (none does: Coursewerk's
@@ -298,3 +326,13 @@ Final check (draft 3): 2 HIGH (what "held back" means; the removal-only Publish 
 MEDIUM (term files before step 4, copies out of Private, links naming private files, edits to completed pages, edits
 inside the generated block). Resolved in draft 4 (V4, V5, V6, §4.2, §6.1). No design hole left open; the remaining
 trust boundary (text pasted from Private by a person) is stated in V5.
+
+Step 3 as built (2026-12-06): §4.1 and §4.2 in Alembic with adversarial tests (markers malformed, duplicated, nested,
+reversed, outside the section or in code fences; text outside the markers byte for byte, CRLF too; titles that try to be
+Markdown, HTML, a directive or a marker, also through orz-markdown's renderer; block ids kept with their chapter;
+regeneration idempotent; a draft, held or unpublished course map never feeding the description; a missing Summary
+keeping the last published value; nothing under `private/` ever feeding a detail). Two choices for the owner: the
+edit-inside check compares with the chapters before the change rather than a stored hash (see §4.2 "as built"), and
+markers are accepted anywhere in the heading's section. Coursewerk v1.4.1 (site type 1.0.0-dev.11) declares both fields
+and the new About starter; it is prepared, not released; Alembic still vendors dev.10, so nothing changes for courses
+until it is vendored.

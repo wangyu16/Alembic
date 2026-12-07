@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { coursePageTitle, isCoursePagePath, COURSE_PAGE_TITLE_MAX, siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, PAST_EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { derivedDetails, generatedDocument, regenerate, coursePageTitle, isCoursePagePath, COURSE_PAGE_TITLE_MAX, siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, PAST_EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { parseFrontPage } from "@alembic/package-ops/front-page";
 import { frontPagePreviewFacts, type FrontPagePreviewFacts } from "@/lib/front-page-facts";
 import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, withTheme, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
@@ -139,6 +139,12 @@ export async function startSiteDocAction(packageId: string, docId: string): Prom
     const look = d!.look ?? "themed";
     const theme = look === "front" ? websiteTheme(type!.definition, m.options?.themes) : look === "themed" ? (m.options?.themes as Record<string, string> | undefined)?.[d!.id] : undefined;
     if (theme) text = withTheme(text, theme);
+    // The type's generated block (course-map-v3 §4.2): a starter with its markers starts with the course's chapters.
+    const gen = generatedDocument(type!.definition);
+    if (gen && gen.doc.id === d!.id) {
+      const r = regenerate(text, gen.spec, m.units);
+      if (r.state === "written") text = r.text;
+    }
     try {
       await enqueueSync(sql!, { actorId: user.id, packageId, syncId: randomUUID(), files: [{ path: d!.path, baseVersion: null, text }], fromOpenEditor: false });
     } catch (e) {
@@ -253,6 +259,33 @@ export async function saveCourseDetailsAction(packageId: string, form: FormData)
     if (!(await queueCourseOp(packageId, user.id, { op: "setCourseDetails", details: changed }, "details"))) backToSettings(packageId, "That can't be saved right now; try again.", "course-details");
     backToSettings(packageId, `Saving the course details. ${DETAILS_AFTER_PUBLISH}`, "course-details");
   }, "settings", "course-details");
+}
+
+/**
+ * How a detail the course type takes from a page is filled (course-map-v3 §4.1; owner or deputy): "from" its page's
+ * section (its one home from then on; it shows from the next Publish), or "typed" in Settings again. `back`: where the
+ * person was (Settings, or the Publish page's offer).
+ */
+export async function setDetailSourceAction(packageId: string, id: string, source: "typed" | "from", back: "settings" | "publish" = "settings"): Promise<void> {
+  const { user, role } = await member(packageId);
+  const done = (msg: string): never => {
+    if (back === "publish") {
+      revalidatePath(`/workspace/${packageId}`, "layout");
+      return redirect(`/workspace/${packageId}/publish?m=${encodeURIComponent(msg)}`);
+    }
+    return backToSettings(packageId, msg, "course-details");
+  };
+  if (!can(role, "edit.course-files")) done("Only the owner or deputy changes where the course's details come from.");
+  const op = parseCourseOp({ op: "setDetailSource", id, source });
+  if (!op) done("This course's type doesn't take that detail from a page.");
+  if (!(await queueCourseOp(packageId, user.id, op!, "detailsource"))) done("That can't be changed right now; try again.");
+  // The words are the course type's (its detail's and page's labels); Alembic names neither.
+  const d = [...SITE_TYPES.values()].flatMap((t) => derivedDetails(t.definition)).find((x) => x.detail.id === id);
+  const what = (d?.detail.label ?? "detail").toLowerCase();
+  const page = (d?.docLabel ?? "page").toLowerCase();
+  done(source === "from"
+    ? `Saving: from the next Publish, the ${what} is taken from the ${page}'s “${d?.heading ?? ""}”, and Discover and the website show it. Edit it in the ${page}.`
+    : `Saving: the ${what} is typed here again; the text you typed before is back in its field.`);
 }
 
 /** The course-website add-on on or off (owner or deputy; course-website-addon §4). */
@@ -400,6 +433,24 @@ export async function renameChapterAction(packageId: string, slug: string, nonce
  */
 export async function moveChapterAction(packageId: string, slug: string, dir: "up" | "down", beside: string, toIndex: number, nonce: string): Promise<void> {
   await queueChapterOp(packageId, { op: "moveChapter", slug, toIndex: Math.max(0, toIndex), ...(dir === "up" ? { before: beside } : { after: beside }) }, nonce, `move-${dir}`);
+}
+
+/**
+ * Bring the course map's chapter list up to date (course-map-v3 §4.2; owner or deputy): the teacher's confirmation
+ * after seeing the list before and after; the first time, the list's markers are added. Never done as a side effect.
+ */
+export async function refreshGeneratedBlockAction(packageId: string, form: FormData): Promise<void> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "edit.course-files")) backToChapters(packageId, "Only the owner or deputy changes the course's chapter list.");
+  if (form.get("confirmed") !== "yes") backToChapters(packageId, "Nothing was changed: confirm it in the box that shows the list.");
+  const op = parseCourseOp({ op: "refreshGeneratedBlock" });
+  if (!op) backToChapters(packageId, "This course's type keeps no chapter list in a page.");
+  const key = randomUUID();
+  if (!(await queueCourseOp(packageId, user.id, op!, "chapterlist", key))) backToChapters(packageId, "That can't be changed right now; try again.");
+  const landed = await courseOpLanded(packageId, "chapterlist", key, 12_000);
+  if (landed.state === "refused") backToChapters(packageId, `Nothing was changed: ${landed.why ?? "the list couldn't be written"}.`);
+  const page = ([...SITE_TYPES.values()].map((t) => generatedDocument(t.definition)).find(Boolean)?.doc.label ?? "page").toLowerCase();
+  backToChapters(packageId, landed.state === "done" ? `Done: the ${page}'s chapter list now follows your chapters.` : `The ${page}'s chapter list is being brought up to date; it shows in a few seconds.`);
 }
 
 /** Remove a chapter and its pages, only from the confirmation (it sends `confirmed`). */

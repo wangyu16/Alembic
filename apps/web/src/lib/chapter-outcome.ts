@@ -31,6 +31,15 @@ function afterLine(op: string | null): string {
   return "";
 }
 
+/** What the chapter change did to the course type's page that lists the chapters (course-map-v3 §4.2), in its words. */
+function generatedLine(g: { label?: unknown; outcome?: unknown; replaced?: unknown } | undefined): string {
+  if (!g || typeof g.label !== "string" || !g.label.trim()) return "";
+  const page = g.label.toLowerCase();
+  if (g.outcome === "repair") return ` The ${page}'s chapter list was left as it was: it needs repairing (see Needs you).`;
+  if (g.outcome === "written") return g.replaced === true ? ` The ${page}'s chapter list follows; edits inside it were replaced (the earlier text is in History).` : ` The ${page}'s chapter list follows.`;
+  return "";
+}
+
 /** The line under the panel's heading for the person's last chapter action: on its way, done, or why nothing changed. */
 export function chapterOutcomeLine(row: QueueRowView | null, now: number = Date.now()): { text: string; tone: string } | null {
   if (!row) return null;
@@ -39,10 +48,10 @@ export function chapterOutcomeLine(row: QueueRowView | null, now: number = Date.
     return { text: "Saving the chapter change… the list updates by itself in a few seconds.", tone: "text-muted" };
   }
   if (!row.finished_at || now - Date.parse(row.finished_at) > CHAPTER_OUTCOME_MS) return null;
-  const r = (row.result ?? {}) as { summary?: unknown; reason?: unknown };
+  const r = (row.result ?? {}) as { summary?: unknown; reason?: unknown; generated?: { label?: unknown; outcome?: unknown; replaced?: unknown } };
   if (row.status === "done") {
     const said = typeof r.summary === "string" && r.summary ? r.summary : "The chapters were changed";
-    return { text: `${said}.${afterLine(opOf(row))}`, tone: "text-ok" };
+    return { text: `${said}.${afterLine(opOf(row))}${generatedLine(r.generated)}`, tone: "text-ok" };
   }
   if (row.status === "refused") {
     const why = typeof r.reason === "string" && r.reason ? r.reason : "that chapter change can't be made now";

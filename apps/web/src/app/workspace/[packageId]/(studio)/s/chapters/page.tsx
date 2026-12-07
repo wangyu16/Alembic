@@ -14,6 +14,7 @@ import { SubmitButton } from "../../../../submit-button";
 import { RefreshWhile } from "../../publish/refresh-while";
 import { addChaptersAction } from "../../course/actions";
 import { ChapterList, type ChapterRow } from "../../course/chapter-list";
+import { ChapterListOffer } from "./chapter-list-offer";
 import { Outcome, PublicNote, SectionHead, SectionMain, Unreachable } from "../section-ui";
 
 export const dynamic = "force-dynamic";
@@ -119,6 +120,8 @@ async function ChaptersSectionInner({ params, searchParams }: { params: Promise<
           ))}
         </ol>
       ) : <p className="text-sm text-muted">No {unitsLabel.toLowerCase()} yet.</p>}
+      {/* The course type's page that lists the chapters (course-map-v3 §4.2): kept in step, or offered once. */}
+      <ChapterListOffer ctx={ctx} mayEdit={mayEdit && !busy} />
     </SectionMain>
   );
 }

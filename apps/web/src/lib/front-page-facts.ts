@@ -7,7 +7,8 @@ import "server-only";
  * orz-site's config with the same function the website build uses (`frontPageSiteConfig`) and draws the page with
  * orz-site in the browser. Read when the panel is first shown, not on every load of the course page.
  */
-import { definitionOf, isPage, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
+import { definitionOf, derivedDetails, detailSourceOf, isPage, WorkingManifestV3Schema, type SiteType } from "@alembic/package-contract";
+import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "./derived-details-view";
 import { publishPlan, readTextHeader, type OwnerProfile } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "./course-v3";
 import { createSupabaseServerClient } from "./supabase/server";
@@ -69,13 +70,26 @@ export async function frontPagePreviewFacts(packageId: string): Promise<FrontPag
       pages[p] = { ...(f["title"] ? { title: f["title"] } : {}), ...(f["theme"] ? { theme: f["theme"] } : {}) };
     }
   }
+  // A detail taken from a page (course-map-v3 §4.1) shows as the next Publish would show it (the job's own rule).
+  let details = m.details;
+  const derived = derivedDetails(def).filter((d) => detailSourceOf(m, d.detail.id) === "from");
+  if (derived.length) {
+    const { data: pubRow } = await supabase.from("publish_runs").select("public_manifest").eq("package_id", packageId)
+      .in("status", ["committed", "site-built", "site-failed"]).not("public_sha", "is", null)
+      .order("committed_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
+    const pageTexts = new Map<string, string | null>();
+    for (const d of derived) if (!pageTexts.has(d.path)) pageTexts.set(d.path, has.has(d.path) ? await c.repo.readFile(head, d.path).catch(() => null) : null);
+    const goes = new Set(publishPlan({ manifest: m, working: new Map(tree.map((p) => [p, p])), published }).filter((x) => x.fate === "up" || x.fate === "stays").map((x) => x.path));
+    const views = derivedDetailViews(def, m as never, (p) => pageTexts.get(p) ?? null, publicDetailsFrom((pubRow as { public_manifest?: unknown } | null)?.public_manifest ?? null), (p) => goes.has(p));
+    details = expectedDetails(m.details, views);
+  }
   const owner = ((people ?? []) as Array<{ role: string; display_name: string | null; github_username: string | null; title: string | null; affiliation: string | null; bio: string | null }>).find((r) => r.role === "owner");
   const site = ((runRows?.[0] as { results?: { site?: { url?: unknown } } } | undefined)?.results?.site?.url);
   return {
     def,
     manifest: {
       title: m.title, units: m.units.map(({ slug, title }) => ({ slug, title })), license: m.license,
-      ...(m.details ? { details: m.details } : {}), ...(m.terms ? { terms: m.terms } : {}), ...(m.currentTerm ? { currentTerm: m.currentTerm } : {}),
+      ...(details && Object.keys(details).length ? { details } : {}), ...(m.terms ? { terms: m.terms } : {}), ...(m.currentTerm ? { currentTerm: m.currentTerm } : {}),
     },
     paths, texts, pages,
     owner: owner ? { displayName: owner.display_name, githubName: owner.github_username, title: owner.title, affiliation: owner.affiliation, bio: owner.bio } : null,

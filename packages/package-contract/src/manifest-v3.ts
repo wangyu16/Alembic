@@ -151,6 +151,12 @@ const v3Fields = {
     z.object({ path: z.string().max(80).regex(COURSE_PAGE_PATH), title: z.string().min(1).max(COURSE_PAGE_TITLE_MAX) }).strict(),
   ])).max(MAX_COURSE_PAGES).refine((a) => new Set(a.map((e) => (typeof e === "string" ? e : e.path))).size === a.length, { message: "a course page is listed twice" }).optional(),
   /**
+   * How each derived detail is filled (contract draft 21, course-map-v3 §4.1), by the definition's detail id: "from"
+   * once the course chose its document's section as the detail's one home (Publish then takes the value from the
+   * published version of that document), "typed" (or absent) for the value typed in Settings. Never public.
+   */
+  detailSources: z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), z.enum(["typed", "from"])).refine((r) => Object.keys(r).length <= 20, { message: "at most 20 details" }).optional(),
+  /**
    * Alembic's per-course options (owner/deputy). Never public. `editReturnsToDraft`: a saved edit to a completed page
    * makes it a draft again. `themes` (2026-11-26, additive): the theme new pages of each kind start with, by the course
    * type's document id (a kind's id → a theme id); set by Apply in Course options (`applyTheme`), which also
@@ -194,7 +200,7 @@ export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 export const PublicManifestV3Schema = base
   .omit({ privateRepo: true, publicRepo: true })
   .extend(v3Fields)
-  .omit({ status: true, options: true, addons: true, addonData: true })
+  .omit({ status: true, options: true, addons: true, addonData: true, detailSources: true })
   .strict()
   .superRefine(unitSlugs);
 
@@ -209,15 +215,20 @@ export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
  * Build the public manifest from the working one and the chapters present in
  * the assembled public tree (publisher §3 step 8): titles and order from the
  * working manifest, filtered to `publishedSlugs`; the course's own pages in the panel's order, only those in the
- * assembled public tree (`publishedPages`: path → the title read from the page as published).
+ * assembled public tree (`publishedPages`: path → the title read from the page as published). `details`: the details
+ * Publish decided (derived ones included); without it, the working manifest's.
  */
-export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>, publishedPages: ReadonlyMap<string, string> = new Map()): PublicManifestV3 {
+export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>, publishedPages: ReadonlyMap<string, string> = new Map(), details?: Readonly<Record<string, string>>): PublicManifestV3 {
   // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
   // (repositories, statuses, options, add-ons and their data).
   const w = working;
   return PublicManifestV3Schema.parse({
     schemaVersion: w.schemaVersion, packageId: w.packageId, title: w.title, license: w.license, createdAt: w.createdAt,
-    ...(w.details ? { details: w.details } : {}),
+    // The details as Publish decided them (a derived detail from its published document, course-map-v3 §4.1), else as typed.
+    ...(() => {
+      const d = details ?? w.details;
+      return d && Object.keys(d).length ? { details: { ...d } } : {};
+    })(),
     ...(w.type ? { type: w.type } : {}),
     ...(w.harness ? { harness: w.harness } : {}),
     ...(w.theme ? { theme: w.theme } : {}),

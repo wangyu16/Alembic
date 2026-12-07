@@ -10,8 +10,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
-import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
-import { ADDONS, definitionOf, publicCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, pathHref, plainLine, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
+import { ADDONS, coursePageNameTitle, definitionOf, MAX_COURSE_PAGES, publicCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -64,6 +64,33 @@ export function siteConfig(own: unknown, title: string | null, defaults: Record<
 /** Whether the installed orz-site draws front pages and the credit (0.4: `credit` and `index.template` in its defaults). */
 export const knowsFrontPage = (defaults: Record<string, unknown>): boolean =>
   "credit" in defaults && !!defaults["index"] && typeof defaults["index"] === "object" && "template" in (defaults["index"] as object);
+
+/**
+ * Whether the installed orz-site draws the front page's course pages (`index.data.pages`, orz-site 0.5, owner
+ * 2026-12-06). An older one refuses the key (`unknown-key`, which would drop the whole template), so it never gets it.
+ */
+export const knowsFrontPagePages = (version: unknown): boolean => {
+  const m = typeof version === "string" ? /^(\d+)\.(\d+)\.\d+/.exec(version) : null;
+  return !!m && (Number(m[1]) > 0 || Number(m[2]) >= 5);
+};
+
+/** The front page's config without its course pages (for an orz-site before 0.5). */
+export function withoutFrontPages(front: FrontPageSiteConfig | null): FrontPageSiteConfig | null {
+  if (!front?.index || !("pages" in front.index.data)) return front;
+  const { pages: _pages, ...data } = front.index.data;
+  return { ...front, index: { ...front.index, data } };
+}
+
+/**
+ * The course's own pages as the front page lists them (orz-site 0.5 `index.data.pages`): the public manifest's list
+ * (published own pages, in their order, each with its title) whose page is in the website, as text paths orz-site
+ * maps to their pages. Empty when none.
+ */
+export function frontCoursePages(manifest: { pages?: unknown }, paths: Iterable<string>): Array<{ title: string; href: string }> {
+  const has = new Set(paths);
+  return publicCoursePages(manifest.pages).filter((p) => has.has(p.path)).slice(0, MAX_COURSE_PAGES)
+    .map((p) => ({ title: plainLine(p.title, 200) ?? coursePageNameTitle(p.path), href: pathHref(p.path) }));
+}
 
 /**
  * The front page (orz-site 0.4, owner 2026-11-28): the credit on EVERY Alembic website (all websites made by Alembic
@@ -260,6 +287,8 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
   const site = await import("orz-site/node");
   const { carriers } = await site.loadCarriers();
   const versions = await site.installedVersions();
+  // The installed orz-site's own version (its main entry): what of the front page's data it takes.
+  const pagesKnown = knowsFrontPagePages(await import("orz-site").then((m) => (m as { VERSION?: unknown }).VERSION, () => null));
   return {
     // The website never fails because of one page (family SITE-TYPE-CONTRACT §8): a page with errors is left out and
     // the site built again; an error tied to no page (the course's own site settings) means building with Alembic's
@@ -276,7 +305,9 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
       let nav = o.nav ?? null;
       // Nor does the front page: a template orz-site can't draw from these facts falls back to Alembic's simple list
       // (the credit stays); a credit it refuses is left out. The template replaces only the index Alembic wrote.
+      // The course pages on it only when orz-site knows them (0.5); pages it refuses are left out, never the template.
       let front: FrontPageSiteConfig | null = o.front ?? { credit: { ...ALEMBIC_CREDIT } };
+      if (!pagesKnown) front = withoutFrontPages(front);
       let template = !!front?.index && o.courseIndex === true && knowsFrontPage(defaults);
       const frontFault = (f: { target?: string; path?: string }) => /^(index\.(template|blocks|data)|credit)\b/.test(f.target ?? "") || (template && f.path === "index.html");
       const describe = (f: { path?: string; line?: number; message: string }) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${f.message}`;
@@ -290,6 +321,7 @@ export async function inProcessBuilder(): Promise<SiteBuilder> {
         });
         const r = await site.buildSite(files, config, { carriers, baseUrl: o.baseUrl, offline: true });
         if (r.ok) return { ok: true, files: r.files, errors: [], warnings: r.report.warnings.length, leftOut, settingsIgnored, ...(o.front?.index ? { frontPage: template ? "template" as const : "fallback" as const } : {}) };
+        if (template && front?.index && "pages" in front.index.data && r.report.errors.some((f) => /^index\.data\.pages\b/.test(f.target ?? ""))) { front = withoutFrontPages(front); round--; continue; }
         if (template && r.report.errors.some(frontFault)) { template = false; round--; continue; }
         if (front && r.report.errors.some((f) => (f.target ?? "").startsWith("credit"))) { front = null; round--; continue; }
         if (readerCopy && r.report.errors.some((f) => f.code === "reader-copy-unsupported")) { readerCopy = false; round--; continue; }
@@ -377,5 +409,9 @@ export function siteFrontPage(files: ReadonlyMap<string, Uint8Array>, recorded: 
   let def: SiteType | undefined;
   try { def = definitionOf(manifest); } catch { def = undefined; }
   const stored = recorded && typeof recorded === "object" && !Array.isArray(recorded) ? (recorded as FrontPageOption) : null;
-  return frontPageSiteConfig(def, stored, { manifest, paths: [...files.keys()], read: text, owner: o.owner, packageId: o.packageId, updated: o.updated, siteUrl: o.siteUrl });
+  const front = frontPageSiteConfig(def, stored, { manifest, paths: [...files.keys()], read: text, owner: o.owner, packageId: o.packageId, updated: o.updated, siteUrl: o.siteUrl });
+  // The teacher's own course pages (owner 2026-12-06), published ones in their order: a template lists them (orz-site
+  // 0.5 `index.data.pages`; the builder leaves them out for an older orz-site).
+  const pages = front.index ? frontCoursePages(manifest, files.keys()) : [];
+  return pages.length && front.index ? { ...front, index: { ...front.index, data: { ...front.index.data, pages } } } : front;
 }

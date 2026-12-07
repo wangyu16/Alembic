@@ -95,6 +95,7 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
       await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
       await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
       await recordHarness(cfg, packageId, row, head, repo).catch((e) => console.error("[committer] recording the release failed", (e as Error).message));
+      await raiseGenerated(cfg, packageId, i.result).catch((e) => console.error("[committer] raising the chapter list item failed", (e as Error).message));
     },
     async baseText(p, path, version) {
       const { rows: v } = await cfg.sql.query<{ commit_sha: string }>(
@@ -139,6 +140,41 @@ async function retireForGone(cfg: CommitterConfig, packageId: string, row: Queue
   for (const path of goneByChange(row, result)) {
     await cfg.sql.query(`select public.needs_you_obsolete($1, $2, $3::text[])`, [packageId, path, ["both-changed"]]);
   }
+}
+
+/**
+ * The course type's generated block after a chapter operation (course-map-v3 §4.2): a document whose markers aren't one
+ * well-formed pair was left untouched, so Needs you says its chapter list needs repairing; edits inside the region
+ * were replaced, so Needs you says so (the earlier text is in History). Plain words, no file names; one item per
+ * commit (an answered one never comes back), the newer superseding an older one still waiting.
+ */
+export function generatedItem(result: unknown): { dedupe: string; kind: "problem" | "review"; payload: { title: string; detail: string; choices: string[] } } | null {
+  const r = (result ?? {}) as { generated?: { doc?: unknown; label?: unknown; outcome?: unknown; why?: unknown; replaced?: unknown }; commits?: unknown; head?: unknown };
+  const g = r.generated;
+  if (!g || typeof g.doc !== "string" || !/^[a-z0-9-]{1,60}$/.test(g.doc)) return null;
+  const label = (typeof g.label === "string" && g.label.trim() ? g.label : "course page").toLowerCase().slice(0, 80);
+  const at = Array.isArray(r.commits) && typeof r.commits.at(-1) === "string" ? (r.commits.at(-1) as string) : typeof r.head === "string" ? r.head : "";
+  if (g.outcome === "repair") {
+    const why = typeof g.why === "string" ? g.why.slice(0, 200) : "its list markers are broken";
+    return { dedupe: `generated:${g.doc}:repair:${at}`, kind: "problem", payload: {
+      title: `The ${label}'s chapter list needs repairing`,
+      detail: `Alembic keeps the chapter list in the ${label} in step with your chapters, but left it as it was this time: ${why}. Open the ${label} and fix or remove the broken marker, or use “Bring the ${label}'s chapter list up to date” on the Chapters page. Your chapter change itself was saved.`,
+      choices: ["OK"] } };
+  }
+  if (g.outcome === "written" && g.replaced === true) {
+    return { dedupe: `generated:${g.doc}:replaced:${at}`, kind: "review", payload: {
+      title: `Edits inside the ${label}'s chapter list were replaced`,
+      detail: `The chapter list in the ${label} is written from your chapters, so the changes someone made inside it were replaced. The earlier text is in the page's History.`,
+      choices: ["OK"] } };
+  }
+  return null;
+}
+
+async function raiseGenerated(cfg: CommitterConfig, packageId: string, result: unknown): Promise<void> {
+  const it = generatedItem(result);
+  if (!it) return;
+  await cfg.sql.query(`select public.needs_you_raise($1, $2, 'platform', $3, $4::text::jsonb, null, null, false, '{}', false)`,
+    [packageId, it.kind, it.dedupe, JSON.stringify(it.payload)]);
 }
 
 /**

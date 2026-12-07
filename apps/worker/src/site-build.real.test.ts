@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { extract as extractMd } from "orz-mdhtml";
 import { extract as extractSlides, upgradeText } from "orz-slides";
-import { inProcessBuilder, READER_NOTICE, siteFrontPage, siteInputFiles } from "./orz-site-builder";
+import { VERSION as ORZ_SITE_VERSION } from "orz-site";
+import { inProcessBuilder, knowsFrontPagePages, READER_NOTICE, siteFrontPage, siteInputFiles } from "./orz-site-builder";
 
 const enc = (t: string) => new TextEncoder().encode(t);
 const legacyDeck = "<!-- deck\ntitle: Chapter 5: Gases\nratio: 16:9\n-->\n\n<!-- slide template=title -->\n# Gases\n\n<!-- slide -->\n## Pressure\n- force per area\n";
@@ -263,5 +264,46 @@ describe("the front page from a template, and the credit on every website (FP.6,
     expect(built.frontPage).toBe("fallback");
     expect(text(built.files.get("index.html"))).toMatch(/url=index\.md\.html/);
     expect(text(built.files.get("index.md.html"))).toContain("Made with Alembic");
+  }, 60_000);
+  // Owner 2026-12-06: the template lists the teacher's own course pages (orz-site 0.5 `index.data.pages`). With an
+  // orz-site before 0.5 the builder never passes the key (it would drop the whole template), so the same course
+  // builds the template without them; with 0.5 they are a "Course pages" group linking each page.
+  it(`[FP.7] own course pages on a template front page (installed orz-site ${ORZ_SITE_VERSION}: ${knowsFrontPagePages(ORZ_SITE_VERSION) ? "listed" : "left out, the template kept"})`, async () => {
+    const withPages = new Map(files);
+    withPages.set("alembic.json", enc(JSON.stringify({ ...JSON.parse(raw["alembic.json"]!), pages: [{ path: "pages/lab-safety.md", title: "Lab <safety>" }, { path: "pages/draft.md", title: "Draft" }, { path: "pages/office-hours.md", title: "Office hours" }] })));
+    withPages.set("pages/lab-safety.md", enc(doc("Lab safety")));
+    withPages.set("pages/office-hours.md", enc(doc("Office hours")));
+    const front = siteFrontPage(withPages, { template: "classic", blocks }, facts);
+    expect(front.index!.data.pages).toEqual([{ title: "Lab <safety>", href: "pages/lab-safety.md" }, { title: "Office hours", href: "pages/office-hours.md" }]);
+    const input = siteInputFiles(withPages);
+    const built = await (await inProcessBuilder()).build(input.files, { ownConfig: input.ownConfig, title: input.title, baseUrl: "https://x.github.io/y/", courseIndex: !input.ownIndex, ...(input.nav ? { nav: input.nav } : {}), front });
+    expect(built.errors).toEqual([]);
+    expect(built.ok).toBe(true);
+    expect(built.frontPage).toBe("template");
+    expect(built.leftOut ?? []).toEqual([]);
+    expect([...built.files.keys()]).toEqual(expect.arrayContaining(["pages/lab-safety.md.html", "pages/office-hours.md.html"]));
+    const index = text(built.files.get("index.html"));
+    expect(index).toContain("General Chemistry");
+    if (knowsFrontPagePages(ORZ_SITE_VERSION)) {
+      expect(index).toContain('id="pages-h">Course pages</h2>');
+      expect(index).toContain('<li><a href="pages/lab-safety.md.html">Lab &lt;safety&gt;</a></li><li><a href="pages/office-hours.md.html">Office hours</a></li>');
+      expect(index).not.toContain("<safety>");
+      expect(index).not.toContain("Draft");
+      // never a chapter's page kind
+      expect(index).not.toMatch(/class="tl" href="pages\//);
+    } else {
+      expect(index).not.toContain("Course pages");
+    }
+  }, 60_000);
+  it("[FP.7] course pages orz-site refuses are left out, never the template (nor the website)", async () => {
+    const front = siteFrontPage(files, { template: "sidebar", blocks }, facts);
+    const bad = { ...front, index: { ...front.index!, data: { ...front.index!.data, pages: [{ title: "\u0007", href: "javascript:alert(1)" }] } } };
+    const built = await build(bad);
+    expect(built.errors).toEqual([]);
+    expect(built.ok).toBe(true);
+    expect(built.frontPage).toBe("template");
+    const index = text(built.files.get("index.html"));
+    expect(index).not.toContain("Course pages");
+    expect(index).not.toContain("javascript:");
   }, 60_000);
 });

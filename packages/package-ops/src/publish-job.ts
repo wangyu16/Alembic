@@ -28,6 +28,8 @@ import {
   svgProblems,
   isRecordsPath,
   isOnWebsite,
+  derivedDetails,
+  detailSourceOf,
 } from "@alembic/package-contract";
 import type { CleanText } from "./raw-html";
 import { assembleByFile, privateLinkTargets, publishCandidate, unitOf, type Finding, type TreeFile } from "./publisher";
@@ -421,8 +423,21 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
     generated.set(path, { text });
   }
 
+  // The details the public copy holds now, when a detail is taken from a page (course-map-v3 §4.1): kept when the page
+  // gives nothing new at this Publish (a draft, the heading gone). Read only then (one file).
+  let publicDetails: Record<string, string> | undefined;
+  if (P !== null && derivedDetails(def).some((d) => detailSourceOf(manifest, d.detail.id) === "from")) {
+    try {
+      const raw = JSON.parse((await pub.readText(P, "alembic.json")) ?? "null") as { details?: unknown } | null;
+      const d = raw?.details;
+      if (d && typeof d === "object" && !Array.isArray(d)) publicDetails = Object.fromEntries(Object.entries(d as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+    } catch {
+      publicDetails = undefined; // unreadable: as if none (the typed value)
+    }
+  }
+
   // 8. Assemble: the person's statuses decide; nothing about content is checked (SITE-TYPE-CONTRACT §7).
-  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, status, manifest, generated, held, linksPrivate });
+  const assembled = assembleByFile({ working, published: publishedMap, publishedTexts, status, manifest, generated, held, linksPrivate, ...(publicDetails ? { publicDetails } : {}) });
 
   // Records: every file carries its public blob id; a file with neither text nor blob is an error (G3 H2).
   const records: PublishedRecord[] = [];
@@ -461,6 +476,8 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   const ruled = {
     ...(assembled.held.length ? { held: assembled.held } : {}), ...(assembled.linksPrivate.length ? { linksPrivate: assembled.linksPrivate } : {}),
     ...(i.visibility === 2 ? { visibility: 2 } : {}),
+    // How each detail taken from a page was filled (course-map-v3 §4.1): "page", "kept" or "typed".
+    ...(Object.keys(assembled.derived).length ? { derived: assembled.derived } : {}),
   };
 
   // 10. Record pending, then one commit to the public repo (CAS on P, retried).

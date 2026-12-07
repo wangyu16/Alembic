@@ -8,7 +8,7 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { adoptGeneratedBlock, derivedDetails, generatedDocument, regenerate, coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
@@ -57,7 +57,25 @@ export type CourseOp =
   | { op: "addCoursePage"; title: string }
   | { op: "renameCoursePage"; path: string; title: string }
   | { op: "moveCoursePage"; path: string; before?: string; after?: string }
-  | { op: "removeCoursePage"; path: string; was?: string };
+  | { op: "removeCoursePage"; path: string; was?: string }
+  /**
+   * How a derived detail is filled (contract draft 21, course-map-v3 §4.1; owner/deputy): "from" its document's section
+   * (the one home from then on), or "typed" in Settings again. Only a detail the course type derives.
+   */
+  | { op: "setDetailSource"; id: string; source: "typed" | "from" }
+  /**
+   * Bring the course type's generated block up to date (contract draft 21, course-map-v3 §4.2; owner/deputy): the
+   * teacher's explicit confirmation, the only way the block is added to an existing document the first time.
+   */
+  | { op: "refreshGeneratedBlock" };
+
+/**
+ * What a chapter operation did to the course type's generated block (course-map-v3 §4.2), for the queue's result and
+ * Needs you: "written" (the list follows the chapters); "repair" (the document's markers aren't one well-formed pair
+ * under the heading, or the heading is there twice: left untouched); `replaced`: the region held edits, now replaced
+ * (the earlier text is in History). Nothing when the document or its markers aren't there yet (the offer is shown).
+ */
+export interface GeneratedOutcome { doc: string; path: string; label: string; outcome: "written" | "repair"; why?: string; replaced?: true }
 
 /** The most files one status change may name (a whole course at once). */
 export const MAX_STATUS_PATHS = 1000;
@@ -86,11 +104,14 @@ const carriedDefinitions = () => [...SITE_TYPES.values()].map((t) => t.definitio
 
 export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "removeChapter", "setCourseDetails", "setLicense", "restoreChapter"] as const;
 
+/** The operations that change the course's units (and so its generated block, course-map-v3 §4.2). */
+export const CHAPTER_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addChapters", "renameChapter", "moveChapter", "removeChapter", "restoreChapter"]);
+
 /** A file a course operation writes: text (null deletes it), or an existing blob reused (a copied figure). */
 export type CourseOpWrite = { path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" };
 
 export type CourseOpResult =
-  | { ok: true; manifest: WorkingManifestV3; writes: CourseOpWrite[]; summary: string }
+  | { ok: true; manifest: WorkingManifestV3; writes: CourseOpWrite[]; summary: string; generated?: GeneratedOutcome }
   | { ok: false; reason: string };
 
 const oneLine = (t: unknown, max: number) => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -203,6 +224,12 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       const was = typeof r.was === "string" && r.was.length <= 1000 ? coursePageTitle(r.was) : "";
       return was ? { op: "removeCoursePage", path: r.path, was } : null;
     }
+    case "setDetailSource":
+      // Shapes only: which details a course derives is its type's (applyCourseOp).
+      return slugOk(r.id) && (r.source === "typed" || r.source === "from") && defs.some((x) => derivedDetails(x).some((d) => d.detail.id === r.id))
+        ? { op: "setDetailSource", id: r.id, source: r.source } : null;
+    case "refreshGeneratedBlock":
+      return defs.some((x) => generatedDocument(x)) ? { op: "refreshGeneratedBlock" } : null;
     case "restoreChapter":
       return slugOk(r.slug) && typeof r.fromCommit === "string" && /^[0-9a-f]{40}$/.test(r.fromCommit) ? { op: "restoreChapter", slug: r.slug, fromCommit: r.fromCommit } : null;
     default:
@@ -232,6 +259,8 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "renameCoursePage": return `Renamed a course page to “${oneLine(op.title, 120)}”`;
     case "moveCoursePage": return "Moved a course page";
     case "removeCoursePage": return "Removed a course page";
+    case "setDetailSource": return op.source === "from" ? "A course detail now comes from its page" : "A course detail is typed in Settings again"; // the full line is made when it applies
+    case "refreshGeneratedBlock": return "Brought the chapter list up to date"; // the full line is made when it applies
     case "setStatus": {
       const what = op.paths.length === 1 ? (op.paths[0]!.split("/").pop() ?? op.paths[0]!) : `${op.paths.length} files`;
       return op.status === "completed" ? `Marked ${what} completed` : op.status === "draft" ? `Marked ${what} draft` : op.status === "withdrawn" ? `Took ${what} off the website` : `Brought ${what} back to the website`;
@@ -267,7 +296,9 @@ export function withHeaderTitle(text: string, title: string, opts: { add?: boole
  * mints document ids for started parts. Refuses (nothing written) when the
  * operation no longer applies or the result isn't valid under the profile.
  */
-export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }> } = {}): CourseOpResult {
+export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }>;
+  /** The course type's generated-block document as it is at the head (null: the course doesn't have it), read by the caller for chapter operations. */
+  generatedDoc?: { path: string; content: string | null } } = {}): CourseOpResult {
   let m: WorkingManifestV3;
   try {
     m = WorkingManifestV3Schema.parse(JSON.parse(manifestText ?? "null"));
@@ -285,8 +316,8 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
     throw e;
   }
   // The operation against the course's own type (its details and licences), as it came from a client.
-  if ((op.op === "setCourseDetails" || op.op === "setLicense") && !parseCourseOp(op, type.definition)) {
-    return { ok: false, reason: op.op === "setLicense" ? "this course type doesn't offer that licence" : "this course type doesn't have that detail" };
+  if ((op.op === "setCourseDetails" || op.op === "setLicense" || op.op === "setDetailSource" || op.op === "refreshGeneratedBlock") && !parseCourseOp(op, type.definition)) {
+    return { ok: false, reason: op.op === "setLicense" ? "this course type doesn't offer that licence" : op.op === "refreshGeneratedBlock" ? "this course type keeps no chapter list in a page" : "this course type doesn't have that detail" };
   }
   const parts = chapterParts(profile);
   let summary = describe(op, m);
@@ -295,6 +326,9 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
   const has = (slug: string) => m.units.some((c) => c.slug === slug);
   const writes: CourseOpWrite[] = [];
   let next: WorkingManifestV3;
+  // The course type's generated block (course-map-v3 §4.2), for the chapter operations and its own refresh.
+  const gen = generatedDocument(type.definition);
+  let generated: GeneratedOutcome | undefined;
   switch (op.op) {
     case "addChapters": {
       let r: ReturnType<typeof addChapters>;
@@ -589,6 +623,29 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       summary = `Removed the course page “${oneLine(entry.title, 120)}”`;
       break;
     }
+    case "setDetailSource": {
+      const d = derivedDetails(type.definition).find((x) => x.detail.id === op.id)!;
+      const now = m.detailSources?.[op.id] === "from" ? "from" : "typed";
+      if (now === op.source) return { ok: false, reason: op.source === "from" ? `the ${d.detail.label.toLowerCase()} already comes from the ${d.docLabel.toLowerCase()}` : `the ${d.detail.label.toLowerCase()} is already typed in Settings` };
+      // The typed value is kept as it is either way (the teacher may copy from it; switching back shows it again).
+      next = { ...m, detailSources: { ...(m.detailSources ?? {}), [op.id]: op.source } };
+      summary = op.source === "from"
+        ? `The ${d.detail.label.toLowerCase()} now comes from the ${d.docLabel.toLowerCase()}'s “${oneLine(d.heading, 80)}” (from the next Publish)`
+        : `The ${d.detail.label.toLowerCase()} is typed in Settings again`;
+      break;
+    }
+    case "refreshGeneratedBlock": {
+      const doc = ctx.generatedDoc;
+      if (!gen || !doc || doc.path !== gen.doc.path) return { ok: false, reason: "the course changed meanwhile; try again" };
+      if (doc.content === null) return { ok: false, reason: `the course doesn't have its ${gen.doc.label.toLowerCase()} yet; start it first` };
+      const r = adoptGeneratedBlock(doc.content, gen.spec, m.units);
+      if (!r.ok) return { ok: false, reason: r.why };
+      if (!r.changed) return { ok: false, reason: `the ${gen.doc.label.toLowerCase()}'s chapter list is already up to date` };
+      writes.push({ path: doc.path, content: r.text });
+      next = m;
+      summary = r.how === "add" ? `Added the chapter list to the ${gen.doc.label.toLowerCase()}` : `Brought the ${gen.doc.label.toLowerCase()}'s chapter list up to date`;
+      break;
+    }
     case "restoreChapter": {
       const snap = ctx.snapshot;
       if (!snap || snap.chapter.slug !== op.slug) return { ok: false, reason: "that chapter can't be found where it was removed" };
@@ -629,6 +686,20 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       break;
     }
   }
+  // A chapter operation rewrites the course type's generated block in the same saved change (course-map-v3 §4.2): only
+  // the region between its markers, and only when the document has exactly one well-formed pair under its heading;
+  // otherwise the document is left as it is and the operation still goes through (Needs you says it needs repairing).
+  // A document without markers yet is never changed here: the teacher confirms that once (refreshGeneratedBlock).
+  if (gen && CHAPTER_OPS.has(op.op) && ctx.generatedDoc?.path === gen.doc.path && ctx.generatedDoc.content != null && !writes.some((w) => w.path === gen.doc.path)) {
+    const units = next.units.map((u) => ({ slug: u.slug, title: u.title }));
+    const r = regenerate(ctx.generatedDoc.content, gen.spec, units, m.units);
+    const at = { doc: gen.doc.id, path: gen.doc.path, label: gen.doc.label };
+    if (r.state === "written") {
+      if (r.changed) writes.push({ path: gen.doc.path, content: r.text });
+      generated = { ...at, outcome: "written", ...(r.replaced && r.changed ? { replaced: true as const } : {}) };
+    } else if (r.state === "malformed") generated = { ...at, outcome: "repair", why: r.why };
+    else if (r.state === "two-headings") generated = { ...at, outcome: "repair", why: `the heading “${gen.spec.heading}” is there twice` };
+  }
   // Validity (the profile's): the schema, the licence list, and every listed chapter has its required parts.
   const parsed = WorkingManifestV3Schema.safeParse(next);
   if (!parsed.success) return { ok: false, reason: "the result isn't a valid course" };
@@ -641,6 +712,7 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
   const before = new Set(profile.unitProblems(parsed.data.units.filter((c) => hadSlug.has(c.slug)), paths));
   const introduced = profile.unitProblems(parsed.data.units, after).filter((p) => !before.has(p));
   if (introduced.length) return { ok: false, reason: introduced[0]! };
-  writes.unshift({ path: "alembic.json", content: `${JSON.stringify(parsed.data, null, 2)}\n` });
-  return { ok: true, manifest: parsed.data, writes, summary };
+  // The settings are written unless the operation changes only a page (the generated block's refresh).
+  if (op.op !== "refreshGeneratedBlock") writes.unshift({ path: "alembic.json", content: `${JSON.stringify(parsed.data, null, 2)}\n` });
+  return { ok: true, manifest: parsed.data, writes, summary, ...(generated ? { generated } : {}) };
 }

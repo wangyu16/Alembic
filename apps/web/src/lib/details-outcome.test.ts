@@ -39,7 +39,8 @@ describe("the editor's wiring (CD.7)", () => {
     expect(save).not.toMatch(/commit|writeFile|enqueueSync|directDb/);
     const page = settingsPage();
     // Settings → Details & licence (step 2b): everyone sees the details; only the owner or deputy gets the form.
-    expect(page).toMatch(/const detailRows = detailFields\(def, details\);/);
+    // (step 3: a detail taken from a page, once switched, is shown read-only instead of in the form)
+    expect(page).toMatch(/const detailRows = detailFields\(def, details\)(?:\.filter\(\(d\) => !fromPage\.has\(d\.id\)\))?;/);
     expect(page).toMatch(/mayLead \? <CourseDetailsForm fields=\{detailRows\}/);
     expect(page).toMatch(/hint=\{DETAILS_SAVE_HINT\}/);
     const form = course("course-details-form.tsx");

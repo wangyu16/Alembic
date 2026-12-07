@@ -7,6 +7,8 @@
  * against the working-repo rule before it is written.
  */
 import {
+  generatedDocument,
+  regenerate,
   profileFor,
   siteTypeOf,
   DEFAULT_SITE_TYPE,
@@ -77,6 +79,13 @@ export async function createCourseRepoV3(n: NewCourse, deps: CourseRepoDeps): Pr
   // the licence's files and the citation.
   const start = siteStartFiles(t.definition, t.files, { title: n.title, licence: n.license, authors: n.authorName?.trim() || n.owner, year: new Date().getFullYear(), newUid: newDocId });
   for (const [path, content] of start) if (!files.some((f) => f.path === path)) files.push({ path, content });
+  // A required document with a generated block (course-map-v3 §4.2) starts with the course's first chapters in it.
+  const gen = generatedDocument(t.definition);
+  const genFile = gen ? files.find((f) => f.path === gen.doc.path) : undefined;
+  if (gen && genFile) {
+    const r = regenerate(genFile.content, gen.spec, manifest.units);
+    if (r.state === "written") genFile.content = r.text;
+  }
 
   const made = await makeCourseRepo(n, { packageId, title: n.title, message: `Create course “${n.title}”`, files }, deps);
   return { packageId, manifest, ...made };

@@ -199,6 +199,10 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
     if (op.op === "setFrontPage") return { ok: false, reason: `courseOps[${k}]: the website's front page is chosen in Course options` };
     // The course's own pages (owner 2026-12-06) are added, renamed, ordered and removed by the owner or deputy in Course.
     if (op.op.endsWith("CoursePage")) return { ok: false, reason: `courseOps[${k}]: the course's own pages are changed in Course` };
+    // The teacher's own choices (course-map-v3 §4.1, §4.2): where a detail comes from, and bringing the course type's
+    // generated list up to date the first time, are made in Settings and on Chapters, never proposed.
+    if (op.op === "setDetailSource") return { ok: false, reason: `courseOps[${k}]: where a course detail comes from is chosen in Settings` };
+    if (op.op === "refreshGeneratedBlock") return { ok: false, reason: `courseOps[${k}]: the chapter list is brought up to date on Chapters` };
     courseOps.push(op);
   }
 

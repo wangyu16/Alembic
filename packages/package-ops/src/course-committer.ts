@@ -8,8 +8,8 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
-import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
+import { generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { applyCourseOp, CHAPTER_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
 import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
@@ -1001,6 +1001,13 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         const content = await repo.readFile(head, op.path);
         if (content !== null) ctx.pages = [{ path: op.path, content }];
       }
+      // The course type's generated block (course-map-v3 §4.2): its document as it is at this head, for a chapter
+      // operation (written in the same commit) and for the teacher's "bring it up to date".
+      if (CHAPTER_OPS.has(op.op) || op.op === "refreshGeneratedBlock") {
+        let gen: ReturnType<typeof generatedDocument> = null;
+        try { gen = generatedDocument(siteTypeOf(JSON.parse(manifestText ?? "null") as { type?: unknown } | null).definition); } catch { gen = null; }
+        if (gen) ctx.generatedDoc = { path: gen.doc.path, content: paths.includes(gen.doc.path) ? await repo.readFile(head, gen.doc.path) : null };
+      }
       // A withdrawn file's status is the lead's while it stays withdrawn (SITE-TYPE-CONTRACT §7).
       if (op.op === "setStatus" && !can(role, "edit.course-files")) {
         let status: StatusMap | undefined;
@@ -1037,14 +1044,14 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         });
         await moveLine(store, row.packageId, line, out.commitShas.at(-1));
         // base: what a restore reads (§13.4); summary: what it did, in words (a theme's counts, shown on the overview).
-        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head, summary } };
+        return { status: "done", result: { head: out.head, commits: out.commitShas, files, base: head, summary, ...(r.generated ? { generated: r.generated } : {}) } };
       } catch (e) {
         if (e instanceof AttemptSuperseded) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
         const shas = built as string[] | null; // set in beforeMove (a closure: not narrowed)
         const now: Landed = shas && shas.length ? await landedAnyway(repo, shas[shas.length - 1]!) : "no";
         if (shas && typeof now === "object") {
           await moveLine(store, row.packageId, line, shas.at(-1));
-          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head } };
+          return { status: "done", result: { head: now.landed, at: shas[shas.length - 1]!, commits: shas, files, base: head, ...(r.generated ? { generated: r.generated } : {}) } };
         }
         if (now === "unknown") return UNSURE;
         if (isHeadMoved(e)) continue;

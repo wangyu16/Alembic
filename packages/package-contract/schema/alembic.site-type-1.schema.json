@@ -134,6 +134,26 @@
               "plain",
               "front"
             ]
+          },
+          "generated": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "line": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "heading",
+              "line"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -414,6 +434,26 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 10000
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "doc": {
+                "type": "string",
+                "maxLength": 60,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              "heading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "doc",
+              "heading"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

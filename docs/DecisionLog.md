@@ -6,6 +6,22 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-06 — One fact, one home (course-map-v3 step 3): how the derived detail and the generated list are kept
+
+Decisions taken while building §4.1/§4.2 (for the owner to confirm): (1) **The description's stored value is the public
+copy's** (`alembic.json` details as Publish wrote them): Publish takes it from the course map going out now, else keeps
+what the public copy holds, else the typed text; the working copy keeps only the choice (`detailSources`) and the typed
+text, so no Publish ever writes to the working repository. (2) **An edit inside the generated list is noticed by
+comparing the region with what Alembic would have written for the chapters before the change** (block ids, trailing
+spaces and blank lines aside), not by a stored hash: a hash in alembic.json would go stale with every page save Alembic
+doesn't make, and the comparison needs no record. (3) **The markers may sit anywhere in the heading's section**, so a
+sentence above the list doesn't break it; anything that only looks like a marker, a second pair, or markers outside the
+section leave the page untouched (Needs you: "needs repairing"). (4) **The assistant can't propose** the switch or the
+first "bring up to date": both are the teacher's choices. (5) Until Coursewerk's site type 1.0.0-dev.11 is released and
+vendored, nothing changes for any course (both fields absent: today's behaviour, tested).
+
+---
+
 ## 2026-12-03 — The Private tab takes any file, and starts private pages
 
 Owner request. Decisions: (1) **Where:** `private/files/<name>`, Alembic's own place (in `ALEMBIC_PATHS` beside

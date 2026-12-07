@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { can, isOpenLicenseId, isPage, profileFor, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { can, derivedDetails, isOpenLicenseId, isPage, profileFor, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
 import { firstTimeTicks, frontPageChangedSincePublish, licenceLabelOf, publishPlan, type PlannedFile } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
@@ -17,6 +17,8 @@ import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
 import { cameOutSince, changedSinceBy, pagesLinkingPrivate, type ChangedBy } from "@/lib/publish-marks";
+import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "@/lib/derived-details-view";
+import { setDetailSourceAction } from "../course/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -97,7 +99,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const { data: pubRow, error: pubErr } = await supabase.from("publish_runs").select("public_manifest, results").eq("package_id", packageId)
     .in("status", ["committed", "site-built", "site-failed"]).not("public_sha", "is", null)
     .order("committed_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const detailsChanged = !pubErr && pubRow ? detailsChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
+  // (Compared once the details taken from a page are known, below: the next Publish's details, not the typed ones.)
   // A chapter renamed or moved since (owner 2026-11-27): the website's chapter list and Previous / Next follow at a Publish.
   const chaptersChanged = !pubErr && pubRow ? chaptersChangedSincePublish(manifest, (pubRow as { public_manifest: unknown }).public_manifest ?? null) : false;
   // The front page chosen in Course options since (owner 2026-11-28): recorded with each run (results.frontPage).
@@ -164,6 +166,19 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const changing = plan.filter((x) => x.fate === "up" && !x.first);
   const leaving = plan.filter((x) => x.fate === "leaves");
   const blocked = plan.filter((x) => x.reason === "links-private");
+
+  // Details the course type takes from a page (course-map-v3 §4.1): what the next Publish shows, by the job's own rule,
+  // from the page as it would go out now (completed and not blocked). The page is read only when the type has any.
+  const lastPublic = !pubErr && pubRow ? ((pubRow as { public_manifest: unknown }).public_manifest ?? null) : undefined;
+  const planOf = new Map(plan.map((x) => [x.path, x]));
+  const goesOutNow = (p: string) => { const x = planOf.get(p); return !!x && (x.fate === "up" || x.fate === "stays"); };
+  const derivedTexts = new Map<string, string | null>();
+  for (const d of derivedDetails(def)) if (!derivedTexts.has(d.path)) derivedTexts.set(d.path, blobs.has(d.path) ? await textAtCommit(c.repo, `${c.owner}/${c.name}`, head, d.path) : null);
+  const views = derivedTexts.size ? derivedDetailViews(def, manifest as never, (p) => derivedTexts.get(p) ?? null, publicDetailsFrom(lastPublic), goesOutNow) : [];
+  const detailsChanged = lastPublic !== undefined ? detailsChangedSincePublish({ title: manifest.title, details: expectedDetails(manifest.details, views) }, lastPublic) : false;
+  // The first Publish that gives the page's section offers it as the detail's one home (§4.1).
+  const detailOffers = can(role, "edit.course-files") ? views.filter((v) => v.source === "typed" && v.fromPage !== null && goesOutNow(v.path)) : [];
+  const detailNotes = views.filter((v) => v.source === "from" && ((v.changes && v.next !== undefined) || !v.pageCompleted));
 
   const last = requests?.[0] as { id: string; status: string; outcome: Outcome | null; finished_at: string | null } | undefined;
   const busy = last?.status === "queued" || last?.status === "running";
@@ -274,6 +289,20 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
         </div>
       ) : null}
 
+      {detailOffers.map((v) => (
+        <section key={v.id} className="panel mt-5 max-w-3xl p-4 text-sm" data-testid="publish-detail-offer" data-detail={v.id}>
+          <h2 className="font-medium">Use your {v.docLabel.toLowerCase()}’s “{v.heading}” as the {v.label.toLowerCase()}?</h2>
+          <p className="mt-1 text-muted">Then the {v.label.toLowerCase()} has one home: you edit it in the {v.docLabel.toLowerCase()}, and each Publish takes it from there. Your current text is shown so you can copy anything into the {v.docLabel.toLowerCase()} first.</p>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <div><p className="text-xs font-medium">Now</p><p className="mt-1 whitespace-pre-line text-muted" data-testid="publish-detail-typed">{v.typed || "(none)"}</p></div>
+            <div><p className="text-xs font-medium">From the {v.docLabel.toLowerCase()}</p><p className="mt-1 whitespace-pre-line" data-testid="publish-detail-from">{v.fromPage}</p></div>
+          </div>
+          <form action={setDetailSourceAction.bind(null, packageId, v.id, "from", "publish")} className="mt-2">
+            <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">{`Use the ${v.docLabel.toLowerCase()}’s “${v.heading}”`}</SubmitButton>
+          </form>
+        </section>
+      ))}
+
       <section className="panel mt-5 p-4">
         <h2 className="font-medium">The most recent Publish</h2>
         {!last ? <p className="mt-1 text-sm">Not published yet.</p> : busy ? (
@@ -363,6 +392,18 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
                     ))}
                   </ul>
                   <p className="mt-1 text-xs text-muted">Earlier published versions stay in your course’s public history on GitHub.</p>
+                </section>
+              ) : null}
+              {detailNotes.length ? (
+                <section className="mt-3" data-testid="publish-detail-change">
+                  <h3 className="font-medium">Course details</h3>
+                  {detailNotes.map((v) => (
+                    <p key={v.id} className="mt-1">
+                      {!v.pageCompleted
+                        ? `The ${v.docLabel.toLowerCase()} is a draft, so the ${v.label.toLowerCase()} stays as published until the ${v.docLabel.toLowerCase()} is completed and published again.`
+                        : <>The {v.label.toLowerCase()} changes to: <span className="whitespace-pre-line text-muted">“{v.next}”</span> (from the {v.docLabel.toLowerCase()}’s “{v.heading}”).</>}
+                    </p>
+                  ))}
                 </section>
               ) : null}
               {blocked.length ? (

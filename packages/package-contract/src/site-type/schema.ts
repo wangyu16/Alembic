@@ -40,7 +40,24 @@ const DocumentDef = z.object({
   // 2026-12-04). "front": no theme of its own; it takes the website's theme (`website.theme`), as the front page does
   // (draft 17, owner 2026-12-05). Absent or "themed": as before. Display only.
   look: z.enum(["themed", "plain", "front"]).optional(),
+  /**
+   * A block of this document Alembic writes (contract draft 21, course-map-v3 §4.2): the region between
+   * `<!-- generated: chapters -->` and `<!-- /generated -->` in the section under `heading` (a level-2 heading's exact
+   * text) holds one `line` per unit, in order (`{n}` its 1-based place, `{slug}`, `{title}`). Alembic rewrites only
+   * that region, when the units change. One site md document at most.
+   */
+  generated: z.object({
+    heading: z.string().min(1).max(120),
+    line: z.string().min(1).max(200),
+  }).strict().optional(),
 }).strict();
+
+/**
+ * A detail derived from a document (contract draft 21, course-map-v3 §4.1): at each Publish, the text of the section
+ * under `heading` (a level-2 heading's exact text) in the PUBLISHED version of the site document `doc`, as plain text,
+ * cut at the detail's `max`. Used once the course chose it (`detailSources`); until then the typed value stays.
+ */
+const DetailFrom = z.object({ doc: Id, heading: z.string().min(1).max(120) }).strict();
 
 const UnitFolderDef = z.object({
   path: SitePath,
@@ -110,7 +127,7 @@ export const SiteTypeSchema = z.object({
   figures: z.object({ public: SitePath, private: SitePath }).strict().optional(),
   private: z.array(z.object({ path: SitePath, who: Who }).strict()).max(50).optional(),
   records: z.object({ private: SitePath, public: SitePath }).strict().optional(),
-  details: z.array(z.object({ id: Id, label: Label, type: z.enum(["line", "text", "url"]), max: z.number().int().min(1).max(10_000) }).strict()).max(20).optional(),
+  details: z.array(z.object({ id: Id, label: Label, type: z.enum(["line", "text", "url"]), max: z.number().int().min(1).max(10_000), from: DetailFrom.optional() }).strict()).max(20).optional(),
   licences: z.object({
     choices: z.array(z.object({
       id: z.string().regex(/^[A-Za-z0-9.-]+$/).max(40),
@@ -142,6 +159,7 @@ export const SiteTypeSchema = z.object({
 export type SiteType = z.infer<typeof SiteTypeSchema>;
 export type DocumentDefinition = z.infer<typeof DocumentDef>;
 export type TaskDefinition = z.infer<typeof TaskDef>;
+export type DetailDefinition = NonNullable<SiteType["details"]>[number];
 
 /**
  * Alembic's own paths (§4): in every site, never placed by a definition. `pages/`: the course's own pages (owner
@@ -240,6 +258,29 @@ export function siteTypeProblems(def: SiteType): string[] {
     if (!d || d.scope !== "unit") out.push(`unitLinks names "${id}", not a unit document`);
   }
   const detailIds = new Set((def.details ?? []).map((d) => d.id));
+  // Derived details (draft 21): from a public site md document's level-2 heading; never from anything under private/ (V2).
+  for (const d of def.details ?? []) {
+    if (!d.from) continue;
+    const src = def.documents.find((x) => x.id === d.from!.doc);
+    if (!src || src.scope !== "site") out.push(`detail "${d.id}" comes from "${d.from.doc}", not a site document`);
+    else if (src.format !== "md") out.push(`detail "${d.id}" comes from "${d.from.doc}": only an md document can give a detail`);
+    else if (under(src.path, "private")) out.push(`detail "${d.id}" comes from "${d.from.doc}", which is under private/: a private page never gives a public detail`);
+    if (!plainHeading(d.from.heading)) out.push(`detail "${d.id}": from.heading is a heading's text on one line, without # or markers`);
+    if (d.type === "url") out.push(`detail "${d.id}": a web address can't come from a document`);
+  }
+  // Generated blocks (draft 21): one site md document, a heading's text, a line with {slug} once (lines are kept by it).
+  const gen = def.documents.filter((x) => x.generated);
+  if (gen.length > 1) out.push("only one document may have a generated block");
+  for (const x of gen) {
+    const g = x.generated!;
+    if (x.scope !== "site" || x.format !== "md") out.push(`document "${x.id}": only a site md document can have a generated block`);
+    if (!hasUnits) out.push(`document "${x.id}": a generated block lists units, so it needs names.unit`);
+    if (!plainHeading(g.heading)) out.push(`document "${x.id}": generated.heading is a heading's text on one line, without # or markers`);
+    const ph = placeholders(g.line);
+    if (ph.filter((p) => p === "slug").length !== 1) out.push(`document "${x.id}": generated.line names {slug} exactly once`);
+    if (ph.some((p) => !["n", "slug", "title"].includes(p))) out.push(`document "${x.id}": generated.line may only use {n}, {slug} and {title}`);
+    if (/[\r\n]|<!--|-->|\{\{/.test(g.line) || /^\s*(#|<|```|~~~)/.test(g.line)) out.push(`document "${x.id}": generated.line is one plain line (no heading, fence, marker or comment)`);
+  }
   for (const e of def.website?.front ?? []) {
     if (e.show === "detail" && !detailIds.has(e.id)) out.push(`front names unknown detail "${e.id}"`);
     if ((e.show === "link" || e.show === "doc") && def.documents.find((d) => d.id === e.doc)?.scope !== "site") out.push(`front names "${e.doc}", not a site document`);
@@ -272,6 +313,11 @@ export function siteTypeProblems(def: SiteType): string[] {
     }
   }
   return out;
+}
+
+/** A heading's text as a definition names it: one line, no leading #, no HTML comment or block marker. */
+function plainHeading(h: string): boolean {
+  return h.trim() === h && !/[\r\n]|<!--|-->|\{\{/.test(h) && !h.startsWith("#");
 }
 
 /** The definition, checked: the shape and the cross-field rules. */

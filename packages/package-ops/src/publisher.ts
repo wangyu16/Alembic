@@ -25,6 +25,9 @@ import {
   isProjectable,
   statusOf,
   toPublicManifest,
+  derivedDetails,
+  derivedValue,
+  detailSourceOf,
   type StatusMap,
   type WorkingManifestV3,
 } from "@alembic/package-contract";
@@ -269,7 +272,12 @@ export interface FileAssembleInput {
   held?: ReadonlySet<string>;
   /** Pages whose current text links to a path under private/ (V6): not published as they are now. */
   linksPrivate?: ReadonlySet<string>;
+  /** The details the public copy holds now (its alembic.json): a derived detail keeps its value when nothing new gives one. */
+  publicDetails?: Readonly<Record<string, string>>;
 }
+
+/** How a derived detail was filled at this Publish (course-map-v3 §4.1): from the page published now, kept, or typed. */
+export type DerivedFill = "page" | "kept" | "typed";
 
 export interface FileAssembly {
   files: Map<string, TreeFile & { origin: "unit" | "generated"; unit: string }>;
@@ -281,6 +289,35 @@ export interface FileAssembly {
   held: string[];
   /** Completed pages not published as they are now because they link to something private. */
   linksPrivate: string[];
+  /** The derived details the course chose (`detailSources` "from"), and how each was filled (course-map-v3 §4.1). */
+  derived: Record<string, DerivedFill>;
+}
+
+/**
+ * The public details (course-map-v3 §4.1, contract draft 21): a detail the course takes from its page (`detailSources`
+ * "from") is that page's section as published NOW (a completed page going out as it is now; never a draft, a held or
+ * kept page, or anything under private/); when that gives nothing (the page a draft, the heading missing or twice, the
+ * section empty), the value the public copy holds stays; with none, the typed value. Every other detail as typed.
+ */
+export function publicDetailsOf(
+  manifest: WorkingManifestV3, def: SiteType,
+  published: ReadonlyMap<string, { text?: string; origin: string }>, status: StatusMap | undefined, kept: ReadonlySet<string>,
+  publicDetails: Readonly<Record<string, string>> | undefined,
+): { details: Record<string, string>; derived: Record<string, DerivedFill> } {
+  const details: Record<string, string> = { ...(manifest.details ?? {}) };
+  const derived: Record<string, DerivedFill> = {};
+  for (const d of derivedDetails(def)) {
+    const id = d.detail.id;
+    if (detailSourceOf(manifest, id) !== "from") continue;
+    const f = published.get(d.path);
+    const fresh = f && f.origin === "unit" && f.text !== undefined && !kept.has(d.path) && statusOf(status, d.path) === "completed" && !inPrivateSpace(d.path)
+      ? derivedValue(f.text, d.heading, d.detail.max, d.detail.type) : null;
+    const before = publicDetails?.[id];
+    if (fresh) { details[id] = fresh; derived[id] = "page"; }
+    else if (typeof before === "string" && before.trim()) { details[id] = before.slice(0, d.detail.max); derived[id] = "kept"; }
+    else derived[id] = "typed";
+  }
+  return { details, derived };
 }
 
 /**
@@ -328,11 +365,13 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   // home, owner 2026-12-06); their order and titles go in the public manifest for the website.
   const publishedPages = new Map<string, string>();
   for (const [p, f] of files) if (isCoursePagePath(p)) publishedPages.set(p, coursePageTitleOf(f.text ?? i.publishedTexts?.get(p)));
-  const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages);
+  // The details as published (a derived detail from its page's published version, course-map-v3 §4.1).
+  const { details, derived } = publicDetailsOf(i.manifest, def, files, i.status, new Set(kept), i.publicDetails);
+  const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages, details);
   files.set("alembic.json", { text: JSON.stringify(pub, null, 2) + "\n", origin: "generated", unit: "course" });
   for (const [path, f] of i.generated ?? []) files.set(path, { ...f, origin: "generated", unit: "course" });
   for (const [path, f] of files) assertPublishWritable(path, f.origin);
-  return { files, publishedChapters, kept, held, linksPrivate };
+  return { files, publishedChapters, kept, held, linksPrivate, derived };
 }
 
 /* -------------------------------------------------------------------------- *
