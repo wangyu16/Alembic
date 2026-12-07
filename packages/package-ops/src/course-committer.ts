@@ -935,7 +935,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const denied = op.paths.find((p) => !canWritePath(role, p));
       if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
     } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
-      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : "only the owner or deputy changes the course's chapters and details" };
+      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : op.op.endsWith("CoursePage") ? "only the owner or deputy changes the course's own pages" : "only the owner or deputy changes the course's chapters and details" };
     }
     if (op.op === "setLicense" && store.upstreamLicences) {
       for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
@@ -983,6 +983,11 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         if (pages.length > MAX_THEME_PAGES) return { status: "refused", reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
         ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
           .filter((f): f is { path: string; content: string } => f.content !== null);
+      }
+      // Renaming a course page: its text at this head, so its header's title follows in the same commit.
+      if (op.op === "renameCoursePage" && paths.includes(op.path)) {
+        const content = await repo.readFile(head, op.path);
+        if (content !== null) ctx.pages = [{ path: op.path, content }];
       }
       // A withdrawn file's status is the lead's while it stays withdrawn (SITE-TYPE-CONTRACT §7).
       if (op.op === "setStatus" && !can(role, "edit.course-files")) {

@@ -35,16 +35,24 @@ describe("[CM2b.5] where it goes", () => {
     expect(privatePlaceFor("private/instructor", "current/fall-2026/deck.slides.md", new Set(["private/instructor/deck.slides.md"]))).toBe("private/instructor/deck-2.slides.md");
     expect(freePath("a/", "x.png", new Set(["a/x.png", "a/x-2.png"]))).toBe("a/x-3.png");
   });
-  it("out of Private: back where it was (known, free, writable, same kind), else This semester when it is on; never a private place", () => {
+  it("out of Private: back where it was (known, free, writable, same kind), a course page, This semester when it is on; never a private place", () => {
     const base = { path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true };
     expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => [x.id, x.path]))
-      .toEqual([["origin", "current/fall-2026/notes.md"]]);
-    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2025/notes.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => x.id)).toEqual(["origin", "term"]);
-    expect(outOfPrivatePlaces({ ...base, origin: null, term: null })).toEqual([]);
-    expect(outOfPrivatePlaces({ ...base, origin: "private/exams/x.md", term: null })).toEqual([]);
-    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", taken: new Set(["current/fall-2026/notes.md"]), term: null })).toEqual([]);
-    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.slides.md", term: null })).toEqual([]);
+      .toEqual([["origin", "current/fall-2026/notes.md"], ["page", "pages/notes.md"]]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2025/notes.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => x.id)).toEqual(["origin", "page", "term"]);
+    expect(outOfPrivatePlaces({ ...base, origin: "private/exams/x.md", term: null }).map((x) => x.id)).toEqual(["page"]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", taken: new Set(["current/fall-2026/notes.md"]), term: null }).map((x) => x.id)).toEqual(["page"]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.slides.md", term: null }).map((x) => x.id)).toEqual(["page"]);
     expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", term: null, mayWrite: () => false })).toEqual([]);
+  });
+  it("[CP.10] a course page is the default when where it came from isn't known; a free slug of its name; plain pages only", () => {
+    const base = { taken: new Set<string>(["pages/notes.md"]), mayWrite: () => true, origin: null, term: null };
+    expect(outOfPrivatePlaces({ ...base, path: "private/instructor/notes.md" })).toEqual([{ id: "page", label: "A course page (listed under Course)", path: "pages/notes-2.md" }]);
+    expect(outOfPrivatePlaces({ ...base, path: "private/instructor/My Notes!.md" })[0]!.path).toBe("pages/my-notes.md");
+    expect(outOfPrivatePlaces({ ...base, path: "private/instructor/deck.slides.md" })).toEqual([]);
+    expect(outOfPrivatePlaces({ ...base, path: "private/instructor/print.paged.md" })).toEqual([]);
+    // With a term on, the course page still comes first (the default), This semester after it.
+    expect(outOfPrivatePlaces({ ...base, path: "private/instructor/x.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => x.id)).toEqual(["page", "term"]);
   });
 });
 

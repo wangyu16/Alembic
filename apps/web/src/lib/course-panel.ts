@@ -22,6 +22,8 @@ export interface PanelRow {
   extra?: boolean;
   /** Expected by the course type (a must-have): counted in completion. */
   must?: boolean;
+  /** One of the course's own pages (renamed, moved and removed from the Course section). */
+  own?: boolean;
   /** To start it when missing: a unit part's id, or a course-wide document's id. */
   part?: string;
   doc?: string;
@@ -48,6 +50,7 @@ const markOf = (state: PageState | undefined): PanelMark => (state === "complete
 const rowOf = (i: OutlineItem, extra = false): PanelRow => ({
   label: i.label, path: i.path, mark: markOf(i.state),
   ...(i.planning ? { planning: true } : {}), ...(i.private ? { private: true } : {}), ...(extra || i.extra ? { extra: true } : {}),
+  ...(i.own ? { own: true } : {}),
 });
 
 /**

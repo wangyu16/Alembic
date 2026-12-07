@@ -10,6 +10,7 @@ export { ALEMBIC_PATHS, parseSiteType, SITE_TYPE_SCHEMA, SiteTypeSchema, siteTyp
 export { docKey, fillStarter, profileFromDefinition } from "./profile-bridge";
 export * from "./addon-course-website";
 export * from "./addons";
+export * from "./course-pages";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
 export { starterTemplateFor, stillStarter } from "./starter-check";
 export { isPageOfKind, pageKindOf, pagesOfKind, themePagesOf, websiteTheme } from "./page-kinds";

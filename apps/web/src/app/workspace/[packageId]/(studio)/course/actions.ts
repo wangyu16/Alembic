@@ -3,11 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, PAST_EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
+import { coursePageTitle, isCoursePagePath, COURSE_PAGE_TITLE_MAX, siteTypeOf, SITE_TYPES, siteTypeKeyOf, fillStarter, websiteTheme, type SiteType, type DocumentDefinition, addonDef, can, COURSE_WEBSITE, profileFor, type ContentProfile, EXAMS_FOLDER, PAST_EXAMS_FOLDER, newDocId, termFolder, termPageStarter, termSlug, WorkingManifestV3Schema, type Role } from "@alembic/package-contract";
 import { parseFrontPage } from "@alembic/package-ops/front-page";
 import { frontPagePreviewFacts, type FrontPagePreviewFacts } from "@/lib/front-page-facts";
 import { checkCourseDetails, chapterParts, chapterPartPath, chapterPartText, withTheme, enqueueSync, MAX_NEW_CHAPTERS, parseCourseOp, SyncRefused, type ChapterPart, type CourseOp } from "@alembic/package-ops";
-import { queueCourseOp } from "@/lib/course-op";
+import { courseOpLanded, queueCourseOp } from "@/lib/course-op";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -432,4 +432,75 @@ export async function restoreRemovedChapterAction(packageId: string, removalId: 
   }
   if (!queued) backToChapters(packageId, "That can't be done right now; nothing was changed. Please try again.");
   backToChapters(packageId);
+}
+
+/* -------------------------------------------------------------------------- *
+ * The course's own pages (owner 2026-12-06: Course → ✎ Add a course page): add one with any title, rename it, move it
+ * up or down, remove it. Owner or deputy (`edit.course-files`; the committer checks again when it runs). Each is one
+ * course operation (the page and its place in the list in one saved change), named by the page's path, never its
+ * position; `nonce`: one per rendering of the Course page, so a form sent twice is one queued change.
+ * -------------------------------------------------------------------------- */
+
+/** The queue key's tag for the course's own pages (stored as `courseop:course-pages:…`). */
+const COURSE_PAGES_TAG = "course-pages";
+const docHref = (packageId: string, path: string) => `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+/** Queue one course-page operation and wait a little for it: the outcome line says what happened (or that it is on its way). */
+async function queueCoursePageOp(packageId: string, raw: CourseOp, nonce: string, verb: string, waiting: string): Promise<{ result: Record<string, unknown> } | null> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "edit.course-files")) back(packageId, "Only the owner or deputy changes the course’s own pages.", "course", "add");
+  const op = parseCourseOp(raw);
+  if (!op || !NONCE.test(nonce)) back(packageId, "That page can't be changed here. Reload the page and try again.", "course", "add");
+  const key = `${nonce}:${verb}:${"path" in op! ? op!.path : ""}`;
+  let queued = false;
+  try {
+    queued = await queueCourseOp(packageId, user.id, op!, COURSE_PAGES_TAG, key);
+  } catch {
+    queued = false;
+  }
+  if (!queued) back(packageId, "That can't be done right now; nothing was changed. Please try again.", "course", "add");
+  const out = await courseOpLanded(packageId, COURSE_PAGES_TAG, key, 12_000);
+  if (out.state === "refused") back(packageId, `Nothing was changed: ${out.why ?? "the course didn't take it"}.`, "course", "own-pages");
+  if (out.state === "waiting") back(packageId, waiting, "course", "own-pages");
+  return out.state === "done" ? { result: out.result } : null;
+}
+
+/**
+ * Add a course page with any title (owner 2026-12-06): `pages/<slug>.md` at the end of the course's own pages, as a
+ * draft; then open it in the editor once it is in the course (or say it is on its way).
+ */
+export async function addCoursePageAction(packageId: string, nonce: string, form: FormData): Promise<void> {
+  const title = coursePageTitle(String(form.get("title") ?? ""));
+  if (!title) back(packageId, "Give the page a title; nothing was added.", "course", "add");
+  const done = await queueCoursePageOp(packageId, { op: "addCoursePage", title }, nonce, "add", `“${title}” is being added; it appears here in a few seconds (up to a minute when the course is busy).`);
+  const files = Array.isArray(done?.result.files) ? (done!.result.files as Array<{ path?: unknown }>) : [];
+  const path = files.map((f) => f.path).find((p): p is string => typeof p === "string" && isCoursePagePath(p));
+  revalidatePath(`/workspace/${packageId}`, "layout");
+  if (path) redirect(docHref(packageId, path));
+  back(packageId, `“${title}” is added.`, "course", "own-pages");
+}
+
+/** Rename a course page: its title in the list (panel, website menu) and in its header; its address stays. */
+export async function renameCoursePageAction(packageId: string, path: string, nonce: string, form: FormData): Promise<void> {
+  const raw = String(form.get("title") ?? "");
+  const title = coursePageTitle(raw);
+  if (!title) back(packageId, "Give the page a title; nothing was changed.", "course", "own-pages");
+  if (raw.replace(/\s+/g, " ").trim().length > COURSE_PAGE_TITLE_MAX) back(packageId, `A page title has at most ${COURSE_PAGE_TITLE_MAX} characters; nothing was changed.`, "course", "own-pages");
+  if (title === String(form.get("was") ?? "")) back(packageId, "That is already its title; nothing was changed.", "course", "own-pages");
+  await queueCoursePageOp(packageId, { op: "renameCoursePage", path, title }, nonce, "rename", "The new title is being saved; the list updates in a few seconds.");
+  back(packageId, `Renamed to “${title}”. The website shows the new title after your next Publish.`, "course", "own-pages");
+}
+
+/** Move a course page one place up or down: next to the page the person saw there (`beside`), wherever it is then. */
+export async function moveCoursePageAction(packageId: string, path: string, dir: "up" | "down", beside: string, nonce: string): Promise<void> {
+  await queueCoursePageOp(packageId, { op: "moveCoursePage", path, ...(dir === "up" ? { before: beside } : { after: beside }) }, nonce, `move-${dir}`, "The new order is being saved; the list updates in a few seconds.");
+  back(packageId, `Moved ${dir}. The website follows at your next Publish.`, "course", "own-pages");
+}
+
+/** Remove a course page, only from the confirmation (it sends `confirmed` and the title the person saw). */
+export async function removeCoursePageAction(packageId: string, path: string, nonce: string, form: FormData): Promise<void> {
+  if (form.get("confirmed") !== "yes") back(packageId, "Nothing was removed: confirm it in the box that asks.", "course", "own-pages");
+  const was = String(form.get("was") ?? "");
+  await queueCoursePageOp(packageId, { op: "removeCoursePage", path, ...(was ? { was } : {}) }, nonce, "remove", "The page is being removed; it goes from the list in a few seconds.");
+  back(packageId, "The page is removed. If it was on the website, it comes off at your next Publish; its versions stay in History.", "course", "own-pages");
 }

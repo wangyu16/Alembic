@@ -19,3 +19,27 @@ export async function queueCourseOp(packageId: string, actorId: string, op: Cour
 
 /** Queue keys of chapter status changes, old (system rows) and new (course operations). */
 export const MODE_KEY = /^(?:system|courseop):mode:([a-z0-9-]+):(draft|package):/;
+
+/** How a queued course operation went: landed (`result`: its row's), refused (`why`), or still on its way. */
+export type CourseOpLanding = { state: "done"; result: Record<string, unknown> } | { state: "refused"; why?: string } | { state: "waiting" };
+
+/**
+ * Wait (up to `ms`) for the course operation queued as `tag:key` to land (e.g. a new course page, opened in the editor
+ * once it is in the course). The stored queue key carries the row's kind first (`courseop:`).
+ */
+export async function courseOpLanded(packageId: string, tag: string, key: string, ms: number): Promise<CourseOpLanding> {
+  const sql = directDb();
+  if (!sql) return { state: "waiting" };
+  for (let waited = 0; waited < ms; waited += 700) {
+    await new Promise((r) => setTimeout(r, 700));
+    const { rows } = await sql.query<{ status: string; result: Record<string, unknown> | null; last_error: string | null }>(
+      `select status, result, last_error from public.write_queue where package_id = $1 and idem_key = $2`, [packageId, `courseop:${tag}:${key}`]);
+    const r = rows[0];
+    if (r?.status === "done") return { state: "done", result: r.result ?? {} };
+    if (r && (r.status === "refused" || r.status === "failed" || r.status === "bounced")) {
+      const why = typeof r.result?.reason === "string" ? r.result.reason : r.last_error ?? undefined;
+      return { state: "refused", ...(why ? { why } : {}) };
+    }
+  }
+  return { state: "waiting" };
+}

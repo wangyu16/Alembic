@@ -88,6 +88,19 @@ Sections, in order, with what each holds (for a Coursewerk course):
 | **Private** (highlighted box) | Pages, Exams, Files | Private pages, exam pages, folders and files |
 | **Settings** | Details & licence · Look (themes, front page) · Website · Editing · On your computer | — |
 
+*Own course pages, as built (owner 2026-12-06):* Course → ✎ Add a course page keeps "Start <missing page>" for the
+type's must-haves and always offers a title and Add. An own page is `pages/<slug>.md` (the slug from the title, made
+free with "-2", "-3" …; its title in its header), in a public place Alembic owns in every course (`pages/` is in
+`ALEMBIC_PATHS`, beside the course-website add-on's folders; no course type may place anything there). Its order and
+titles are in alembic.json (`pages: [{ path, title }]`), changed only by course operations, one saved change each:
+`addCoursePage`, `renameCoursePage` (the list's title and the page's header title; its address stays),
+`moveCoursePage` (next to another page, by path), `removeCoursePage` (the file, its place and its status; History keeps
+it). Owner or deputy (`edit.course-files`: own pages are course-wide files); the assistant can't propose them. The
+panel, the Course page and Go to list them after the type's must-haves in their order (a page in `pages/` the list
+doesn't name comes after them, titled from its file name). Publish treats them as every page outside Private (V3a): a
+draft stays unpublished, a completed one is published and listed on the website after the type's course pages (the
+navigation and the generated front page); the public manifest names only the published ones (`pages`, filtered).
+
 Must-haves are always listed; a missing one shows "not started" with Start. Existing extra pages already inside a
 chapter (from before) stay listed under that chapter, marked "extra", and are published as before; no new ones are
 offered. Tools that aren't content: top bar (Publish, Needs you, Assistant) and ⋯ (People & sharing, History &
@@ -216,8 +229,9 @@ Each step is tested, shown on testing, and goes to production only with the owne
 - **Moves into and out of Private (V6), as built in step 2b:** pictures that move with a page into Private go to the
   course type's place for a private page's figures (`assets.private`, Coursewerk's `private/instructor/figures/<doc>/`),
   not Private → Files: Files are downloads only (the editor never shows them), and a move never changes a file's kind.
-  Out of Private (owner or deputy), Alembic offers back where the page came from (when its move is recorded) and This
-  semester (while semester pages are on); there is no other public place for a page of one's own yet. A page moved out
+  Out of Private (owner or deputy), Alembic offers back where the page came from (when its move is recorded), **a
+  course page** (`pages/<slug>.md`, plain pages only; the default when where it came from isn't known; added 2026-12-06)
+  and This semester (while semester pages are on). A page moved out
   arrives as a draft (a private page has no status), so it is published only once someone marks it completed.
 - **Existing term pages (step 4):** shown as the teacher's own pages (`kind: page`) in their current order; those
   completed or already published start **on** (no change on the website), drafts start **off** (listed as "becoming
@@ -225,6 +239,9 @@ Each step is tested, shown on testing, and goes to production only with the owne
   Syllabus item only if its content maps to the editor without loss; otherwise it stays an own page.
 - **Description:** stays as typed until a published Summary exists and the teacher accepts the switch (§4.1).
 - **Extra chapter pages:** stay listed under their chapter, marked "extra" (§2).
+- **Own course pages (2026-12-06):** nothing changes for an existing course (no `pages` list: none listed; no
+  migration). A course type that placed something under `pages/` would now be refused (none does: Coursewerk's
+  oer-course@1 doesn't).
 
 ## 8. Teacher-facing words
 

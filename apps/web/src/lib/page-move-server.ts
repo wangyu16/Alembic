@@ -109,7 +109,7 @@ export async function movePlan(packageId: string, path: string, direction: MoveD
     const term = on ? terms.find((t) => t.slug === manifest.currentTerm) ?? null : null;
     places = outOfPrivatePlaces({ path, taken, origin: await originOf(packageId, path), term, mayWrite: (p) => canWritePath(role, p) });
     to = (places.find((p) => p.id === pick) ?? places[0])?.path ?? null;
-    if (!to) return { ...base, refusal: "There is no public place for it right now: Alembic doesn't know where it came from, and semester pages are off. Turn on semester pages (Settings → Website) to move it to This semester.", to: null, places };
+    if (!to) return { ...base, refusal: "There is no public place for it right now: Alembic doesn't know where it came from, slides and printable pages can't become course pages, and semester pages are off. Turn on semester pages (Settings → Website) to move it to This semester.", to: null, places };
   }
 
   // Its pictures: those it links to on the side it leaves (public figures going in; private figures going out), that

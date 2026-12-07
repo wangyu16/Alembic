@@ -197,6 +197,8 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
     if (op.op === "applyTheme") return { ok: false, reason: `courseOps[${k}]: the course's themes are chosen in Course options` };
     // So is the website's front page (owner 2026-11-28: Course options → Front page).
     if (op.op === "setFrontPage") return { ok: false, reason: `courseOps[${k}]: the website's front page is chosen in Course options` };
+    // The course's own pages (owner 2026-12-06) are added, renamed, ordered and removed by the owner or deputy in Course.
+    if (op.op.endsWith("CoursePage")) return { ok: false, reason: `courseOps[${k}]: the course's own pages are changed in Course` };
     courseOps.push(op);
   }
 

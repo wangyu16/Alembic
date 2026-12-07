@@ -25,7 +25,7 @@ export function gotoPlaces(packageId: string, opts: { semester: boolean; unitsLa
   const units = opts.unitsLabel?.trim() || "Chapters";
   return [
     { label: "Course home", href: `/workspace/${packageId}/course`, words: "overview start publish website completion needs you" },
-    { label: "Course", href: sectionHref(packageId, "course"), words: "course-wide pages about this course" },
+    { label: "Course", href: sectionHref(packageId, "course"), words: "course-wide pages about this course add a course page your own pages" },
     { label: units, href: sectionHref(packageId, "chapters"), words: "chapters units add rename move remove" },
     ...(opts.semester ? [{ label: "This semester", href: sectionHref(packageId, "semester"), words: "term syllabus schedule announcements past exams" }] : []),
     { label: "Pictures & media", href: mediaHref(packageId), words: "pictures and media images figures files descriptions" },

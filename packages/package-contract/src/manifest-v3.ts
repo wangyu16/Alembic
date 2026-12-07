@@ -13,7 +13,7 @@
 import { z } from "zod";
 import { RepoRefSchema } from "./manifest";
 import { isReservedChapterSlug } from "./contract-v3";
-import { SITE_TYPES, siteTypeKeyOf } from "./site-type";
+import { COURSE_PAGE_PATH, COURSE_PAGE_TITLE_MAX, MAX_COURSE_PAGES, SITE_TYPES, siteTypeKeyOf } from "./site-type";
 import { profileFor } from "./profile";
 
 export const MANIFEST_SCHEMA_VERSION_V3 = 3;
@@ -140,6 +140,13 @@ const v3Fields = {
   terms: z.array(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), title: z.string().min(1).max(100) }).strict()).max(60).optional(),
   currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
   /**
+   * The course's own pages (owner 2026-12-06, site-type/course-pages.ts): `pages/<slug>.md` with their titles, in the
+   * order the panel and the website list them; changed only by course operations. The public manifest names only the
+   * published ones (`toPublicManifest`).
+   */
+  pages: z.array(z.object({ path: z.string().max(80).regex(COURSE_PAGE_PATH), title: z.string().min(1).max(COURSE_PAGE_TITLE_MAX) }).strict())
+    .max(MAX_COURSE_PAGES).refine((a) => new Set(a.map((e) => e.path)).size === a.length, { message: "a course page is listed twice" }).optional(),
+  /**
    * Alembic's per-course options (owner/deputy). Never public. `editReturnsToDraft`: a saved edit to a completed page
    * makes it a draft again. `themes` (2026-11-26, additive): the theme new pages of each kind start with, by the course
    * type's document id (a kind's id → a theme id); set by Apply in Course options (`applyTheme`), which also
@@ -197,9 +204,10 @@ export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
 /**
  * Build the public manifest from the working one and the chapters present in
  * the assembled public tree (publisher §3 step 8): titles and order from the
- * working manifest, filtered to `publishedSlugs`.
+ * working manifest, filtered to `publishedSlugs`; the course's own pages filtered to `publishedPages` (those in the
+ * assembled public tree).
  */
-export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>): PublicManifestV3 {
+export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>, publishedPages: ReadonlySet<string> = new Set()): PublicManifestV3 {
   // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
   // (repositories, statuses, options, add-ons and their data).
   const w = working;
@@ -212,5 +220,7 @@ export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: Rea
     ...(w.terms ? { terms: w.terms } : {}),
     ...(w.currentTerm ? { currentTerm: w.currentTerm } : {}),
     units: w.units.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
+    // The course's own pages in the public copy only (a draft never published, a private one never: V2, V3).
+    ...(w.pages?.some((p) => publishedPages.has(p.path)) ? { pages: w.pages.filter((p) => publishedPages.has(p.path)) } : {}),
   });
 }

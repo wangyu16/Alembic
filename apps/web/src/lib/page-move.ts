@@ -7,7 +7,7 @@
  *
  * Path detection only, never a reading of what a page says (a picture is "used" by a page that links to it by path).
  */
-import { pageKindOf, termFolder, type SiteType } from "@alembic/package-contract";
+import { COURSE_PAGES_FOLDER, freeCoursePagePath, isCoursePagePath, pageKindOf, termFolder, type SiteType } from "@alembic/package-contract";
 import { relativeLinks } from "@alembic/package-ops";
 
 const isPrivate = (p: string) => p === "private" || p.startsWith("private/");
@@ -54,12 +54,13 @@ export function privatePlaceFor(privateFolder: string, path: string, taken: Read
   return freePath(privateFolder, path.split("/").pop() ?? path, taken);
 }
 
-export interface OutPlace { id: "origin" | "term"; label: string; path: string }
+export interface OutPlace { id: "origin" | "page" | "term"; label: string; path: string }
 
 /**
- * Where a private page may go out to (owner or deputy). Alembic has no place for any course-wide page of one's own
- * (the type's documents only), so: back where it came from, when that is known (it was moved into Private through
- * Alembic) and still free and writable; and This semester, while semester pages are on with a current term.
+ * Where a private page may go out to (owner or deputy): back where it came from, when that is known (it was moved into
+ * Private through Alembic) and still free and writable; a course page of the course's own (owner 2026-12-06:
+ * `pages/<slug>.md`, for a plain page; the default when where it came from isn't known); and This semester, while
+ * semester pages are on with a current term.
  */
 export function outOfPrivatePlaces(i: {
   path: string;
@@ -73,13 +74,18 @@ export function outOfPrivatePlaces(i: {
 }): OutPlace[] {
   const out: OutPlace[] = [];
   const name = i.path.split("/").pop() ?? i.path;
-  const { ending } = splitName(i.path);
+  const { stem, ending } = splitName(i.path);
   if (i.origin && !isPrivate(i.origin) && !i.taken.has(i.origin) && splitName(i.origin).ending.toLowerCase() === ending.toLowerCase() && i.mayWrite(i.origin)) {
     out.push({ id: "origin", label: `Back where it was${i.originLabel ? `: ${i.originLabel}` : ""}`, path: i.origin });
   }
+  // A course page: plain pages only (slides and printable pages have no place there), its name made a free slug.
+  if (ending.toLowerCase() === ".md") {
+    const p = freeCoursePagePath(stem, i.taken);
+    if (isCoursePagePath(p) && p.startsWith(`${COURSE_PAGES_FOLDER}/`) && i.mayWrite(p) && p !== out[0]?.path) out.push({ id: "page", label: "A course page (listed under Course)", path: p });
+  }
   if (i.term) {
     const p = freePath(termFolder(i.term.slug), name, i.taken);
-    if (i.mayWrite(p) && p !== out[0]?.path) out.push({ id: "term", label: `This semester (${i.term.title})`, path: p });
+    if (i.mayWrite(p) && !out.some((x) => x.path === p)) out.push({ id: "term", label: `This semester (${i.term.title})`, path: p });
   }
   return out;
 }

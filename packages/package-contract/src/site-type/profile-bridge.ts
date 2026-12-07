@@ -13,6 +13,7 @@
 import type { ContentProfile, MediaKind, PathClass, UnitPart } from "../profile/types";
 import { type SiteType } from "./schema";
 import { addonPathClass, ADDONS } from "./addons";
+import { ALEMBIC_FOLDERS, inCoursePagesPlace } from "./course-pages";
 
 /** The figure kinds Alembic accepts (contract §8: Alembic's list, not the type package's). */
 const MEDIA: Readonly<Record<string, MediaKind>> = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg" };
@@ -76,6 +77,8 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
   addFolder("private");
   // The carried add-ons' folders (the course website's term pages: course-website-addon §1), placed in every course.
   for (const a of ADDONS) for (const [dir, space] of Object.entries(a.folders)) folders[dir] = space;
+  // Alembic's own public folders (the course's own pages, owner 2026-12-06), placed in every course.
+  for (const [dir, space] of Object.entries(ALEMBIC_FOLDERS)) folders[dir] = space;
 
   const licenceFiles = new Set<string>();
   for (const c of def.licences?.choices ?? []) for (const n of Object.keys(c.files)) licenceFiles.add(n);
@@ -142,6 +145,8 @@ export function profileFromDefinition(def: SiteType, files: Readonly<Record<stri
       // The add-ons' places (the course website's: editors write them, course-website-addon §1).
       const addon = addonPathClass(path);
       if (addon) return addon;
+      // The course's own pages (Alembic's place): course-wide files, the owner's or deputy's (edit.course-files).
+      if (inCoursePagesPlace(path)) return "project-file";
       // Both records folders: only the type package's tools write them, through the hand-in (agent-runtime §15).
       if (def.records && (under(path, def.records.private) || under(path, def.records.public))) return "records";
       const doc = docClass(path);

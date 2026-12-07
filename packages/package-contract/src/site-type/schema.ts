@@ -143,8 +143,11 @@ export type SiteType = z.infer<typeof SiteTypeSchema>;
 export type DocumentDefinition = z.infer<typeof DocumentDef>;
 export type TaskDefinition = z.infer<typeof TaskDef>;
 
-/** Alembic's own paths (§4): in every site, never placed by a definition. */
-export const ALEMBIC_PATHS = ["alembic.json", ".alembic/", ".github/", ".gitignore", "private/sources/", "private/files/"] as const;
+/**
+ * Alembic's own paths (§4): in every site, never placed by a definition. `pages/`: the course's own pages (owner
+ * 2026-12-06, `course-pages.ts`), a public place Alembic owns in every course.
+ */
+export const ALEMBIC_PATHS = ["alembic.json", ".alembic/", ".github/", ".gitignore", "private/sources/", "private/files/", "pages/"] as const;
 /** Reserved at the root for the website's front page (§5 website.front). */
 const RESERVED_ROOT = ["index.md", "index.html"];
 

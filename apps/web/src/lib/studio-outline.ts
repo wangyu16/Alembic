@@ -4,7 +4,7 @@ import "server-only";
  * course type: the whole-course documents, the units with their documents, This semester (the course-website
  * add-on), Assets, Private. Read once per visit to a course (the studio layout persists across its pages).
  */
-import { addonRetired, addonsOn, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
+import { addonRetired, addonsOn, coursePagesInOrder, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
 import { clientForCourse } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseOutline } from "@/lib/course-outline";
@@ -17,6 +17,7 @@ export interface OutlineItem {
   label: string; path: string; state: PageState; private?: boolean;
   /** A planning page: public, not listed (the type's `website: false`, contract draft 19). */ planning?: boolean;
   /** An extra page inside a chapter (a unit folder's, from before course-map-v3 §2): listed, marked "extra". */ extra?: boolean;
+  /** One of the course's own pages (Course → ✎ Add a course page, owner 2026-12-06): its title is the label. */ own?: boolean;
 }
 /** A document the course type expects (a must-have, course-map-v3 §2), listed whether it exists or not. */
 export interface ExpectedPage { label: string; path: string; planning?: boolean; /** A unit part's id. */ part?: string; /** A course-wide document's id. */ doc?: string }
@@ -68,11 +69,11 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   let units: Array<{ slug: string; title: string }> = [];
   let status: StatusMap | undefined;
   let harness: Harness | undefined;
-  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string } = {};
+  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; pages?: unknown } = {};
   if (manifest && typeof manifest === "object" && !Array.isArray(manifest)) {
     const m = manifest as {
       units?: typeof units; chapters?: typeof units; status?: StatusMap; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string;
-      harness?: Harness; coursewerk?: { version?: string }; type?: unknown;
+      harness?: Harness; coursewerk?: { version?: string }; type?: unknown; pages?: unknown;
     };
     units = Array.isArray(m.units) ? m.units : Array.isArray(m.chapters) ? m.chapters : []; // `chapters` in settings written before 2026-11-02
     status = m.status;
@@ -90,7 +91,11 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
 
   // The add-ons the course has on (the registry): their files have their own places, not among the course-wide ones.
   const on = addonsOn(settings);
-  const rest = docs.filter((d) => !on.some((a) => a.owns(d)));
+  // The course's own pages (Alembic's place, owner 2026-12-06): listed in their order with their titles, after the
+  // course type's must-haves, never among the leftover course-wide files.
+  const own = coursePagesInOrder(settings.pages, docs);
+  const ownPaths = new Set(own.map((p) => p.path));
+  const rest = docs.filter((d) => !on.some((a) => a.owns(d)) && !ownPaths.has(d));
   const o = courseOutline(units, rest, settings);
   const typeKey = siteTypeKeyOf(settings);
   const def = SITE_TYPES.get(typeKey)?.definition;
@@ -116,7 +121,11 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
       ...(ch.expected.length ? { expected: ch.expected.map(expect) } : {}),
     })),
     unitsLabel: unitsWord.charAt(0).toUpperCase() + unitsWord.slice(1),
-    course: [...on.flatMap((a) => a.outline(settings, docs).course.map((x) => item(x.label, x.path))), ...o.course.map((x) => item(x.label, x.path))],
+    course: [
+      ...on.flatMap((a) => a.outline(settings, docs).course.map((x) => item(x.label, x.path))),
+      ...own.map((p) => ({ ...item(p.title, p.path), label: p.title, own: true })),
+      ...o.course.map((x) => item(x.label, x.path)),
+    ],
     semester: wsOutline ? { title: wsOutline.section.title, items: wsOutline.section.paths.map((p) => item(nice(p), p)) } : null,
     assets,
     private: o.private.map((x) => item(x.label, x.path)),

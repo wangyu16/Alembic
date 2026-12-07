@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
 import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
-import { ADDONS, definitionOf, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { ADDONS, definitionOf, listedCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -200,6 +200,12 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       if (d && d.scope === "site" && d.website !== false && has.has(d.path)) lines.push(`[${clean(d.label)}](${target(d.path)})  `);
     }
   }
+  // The course's own pages (owner 2026-12-06), in their order, after the course type's: only those published.
+  const own = listedCoursePages((m as { pages?: unknown }).pages).filter((p) => has.has(p.path));
+  if (own.length) {
+    if (lines[lines.length - 1] !== "") lines.push("");
+    for (const p of own) lines.push(`[${clean(p.title)}](${target(p.path)})  `);
+  }
   // The last line of every Alembic website (owner 2026-11-28), as orz-site ends its own generated index.
   lines.push("", "---", "", `[${ALEMBIC_CREDIT.text}](${ALEMBIC_CREDIT.href})`);
   return lines.join("\n") + "\n";
@@ -215,8 +221,8 @@ const navText = (t: string): string | null => {
 /**
  * The course's navigation (orz-site 0.3 `nav`): title = the course title; home = the front page (`index.md`);
  * pages = each unit's published documents in the site type's `unitLinks` order, unit by unit in the course's order,
- * then the site documents its front page links; labels = "{unit title} · {document label}" (a site document: its
- * label). Null when nothing is published.
+ * then the site documents its front page links, then the course's own pages in their order; labels = "{unit title} ·
+ * {document label}" (a site document: its label; an own page: its title). Null when nothing is published.
  */
 export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
   const has = new Set(paths);
@@ -242,6 +248,8 @@ export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unkn
     const d = e.show === "link" && e.doc ? doc(e.doc) : undefined;
     if (d && d.scope === "site" && d.website !== false) push(d.path, navText(d.label));
   }
+  // Then the course's own pages (owner 2026-12-06), in their order: only those published.
+  for (const p of listedCoursePages((m as { pages?: unknown }).pages)) push(p.path, navText(p.title));
   if (pages.length === 0) return null;
   const title = (typeof m.title === "string" && navText(m.title)) || "Course";
   return { title, home: has.has("index.md") ? "index.md" : null, pages, labels };

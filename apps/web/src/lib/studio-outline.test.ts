@@ -52,3 +52,20 @@ describe("[CM2] the outline the panel shows", () => {
     expect(none.course.map((i) => i.path)).toContain("study-guide/gases.md");
   });
 });
+
+describe("[CP.15] the course's own pages in the outline", () => {
+  it("after the type's must-haves, in their order, by their titles; marked own; an unlisted one after them by name; never twice", async () => {
+    const { panelModel } = await import("./course-panel");
+    const p = [...paths, "pages/lab-safety.md", "pages/field-trips.md", "pages/zz.md", "pages/sub/x.md"];
+    const m = { ...manifest, pages: [{ path: "pages/field-trips.md", title: "Field trips" }, { path: "pages/gone.md", title: "Gone" }, { path: "pages/lab-safety.md", title: "Lab SAFETY" }], status: { ...manifest.status, "pages/lab-safety.md": "completed" } };
+    const o = outlineFrom(p, m);
+    const own = o.course.filter((i) => i.own);
+    expect(own.map((i) => [i.label, i.path, i.state])).toEqual([["Field trips", "pages/field-trips.md", "draft"], ["Lab SAFETY", "pages/lab-safety.md", "completed"], ["Zz", "pages/zz.md", "draft"]]);
+    expect(o.course.filter((i) => i.path === "pages/lab-safety.md")).toHaveLength(1);
+    const rows = panelModel(o).course;
+    expect(rows.map((r) => r.label).slice(0, 2)).toEqual(["About this course", "Course map"]);
+    expect(rows.filter((r) => r.own).map((r) => r.path)).toEqual(["pages/field-trips.md", "pages/lab-safety.md", "pages/zz.md"]);
+    // Own pages aren't must-haves: completion counts only the type's.
+    expect(rows.filter((r) => r.own).every((r) => !r.must)).toBe(true);
+  });
+});

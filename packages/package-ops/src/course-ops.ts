@@ -8,11 +8,11 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { coursePagesInOrder, coursePageText, coursePageTitle, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
-import { readHeader } from "orz-markdown/carrier";
+import { editHeader, readHeader, withoutHeader } from "orz-markdown/carrier";
 
 export type CourseOp =
   /** `slugs`: each chapter's place, fixed (an original's chapter, audit round 6 C): already there, nothing is added. */
@@ -48,7 +48,16 @@ export type CourseOp =
    * The website's front page (owner 2026-11-28; owner/deputy): orz-site's template (null = the simple list) and the
    * blocks in order (`kinds`: the course type's document ids the chapter list shows). `options.frontPage`.
    */
-  | { op: "setFrontPage"; template: string | null; blocks: FrontBlock[] };
+  | { op: "setFrontPage"; template: string | null; blocks: FrontBlock[] }
+  /**
+   * The course's own pages (owner 2026-12-06; owner/deputy, site-type/course-pages.ts): add one (`pages/<slug>.md`,
+   * the slug from the title, free at the head), rename it (its title in the list and in its header), move it next to
+   * another one (by path, as chapters move by place name), remove it (`was`: its title as the person saw it).
+   */
+  | { op: "addCoursePage"; title: string }
+  | { op: "renameCoursePage"; path: string; title: string }
+  | { op: "moveCoursePage"; path: string; before?: string; after?: string }
+  | { op: "removeCoursePage"; path: string; was?: string };
 
 /** The most files one status change may name (a whole course at once). */
 export const MAX_STATUS_PATHS = 1000;
@@ -173,6 +182,27 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
       const fp = parseFrontPage(r);
       return fp ? { op: "setFrontPage", template: fp.template, blocks: fp.blocks } : null;
     }
+    case "addCoursePage": {
+      const title = typeof r.title === "string" && r.title.length <= 1000 ? coursePageTitle(r.title) : "";
+      return title ? { op: "addCoursePage", title } : null;
+    }
+    case "renameCoursePage": {
+      const title = typeof r.title === "string" && r.title.length <= 1000 ? coursePageTitle(r.title) : "";
+      return typeof r.path === "string" && isCoursePagePath(r.path) && title ? { op: "renameCoursePage", path: r.path, title } : null;
+    }
+    case "moveCoursePage": {
+      if (typeof r.path !== "string" || !isCoursePagePath(r.path)) return null;
+      if ((r.before === undefined) === (r.after === undefined)) return null; // exactly one neighbour
+      const beside = r.before ?? r.after;
+      if (typeof beside !== "string" || !isCoursePagePath(beside) || beside === r.path) return null;
+      return { op: "moveCoursePage", path: r.path, ...(r.before !== undefined ? { before: beside } : { after: beside }) };
+    }
+    case "removeCoursePage": {
+      if (typeof r.path !== "string" || !isCoursePagePath(r.path)) return null;
+      if (r.was === undefined) return { op: "removeCoursePage", path: r.path };
+      const was = typeof r.was === "string" && r.was.length <= 1000 ? coursePageTitle(r.was) : "";
+      return was ? { op: "removeCoursePage", path: r.path, was } : null;
+    }
     case "restoreChapter":
       return slugOk(r.slug) && typeof r.fromCommit === "string" && /^[0-9a-f]{40}$/.test(r.fromCommit) ? { op: "restoreChapter", slug: r.slug, fromCommit: r.fromCommit } : null;
     default:
@@ -198,10 +228,32 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
     case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
     case "setFrontPage": return "Front page changed"; // the full line is made when it applies
+    case "addCoursePage": return `Added the course page “${oneLine(op.title, 120)}”`;
+    case "renameCoursePage": return `Renamed a course page to “${oneLine(op.title, 120)}”`;
+    case "moveCoursePage": return "Moved a course page";
+    case "removeCoursePage": return "Removed a course page";
     case "setStatus": {
       const what = op.paths.length === 1 ? (op.paths[0]!.split("/").pop() ?? op.paths[0]!) : `${op.paths.length} files`;
       return op.status === "completed" ? `Marked ${what} completed` : op.status === "draft" ? `Marked ${what} draft` : op.status === "withdrawn" ? `Took ${what} off the website` : `Brought ${what} back to the website`;
     }
+  }
+}
+
+/** The manifest with the course's own pages in this order (the key left out when there are none). */
+function withCoursePages(m: WorkingManifestV3, order: readonly CoursePageEntry[]): WorkingManifestV3 {
+  const next = { ...m, pages: order.map((e) => ({ path: e.path, title: e.title })) };
+  if (!next.pages.length) delete (next as { pages?: unknown }).pages;
+  return next;
+}
+
+/** A page's text with its header's title changed (FC-18 §9, the kit's header writer); its body never changes. */
+export function withHeaderTitle(text: string, title: string): string {
+  try {
+    if (!readHeader(text)) return text;
+    const next = editHeader(text, { title });
+    return withoutHeader(next).body === withoutHeader(text).body ? next : text;
+  } catch {
+    return text;
   }
 }
 
@@ -473,6 +525,60 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       const status = setStatuses(m.status, present, op.status);
       next = { ...m, status };
       if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      break;
+    }
+    case "addCoursePage": {
+      const order = coursePagesInOrder(m.pages, paths);
+      if (order.length >= MAX_COURSE_PAGES) return { ok: false, reason: `the course already has ${MAX_COURSE_PAGES} pages of its own` };
+      // Its place: the slug from the title, free among the files at the head (and the entries the list still names).
+      const taken = new Set([...paths, ...(m.pages ?? []).map((e) => e.path)]);
+      const path = freeCoursePagePath(op.title, taken);
+      if (paths.has(path)) return { ok: false, reason: "no free name for that page; give it another title" };
+      writes.push({ path, content: coursePageText(op.title, newUid()) });
+      next = withCoursePages(m, [...order, { path, title: op.title }]);
+      break;
+    }
+    case "renameCoursePage": {
+      const order = coursePagesInOrder(m.pages, paths);
+      const at = order.findIndex((e) => e.path === op.path);
+      if (at < 0) return { ok: false, reason: "that page is no longer in the course" };
+      const was = order[at]!.title;
+      if (was === op.title) return { ok: false, reason: `that page is already called “${oneLine(op.title, 120)}”` };
+      next = withCoursePages(m, order.map((e, k) => (k === at ? { ...e, title: op.title } : e)));
+      // Its header's title follows (read at the head by the caller); a page whose header can't take it keeps its text.
+      const text = (ctx.pages ?? []).find((f) => f.path === op.path)?.content;
+      if (text !== undefined) {
+        const after = withHeaderTitle(text, op.title);
+        if (after !== text) writes.push({ path: op.path, content: after });
+      }
+      summary = `Renamed the course page “${oneLine(was, 80)}” to “${oneLine(op.title, 120)}”`;
+      break;
+    }
+    case "moveCoursePage": {
+      const order = coursePagesInOrder(m.pages, paths);
+      const r = moveCoursePageInOrder(order, op.path, op.before !== undefined ? { before: op.before } : { after: op.after! });
+      if (!r.ok) return { ok: false, reason: r.reason };
+      next = withCoursePages(m, r.order);
+      const at = r.order.findIndex((e) => e.path === op.path);
+      const from = order.findIndex((e) => e.path === op.path);
+      summary = `Moved the course page “${oneLine(r.order[at]!.title, 120)}” ${at < from ? "up" : "down"}`;
+      break;
+    }
+    case "removeCoursePage": {
+      const order = coursePagesInOrder(m.pages, paths);
+      const entry = order.find((e) => e.path === op.path);
+      if (!entry) return { ok: false, reason: "that page is no longer in the course" };
+      // Renamed since the person asked: not the page they meant to remove.
+      if (op.was !== undefined && entry.title !== op.was) return { ok: false, reason: `that page changed meanwhile (it is now called “${oneLine(entry.title, 120)}”), so nothing was removed; look again` };
+      writes.push({ path: op.path, content: null });
+      next = withCoursePages(m, order.filter((e) => e.path !== op.path));
+      // Its status goes with it (a status follows its file); History keeps the page.
+      const status = followFiles(m.status, { deletes: [op.path] });
+      if (status) {
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+      summary = `Removed the course page “${oneLine(entry.title, 120)}”`;
       break;
     }
     case "restoreChapter": {
