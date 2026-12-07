@@ -13,6 +13,7 @@ import {
   coursePageTitleOf,
   addonsAllowPublish,
   forPublish,
+  withTermTitles,
   assertPublishWritable,
   fileKind,
   inPrivateSpace,
@@ -371,7 +372,9 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   // The details as published (a derived detail from its page's published version, course-map-v3 §4.1).
   const { details, derived } = publicDetailsOf(i.manifest, def, files, i.status, new Set(kept), i.publicDetails);
   // The public manifest names only what the public copy holds (term items: on and published, course-map-v3 §5, V2).
-  const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages, details, new Set(files.keys()));
+  // Term items' titles likewise (owner 2026-12-07): each from its page as it goes out (else as it is public now).
+  const titled = withTermTitles(i.manifest, (p) => coursePageTitleOf(files.get(p)?.text ?? i.publishedTexts?.get(p)));
+  const pub = toPublicManifest(titled, publishedChapters, publishedPages, details, new Set(files.keys()));
   files.set("alembic.json", { text: JSON.stringify(pub, null, 2) + "\n", origin: "generated", unit: "course" });
   for (const [path, f] of i.generated ?? []) files.set(path, { ...f, origin: "generated", unit: "course" });
   for (const [path, f] of files) assertPublishWritable(path, f.origin);

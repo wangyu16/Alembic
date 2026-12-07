@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   COMMON_TERM_ITEMS, forPublish, freeTermItemId, isTermFilePath, itemPublicPaths, publicTerms, termFileKind, termFileName, termItemFilesFolder,
   termItemPath, termItemsOf, termPathPublishes, termPlace, termsWithItems, websiteEarlierTerms, websiteTermItems, type TermEntry,
+  privateTermFiles, privateTermFileTo, privateTermPlaces, privateTermsOf, withTermTitles,
 } from "./semester";
 import { fileKind } from "../files";
 import { PublicManifestV3Schema, toPublicManifest, WorkingManifestV3Schema } from "../manifest-v3";
@@ -179,5 +180,47 @@ describe("[TS.4] what publishes", () => {
   });
   it("termsWithItems: every term listed with its items", () => {
     expect(termsWithItems(m, []).map((t) => t.items.length)).toEqual([3, 3]);
+  });
+});
+
+describe("[TS.21] titles from pages; a term in Private (owner 2026-12-07)", () => {
+  it("items are stored without a title; an old stored title still parses; the public manifest takes the page's title (withTermTitles)", () => {
+    const w = WorkingManifestV3Schema.parse({ ...base, terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", on: true }, { id: "notes", kind: "page", title: "Old notes", on: true }] }], currentTerm: "fall-2026" });
+    const titled = withTermTitles(w, (p) => (p === "current/fall-2026/syllabus.md" ? "Syllabus — Fall" : p === "current/fall-2026/notes.md" ? "" : null));
+    const p = toPublicManifest(titled, new Set(), new Map(), undefined, new Set(["current/fall-2026/syllabus.md", "current/fall-2026/notes.md"]));
+    expect(p.terms![0]!.items).toEqual([{ id: "syllabus", kind: "syllabus", title: "Syllabus — Fall", on: true }, { id: "notes", kind: "page", title: "Old notes", on: true }]);
+    // Without a title anywhere: the kind's name, else the id's.
+    expect(termsWithItems(w, [])[0]!.items.map((i) => i.title)).toEqual(["Syllabus", "Old notes"]);
+  });
+  it("a term's places in Private: pages to the private pages' place, other files to Private → Files; a taken place (files or a record) gets -2", () => {
+    expect(privateTermPlaces("private/instructor", "fall-2026", [])).toEqual({ place: "fall-2026", pages: "private/instructor/semesters/fall-2026/", files: "private/files/semesters/fall-2026/" });
+    expect(privateTermPlaces("private/instructor/", "fall-2026", ["private/files/semesters/fall-2026/x.pdf"]).place).toBe("fall-2026-2");
+    expect(privateTermPlaces("private/instructor", "fall-2026", [], [{ place: "fall-2026" }, { place: "fall-2026-2" }]).place).toBe("fall-2026-3");
+    const at = privateTermPlaces("private/instructor", "fall-2026", []);
+    expect(privateTermFileTo(at, "past-exams/q1.md")).toBe("private/instructor/semesters/fall-2026/past-exams/q1.md");
+    expect(privateTermFileTo(at, "files/past-exams/mt1.pdf")).toBe("private/files/semesters/fall-2026/files/past-exams/mt1.pdf");
+    expect(privateTermFileTo(at, "fig.png")).toBe("private/files/semesters/fall-2026/fig.png");
+    // A type with no private pages' place: both in Private → Files (still pages people open there).
+    expect(privateTermPlaces("private/files", "fall-2026", [])).toMatchObject({ pages: "private/files/semesters/fall-2026/", files: "private/files/semesters/fall-2026/" });
+  });
+  it("records: only safe private folders and slugs are read (anything else left out); a record's files map back into current/<slug>/ only", () => {
+    const ok = { place: "fall-2026", slug: "fall-2026", title: "Fall", at: 1, pages: "private/instructor/semesters/fall-2026/", files: "private/files/semesters/fall-2026/", items: [{ id: "syllabus", kind: "syllabus", on: true }, { id: "../x", kind: "page", on: true }] };
+    const bad = [
+      { ...ok, place: "x1", pages: "current/fall-2026/" }, { ...ok, place: "x2", files: "private/../current/" }, { ...ok, place: "x3", pages: "private/instructor" },
+      { ...ok, place: "../x" }, { ...ok, place: "x5", slug: "../private" }, { ...ok, place: "x6", files: "private/./files/" }, null, "x",
+    ];
+    const recs = privateTermsOf([ok, ...bad, ok]);
+    expect(recs.map((r) => r.place)).toEqual(["fall-2026"]);
+    expect(recs[0]!.items).toEqual([{ id: "syllabus", kind: "syllabus", on: true }]);
+    expect(privateTermFiles(recs[0]!, ["private/instructor/semesters/fall-2026/syllabus.md", "private/files/semesters/fall-2026/files/past-exams/a.pdf", "private/instructor/other.md", "private/files/semesters/fall-2026-2/b.pdf"]))
+      .toEqual([{ from: "private/files/semesters/fall-2026/files/past-exams/a.pdf", to: "current/fall-2026/files/past-exams/a.pdf" }, { from: "private/instructor/semesters/fall-2026/syllabus.md", to: "current/fall-2026/syllabus.md" }]);
+    // The schema refuses the same, and the public manifest never carries the record (strict: it can't).
+    expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [ok] }).success).toBe(false); // an item id that leaves
+    const good = { ...ok, items: [{ id: "syllabus", kind: "syllabus", on: true }] };
+    expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [good] }).success).toBe(true);
+    for (const b of bad.slice(0, 6)) expect(WorkingManifestV3Schema.safeParse({ ...base, privateTerms: [{ ...b, items: [] }] }).success, JSON.stringify(b)).toBe(false);
+    const w = WorkingManifestV3Schema.parse({ ...base, privateTerms: [good] });
+    expect(JSON.stringify(toPublicManifest(w, new Set()))).not.toMatch(/privateTerms|fall-2026/);
+    expect(PublicManifestV3Schema.safeParse({ ...base, privateTerms: [good] }).success).toBe(false);
   });
 });

@@ -72,3 +72,21 @@ describe("[CP.15] the course's own pages in the outline", () => {
     expect(rows.filter((r) => r.own).every((r) => !r.must)).toBe(true);
   });
 });
+
+describe("[TS.22] This semester's items in the outline: titles from their pages' headers (one title, one home, owner 2026-12-07)", () => {
+  it("the panel and Go to show the header title, never a stale stored one; the fallbacks without a header title", () => {
+    const site = {
+      addons: [{ id: "course-website", major: 1 }], currentTerm: "fall-2026",
+      terms: [
+        { slug: "spring-2026", title: "Spring 2026", items: [{ id: "syllabus", kind: "syllabus", title: "Old stored", on: true }] },
+        { slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", title: "Stale syllabus", on: true }, { id: "notes", kind: "page", title: "Stored notes", on: false }, { id: "schedule", kind: "schedule", on: true }] },
+      ],
+    };
+    const files = ["alembic.json", "current/fall-2026/syllabus.md", "current/fall-2026/notes.md", "current/fall-2026/schedule.md", "current/spring-2026/syllabus.md"];
+    const titles = new Map([["current/fall-2026/syllabus.md", "Syllabus (edited in the editor)"], ["current/spring-2026/syllabus.md", "Spring syllabus"]]);
+    const o = outlineFrom(files, site, undefined, titles);
+    expect(o.semester!.items.map((i) => [i.label, i.termOn])).toEqual([["Syllabus (edited in the editor)", true], ["Stored notes", false], ["Schedule", true]]);
+    expect(o.semester!.earlier!.map((t) => t.items.map((i) => i.label))).toEqual([["Spring syllabus"]]);
+    expect(JSON.stringify(o)).not.toContain("Stale syllabus");
+  });
+});

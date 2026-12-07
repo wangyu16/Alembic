@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
-import { can, canWritePath, termItemFilesFolder, termsWithItems, TERM_FILE_MAX_BYTES, TERM_ITEM_TITLE_MAX, type TermEntry } from "@alembic/package-contract";
+import { can, canWritePath, privateTermFiles, privateTermsOf, termItemFilesFolder, termsWithItems, TERM_FILE_MAX_BYTES, TERM_ITEM_TITLE_MAX, type TermEntry } from "@alembic/package-contract";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext, docLink } from "@/lib/course-section-data";
 import { sectionHref, settingsHref } from "@/lib/course-sections";
@@ -10,7 +10,7 @@ import { stopwatch } from "@/lib/slow-log";
 import { SubmitButton } from "../../../../submit-button";
 import { RefreshWhile } from "../../publish/refresh-while";
 import { Outcome, PublicNote, SectionHead, SectionMain, Unreachable } from "../section-ui";
-import { addTermItemAction, moveTermItemAction, moveTermToPrivateAction, removeTermFileAction, removeTermItemAction, renameTermAction, renameTermItemAction, setCurrentTermAction, setTermItemAction, startTermAction } from "./actions";
+import { addTermItemAction, moveTermItemAction, moveTermOutOfPrivateAction, moveTermToPrivateAction, removeTermFileAction, removeTermItemAction, renameTermAction, renameTermItemAction, setCurrentTermAction, setTermItemAction, startTermAction } from "./actions";
 import { AskFirst, RenameInPlace } from "./term-controls";
 import { TermFileUpload } from "./term-file-upload";
 
@@ -35,8 +35,11 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
   // The public copy's paths: an older term's item that is on the website now starts on (course-map-v3 §7).
   const { data: pubRows } = await supabase.from("published_files").select("path").eq("package_id", packageId).like("path", "current/%");
   const published = new Set(((pubRows ?? []) as Array<{ path: string }>).map((r) => r.path));
-  const settings = ctx.settings as { terms?: TermEntry[]; currentTerm?: string; status?: Record<string, "completed" | "withdrawn"> };
-  const terms = termsWithItems({ terms: settings.terms, currentTerm: settings.currentTerm, status: ctx.status }, paths, published);
+  const settings = ctx.settings as { terms?: TermEntry[]; currentTerm?: string; status?: Record<string, "completed" | "withdrawn">; privateTerms?: unknown };
+  // Item titles from their pages' headers (one title, one home, owner 2026-12-07), read once per version.
+  const terms = termsWithItems({ terms: settings.terms, currentTerm: settings.currentTerm, status: ctx.status }, paths, published, (p) => ctx.pageTitles.get(p));
+  // Terms moved to Private (their record in the settings), with what is still in their folders there.
+  const inPrivate = privateTermsOf(settings.privateTerms).map((r) => ({ ...r, count: privateTermFiles(r, paths).length })).reverse();
   const term = terms.find((t) => t.slug === (asked ?? site.current)) ?? terms.find((t) => t.slug === site.current) ?? null;
   const isCurrent = !!term && term.slug === site.current;
   const rows = term ? catalogueRows(term.slug, term.items, paths) : [];
@@ -130,7 +133,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
                         <SubmitButton className={`btn btn-sm pointer-coarse:min-h-11 ${r.on ? "btn-ghost" : "btn-primary"}`} pending={r.on ? "Switching off…" : "Switching on…"} disabled={busy}>{r.on ? "Switch off" : "Switch on"}</SubmitButton>
                       </form>
                     ) : null}
-                    {mayLead && r.listed ? <RenameInPlace action={renameTermItemAction.bind(null, packageId, term.slug, r.id, nonce)} title={r.title} label={name} max={TERM_ITEM_TITLE_MAX} busy={busy} note="Its address stays; the website shows the new title after your next Publish." testId="rename-term-item" /> : null}
+                    {mayLead && r.listed ? <RenameInPlace action={renameTermItemAction.bind(null, packageId, term.slug, r.id, nonce)} title={r.title} label={name} max={TERM_ITEM_TITLE_MAX} busy={busy} note="This is the page’s own title: changing it here or in the page is the same. Its address stays; the website shows it after your next Publish." testId="rename-term-item" /> : null}
                     {mayLead && r.listed ? (
                       <AskFirst action={removeTermItemAction.bind(null, packageId, term.slug, r.id, nonce)} opener="Remove…" was={r.title} busy={busy} testId="remove-term-item"
                         question={`Remove ${name} from ${term.title}?`} confirm="Remove" pending="Removing…"
@@ -209,8 +212,8 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
                       <AskFirst action={moveTermToPrivateAction.bind(null, packageId, t.slug, nonce)} opener="Move to Private…" was={t.title} busy={busy} testId="term-to-private"
                         question={`Move “${t.title}” to Private?`} confirm="Move to Private" pending="Moving…"
                         lines={[
-                          "Its pages and files move to Private → Files → semesters, and the term leaves This semester. Nothing in Private is ever published.",
-                          "It leaves the website at your next Publish. Earlier published versions stay in your course’s public history on GitHub.",
+                          "Its pages move to Private → Pages (a folder for the term), where you still open and edit them; its uploaded files move to Private → Files → semesters. The term leaves This semester. Nothing in Private is ever published.",
+                          "It leaves the website at your next Publish. Earlier published versions stay in your course’s public history on GitHub. You can move it back out of Private later.",
                         ]} />
                     ) : null}
                   </span>
@@ -218,6 +221,35 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
               );
             })}
           </ul>
+          {inPrivate.length ? (
+            <div className="mt-3" data-testid="terms-in-private">
+              <h3 className="text-xs font-medium text-muted">In Private (never published)</h3>
+              <ul className="mt-1 panel p-0">
+                {inPrivate.map((r) => {
+                  const taken = terms.find((t) => t.slug === r.slug);
+                  return (
+                    <li key={r.place} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-edge-soft px-4 py-2.5 first:border-t-0" data-testid="private-term-row" data-place={r.place}>
+                      <span className="min-w-0 flex-1 basis-48">
+                        <span className="font-medium text-muted">{r.title}</span>
+                        <span className="ml-2 text-xs text-muted">{r.count === 0 ? "its pages and files are no longer in Private" : `${r.count === 1 ? "1 file" : `${r.count} files`} · pages in ${r.pages.replace(/\/$/, "")}`}</span>
+                      </span>
+                      {mayLead ? (
+                        taken ? <span className="text-xs text-muted">“{taken.title}” uses its place now: move that term to Private first to bring this one back.</span>
+                        : r.count === 0 ? null : (
+                          <AskFirst action={moveTermOutOfPrivateAction.bind(null, packageId, r.place, nonce)} opener="Move back out of Private…" busy={busy} testId="term-out-of-private"
+                            question={`Move “${r.title}” back out of Private?`} confirm="Move back" pending="Moving…" danger={false}
+                            lines={[
+                              "It comes back as an earlier term: its pages and files return to its folder in This semester, its items in their order.",
+                              "Its items come back switched off: nothing is published until you switch an item on and Publish.",
+                            ]} />
+                        )
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
           {startForm}
           {here && !isCurrent ? <p className="mt-2 text-xs"><Link prefetch={false} className="underline" href={semesterHref(packageId, null)}>Back to the current term</Link></p> : null}
         </section>

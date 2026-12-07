@@ -11,7 +11,7 @@ import type { PathClass } from "../profile/types";
 import {
   COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, TERM_ROOT, TERM_STARTERS, termSlug,
 } from "./addon-course-website";
-import { itemPublicPaths, termItemsOf, termPathPublishes, websiteEarlierTerms, websiteTermItems, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type TermEntry, type TermItem } from "./semester";
+import { itemPublicPaths, termItemsOf, termPathPublishes, websiteEarlierTerms, websiteTermItems, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type TermEntry, type TermItem, type TermTitleOf } from "./semester";
 import type { StatusMap } from "./status";
 
 /** An add-on's entry in a manifest: the old id string, or the contract's `{ id, major }`. */
@@ -62,7 +62,7 @@ export interface AddonDef {
    * Its places in the outline while it is on: files listed first among the course's, and its own section (the current
    * term's items that exist, in order, and the earlier terms', course-map-v3 §5).
    */
-  outline(m: AddonManifest, docs: readonly string[]): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[]; items?: OutlineTermItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineTermItem[] }> } };
+  outline(m: AddonManifest, docs: readonly string[], titleOf?: TermTitleOf): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[]; items?: OutlineTermItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineTermItem[] }> } };
   /** Recommended pages offered as one-click starters. */
   readonly starters: readonly AddonStarter[];
   /**
@@ -80,9 +80,9 @@ export interface AddonDef {
 export interface OutlineTermItem { id: string; title: string; path: string; on: boolean; kind: TermItem["kind"] }
 
 /** A term's items that have their page, for the outline. */
-function outlineItems(t: TermEntry, docs: readonly string[], status: StatusMap | undefined, current: boolean): OutlineTermItem[] {
+function outlineItems(t: TermEntry, docs: readonly string[], status: StatusMap | undefined, current: boolean, titleOf?: TermTitleOf): OutlineTermItem[] {
   const has = new Set(docs);
-  return termItemsOf(t, docs, status, undefined, current).flatMap((i) => {
+  return termItemsOf(t, docs, status, undefined, current, titleOf).flatMap((i) => {
     const page = itemPublicPaths(t.slug, i.id, docs).find((p) => has.has(p) && /\.md$/i.test(p));
     return page ? [{ id: i.id, title: i.title, path: page, on: i.on, kind: i.kind }] : [];
   });
@@ -126,10 +126,11 @@ const courseWebsite: AddonDef = {
     return { manifest: { terms: [{ slug: termSlug(title), title, items: [] }], currentTerm: termSlug(title) }, writes };
   },
   summary: (on) => (on ? "Turned on the course website (this semester's pages)" : "Turned off the course website"),
-  outline(m, docs) {
+  outline(m, docs, titleOf) {
+    // Item titles from their pages' headers (one title, one home: `titleOf`, read once per version by the caller).
     const current = m.currentTerm ? (m.terms ?? []).find((t) => t.slug === m.currentTerm) : undefined;
-    const items = current ? outlineItems(current, docs, m.status, true) : [];
-    const earlier = (m.terms ?? []).filter((t) => t.slug !== m.currentTerm).map((t) => ({ slug: t.slug, title: t.title, items: outlineItems(t, docs, m.status, false) })).reverse();
+    const items = current ? outlineItems(current, docs, m.status, true, titleOf) : [];
+    const earlier = (m.terms ?? []).filter((t) => t.slug !== m.currentTerm).map((t) => ({ slug: t.slug, title: t.title, items: outlineItems(t, docs, m.status, false, titleOf) })).reverse();
     return {
       course: [], // its home page is retired: never listed
       section: { title: current?.title ?? null, paths: items.map((i) => i.path), items, earlier },

@@ -4,10 +4,19 @@
  * an order, a title and on/off; what an item says is the teacher's. The common kinds are the add-on's own (as its
  * starters were), never a course type's. Pure.
  *
- * - **Data** (alembic.json `terms[]`, additive): `{ slug, title, items?: [{ id, kind, title, on }] }`. `slug` is the
+ * - **Data** (alembic.json `terms[]`, additive): `{ slug, title, items?: [{ id, kind, on }] }`. `slug` is the
  *   term's stable folder name (the spec's `id`; unchanged on rename), `title` its name. An item's page is always
  *   `current/<term>/<id>.md` (no separate path, so nothing can point elsewhere); its uploaded files go under
  *   `current/<term>/files/<id>/`. Each common kind at most once per term (its id is its kind); own pages any number.
+ * - **An item's title: one home, its page's header** (owner 2026-12-07, as the course's own pages'). Everything that
+ *   lists items (the panel, the catalogue, Go to, the Publish dialog, the public manifest, the website) reads it from
+ *   the page (`titleOf`: `coursePageTitleOf`, read once per version by the caller; Publish from the text it publishes).
+ *   A stored `title` (written before 2026-12-07, or for an item whose page doesn't exist yet) is only a fallback, then
+ *   the common kind's name, then the id's.
+ * - **A term in Private** (owner 2026-12-07): `moveTermToPrivate` moves its pages to the private pages' place (a folder
+ *   per term, `<place>/semesters/<slug>/`) and its other files to `private/files/semesters/<slug>/`, each file keeping
+ *   its kind, and records the move in alembic.json `privateTerms` (never public); `moveTermOutOfPrivate` brings it
+ *   back as an earlier term from that record.
  * - **Migration on read:** a term written before step 4 has no `items`. Its items are read from its folder
  *   (`termItemsOf`): each page `<id>.md` directly in it and each folder holding pages is an item (a common kind when its
  *   name is one: the add-on's starters wrote exactly those names), alphabetical as they were listed; an item starts
@@ -26,8 +35,25 @@ export const TERM_ITEM_KINDS = ["announcements", "syllabus", "schedule", "assign
 export type TermItemKind = (typeof TERM_ITEM_KINDS)[number];
 export type CommonTermKind = Exclude<TermItemKind, "page">;
 
+/** An item as listed: its title read from its page's header (else the fallbacks above). */
 export interface TermItem { id: string; kind: TermItemKind; title: string; on: boolean }
-export interface TermEntry { slug: string; title: string; items?: TermItem[] | undefined }
+/** An item as stored in alembic.json: no title (it lives in the page), except an older or page-less item's fallback. */
+export interface StoredTermItem { id: string; kind: TermItemKind; title?: string | undefined; on: boolean }
+export interface TermEntry { slug: string; title: string; items?: StoredTermItem[] | undefined }
+/** A page's title from its text, by path (null/undefined/"": not known; the fallbacks apply). */
+export type TermTitleOf = (path: string) => string | null | undefined;
+
+/**
+ * A term moved to Private (alembic.json `privateTerms`, never public): where its pages and files went (`pages`, `files`:
+ * folders with their trailing slash; the same folder when the course type has no private pages' place), its name, its
+ * items in order (ids and kinds; titles live in the pages), and its place in the term list (`at`). `place`: the record's
+ * id, the folder name used (`<slug>` or `<slug>-2` …).
+ */
+export interface PrivateTermRecord { place: string; slug: string; title: string; items: StoredTermItem[]; pages: string; files: string; at: number }
+/** The folder (under a private place) that holds terms moved to Private. */
+export const PRIVATE_TERMS_SUBFOLDER = "semesters";
+/** The most terms kept in Private (the manifest's bound). */
+export const MAX_PRIVATE_TERMS = 60;
 
 /** An item's id: a lowercase slug (its page's file name), at most 60 characters. */
 export const TERM_ITEM_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -39,7 +65,7 @@ export const TERM_ITEM_TITLE_MAX = 120;
 export const TERM_FILES = "files";
 /** The most bytes one uploaded term file may have (the website build copies it as it is; its limit is 15 MB a file). */
 export const TERM_FILE_MAX_BYTES = 10 * 1024 * 1024;
-/** Where a term moved to Private goes (V1: a place, never a flag): Private → Files, a folder per term. */
+/** Where a term moved to Private puts its files that aren't pages (V1: a place, never a flag): Private → Files, a folder per term. */
 export const PRIVATE_TERMS_FOLDER = "private/files/semesters";
 /** The website's generated archive of earlier terms (the worker writes it; never a course file's place). */
 export const TERM_ARCHIVE_PAGE = `${TERM_ROOT}/earlier-semesters.md`;
@@ -179,7 +205,7 @@ function itemIdsInFolder(term: string, paths: Iterable<string>): Map<string, str
  * folder the list doesn't name (put there on GitHub, or moved in), off, by name. A term from before (no `items`): its
  * folder read as items (module comment), on when one of its pages is completed or already published.
  */
-export function termItemsOf(term: TermEntry, paths: Iterable<string>, status?: StatusMap, published?: ReadonlySet<string>, current = true): TermItem[] {
+export function termItemsOf(term: TermEntry, paths: Iterable<string>, status?: StatusMap, published?: ReadonlySet<string>, current = true, titleOf?: TermTitleOf): TermItem[] {
   const all = [...paths];
   const found = itemIdsInFolder(term.slug, all);
   const stored = Array.isArray(term.items) ? term.items.filter((i) => isTermItemId(i.id)) : null;
@@ -188,7 +214,8 @@ export function termItemsOf(term: TermEntry, paths: Iterable<string>, status?: S
   for (const i of stored ?? []) {
     if (seen.has(i.id)) continue;
     seen.add(i.id);
-    out.push({ id: i.id, kind: (TERM_ITEM_KINDS as readonly string[]).includes(i.kind) ? i.kind : "page", title: termItemTitle(i.title) || nameOf(i.id), on: i.on === true });
+    const kind: TermItemKind = (TERM_ITEM_KINDS as readonly string[]).includes(i.kind) ? i.kind : "page";
+    out.push({ id: i.id, kind, title: termItemDisplayTitle(term.slug, { id: i.id, kind, title: i.title }, titleOf), on: i.on === true });
   }
   for (const id of [...found.keys()].sort()) {
     if (seen.has(id) || out.length >= MAX_TERM_ITEMS) continue;
@@ -201,15 +228,42 @@ export function termItemsOf(term: TermEntry, paths: Iterable<string>, status?: S
       const s = statusOf(status, p);
       return (current && s === "completed") || (s !== "withdrawn" && (published?.has(p) ?? false));
     });
-    out.push({ id, kind, title: commonTermItem(kind)?.label ?? nameOf(id), on });
+    out.push({ id, kind, title: termItemDisplayTitle(term.slug, { id, kind }, titleOf), on });
   }
   return out;
 }
 
+/**
+ * An item's title (one home, its page's header, owner 2026-12-07): read from its page (`titleOf`), else a stored title
+ * (an older item's, or one whose page doesn't exist yet), else its common kind's name, else its id's.
+ */
+export function termItemDisplayTitle(term: string, item: { id: string; kind: string; title?: unknown }, titleOf?: TermTitleOf): string {
+  let fromPage = "";
+  if (titleOf && isSlug(term) && isTermItemId(item.id)) fromPage = termItemTitle(titleOf(termItemPath(term, item.id)) ?? "");
+  return fromPage || termItemTitle(item.title) || commonTermItem(item.kind)?.label || nameOf(item.id);
+}
+
+/** An item as alembic.json stores it: id, kind, on, and a stored title only when one is given (a fallback). */
+export function storedTermItem(i: { id: string; kind: TermItemKind; on: boolean }, title?: string): StoredTermItem {
+  const t = termItemTitle(title);
+  return { id: i.id, kind: i.kind, on: i.on, ...(t ? { title: t } : {}) };
+}
+
 /** Every term with its items listed (stored ones first; older terms read from their folders). */
-export function termsWithItems(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): Array<{ slug: string; title: string; items: TermItem[] }> {
+export function termsWithItems(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>, titleOf?: TermTitleOf): Array<{ slug: string; title: string; items: TermItem[] }> {
   const all = [...paths];
-  return (m.terms ?? []).filter((t) => isSlug(t.slug)).map((t) => ({ slug: t.slug, title: t.title, items: termItemsOf(t, all, m.status, published, t.slug === m.currentTerm) }));
+  return (m.terms ?? []).filter((t) => isSlug(t.slug)).map((t) => ({ slug: t.slug, title: t.title, items: termItemsOf(t, all, m.status, published, t.slug === m.currentTerm, titleOf) }));
+}
+
+/**
+ * The manifest with every listed item's title as its page says (`titleOf`: the text going out, at Publish), for the
+ * public manifest (`publicTerms` reads `title`). In memory only; items keep their stored fallbacks when the page says none.
+ */
+export function withTermTitles<M extends SemesterManifest>(m: M, titleOf: TermTitleOf): M {
+  if (!(m.terms ?? []).length) return m;
+  return { ...m, terms: (m.terms ?? []).map((t) => (Array.isArray(t.items) && isSlug(t.slug)
+    ? { ...t, items: t.items.map((i) => ({ ...i, title: termItemDisplayTitle(t.slug, i, titleOf) })) }
+    : t)) } as M;
 }
 
 /** Has every term its items written (nothing to read from a folder)? */
@@ -260,10 +314,10 @@ export function termPublishStatus(m: SemesterManifest, paths: Iterable<string>, 
  * The manifest Publish decides with (in memory, never written): every term's items written out (an older term's read
  * from its folder) and term statuses as the items say. The same for the Publish page, the job and the website's facts.
  */
-export function forPublish<M extends SemesterManifest>(m: M, paths: Iterable<string>, published?: ReadonlySet<string>): M {
+export function forPublish<M extends SemesterManifest>(m: M, paths: Iterable<string>, published?: ReadonlySet<string>, titleOf?: TermTitleOf): M {
   if (!(m.terms ?? []).length) return m;
   const all = [...paths];
-  const terms = termsWithItems(m, all, published).map((t) => ({ slug: t.slug, title: t.title, items: t.items }));
+  const terms = termsWithItems(m, all, published, titleOf).map((t) => ({ slug: t.slug, title: t.title, items: t.items }));
   const status = termPublishStatus(m, all, published);
   const out = { ...m, terms } as M;
   if (Object.keys(status).length) (out as SemesterManifest).status = status; else delete (out as SemesterManifest).status;
@@ -279,7 +333,7 @@ export function publicTerms(m: SemesterManifest, publicPaths: ReadonlySet<string
   const out: Array<{ slug: string; title: string; items: TermItem[] }> = [];
   for (const t of m.terms ?? []) {
     if (!isSlug(t.slug)) continue;
-    const items = (t.items ?? []).filter((i) => i.on && isTermItemId(i.id) && itemPublicPaths(t.slug, i.id, publicPaths).length).map((i) => ({ id: i.id, kind: i.kind, title: termItemTitle(i.title) || nameOf(i.id), on: true }));
+    const items = (t.items ?? []).filter((i) => i.on && isTermItemId(i.id) && itemPublicPaths(t.slug, i.id, publicPaths).length).map((i) => ({ id: i.id, kind: i.kind, title: termItemDisplayTitle(t.slug, i), on: true }));
     if (items.length || t.slug === m.currentTerm) out.push({ slug: t.slug, title: t.title, items });
   }
   return out;
@@ -345,4 +399,55 @@ export function websiteEarlierTerms(m: { terms?: unknown; currentTerm?: unknown 
     if (items.length) out.push({ title: t.title, items });
   }
   return out.reverse();
+}
+
+/* -------------------------------------------------------------------------- *
+ * A term in Private (owner 2026-12-07)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Where a term moving to Private goes: its pages to `<pagesFolder>/semesters/<place>/` (the course type's place for
+ * private pages, so they stay pages people open and edit), its other files (uploaded files, pictures) to
+ * `private/files/semesters/<place>/` (Private → Files, by blob): a move keeps each file's kind. `place` is the term's
+ * slug, or the next free "-2", "-3" … when either folder holds anything or a record has it.
+ */
+export function privateTermPlaces(pagesFolder: string, slug: string, taken: Iterable<string>, records: ReadonlyArray<{ place: string }> = []): { place: string; pages: string; files: string } {
+  const base = pagesFolder.replace(/\/+$/, "");
+  const all = [...taken];
+  const at = (place: string) => ({ place, pages: `${base}/${PRIVATE_TERMS_SUBFOLDER}/${place}/`, files: `${PRIVATE_TERMS_FOLDER}/${place}/` });
+  let out = at(slug);
+  for (let n = 2; n < 1000 && (records.some((r) => r.place === out.place) || all.some((p) => p.startsWith(out.pages) || p.startsWith(out.files))); n++) out = at(`${slug}-${n}`);
+  return out;
+}
+
+/** Where one file of a term (`rest`: its path inside the term's folder) goes in Private: a page to the pages' folder, anything else to the files'. */
+export function privateTermFileTo(places: { pages: string; files: string }, rest: string): string {
+  return `${/\.md$/i.test(rest) ? places.pages : places.files}${rest}`;
+}
+
+const isPrivateFolder = (f: unknown): f is string => typeof f === "string" && f.length <= 200 && /^private\/(?:[a-z0-9][a-z0-9._-]*\/)+$/.test(f) && !f.split("/").some((s) => s === ".." || s === ".");
+
+/** The terms in Private as recorded (anything malformed left out). */
+export function privateTermsOf(raw: unknown): PrivateTermRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PrivateTermRecord[] = [];
+  for (const r of raw as Array<Record<string, unknown>>) {
+    if (!r || typeof r !== "object" || !isSlug(r.place) || !isSlug(r.slug) || typeof r.title !== "string" || !isPrivateFolder(r.pages) || !isPrivateFolder(r.files)) continue;
+    if (out.some((x) => x.place === r.place)) continue;
+    const items = Array.isArray(r.items) ? (r.items as Array<Record<string, unknown>>).filter((i) => i && isTermItemId(i.id) && (TERM_ITEM_KINDS as readonly string[]).includes(i.kind as string))
+      .map((i) => storedTermItem({ id: i.id as string, kind: i.kind as TermItemKind, on: i.on === true }, typeof i.title === "string" ? i.title : undefined)) : [];
+    out.push({ place: r.place, slug: r.slug, title: r.title, items, pages: r.pages, files: r.files, at: typeof r.at === "number" && Number.isInteger(r.at) && r.at >= 0 ? r.at : 0 });
+  }
+  return out;
+}
+
+/** The files of a term in Private (its two folders), each with where it goes back to (`current/<slug>/…`). */
+export function privateTermFiles(rec: Pick<PrivateTermRecord, "slug" | "pages" | "files">, paths: Iterable<string>): Array<{ from: string; to: string }> {
+  const out: Array<{ from: string; to: string }> = [];
+  for (const p of paths) {
+    const folder = p.startsWith(rec.pages) ? rec.pages : p.startsWith(rec.files) ? rec.files : null;
+    if (!folder) continue;
+    out.push({ from: p, to: `${TERM_ROOT}/${rec.slug}/${p.slice(folder.length)}` });
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from));
 }

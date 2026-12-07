@@ -54,6 +54,8 @@ export interface CourseContext {
   o: Outline;
   /** The panel's outline, built from the same reading. */
   outline: StudioOutline;
+  /** The course pages' and term items' titles, read from their headers (one title, one home): path → title. */
+  pageTitles: ReadonlyMap<string, string>;
   /** A change on its way into the course (the page refreshes until it lands). */
   queued: boolean;
 }
@@ -103,6 +105,7 @@ export async function courseContext(packageId: string, here: string): Promise<Co
     if (githubBusy(e)) throw e; // the busy page, not a course with no chapters (RC.12)
     /* an unreadable manifest: everything shows under course files */
   }
+  const pageTitles = await coursePageTitles(client.client, coords, tree);
   const site = { on: addonOn(settings, COURSE_WEBSITE), terms: settings.terms ?? [], current: settings.currentTerm ?? null };
   const def = SITE_TYPES.has(siteTypeKeyOf(settings)) ? siteTypeOf(settings).definition : undefined;
   const on = addonsOn(settings);
@@ -110,7 +113,8 @@ export async function courseContext(packageId: string, here: string): Promise<Co
   return {
     packageId, supabase, admin, user: { id: user!.id }, role: role as Role, title: (course?.title as string | undefined) ?? "Course",
     client, coords, repo, head, tree, paths, docs, chapters: Array.isArray(chapters) ? chapters : [], status, settings, manifest: raw, details, editReturnsToDraft, site, def, o,
-    outline: outlineFrom(paths, raw, status, await coursePageTitles(client.client, coords, tree)),
+    outline: outlineFrom(paths, raw, status, pageTitles),
+    pageTitles,
     queued: (open ?? []).length > 0,
   };
 }

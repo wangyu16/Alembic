@@ -8,8 +8,8 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { isTermFilePath, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
-import { applyCourseOp, CHAPTER_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
+import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { applyCourseOp, CHAPTER_OPS, TERM_ITEM_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
 import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
@@ -226,6 +226,8 @@ export class HeadMoved extends Error {
  * Helpers
  * -------------------------------------------------------------------------- */
 
+/** The most files one term moved into Private or back out in one change. */
+const MAX_TERM_MOVE = 2000;
 export const MAX_ATTEMPTS = 8;
 export const MAX_REDECIDE = 5;
 /** One page of the branch's history (GitHub lists at most 100 commits per call): deep enough for a whole batch. */
@@ -1003,12 +1005,26 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       // folder of a term moved to Private by blob, and an item's page for its rename.
       if (TERM_OPS.has(op.op)) {
         if (store.publishedPaths) ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
-        if (op.op === "moveTermToPrivate") {
+        // A whole term into Private or back out (owner 2026-12-07): every file in its folders by blob, and its pages'
+        // texts (their links are written for their new places). Bounded: a term this big is refused, never half-moved.
+        let folders: string[] = [];
+        if (op.op === "moveTermToPrivate") folders = [`current/${op.term}/`];
+        if (op.op === "moveTermOutOfPrivate") {
+          let rec: ReturnType<typeof privateTermsOf>[number] | undefined;
+          try { rec = privateTermsOf((JSON.parse(manifestText ?? "{}") as { privateTerms?: unknown }).privateTerms).find((r) => r.place === op.place); } catch { rec = undefined; }
+          if (rec) folders = [rec.pages, rec.files];
+        }
+        if (folders.length) {
           const tree = repo.treeAt ? await repo.treeAt(head) : null;
           if (!tree) return { status: "failed", error: "this repository can't list files by version" };
-          ctx.termBlobs = [...tree.entries()].filter(([p]) => p.startsWith(`current/${op.term}/`)).map(([p, t]) => ({ path: p, blobSha: t.sha }));
+          ctx.termBlobs = [...tree.entries()].filter(([p]) => folders.some((f) => p.startsWith(f))).map(([p, t]) => ({ path: p, blobSha: t.sha }));
+          if (ctx.termBlobs.length > MAX_TERM_MOVE) return { status: "refused", reason: `that term has more than ${MAX_TERM_MOVE} files; move some of them first` };
+          const pages = ctx.termBlobs.filter((f) => /\.md$/i.test(f.path)).map((f) => f.path);
+          ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
+            .filter((f): f is { path: string; content: string } => f.content !== null);
         }
-        if (op.op === "renameTermItem" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(op.term)) {
+        // An item's title lives in its page's header (owner 2026-12-07): the operations that name an item read it.
+        if (TERM_ITEM_OPS.has(op.op) && "id" in op && "term" in op && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(op.term) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(op.id)) {
           const page = `current/${op.term}/${op.id}.md`;
           const content = paths.includes(page) ? await repo.readFile(head, page) : null;
           if (content !== null) ctx.pages = [{ path: page, content }];

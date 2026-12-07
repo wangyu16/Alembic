@@ -71,7 +71,7 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
 /**
  * The outline from the course's files at one version and its settings (`status`: the statuses to show, e.g. with
  * changes still on their way; none given: the settings' own; `pageTitles`: the course's own pages' titles as read from
- * their headers, `course-page-titles.ts`, else their file names). Pure apart from reading the course type registry: the
+ * their headers, `course-page-titles.ts`, else their file names; term items' too). Pure apart from reading the course type registry: the
  * section pages build it from what they already read, so they count as the panel counts.
  */
 export function outlineFrom(paths: readonly string[], manifest: unknown, statusOverride?: StatusMap, pageTitles?: ReadonlyMap<string, string>): StudioOutline {
@@ -123,7 +123,8 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   const roots = def ? assetRoots(def) : [];
   // The course website's section (the only add-on with one today).
   const website = on.find((a) => a.id === "course-website");
-  const wsOutline = website?.outline(settings, docs);
+  // Term items by their pages' header titles (one title, one home, owner 2026-12-07), read with the course pages'.
+  const wsOutline = website?.outline(settings, docs, (p) => pageTitles?.get(p));
   const assets = paths.filter((p) => roots.some((r) => p.startsWith(r)) && !isAboutPath(p) && assetContentType(p)).length;
   return {
     units: o.chapters.map((ch) => ({

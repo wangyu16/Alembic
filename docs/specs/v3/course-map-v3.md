@@ -1,6 +1,6 @@
 # One course map (v3) — design and build plan
 
-**Status:** draft 4, 2026-12-06; steps 1–4 built (step 4 as-built note in §5, 2026-12-07) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
+**Status:** draft 4, 2026-12-06; steps 1–4 built (step 4 as-built notes in §5, 2026-12-07, incl. the owner decisions of 2026-12-07: term item titles in their pages, a term in Private stays pages and can come back) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
 map", `orz-family/output/course-map-mockup`). Draft 1 was read by three context-free reviewers (an implementer, a
 workshop teacher, an adversary), draft 2 by two more (implementer, adversary); draft 3 resolves both rounds (§9). Decisions the elephant took on the owner's
 behalf, for the owner to confirm, are marked **[confirm]**.
@@ -235,7 +235,7 @@ stays). Starting the course map from a starter with the markers fills them with 
 
 *As built (step 4, 2026-12-07; on `phase5/workspace-v3`, not deployed, no database migration):* the rules are the
 course-website add-on's, in package-contract `site-type/semester.ts` (pure) and its row in `addons.ts`. **Data:**
-alembic.json `terms[]` gains `items: [{ id, kind, title, on }]` (additive; the term keeps its existing names `slug` and
+alembic.json `terms[]` gains `items: [{ id, kind, title, on }]` (`title` only a fallback since 2026-12-07, below; additive; the term keeps its existing names `slug` and
 `title` for the spec's `id` and `name`; a common item's id is its kind; `files` is reserved; ≤ 60 items, unique ids).
 **Kinds** (the add-on's, like its starters before): announcements, syllabus, schedule, assignments, office-hours, links,
 past-exams, page; each common item starts from a plain documented Markdown form (the editors are the ordinary page
@@ -259,7 +259,8 @@ uploaded files), `setCurrentTerm`, `renameTerm` (folder stays), `setTermItem` (a
 with its page started), `addTermItem` (own page, a free slug never a common kind's, starts **on**), `renameTermItem`
 (the page's header follows), `moveTermItem` (next to an item by id), `removeTermItem` (its page, folder and files;
 History keeps them), `moveTermToPrivate` (every file of the folder moved by blob to `private/files/semesters/<slug>/`,
-"-2" when taken; the term leaves the list; not the current term). **Publish:** `forPublish` writes the items out in
+"-2" when taken; the term leaves the list; not the current term; superseded 2026-12-07: pages to the private pages'
+place, see below). **Publish:** `forPublish` writes the items out in
 memory and gives an on item's pages "completed" (stored statuses of term paths don't apply), so `publishPlan`,
 `fileFate` and the job decide alike; the add-on's `allowsPublish` = `termPathPublishes`; term files go out by blob,
 never read. The public manifest names only terms with an item in the public copy (and the current term), each with
@@ -273,6 +274,29 @@ the current term's items that exist (on: "Public", off: muted, no draft/complete
 group; Go to finds both; a term item's page shows "On: public at your next Publish" / "Off" instead of the status
 control; the Publish dialog names term items by their catalogue titles and lists This semester's changes since the last
 Publish with who made them. A page moved out of Private into This semester lands as an own page, switched off.
+
+*As built (owner decisions 2026-12-07, on `phase5/workspace-v3`, not deployed, no database migration):* **One title,
+one home for term items**, as for the course's own pages: an item's title lives only in its page's header. alembic.json
+`terms[].items` is written as `{ id, kind, on }`; a stored `title` (written before, or for an item whose page doesn't
+exist yet) is still read, only as a fallback (then the common kind's name, then the id's). Everything that lists items
+reads the header (`termItemsOf`/`termsWithItems`/`forPublish` take `titleOf`): the panel, the catalogue and Go to through
+`lib/course-page-titles.ts` (term item pages read once per version, with the course pages'), the Publish dialog from the
+pages at the head, the public manifest (so the website's menu, front page and archive) from the text Publish sends
+(`withTermTitles` in `assembleByFile`). Rename edits the header (adds one to a page without; a page that can't be read is
+refused); the operations that name an item (switch, rename, move, remove's `was`) read its page at the head. **A term in
+Private stays pages:** `moveTermToPrivate` moves its pages (`*.md`) to the course type's private pages' place, a folder
+per term (`<place>/semesters/<slug>/`, e.g. `private/instructor/semesters/fall-2026/`), as text with their links written
+for the new place, and its other files (uploads, pictures) by blob to `private/files/semesters/<slug>/`: each file keeps
+its kind ("-2" when either place or a record has the name). The move is recorded in alembic.json `privateTerms` (`{
+place, slug, title, items, pages, files, at }`; never public: the public manifest's schema refuses it): the repository,
+not a queue row, is what a later move reads, so the record survives a rebuilt database. **Move back out of Private**
+(`moveTermOutOfPrivate`, owner/deputy, by the record's `place`): every file in its two folders back under
+`current/<slug>/` (pages' links written back, so an untouched page returns exactly as it was; pages edited in Private come
+back edited), the term back in the list at its old place as an earlier term with its items in their order, **all
+switched off** (nothing kept in Private becomes public without the teacher switching it on), the record gone. Refused
+when a term uses the slug or files are in its folder, when nothing is left in its folders, and for anyone but the owner
+or deputy; the second request is refused ("no longer in Private"). This semester → Terms lists the terms in Private with
+**Move back out of Private…**.
 
 ## 6. Order of work
 

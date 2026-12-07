@@ -104,7 +104,14 @@ export async function moveTermToPrivateAction(packageId: string, term: string, n
   if (form.get("confirmed") !== "yes") back(packageId, term, "Nothing was moved: confirm it in the box that asks.", "terms");
   const was = String(form.get("was") ?? "");
   await run(packageId, null, { op: "moveTermToPrivate", term, ...(was ? { was } : {}) }, nonce, `private:${term}`,
-    "Moved to Private (Private → Files → semesters). It leaves the website at your next Publish; earlier published versions stay in your course’s public history on GitHub.", SOON, "terms");
+    "Moved to Private (its pages under Private → Pages, its files under Private → Files → semesters). It leaves the website at your next Publish; earlier published versions stay in your course’s public history on GitHub.", SOON, "terms");
+}
+
+/** Bring a term moved to Private back as an earlier term (owner or deputy; owner 2026-12-07), by its record's place. */
+export async function moveTermOutOfPrivateAction(packageId: string, place: string, nonce: string, form: FormData): Promise<void> {
+  if (form.get("confirmed") !== "yes") back(packageId, null, "Nothing was moved: confirm it in the box that asks.", "terms");
+  await run(packageId, null, { op: "moveTermOutOfPrivate", place }, nonce, `out-of-private:${place}`,
+    "Moved back out of Private as an earlier term; its items are switched off until you switch them on.", SOON, "terms");
 }
 
 /** Remove an uploaded file from a term item (anyone who may edit the course's pages; the write path checks again). */

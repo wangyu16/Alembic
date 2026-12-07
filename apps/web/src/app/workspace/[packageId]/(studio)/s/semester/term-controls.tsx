@@ -30,20 +30,22 @@ export function RenameInPlace({ action, title, label, max, note, busy, testId }:
 }
 
 /** A button that asks first; the dialog's own button sends `confirmed=yes` and the name the person saw (`was`). */
-export function AskFirst({ action, opener, question, lines, confirm, pending, was, busy, testId }: {
+export function AskFirst({ action, opener, question, lines, confirm, pending, was, busy, testId, danger = true }: {
   action: (form: FormData) => Promise<void>; opener: string; question: string; lines: string[]; confirm: string; pending: string; was?: string; busy: boolean; testId?: string;
+  /** Something goes (the default): the opener turns red on hover and the dialog's button is a danger button. */
+  danger?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
   return (
     <>
-      <button type="button" className="btn btn-ghost btn-sm hover:text-danger pointer-coarse:min-h-11" disabled={busy} onClick={() => setAsking(true)} data-testid={testId}>{opener}</button>
-      {asking ? <Question action={action} question={question} lines={lines} confirm={confirm} pending={pending} was={was} onKeep={() => setAsking(false)} /> : null}
+      <button type="button" className={`btn btn-ghost btn-sm pointer-coarse:min-h-11 ${danger ? "hover:text-danger" : ""}`} disabled={busy} onClick={() => setAsking(true)} data-testid={testId}>{opener}</button>
+      {asking ? <Question action={action} question={question} lines={lines} confirm={confirm} pending={pending} was={was} danger={danger} onKeep={() => setAsking(false)} /> : null}
     </>
   );
 }
 
-function Question({ action, question, lines, confirm, pending, was, onKeep }: {
-  action: (form: FormData) => Promise<void>; question: string; lines: string[]; confirm: string; pending: string; was?: string; onKeep: () => void;
+function Question({ action, question, lines, confirm, pending, was, danger, onKeep }: {
+  action: (form: FormData) => Promise<void>; question: string; lines: string[]; confirm: string; pending: string; was?: string; danger: boolean; onKeep: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
@@ -58,7 +60,7 @@ function Question({ action, question, lines, confirm, pending, was, onKeep }: {
         <div className="flex flex-wrap justify-end gap-2 pt-1">
           {/* Keep it first and focused: Enter alone never removes or moves. */}
           <button type="button" className="btn btn-ghost pointer-coarse:min-h-11" onClick={onKeep} autoFocus>Keep it</button>
-          <SubmitButton className="btn btn-danger pointer-coarse:min-h-11" pending={pending}>{confirm}</SubmitButton>
+          <SubmitButton className={`btn ${danger ? "btn-danger" : "btn-primary"} pointer-coarse:min-h-11`} pending={pending}>{confirm}</SubmitButton>
         </div>
       </form>
     </dialog>,

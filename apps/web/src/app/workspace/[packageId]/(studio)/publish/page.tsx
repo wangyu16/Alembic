@@ -16,6 +16,7 @@ import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
+import { coursePageTitles } from "@/lib/course-page-titles";
 import { cameOutSince, changedSinceBy, pagesLinkingPrivate, termChangesSince, type ChangedBy } from "@/lib/publish-marks";
 import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "@/lib/derived-details-view";
 import { setDetailSourceAction } from "../course/actions";
@@ -117,7 +118,9 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
   const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
   // A term item's page or file by its catalogue name (course-map-v3 §5): "This semester · Syllabus", "Fall 2025 · Past exams: mt1.pdf".
-  const termNames = termsWithItems(manifest, blobs.keys(), new Set(published.keys()));
+  // Their titles from their pages' headers as they are now, i.e. as they would go out (one title, one home, owner 2026-12-07).
+  const itemTitles = await coursePageTitles(c.client, { owner: c.owner, repo: c.name }, [...blobs].map(([path, sha]) => ({ path, sha })));
+  const termNames = termsWithItems(manifest, blobs.keys(), new Set(published.keys()), (p) => itemTitles.get(p));
   const termLabel = (path: string): string | null => {
     const at = termPlace(path);
     if (!at) return null;

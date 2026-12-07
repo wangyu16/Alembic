@@ -14,7 +14,7 @@ import { z } from "zod";
 import { RepoRefSchema } from "./manifest";
 import { isReservedChapterSlug } from "./contract-v3";
 import { COURSE_PAGE_PATH, COURSE_PAGE_TITLE_MAX, coursePagesInOrder, MAX_COURSE_PAGES, SITE_TYPES, siteTypeKeyOf } from "./site-type";
-import { MAX_TERM_ITEMS, publicTerms, TERM_FILES, TERM_ITEM_ID, TERM_ITEM_KINDS, TERM_ITEM_TITLE_MAX } from "./site-type/semester";
+import { MAX_PRIVATE_TERMS, MAX_TERM_ITEMS, publicTerms, TERM_FILES, TERM_ITEM_ID, TERM_ITEM_KINDS, TERM_ITEM_TITLE_MAX } from "./site-type/semester";
 import { profileFor } from "./profile";
 
 export const MANIFEST_SCHEMA_VERSION_V3 = 3;
@@ -117,13 +117,22 @@ export const FrontPageOptionSchema = z.looseObject({
 });
 export type FrontPageOption = z.infer<typeof FrontPageOptionSchema>;
 
-/** One item of a term's catalogue (course-map-v3 §5). */
+/**
+ * One item of a term's catalogue (course-map-v3 §5). Its title lives in its page's header (owner 2026-12-07): a stored
+ * `title` (written before, or for an item whose page doesn't exist yet) is only a fallback; the public manifest carries
+ * the title read from the page as published.
+ */
 const TermItemSchema = z.object({
   id: z.string().max(60).regex(TERM_ITEM_ID).refine((id) => id !== TERM_FILES, { message: "that id is reserved" }),
   kind: z.enum(TERM_ITEM_KINDS),
-  title: z.string().min(1).max(TERM_ITEM_TITLE_MAX),
+  title: z.string().min(1).max(TERM_ITEM_TITLE_MAX).optional(),
   on: z.boolean(),
 }).strict();
+const TermItemsSchema = z.array(TermItemSchema).max(MAX_TERM_ITEMS)
+  .refine((a) => new Set(a.map((i) => i.id)).size === a.length, { message: "an item is listed twice in a term" })
+  .refine((a) => a.every((i) => i.kind === "page" || i.id === i.kind), { message: "a common item's id is its kind" });
+const Slug60 = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60);
+const PrivateFolder = z.string().max(200).regex(/^private\/(?:[a-z0-9][a-z0-9._-]*\/)+$/).refine((f) => !f.split("/").some((s) => s === ".." || s === "."), { message: "not a folder" });
 
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
@@ -153,11 +162,16 @@ const v3Fields = {
   terms: z.array(z.object({
     slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60),
     title: z.string().min(1).max(100),
-    items: z.array(TermItemSchema).max(MAX_TERM_ITEMS)
-      .refine((a) => new Set(a.map((i) => i.id)).size === a.length, { message: "an item is listed twice in a term" })
-      .refine((a) => a.every((i) => i.kind === "page" || i.id === i.kind), { message: "a common item's id is its kind" })
-      .optional(),
+    items: TermItemsSchema.optional(),
   }).strict()).max(60).refine((a) => new Set(a.map((t) => t.slug)).size === a.length, { message: "a term is listed twice" }).optional(),
+  /**
+   * Terms moved to Private (owner 2026-12-07, site-type/semester.ts `PrivateTermRecord`): where each one's pages and
+   * files went, its name, its items and its place in the list, so Move back out of Private restores it. Never public.
+   */
+  privateTerms: z.array(z.object({
+    place: Slug60, slug: Slug60, title: z.string().min(1).max(100), items: TermItemsSchema,
+    pages: PrivateFolder, files: PrivateFolder, at: z.number().int().min(0).max(1000),
+  }).strict()).max(MAX_PRIVATE_TERMS).refine((a) => new Set(a.map((t) => t.place)).size === a.length, { message: "a term in Private is listed twice" }).optional(),
   currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
   /**
    * The course's own pages (owner 2026-12-06, site-type/course-pages.ts): their paths (`pages/<slug>.md`) in the order
@@ -220,7 +234,7 @@ export type WorkingManifestV3 = z.infer<typeof WorkingManifestV3Schema>;
 export const PublicManifestV3Schema = base
   .omit({ privateRepo: true, publicRepo: true })
   .extend(v3Fields)
-  .omit({ status: true, options: true, addons: true, addonData: true, detailSources: true })
+  .omit({ status: true, options: true, addons: true, addonData: true, detailSources: true, privateTerms: true })
   .strict()
   .superRefine(unitSlugs);
 
