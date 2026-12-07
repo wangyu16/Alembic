@@ -90,3 +90,60 @@ describe("listBranches and getCommitFiles (door-c-v3 §3: every public ref, ever
     ] });
   });
 });
+
+describe("listCommitsWithFiles (course-map-v3 §2: a course-wide History)", () => {
+  const sha = (c: string) => c.repeat(40);
+  const listing = [
+    { sha: sha("a"), commit: { message: "Saved\n\nAlembic-Door: sync", author: { date: "2026-12-06T10:00:00Z" } } },
+    { sha: sha("b"), commit: { message: "Edit on GitHub", author: { date: "2026-12-05T10:00:00Z" } }, author: { login: "yu" } },
+  ];
+  const filesFor: Record<string, unknown> = {
+    [sha("a")]: { files: [{ filename: "study-guide/gases.md", status: "modified" }] },
+    [sha("b")]: { files: [{ filename: "private/exams/mid.md", status: "added" }] },
+  };
+
+  it("lists the branch's commits newest first, each with its files, from the branch named", async () => {
+    const urls: string[] = [];
+    const fetchImpl: FetchLike = async (url) => {
+      urls.push(url);
+      const one = /\/commits\/([0-9a-f]{40})\?/.exec(url);
+      return ok(one ? filesFor[one[1]!] : listing);
+    };
+    const res = await new GitHubClient("t", fetchImpl).listCommitsWithFiles(coords, { sha: "main", perPage: 30, page: 2 });
+    expect(urls[0]).toBe("https://api.github.com/repos/edu/thermo-oer/commits?per_page=30&sha=main&page=2");
+    expect(res).toEqual([
+      { sha: sha("a"), message: "Saved\n\nAlembic-Door: sync", date: "2026-12-06T10:00:00Z", login: null, truncated: false, files: [{ path: "study-guide/gases.md", status: "modified" }] },
+      { sha: sha("b"), message: "Edit on GitHub", date: "2026-12-05T10:00:00Z", login: "yu", truncated: false, files: [{ path: "private/exams/mid.md", status: "added" }] },
+    ]);
+  });
+
+  it("skips the commits already known (their files never change) and remembers the new ones", async () => {
+    const urls: string[] = [];
+    const fetchImpl: FetchLike = async (url) => {
+      urls.push(url);
+      const one = /\/commits\/([0-9a-f]{40})\?/.exec(url);
+      return ok(one ? filesFor[one[1]!] : listing);
+    };
+    const store = new Map<string, { files: Array<{ path: string; status: "added" | "modified" | "removed" }>; truncated: boolean }>([
+      [sha("a"), { files: [{ path: "cached.md", status: "modified" }], truncated: false }],
+    ]);
+    const res = await new GitHubClient("t", fetchImpl).listCommitsWithFiles(coords, { cache: store });
+    expect(urls.filter((u) => u.includes(`/commits/${sha("a")}`))).toEqual([]);
+    expect(urls.filter((u) => u.includes(`/commits/${sha("b")}`))).toHaveLength(1);
+    expect(res[0]!.files).toEqual([{ path: "cached.md", status: "modified" }]);
+    expect(store.get(sha("b"))?.files).toEqual([{ path: "private/exams/mid.md", status: "added" }]);
+  });
+
+  it("a rate limit on one commit's files rejects the whole call and caches nothing", async () => {
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.includes(`/commits/${sha("b")}`)) {
+        return { ok: false, status: 429, headers: { get: (h: string) => (h === "retry-after" ? "3600" : null) }, json: async () => ({}), text: async () => "rate limit" } as FetchResponse;
+      }
+      const one = /\/commits\/([0-9a-f]{40})\?/.exec(url);
+      return ok(one ? filesFor[one[1]!] : listing);
+    };
+    const store = new Map();
+    await expect(new GitHubClient("t", fetchImpl).listCommitsWithFiles(coords, { cache: store })).rejects.toMatchObject({ rateLimited: true });
+    expect(store.size).toBe(0);
+  });
+});

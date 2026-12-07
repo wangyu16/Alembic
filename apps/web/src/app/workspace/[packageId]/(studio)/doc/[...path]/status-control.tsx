@@ -62,6 +62,9 @@ export function StatusControl({ packageId, path, status: initial, published, can
     lead && status === "withdrawn" ? <button key="bc" type="button" data-close className={item} disabled={pending} onClick={() => change("completed")}>Bring back as completed</button> : null,
     lead && status === "withdrawn" ? <button key="bd" type="button" data-close className={item} disabled={pending} onClick={() => change("public")}>Bring back as a draft</button> : null,
     lead && published && status !== "withdrawn" ? <button key="t" type="button" data-close className={item} disabled={pending} onClick={() => change("withdrawn")}>Take off the website<span className="block text-xs text-muted">at the next Publish</span></button> : null,
+    // Move to Private (course-map-v3 V6): anyone who may edit it; the confirmation page says what goes with it, and
+    // refuses the course type's own pages with a plain reason.
+    canEdit ? <a key="mv" href={`/workspace/${packageId}/move/${path.split("/").map(encodeURIComponent).join("/")}`} className={item} data-testid="move-to-private">Move to Private…<span className="block text-xs text-muted">never published</span></a> : null,
     lead && published && status === "withdrawn" && !removed ? <button key="now" type="button" data-close className={item} disabled={pending || removing} onClick={removeNow} data-testid="remove-now">{removing ? "Taking it off…" : "Take it off the website now"}<span className="block text-xs text-muted">removes only this page from the public copy</span></button> : null,
   ].filter(Boolean);
   return (

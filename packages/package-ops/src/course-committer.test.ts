@@ -593,6 +593,75 @@ describe("files that aren't text, deletes and moves (contract v3 §11)", () => {
     expect(repo.file("assets/gases/old.png")).toBeNull();
     expect(repo.file("assets/gases/moved.png")).toBe(`blob:${SHA(1)}`);
   });
+  describe("moves into and out of Private (course-map-v3 V6)", () => {
+    const sha1 = (t: string) => createHash("sha1").update(t).digest("hex");
+    const NOTES = "# Notes\n\n![p](../../assets/gases/old.png)\n";
+    it("[V6] a page moves into Private with the picture only it uses and its links rewritten, in one commit; nothing is left at the old places", async () => {
+      const { repo, q } = files();
+      repo.push({ "current/fall-2026/notes.md": NOTES });
+      const rewritten = "# Notes\n\n![p](figures/notes/old.png)\n";
+      q.add({ id: "mv", packageId: P, kind: "sync", actorId: "co", invokerId: null, payload: { fromOpenEditor: false, files: [
+        { path: "private/instructor/notes.md", baseVersion: null, text: rewritten, movedFrom: "current/fall-2026/notes.md", baseBlob: sha1(NOTES) },
+        { path: "private/instructor/figures/notes/old.png", baseVersion: null, text: null, movedFrom: "assets/gases/old.png", baseBlob: SHA(1) },
+      ] } });
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("mv")).toBe("done");
+      expect(repo.file("current/fall-2026/notes.md")).toBeNull();
+      expect(repo.file("assets/gases/old.png")).toBeNull();
+      expect(repo.file("private/instructor/notes.md")).toBe(rewritten);
+      expect(repo.file("private/instructor/figures/notes/old.png")).toBe(`blob:${SHA(1)}`);
+      const commit = repo.commits.find((c) => c.files.has("private/instructor/notes.md"))!;
+      expect(commit.files.has("current/fall-2026/notes.md") || commit.files.has("assets/gases/old.png"), "one commit: both moved, nothing left behind").toBe(false);
+      // Where each file came from is kept with the result (it is never compacted).
+      const out = (q.rows.find((r) => r.id === "mv")!.result as { files: Array<{ path: string; movedFrom?: string }> }).files;
+      expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ path: "private/instructor/notes.md", movedFrom: "current/fall-2026/notes.md" }), expect.objectContaining({ path: "private/instructor/figures/notes/old.png", movedFrom: "assets/gases/old.png" })]));
+    });
+    it("[V6] the course type's own pages never move into Private (a course-wide page, a chapter's part), whoever asks", async () => {
+      const { repo, q } = files();
+      repo.push({ "concepts/course.md": "map\n" });
+      q.add(row("m1", "owner", { path: "private/instructor/course.md", baseVersion: null, text: null, movedFrom: "concepts/course.md", baseBlob: sha1("map\n") }));
+      q.add(row("m2", "owner", { path: "private/instructor/gases.md", baseVersion: null, text: null, movedFrom: "study-guide/gases.md", baseBlob: sha1(base) }));
+      await drainCourse(P, "w", q, repo);
+      expect([q.status("m1"), q.status("m2")]).toEqual(["refused", "refused"]);
+      expect(reason(q, "m1")).toMatch(/course type's own pages can't be moved into Private/);
+      expect(repo.file("concepts/course.md")).toBe("map\n");
+      expect(repo.file("study-guide/gases.md")).toBe(base);
+    });
+    it("[V6] moving out of Private is the owner's or deputy's: a co-author's and the assistant's are refused, and nothing private leaves", async () => {
+      const { repo, q } = files();
+      q.add(row("o1", "co", { path: "current/fall-2026/notes.md", baseVersion: null, text: null, movedFrom: "private/instructor/key.md", baseBlob: sha1("answers\n") }));
+      q.add({ id: "o2", packageId: P, kind: "changeset", actorId: null, invokerId: "owner", payload: { files: [{ path: "current/fall-2026/notes.md", baseVersion: null, text: null, movedFrom: "private/instructor/key.md", baseBlob: sha1("answers\n") }] } });
+      await drainCourse(P, "w", q, repo);
+      expect([q.status("o1"), q.status("o2")]).toEqual(["refused", "refused"]);
+      expect(repo.file("current/fall-2026/notes.md")).toBeNull();
+      expect(repo.file("private/instructor/key.md")).toBe("answers\n");
+      q.add(row("o3", "owner", { path: "current/fall-2026/notes.md", baseVersion: null, text: null, movedFrom: "private/instructor/key.md", baseBlob: sha1("answers\n") }));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("o3")).toBe("done");
+      expect(repo.file("current/fall-2026/notes.md")).toBe(`blob:${sha1("answers\n")}`); // the same bytes (the fake keeps a moved file by its blob)
+    });
+    it("[V6] a save to the old place from an editor still open there after a move doesn't bring the page back (the version rule keeps the edit in History)", async () => {
+      const { repo, q } = files();
+      repo.push({ "current/fall-2026/notes.md": NOTES });
+      q.remember(NOTES);
+      q.add(row("mv", "owner", { path: "private/instructor/notes.md", baseVersion: null, text: null, movedFrom: "current/fall-2026/notes.md", baseBlob: sha1(NOTES) }));
+      q.add({ id: "stale", packageId: P, kind: "sync", actorId: "co", invokerId: null, payload: { files: [{ path: "current/fall-2026/notes.md", baseVersion: h(NOTES), text: `${NOTES}\nedited later\n` }], fromOpenEditor: true } });
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("mv")).toBe("done");
+      expect(repo.file("current/fall-2026/notes.md"), "the old place stays empty").toBeNull();
+      expect(repo.file("private/instructor/notes.md")).toBe(`blob:${sha1(NOTES)}`); // the moved version, untouched
+    });
+    it("[V6] a move can carry text only for a text file; a stale source refuses the whole move", async () => {
+      const { repo, q } = files();
+      repo.push({ "current/fall-2026/notes.md": NOTES });
+      q.add(row("p", "owner", { path: "private/instructor/figures/x/old.png", baseVersion: null, text: "not a picture", movedFrom: "assets/gases/old.png", baseBlob: SHA(1) }));
+      q.add(row("s", "owner", { path: "private/instructor/notes.md", baseVersion: null, text: "new", movedFrom: "current/fall-2026/notes.md", baseBlob: sha1("an older version") }));
+      await drainCourse(P, "w", q, repo);
+      expect([q.status("p"), q.status("s")]).toEqual(["refused", "refused"]);
+      expect(repo.file("current/fall-2026/notes.md")).toBe(NOTES);
+      expect(repo.file("assets/gases/old.png")).toBe(`blob:${SHA(1)}`);
+    });
+  });
   it("[K1.22] a status follows its file in the same commit: a move carries it, a delete drops it", async () => {
     const { repo, q } = files();
     const withStatus = (status: Record<string, string>) => `${JSON.stringify({ ...JSON.parse(repo.file("alembic.json")!), status }, null, 2)}\n`;

@@ -4,7 +4,7 @@ import "server-only";
  * course type: the whole-course documents, the units with their documents, This semester (the course-website
  * add-on), Assets, Private. Read once per visit to a course (the studio layout persists across its pages).
  */
-import { addonsOn, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
+import { addonRetired, addonsOn, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
 import { clientForCourse } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseOutline } from "@/lib/course-outline";
@@ -82,7 +82,8 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   }
   if (statusOverride) status = statusOverride;
 
-  const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p));
+  // An add-on's retired file (the course website's old home page, course-map-v3 §5) is never listed.
+  const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p) && !addonRetired(p));
   const state = (p: string): PageState => (isPage(p) ? (statusOf(status, p) as PageState) : null);
   // A file named in capitals (ATTRIBUTION.md) reads as a normal name.
   const calm = (label: string) => (/^[A-Z0-9 _-]{4,}$/.test(label) ? label.charAt(0) + label.slice(1).toLowerCase() : label);
@@ -105,7 +106,7 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   });
   // Assets: the files the Assets view shows (Alembic's kinds, under the course type's asset places; no descriptions).
   const roots = def ? assetRoots(def) : [];
-  // The course website's section (the only add-on with one today): its home page first among the course's documents.
+  // The course website's section (the only add-on with one today).
   const website = on.find((a) => a.id === "course-website");
   const wsOutline = website?.outline(settings, docs);
   const assets = paths.filter((p) => roots.some((r) => p.startsWith(r)) && !isAboutPath(p) && assetContentType(p)).length;

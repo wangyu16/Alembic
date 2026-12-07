@@ -43,7 +43,12 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   const renderedAt = new Date(Date.now() - 2000).toISOString();
   const head = await freshHead(packageId, c);
   const text = await c.repo.readFile(head, path);
-  if (text === null) redirect(`/workspace/${packageId}/course`);
+  if (text === null) {
+    // Moved (course-map-v3 V6: moves are by the document): an address of its old place opens it where it went.
+    const to = await movedTo(packageId, path);
+    if (to && (await c.repo.readFile(head, to)) !== null) redirect(`/workspace/${packageId}/doc/${to.split("/").map(encodeURIComponent).join("/")}?m=${encodeURIComponent(to.startsWith("private/") ? "This page moved into Private." : "This page moved.")}`);
+    redirect(`/workspace/${packageId}/course`);
+  }
   const version = await recordDocVersion(packageId, path, text, head);
   // When this page's newest version landed in the course: the same source as History's newest row (its newest
   // version in the course, however it came: saved here, brought back from a computer, restored, the assistant;
@@ -118,6 +123,10 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}
                 planning={(() => { const d = typeKey ? SITE_TYPES.get(typeKey)?.definition : undefined; return d ? !isOnWebsite(path, d) : false; })()} />
             ) : null}
+            {/* A private page out of Private (course-map-v3 V6): the owner or deputy, from its confirmation page. */}
+            {path.startsWith("private/") && /\.md$/i.test(path) && can(role as Role, "edit.course-files") ? (
+              <a className="btn btn-ghost btn-sm shrink-0" href={`/workspace/${packageId}/move/${path.split("/").map(encodeURIComponent).join("/")}`} data-testid="move-out-of-private">Move out of Private…</a>
+            ) : null}
             <BesideMenu packageId={packageId} from={path} related={relatedDocs(path, (x) => tree.entries.some((e) => e.path === x), typeKey)} />
             <SharePanel packageId={packageId} page={path} rows={shareRows} canEdit={canWritePath(role as Role, path)} unnamed={isPage(path) ? headingsWithoutId(text).slice(0, 40) : []} />
           </>} />
@@ -135,6 +144,19 @@ export default async function DocPage(props: Parameters<typeof DocPageInner>[0])
     if (!busy) throw e;
     return <GithubBusy until={busy.until} back={`/workspace/${(await props.params).packageId}/course`} />;
   }
+}
+
+/** Where a page moved from `path` went (the newest move recorded in the course's saves), if it is still there. */
+async function movedTo(packageId: string, path: string): Promise<string | null> {
+  const sql = directDb();
+  if (!sql) return null;
+  const { rows } = await sql.query<{ to: string }>(
+    `select r.x ->> 'path' as to from public.write_queue w
+       cross join lateral jsonb_array_elements(case when jsonb_typeof(w.result -> 'files') = 'array' then w.result -> 'files' else '[]'::jsonb end) r(x)
+      where w.package_id = $1 and w.kind = 'sync' and w.status = 'done' and r.x ->> 'movedFrom' = $2
+      order by w.finished_at desc limit 1`, [packageId, path]).catch(() => ({ rows: [] as Array<{ to: string }> }));
+  const to = rows[0]?.to;
+  return typeof to === "string" && to !== path ? to : null;
 }
 
 /** The document's own title (its FC-18 header), shown instead of the file path. */

@@ -227,7 +227,8 @@ describe("the website build's front page config (FP.3)", () => {
     const d = frontPageSiteConfig(own, withAnn, facts({ manifest: m, paths }, { "current/fall-2026/announcements.md": ann })).index!.data;
     expect(d.subtitle).toBe("CHEM 101");
     expect(d.term).toBe("Spring 2027");
-    expect(d.semester).toEqual([{ label: "Welcome", href: "home.md" }, { label: "Announcements", href: "current/fall-2026/announcements.md" }, { label: "Office hours", href: "current/fall-2026/office-hours.md" }, { label: "Syllabus", href: "current/fall-2026/syllabus.md" }]);
+    // A retired home page (course-map-v3 §5), even if a public copy still had one, is never linked.
+    expect(d.semester).toEqual([{ label: "Announcements", href: "current/fall-2026/announcements.md" }, { label: "Office hours", href: "current/fall-2026/office-hours.md" }, { label: "Syllabus", href: "current/fall-2026/syllabus.md" }]);
     expect(d.announcement).toEqual({ text: "Exam 1 moved: It is now on Friday.", href: "current/fall-2026/announcements.md" });
     const noTerm = frontPageSiteConfig(def, cards(), facts({ manifest: { ...m, details: {} }, paths }, {})).index!.data;
     expect(noTerm.term).toBe("Fall 2026");

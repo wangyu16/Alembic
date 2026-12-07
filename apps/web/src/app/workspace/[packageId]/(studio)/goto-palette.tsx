@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Clock, FileText, Hash, Search } from "lucide-react";
+import { Clock, FileText, Hash, LayoutList, Search } from "lucide-react";
 import { docHref } from "@/lib/studio";
 import type { StudioOutline } from "@/lib/studio-outline";
 import { gotoIndexKey, withNewest, type GotoIndex } from "@/lib/goto-live";
+import { gotoPlaces, matchPlaces, score } from "@/lib/goto-places";
 
 /**
- * Go to… (workspace UI v3 §4, ⌘K): every page of the course by its name, and every section by its heading; with
- * nothing typed, the pages opened last (Recent). A chosen page opens on its own (a full load: each document page
- * has its own script policy).
+ * Go to… (workspace UI v3 §4, ⌘K): every page of the course by its name, every section by its heading, and the course
+ * home and section pages (course-map-v3 §2: Course, Chapters, This semester while the website is on, Pictures & media,
+ * Private, Settings, History & snapshots; `lib/goto-places`); with nothing typed, the pages opened last (Recent). A
+ * chosen page opens on its own (a full load: each document page has its own script policy).
  */
-type Entry = { kind: "page" | "section" | "recent"; path: string; label: string; where: string; section?: string };
+type Entry = { kind: "page" | "section" | "recent" | "place"; path: string; label: string; where: string; section?: string; href?: string };
 
 const RECENT_MAX = 8;
 export const recentKey = (packageId: string) => `alembic.recent.${packageId}`;
@@ -55,14 +57,6 @@ function outlinePages(o: StudioOutline | null): Map<string, { label: string; whe
   return m;
 }
 
-/** Every typed word appears (in any order); a name that starts with the query ranks first. */
-function score(hay: string, q: string): number {
-  const h = hay.toLowerCase();
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length || !words.every((w) => h.includes(w))) return 0;
-  return h.startsWith(q.toLowerCase()) ? 3 : words.every((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(h)) ? 2 : 1;
-}
-
 export function GotoPalette({ packageId, person, outline, open, onClose }: { packageId: string; person: string; outline: StudioOutline | null; open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -72,6 +66,7 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const pages = useMemo(() => outlinePages(outline), [outline]);
+  const places = useMemo(() => gotoPlaces(packageId, { semester: !!outline?.semester, unitsLabel: outline?.unitsLabel }), [packageId, outline]);
 
   // Closing gives the cursor back where it was (also inside the editor's text).
   const before = useRef<HTMLElement | null>(null);
@@ -102,7 +97,7 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
     const name = (path: string) => pages.get(path) ?? { label: index?.find((p) => p.path === path)?.title ?? path.split("/").pop()!, where: "" };
     const query = q.trim();
     if (!query) return recent.filter((p) => pages.has(p)).map((p) => ({ kind: "recent", path: p, ...name(p) }));
-    const found: Array<Entry & { s: number }> = [];
+    const found: Array<Entry & { s: number }> = matchPlaces(places, query).map((p) => ({ kind: "place", path: p.href, href: p.href, label: p.label, where: "", s: p.s }));
     const titles = new Map((index ?? []).map((p) => [p.path, p.title]));
     for (const [path, n] of pages) {
       const s = Math.max(score(`${n.label} ${n.where}`, query) + 1, score(titles.get(path) ?? "", query));
@@ -120,7 +115,7 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
       }
     }
     return found.sort((a, b) => b.s - a.s);
-  }, [q, recent, pages, index]);
+  }, [q, recent, pages, index, places]);
 
   const SHOWN = 40;
   const more = entries.length > SHOWN ? entries.length - SHOWN : 0;
@@ -132,6 +127,12 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
   // reloads: Go to… closes and the editor shows the section, with the cursor in it (D-134).
   const go = (e: Entry | undefined) => {
     if (!e) return;
+    // A section page or the course home: opened there (on that page already, Go to… just closes).
+    if (e.href) {
+      if (new URL(e.href, window.location.href).pathname === window.location.pathname) { onClose(); return; }
+      window.location.assign(e.href);
+      return;
+    }
     const href = docHref(packageId, e.path);
     const here = new URL(href, window.location.href).pathname === window.location.pathname;
     if (!here) { window.location.assign(href + (e.section ? `#goto=${encodeURIComponent(e.section)}` : "")); return; }
@@ -151,7 +152,7 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
         <div className="flex items-center gap-2 border-b border-edge px-3">
           <Search aria-hidden className="size-4 shrink-0 text-muted" />
           <input
-            ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Go to a page or a section…"
+            ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Go to a page, a section or a part of the course…"
             className="min-w-0 flex-1 bg-transparent py-3 text-[15px] text-ink outline-none placeholder:text-faint"
             role="combobox" aria-expanded="true" aria-controls="goto-list" aria-activedescendant={entries.length ? `goto-${active}` : undefined}
           />
@@ -161,7 +162,7 @@ export function GotoPalette({ packageId, person, outline, open, onClose }: { pac
         <ul ref={list} id="goto-list" role="listbox" className="max-h-[60vh] overflow-auto p-1.5">
           {!q.trim() && entries.length ? <li className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted" role="presentation">Recent</li> : null}
           {entries.slice(0, SHOWN).map((e, k) => {
-            const Icon = e.kind === "section" ? Hash : e.kind === "recent" ? Clock : FileText;
+            const Icon = e.kind === "section" ? Hash : e.kind === "recent" ? Clock : e.kind === "place" ? LayoutList : FileText;
             return (
               <li key={`${e.kind}:${e.path}:${e.section ?? ""}`} id={`goto-${k}`} data-k={k} role="option" aria-selected={k === active}
                 className={`flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 sm:py-2 ${k === active ? "bg-elevated text-ink" : "text-ink"}`}

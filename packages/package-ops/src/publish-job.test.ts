@@ -53,10 +53,10 @@ describe("the course-website add-on at Publish (K1.30)", () => {
     ...W, "home.md": "# Welcome", "current/fall-2026/syllabus.md": "fall syllabus", "current/spring-2026/syllabus.md": "old syllabus",
     "alembic.json": JSON.stringify({ ...JSON.parse(manifest(CH, { ...ALL, "home.md": "completed", "current/fall-2026/syllabus.md": "completed", "current/spring-2026/syllabus.md": "completed" })), ...addon }),
   });
-  it("[K1.30] with the add-on on, the home page and only the current term's pages go out; with it off, none of them", async () => {
+  it("[K1.30] with the add-on on, only the current term's pages go out (the home page is retired: course-map-v3 §5); with it off, none of them", async () => {
     const pub = new FakePublic();
     await runPublish(input(), working(files({ addons: ["course-website"], terms: [{ slug: "spring-2026", title: "Spring 2026" }, { slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" })), pub, new FakeStore());
-    expect(pub.file("home.md")).toBe("# Welcome");
+    expect(pub.file("home.md"), "a completed home page is never published").toBeUndefined();
     expect(pub.file("current/fall-2026/syllabus.md")).toBe("fall syllabus");
     expect(pub.file("current/spring-2026/syllabus.md")).toBeUndefined();
     const pub2 = new FakePublic();

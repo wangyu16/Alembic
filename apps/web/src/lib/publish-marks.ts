@@ -9,6 +9,7 @@ import "server-only";
 import type { GitHubClient, RepoCoords } from "@alembic/github-bridge";
 import { mapLimit, privateLinkTargets } from "@alembic/package-ops";
 import { directDb } from "./db";
+import { cameOutOfPrivate } from "./page-move";
 
 const linksByBlob = new Map<string, boolean>();
 
@@ -63,4 +64,32 @@ export async function changedSinceBy(packageId: string, since: string | null, me
     /* no marks this time */
   }
   return out;
+}
+
+/**
+ * Files that came out of Private since `since` (the last committed Publish; null: ever), course-map-v3 V5: from the
+ * saved moves, in the order they landed (each move's `movedFrom` kept with the row's result; for older rows, its
+ * request). Alembic has no copy ("duplicate") operation yet, so moves are the only way out. Empty when the database
+ * can't be reached (a mark is a safeguard, never a reason to stop a Publish).
+ */
+export async function cameOutSince(packageId: string, since: string | null): Promise<Set<string>> {
+  const sql = directDb();
+  if (!sql) return new Set();
+  try {
+    const { rows } = await sql.query<{ from: string | null; to: string | null }>(
+      `select coalesce(r.x ->> 'movedFrom',
+                (select p.y ->> 'movedFrom' from jsonb_array_elements(case when jsonb_typeof(w.payload -> 'files') = 'array' then w.payload -> 'files' else '[]'::jsonb end) p(y)
+                  where p.y ->> 'path' = r.x ->> 'path' limit 1)) as from,
+              r.x ->> 'path' as to
+         from public.write_queue w
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(w.result -> 'files') = 'array' then w.result -> 'files' else '[]'::jsonb end) with ordinality as r(x, i)
+        where w.package_id = $1 and w.kind in ('sync', 'changeset') and w.status = 'done' and ($2::timestamptz is null or w.finished_at > $2::timestamptz)
+          and coalesce(r.x ->> 'outcome', '') = 'landed'
+        order by w.finished_at, w.seq, r.i
+        limit 5000`,
+      [packageId, since]);
+    return cameOutOfPrivate(rows.filter((r): r is { from: string; to: string } => typeof r.from === "string" && !!r.from && typeof r.to === "string"));
+  } catch {
+    return new Set();
+  }
 }

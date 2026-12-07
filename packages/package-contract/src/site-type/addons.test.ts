@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ADDONS, addonDef, addonIds, addonOn, addonsAfter, addonsAllowPublish, addonsOn, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE,
+  ADDONS, addonDef, addonIds, addonOn, addonRetired, addonsAfter, addonsAllowPublish, addonsOn, COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE,
   TERM_STARTERS, termOfPath,
 } from ".";
 import { activeProfile } from "../profile";
@@ -8,10 +8,13 @@ import { MAX_ADDON_DATA_BYTES, PublicManifestV3Schema, toPublicManifest, Working
 
 const base = { schemaVersion: 3, packageId: "pkg-a", title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-30T00:00:00Z", units: [] };
 
-/** The publish rule as it was written before the registry (addon-course-website.ts, 2026-11-15), for comparison. */
+/**
+ * The publish rule as it was written before the registry (addon-course-website.ts, 2026-11-15), for comparison; since
+ * course-map-v3 step 2 the home page is retired (never published).
+ */
 function before(path: string, m: { addons?: readonly string[]; terms?: ReadonlyArray<{ slug: string }>; currentTerm?: string }): boolean {
   const on = m.addons?.includes(COURSE_WEBSITE) === true;
-  if (path === HOME_PAGE) return on;
+  if (path === HOME_PAGE) return false;
   const term = termOfPath(path);
   if (!term) return true;
   if (!on && !(m.terms ?? []).length) return true;
@@ -71,7 +74,22 @@ describe("the add-on registry (extension-seams-v3 §7)", () => {
     // Publish treats it as off: the home page and the term's pages stay off the website.
     expect(addonsAllowPublish(HOME_PAGE, at(2))).toBe(false);
     expect(addonsAllowPublish("current/fall-2026/syllabus.md", at(2))).toBe(false);
-    expect(addonsAllowPublish(HOME_PAGE, at(1))).toBe(true);
+    expect(addonsAllowPublish("current/fall-2026/syllabus.md", at(1))).toBe(true);
+  });
+
+  it("[CM-2] the home page is retired (course-map-v3 §5, step 2): valid in a course, never listed, never published, never started", () => {
+    const on = { addons: [{ id: COURSE_WEBSITE, major: 1 }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" };
+    expect(addonsAllowPublish(HOME_PAGE, on)).toBe(false);
+    expect(addonsAllowPublish(HOME_PAGE, {})).toBe(false);
+    expect(addonRetired(HOME_PAGE)).toBe(true);
+    expect(addonRetired("current/fall-2026/syllabus.md")).toBe(false);
+    expect(activeProfile.pathClass(HOME_PAGE, "root")).toBe("material"); // the file stays a valid course file
+    const w = addonDef(COURSE_WEBSITE)!;
+    expect(w.outline(on, [HOME_PAGE, "current/fall-2026/syllabus.md"]).course).toEqual([]);
+    expect(w.switchOn({ title: "Chem" }, new Set(), () => "doc-x").writes).toEqual([]);
+    const front = w.front({ m: on, paths: [HOME_PAGE, "current/fall-2026/syllabus.md"], clean: (t) => t, target: (p) => p }).join("\n");
+    expect(front).not.toContain(HOME_PAGE);
+    expect(front).toContain("current/fall-2026/syllabus.md");
   });
 });
 

@@ -9,7 +9,7 @@ import type { StudioOutline } from "./studio-outline";
 const outline = (over: Partial<StudioOutline> = {}): StudioOutline => ({
   unitsLabel: "Chapters",
   course: [
-    { label: "Home page", path: "home.md", state: "draft" },
+    { label: "Lab safety", path: "lab-safety.md", state: "draft" },
     { label: "About this course", path: "README.md", state: "completed" },
   ],
   courseExpected: [
@@ -60,7 +60,7 @@ describe("[CM2] the panel's model", () => {
   });
   it("[CM2.5] Course lists the type's course-wide documents first (a missing one 'not started'), then the course's other pages; the course home's completion is completed must-haves ÷ all must-haves", () => {
     const m = panelModel(outline());
-    expect(m.course.map((r) => [r.label, r.mark])).toEqual([["About this course", "completed"], ["Course map", "missing"], ["Home page", "draft"]]);
+    expect(m.course.map((r) => [r.label, r.mark])).toEqual([["About this course", "completed"], ["Course map", "missing"], ["Lab safety", "draft"]]);
     expect(m.course[1]).toMatchObject({ doc: "course-map", planning: true, must: true });
     // Must-haves: About, Course map, 3 in Gases, 1 in Atoms = 6; completed: About, Gases' study guide, Atoms' study guide.
     expect(m.completion).toEqual({ done: 3, total: 6 });

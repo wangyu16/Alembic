@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { themePagesOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -49,7 +49,11 @@ export interface RowFile {
   blob?: { sha: string; size: number };
   /** For `blob` and `movedFrom` entries: the blob id the change was made from (null = a new file). */
   baseBlob?: string | null;
-  /** A move: this file's content and mode come from `movedFrom` at the head, which is deleted in the same commit. */
+  /**
+   * A move: this file's content and mode come from `movedFrom` at the head, which is deleted in the same commit. A text
+   * file's move may carry `text` (course-map-v3 V6: its links rewritten for the new place, in the same commit); the
+   * source must still be the version seen (`baseBlob`), as for any move.
+   */
   movedFrom?: string;
 }
 
@@ -324,6 +328,8 @@ export interface FileOutcome {
   path: string;
   outcome: FileDecision["outcome"];
   reason?: string;
+  /** A move: where the file came from (kept with the row's result, which is never compacted: "came out of Private"). */
+  movedFrom?: string;
 }
 
 /* -------------------------------------------------------------------------- *
@@ -719,7 +725,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   for (const f of row.payload.files) {
     if (restoring) break;
     const kind = fileKind(f.path);
-    if (!f.blob && !f.movedFrom && f.text !== null) {
+    if (!f.blob && f.text !== null) {
       if (kind === null) return { refused: `${f.path}: not a kind of file this course can hold` };
       if (kind !== "text") return { refused: `${f.path}: a picture can't be saved as text` };
       if (isSvgPath(f.path)) {
@@ -804,8 +810,15 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
       if (!mayWrite(from)) return { refused: `not allowed to change ${from}` };
       const why = await mayDelete(from);
       if (why) return { refused: why };
-      out.top.push({ path: from, content: null }, { path: f.path, blobSha: src.sha, mode: src.mode === "100755" ? "100755" : "100644" });
-      out.outcomes.push({ path: f.path, outcome: "landed" });
+      // The course type's own documents (its course-wide pages, its chapter parts) never move into Private (V6).
+      if (f.path.startsWith("private/") && !from.startsWith("private/") && pageKindOf(SITE_TYPES.get(settings.typeKey)!.definition, from)) {
+        return { refused: `${from}: the course type's own pages can't be moved into Private` };
+      }
+      // A text file's move may carry its new text (its links for the new place); only a text file, never a picture.
+      if (f.text !== null && fileKind(from) !== "text") return { refused: `${f.path}: only a text file's move can carry text` };
+      const mode = (src.mode === "100755" ? "100755" : "100644") as "100644" | "100755";
+      out.top.push({ path: from, content: null }, f.text !== null ? { path: f.path, content: f.text } : { path: f.path, blobSha: src.sha, mode });
+      out.outcomes.push({ path: f.path, outcome: "landed", movedFrom: from });
     } else if (f.text === null && byPeople) {
       const why = await mayDelete(f.path);
       if (why) return { refused: why };

@@ -53,3 +53,41 @@ export function legacyOverviewTarget(hash: string, query: { o?: string | null; c
   if (query.c === "1") return { section: "chapters" };
   return null;
 }
+
+/** Settings' tabs (course-map-v3 §2: Details & licence · Look · Website · Editing · On your computer), in order. */
+export const SETTINGS_TABS = [
+  { id: "details", label: "Details & licence" },
+  { id: "look", label: "Look" },
+  { id: "website", label: "Website" },
+  { id: "editing", label: "Editing" },
+  { id: "computer", label: "On your computer" },
+] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
+
+/** The tab named in `?tab=` (anything else: the first tab). */
+export function settingsTabOf(raw: unknown): SettingsTab {
+  return SETTINGS_TABS.find((t) => t.id === raw)?.id ?? "details";
+}
+
+/**
+ * The tab that holds a part named by a hash (the old overview's and Course options' anchors, which links, bookmarks and
+ * actions still use: `#course-details`, `#page-themes`, `#front-page`, `#on-my-computer` …), or null for a hash that
+ * names no part of Settings.
+ */
+export function settingsTabForHash(hash: string): SettingsTab | null {
+  const h = (() => { try { return decodeURIComponent(hash.replace(/^#/, "")); } catch { return ""; } })();
+  switch (h) {
+    case "details": case "course-details": case "course-title": case "licence": case "license": return "details";
+    case "look": case "page-themes": case "front-page": return "look";
+    case "website": case "semester-pages": case "course-website": return "website";
+    case "editing": case "edit-returns": return "editing";
+    case "computer": case "on-my-computer": return "computer";
+    default: return null;
+  }
+}
+
+/** Settings at a tab (and a part in it, by its anchor). The tab of a known anchor wins over `tab`. */
+export function settingsHref(packageId: string, tab?: SettingsTab | null, hash?: string): string {
+  const t = (hash ? settingsTabForHash(hash) : null) ?? tab ?? null;
+  return `${sectionHref(packageId, "settings")}${t && t !== "details" ? `?tab=${t}` : ""}${hash ? `#${hash}` : ""}`;
+}

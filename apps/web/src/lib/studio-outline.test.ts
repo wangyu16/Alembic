@@ -36,6 +36,13 @@ describe("[CM2] the outline the panel shows", () => {
     expect(o.private.every((i) => i.private)).toBe(true);
     expect(o.semester).toBeNull(); // the course website is off
   });
+  it("[CM2b.2] the course website's old home page is retired: never listed, the add-on on or off (course-map-v3 §5)", () => {
+    for (const site of [{}, { addons: [{ id: "course-website", major: 1 }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" }]) {
+      const o = outlineFrom([...paths, "home.md", "current/fall-2026/syllabus.md"], { ...manifest, ...site });
+      const listed = [...o.course, ...(o.semester?.items ?? []), ...o.units.flatMap((u) => u.items), ...o.private].map((i) => i.path);
+      expect(listed).not.toContain("home.md");
+    }
+  });
   it("[CM2.15] the statuses shown can be given (changes still on their way); an unreadable settings file shows everything as course-wide", () => {
     const o = outlineFrom(paths, manifest, { "concepts/gases.md": "completed" });
     expect(o.units[0]!.items.find((i) => i.label === "Concept map")!.state).toBe("completed");

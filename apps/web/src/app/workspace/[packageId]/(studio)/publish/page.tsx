@@ -15,7 +15,8 @@ import { untouchedStarters } from "@/lib/untouched-starters";
 import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
-import { changedSinceBy, pagesLinkingPrivate, type ChangedBy } from "@/lib/publish-marks";
+import { intoPrivateRefusal } from "@/lib/page-move";
+import { cameOutSince, changedSinceBy, pagesLinkingPrivate, type ChangedBy } from "@/lib/publish-marks";
 
 export const dynamic = "force-dynamic";
 
@@ -172,9 +173,16 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   // Changed since the last Publish by someone other than the publisher, or by the assistant (V5's safeguard).
   const changedBy: Map<string, ChangedBy> = canPublish && (firstTime.length || changing.length)
     ? await changedSinceBy(packageId, lastRun?.committed_at ?? null, user!.id) : new Map();
+  // Came out of Private since the last Publish (V5): moved out by the owner or deputy; the dialog says so.
+  const cameOut: Set<string> = canPublish && (firstTime.length || changing.length) ? await cameOutSince(packageId, lastRun?.committed_at ?? null) : new Set();
   const byMark = (path: string) => {
     const b = changedBy.get(path);
-    return b ? <span className="badge badge-warn" data-testid="changed-by">{b === "assistant" ? "changed by the assistant" : "changed by someone else"}</span> : null;
+    return (
+      <>
+        {cameOut.has(path) ? <span className="badge badge-warn" data-testid="came-out-of-private">came out of Private</span> : null}
+        {b ? <span className="badge badge-warn" data-testid="changed-by">{b === "assistant" ? "changed by the assistant" : "changed by someone else"}</span> : null}
+      </>
+    );
   };
   const fileItem = (x: PlannedFile, tick?: boolean, after?: React.ReactNode) => (
     <li key={x.path} className="flex flex-wrap items-center gap-2">
@@ -184,6 +192,10 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
       {after}
     </li>
   );
+  // A first-time page can go to Private instead (§6.1), from its move page; never offered for the course type's own pages.
+  const moveLink = (path: string) => (isPage(path) && !intoPrivateRefusal(def, path)
+    ? <a className="text-xs text-muted underline" href={`/workspace/${packageId}/move/${path.split("/").map(encodeURIComponent).join("/")}`} data-testid="publish-move-to-private">Move to Private…</a>
+    : undefined);
   // Credited by a GitHub handle (G9 critic 4: Discover showed "By yuwanglouisiana-oss"): the owner is offered their name.
   const { data: me } = role === "owner" ? await supabase.from("profiles").select("display_name, github_username").eq("id", user!.id).maybeSingle() : { data: null };
   const handleOnly = role === "owner" && me && creditedByHandle(me as { display_name?: string | null; github_username?: string | null }) ? ((me.github_username as string | null) ?? null) : null;
@@ -323,11 +335,11 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
                   {firstTime.map((x) => <input key={x.path} type="hidden" name="shown" value={x.path} />)}
                   {firstTime.some((x) => x.listed) ? (<>
                     <h4 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">On the website</h4>
-                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => x.listed).map((x) => fileItem(x, ticks.has(x.path)))}</ul>
+                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => x.listed).map((x) => fileItem(x, ticks.has(x.path), moveLink(x.path)))}</ul>
                   </>) : null}
                   {firstTime.some((x) => !x.listed) ? (<>
                     <h4 className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted">Public, not listed</h4>
-                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => !x.listed).map((x) => fileItem(x, ticks.has(x.path)))}</ul>
+                    <ul className="mt-1 flex max-h-72 flex-col gap-1 overflow-y-auto">{firstTime.filter((x) => !x.listed).map((x) => fileItem(x, ticks.has(x.path), moveLink(x.path)))}</ul>
                   </>) : null}
                 </section>
               ) : null}

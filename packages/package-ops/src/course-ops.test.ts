@@ -219,13 +219,13 @@ describe("course options", () => {
 describe("the course-website add-on (course-website-addon)", () => {
   const m = `${JSON.stringify({ schemaVersion: 3, packageId: "pkg-a", title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-30T00:00:00Z", chapters: [] })}\n`;
   const uid = () => "doc-x";
-  it("[K1.31] switching it on starts a home page (a draft) and a first term; nothing is overwritten", () => {
+  it("[K1.31] switching it on starts a first term (no home page: retired in course-map-v3 step 2); nothing is overwritten", () => {
     const r = applyCourseOp(m, new Set(["alembic.json"]), { op: "setAddon", addon: "course-website", on: true }, uid);
     // Written in the contract's shape by an add-on change (extension-seams-v3 §7, ES-13c).
     expect(r.ok && r.manifest.addons).toEqual([{ id: "course-website", major: 1 }]);
     expect(r.ok && r.manifest.terms?.length).toBe(1);
     expect(r.ok && r.manifest.currentTerm).toBe(r.ok ? r.manifest.terms![0]!.slug : "");
-    expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "home.md"]);
+    expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json"]);
     const again = applyCourseOp(m, new Set(["alembic.json", "home.md"]), { op: "setAddon", addon: "course-website", on: true }, uid);
     expect(again.ok && again.writes.map((w) => w.path)).toEqual(["alembic.json"]);
   });

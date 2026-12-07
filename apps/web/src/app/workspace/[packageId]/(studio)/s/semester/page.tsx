@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { addonDef, can, COURSE_WEBSITE, HOME_PAGE, PAST_EXAMS_FOLDER, statusOf, termFolder } from "@alembic/package-contract";
+import { addonDef, can, COURSE_WEBSITE, PAST_EXAMS_FOLDER, statusOf, termFolder } from "@alembic/package-contract";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext, docLink } from "@/lib/course-section-data";
 import { sectionHref } from "@/lib/course-sections";
 import { stopwatch } from "@/lib/slow-log";
 import { FoldSection } from "@/components/fold-section";
 import { MarkDot } from "@/components/course-marks";
+import { UploadAreaLabel } from "@/components/upload-area-label";
 import { SubmitButton } from "../../../../submit-button";
 import { RefreshWhile } from "../../publish/refresh-while";
 import { addTermAction, setCurrentTermAction, startTermPageAction } from "../../course/actions";
@@ -56,7 +57,6 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
       <section className="panel p-4" data-testid="this-semester">
         <FoldSection title={currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"} count={termDocs.length ? (termDocs.length === 1 ? "1 page" : `${termDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.term`} testId="term-section">
           <div className="flex flex-wrap items-center gap-3">
-            {docs.includes(HOME_PAGE) ? chip(HOME_PAGE, "Home page") : null}
             {mayLead && site.terms.length > 1 ? (
               <form action={setCurrentTermAction.bind(null, packageId)} className="flex flex-wrap items-center gap-2 text-sm sm:ml-auto">
                 <label className="sr-only" htmlFor="current-term">Current term</label>
@@ -97,6 +97,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
         </FoldSection>
         <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
           <FoldSection title={<>Past exams (public) <span className="text-xs font-normal text-muted">on the website for students to review</span></>} count={pastExamDocs.length ? (pastExamDocs.length === 1 ? "1 page" : `${pastExamDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.past-exams`} testId="past-exams-section">
+            <UploadAreaLabel variant="public" testId="past-exams-public" className="mt-1" />
             <p className="mt-1 text-xs text-muted">Exams you’re preparing, and answer keys, are private: they’re under <Link prefetch={false} className="underline" href={sectionHref(packageId, "private/exams")}>Private → Exams</Link>, never published.</p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {pastExamDocs.map((d) => chip(d))}

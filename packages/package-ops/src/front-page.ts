@@ -392,9 +392,8 @@ export function frontPageSiteConfig(def: SiteType | undefined, stored: FrontPage
     data.instructor = { name, ...(t ? { title: t } : {}), ...(a ? { affiliation: a } : {}), ...(bio ? { bio } : {}) };
   }
 
-  // This semester: the add-on's home page, then the current term's pages (only what is published).
+  // This semester: the current term's pages (only what is published; the add-on's old home page is retired).
   const semester: Array<{ label: string; href: string }> = [];
-  if (has.has("home.md")) semester.push({ label: "Welcome", href: "home.md" });
   for (const p of term.pages) semester.push({ label: plainLine(pageLabel(p), LIMIT.short) ?? "Page", href: pathHref(p) });
   if (semester.length) data.semester = semester.slice(0, LIMIT.semester);
   const announcements = term.pages.find((p) => /(^|\/)announcements\.md$/i.test(p));

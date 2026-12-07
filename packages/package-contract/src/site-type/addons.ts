@@ -9,7 +9,7 @@
  */
 import type { PathClass } from "../profile/types";
 import {
-  COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, homePageStarter, TERM_ROOT, TERM_STARTERS, termFolder, termOfPath, termSlug,
+  COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, TERM_ROOT, TERM_STARTERS, termFolder, termOfPath, termSlug,
 } from "./addon-course-website";
 
 /** An add-on's entry in a manifest: the old id string, or the contract's `{ id, major }`. */
@@ -33,6 +33,11 @@ export interface AddonDef {
   readonly label: string;
   /** Root files it places (accepted in every course for now: course-website-addon §5, interim). */
   readonly rootFiles: readonly string[];
+  /**
+   * Its files that are retired (course-map-v3 §5, step 2): still valid in a course (the file stays, it opens in the
+   * editor by its address), but no longer listed anywhere and never published, whether the add-on is on or off.
+   */
+  readonly retired: readonly string[];
   /** Top-level folders it places, each its own space (by name). */
   readonly folders: Readonly<Record<string, string>>;
   /** Folders it places under private/ (by their name there). */
@@ -53,9 +58,9 @@ export interface AddonDef {
   readonly starters: readonly AddonStarter[];
   /**
    * Its lines on the website's front page, before the units (only from published files: `paths`). `clean` escapes text,
-   * `target` makes a link target; `home` is its home page's published text, if any.
+   * `target` makes a link target.
    */
-  front(i: { m: AddonManifest; paths: readonly string[]; home: string | null; clean: (t: string) => string; target: (p: string) => string }): string[];
+  front(i: { m: AddonManifest; paths: readonly string[]; clean: (t: string) => string; target: (p: string) => string }): string[];
   /** Reserved (contract draft 15): its tasks (ids prefixed with its id), the commands it grants, its task rules. */
   readonly tasks?: readonly never[];
   readonly tools?: readonly never[];
@@ -64,12 +69,17 @@ export interface AddonDef {
 
 const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-/** The course-website add-on (docs/specs/v3/course-website-addon.md): home page, This semester, Exams. */
+/**
+ * The course-website add-on (docs/specs/v3/course-website-addon.md): This semester, Exams. Its home page (`home.md`) is
+ * retired (course-map-v3 §5, step 2): the website's front page comes from Settings → Look → Front page; an existing
+ * home page stays in the course, unlisted and unpublished.
+ */
 const courseWebsite: AddonDef = {
   id: COURSE_WEBSITE,
   major: 1,
   label: "Course website",
   rootFiles: [HOME_PAGE],
+  retired: [HOME_PAGE],
   folders: { [TERM_ROOT]: TERM_ROOT },
   privateSubfolders: [EXAMS_FOLDER.split("/")[1]!],
   pathClass(path) {
@@ -82,7 +92,7 @@ const courseWebsite: AddonDef = {
   // place"); editors still write them (pathClass above). This semester has Past exams, public, in the term's folder.
   owns: (path) => path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`),
   allowsPublish(path, m, on) {
-    if (path === HOME_PAGE) return on;
+    if (path === HOME_PAGE) return false; // retired: never published (it leaves the public copy at the next Publish)
     // Every term-shaped folder (current/<slug>/) is the add-on's, declared or not yet (round 2 M-A: next term prepared
     // early stays hidden); only loose files directly under current/ (a course's older files) are ordinary (L3).
     const term = termOfPath(path);
@@ -91,29 +101,25 @@ const courseWebsite: AddonDef = {
     if (!on && !(m.terms ?? []).length) return true;
     return on && term === m.currentTerm;
   },
-  switchOn(m, paths, newUid, now = new Date()) {
-    // A home page (a draft) and a first term, if the course has none yet.
-    const writes = paths.has(HOME_PAGE) ? [] : [{ path: HOME_PAGE, content: homePageStarter(m.title ?? "", newUid()) }];
+  switchOn(m, _paths, _newUid, now = new Date()) {
+    // A first term, if the course has none yet (no home page any more: the front page is Settings → Look's).
+    const writes: Array<{ path: string; content: string }> = [];
     if (m.terms?.length) return { manifest: {}, writes };
     const title = `${now.getMonth() < 5 ? "Spring" : now.getMonth() < 7 ? "Summer" : "Fall"} ${now.getFullYear()}`;
     return { manifest: { terms: [{ slug: termSlug(title), title }], currentTerm: termSlug(title) }, writes };
   },
-  summary: (on) => (on ? "Turned on the course website (home page, this semester)" : "Turned off the course website"),
+  summary: (on) => (on ? "Turned on the course website (this semester's pages)" : "Turned off the course website"),
   outline(m, docs) {
     const termDocs = m.currentTerm ? docs.filter((d) => d.startsWith(termFolder(m.currentTerm!))).sort() : [];
     return {
-      course: docs.includes(HOME_PAGE) ? [{ label: "Home page", path: HOME_PAGE }] : [],
+      course: [], // its home page is retired: never listed
       section: { title: m.terms?.find((t) => t.slug === m.currentTerm)?.title ?? null, paths: termDocs },
     };
   },
   starters: TERM_STARTERS,
-  front({ m, paths, home, clean, target }) {
-    // course-website-addon §3: the home page's own content first, then this term's pages.
+  front({ m, paths, clean, target }) {
+    // course-website-addon §3: this term's pages (the retired home page's content is no longer shown).
     const lines: string[] = [];
-    if (home) {
-      const body = home.replace(/^\{\{nyml[\s\S]*?\n\}\}\n?/, "").replace(/^(?:[ \t]*\n)*#[ \t]+[^\n]*\n/, "").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
-      if (body) lines.push(body, "");
-    }
     const term = typeof m.currentTerm === "string" ? m.currentTerm : null;
     const termPages = term ? paths.filter((p) => p.startsWith(`${TERM_ROOT}/${term}/`) && /\.md$/i.test(p)).sort() : [];
     if (termPages.length) {
@@ -183,6 +189,11 @@ export function addonPathClass(path: string): PathClass | null {
     if (c) return c;
   }
   return null;
+}
+
+/** Is the path a retired file of a carried add-on (never listed, never published: course-map-v3 §5)? */
+export function addonRetired(path: string): boolean {
+  return ADDONS.some((a) => a.retired.includes(path));
 }
 
 /** Is the path a file of an add-on the course has on (shown in that add-on's section)? */

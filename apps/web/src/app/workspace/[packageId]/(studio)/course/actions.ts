@@ -15,6 +15,9 @@ import { githubBusy } from "@/lib/github-busy";
 import { carrierThemes } from "@/lib/carrier-themes";
 import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
 import { CHAPTERS_TAG } from "@/lib/chapter-outcome";
+import { settingsHref } from "@/lib/course-sections";
+import { renameV3Course } from "@/lib/rename-course-v3";
+import { flushDiscovery } from "@/lib/discovery-flush";
 
 /**
  * Back to the section page the action was started from (course-map-v3 §2: Course, Chapters, a chapter, This semester,
@@ -28,8 +31,13 @@ const back = (packageId: string, msg?: string, where = "course", at?: string) =>
 /** Back to This semester (a term's pages, its past exams). */
 const backToSemester = (packageId: string, msg?: string) => back(packageId, msg, "semester");
 
-/** Back to Settings (the course options, until step 2b builds Settings' own page). */
-const backToSettings = (packageId: string, msg?: string, at?: string) => back(packageId, msg, "settings", at);
+/** Back to Settings, at the tab that holds `at` (its part's anchor: `course-details`, `front-page` …; course-map-v3 §2). */
+const backToSettings = (packageId: string, msg?: string, at?: string): never => {
+  revalidatePath(`/workspace/${packageId}`, "layout");
+  const [path, hash] = settingsHref(packageId, null, at).split("#");
+  const q = msg ? `${path!.includes("?") ? "&" : "?"}m=${encodeURIComponent(msg)}` : "";
+  return redirect(`${path}${q}${hash ? `#${hash}` : ""}`);
+};
 
 /** Back to Chapters (its line says how the action went; `msg`: why nothing was sent). */
 const backToChapters = (packageId: string, msg?: string) => back(packageId, msg, "chapters");
@@ -140,9 +148,9 @@ export async function startSiteDocAction(packageId: string, docId: string): Prom
 /** A course option (owner or deputy): "an edit returns a completed page to draft" (owner's ruling 2026-10-30, default off). */
 export async function setEditReturnsToDraftAction(packageId: string, value: boolean): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setOption", option: "editReturnsToDraft", value }, "option"))) backToSettings(packageId, "That can't be changed right now; try again.");
-  backToSettings(packageId, value ? "From now on, an edit returns a completed page to draft." : "Edits no longer change a page's status.");
+  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.", "editing");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setOption", option: "editReturnsToDraft", value }, "option"))) backToSettings(packageId, "That can't be changed right now; try again.", "editing");
+  backToSettings(packageId, value ? "From now on, an edit returns a completed page to draft." : "Edits no longer change a page's status.", "editing");
 }
 
 /**
@@ -247,9 +255,51 @@ export async function saveCourseDetailsAction(packageId: string, form: FormData)
 /** The course-website add-on on or off (owner or deputy; course-website-addon §4). */
 export async function setCourseWebsiteAction(packageId: string, on: boolean): Promise<void> {
   const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setAddon", addon: "course-website", on }, "addon"))) backToSettings(packageId, "That can't be changed right now; try again.");
-  backToSettings(packageId, on ? "The course website is being set up: a home page and this semester's folder appear in a few seconds." : "The course website is off; its pages stay in the course but aren't published.");
+  if (!can(role, "edit.course-files")) backToSettings(packageId, "Only the owner or deputy changes the course's options.", "website");
+  if (!(await queueCourseOp(packageId, user.id, { op: "setAddon", addon: "course-website", on }, "addon"))) backToSettings(packageId, "That can't be changed right now; try again.", "website");
+  backToSettings(packageId, on ? "Semester pages are being turned on: This semester appears in the list in a few seconds." : "Semester pages are off; their pages stay in the course but aren't published.", "website");
+}
+
+/**
+ * The course's licence (Settings → Details & licence; course-map-v3 §3): the owner only, one of the course type's
+ * licences (`setLicense`: the licence and citation files change in the same commit, a History line names it). It takes
+ * effect at the next Publish. The worker re-checks the right, the type's list and, for an adapted course, what the
+ * original's licence allows.
+ */
+export async function setLicenseAction(packageId: string, form: FormData): Promise<void> {
+  const { user, role } = await member(packageId);
+  if (!can(role, "license.change")) backToSettings(packageId, "Only the owner changes the licence.", "licence");
+  const license = String(form.get("license") ?? "");
+  if (license === String(form.get("was") ?? "")) backToSettings(packageId, "That is already the course's licence; nothing was changed.", "licence");
+  const op = parseCourseOp({ op: "setLicense", license });
+  if (!op) backToSettings(packageId, "Choose one of the licences in the list.", "licence");
+  if (!(await queueCourseOp(packageId, user.id, op!, "licence"))) backToSettings(packageId, "That can't be changed right now; try again.", "licence");
+  backToSettings(packageId, undefined, "licence");
+}
+
+/** Rename the course (Settings → Details & licence; owner or deputy): the same course operation as the workspace's rename. */
+export async function renameCourseAction(packageId: string, form: FormData): Promise<void> {
+  const { user, role } = await member(packageId);
+  const raw = String(form.get("title") ?? "");
+  if (raw.replace(/\s+/g, " ").trim() === String(form.get("was") ?? "")) backToSettings(packageId, "That is already the course's title; nothing was changed.", "course-title");
+  let r: Awaited<ReturnType<typeof renameV3Course>>;
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { data: row } = await supabase.from("packages").select("manifest").eq("id", packageId).maybeSingle();
+    r = await renameV3Course(raw, {
+      role,
+      queue: (op) => queueCourseOp(packageId, user.id, op, "title"),
+      project: async (t) => !(await supabase.from("packages").update({ title: t, ...(row?.manifest && typeof row.manifest === "object" ? { manifest: { ...(row.manifest as object), title: t } } : {}) }).eq("id", packageId)).error,
+    });
+    // The workspace's copy of the settings changed: Discover's queue is drained after it (as every writer of it does).
+    if (r.ok) await flushDiscovery(supabase, packageId);
+  } catch (e) {
+    // A title that isn't one (empty, too long): the rename's own plain message.
+    r = { ok: false, error: e instanceof Error && e.message ? e.message : "That title can't be used." };
+  }
+  if (!r.ok) backToSettings(packageId, r.error, "course-title");
+  revalidatePath("/workspace");
+  backToSettings(packageId, undefined, "course-title");
 }
 
 /** Add a term, optionally from the current term's pages (owner or deputy; course-website-addon §2). */

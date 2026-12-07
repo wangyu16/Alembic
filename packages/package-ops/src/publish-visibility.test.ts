@@ -72,6 +72,33 @@ describe("publishPlan: what the Publish page lists", () => {
   });
 });
 
+describe("step 2: the retired home page and moves into Private (course-map-v3 §5, V6)", () => {
+  const on = (status: Status) => WorkingManifestV3Schema.parse({ ...JSON.parse(manifestText(status)), addons: [{ id: "course-website", major: 1 }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" });
+  it("a completed home page is never published; one public now leaves at the next Publish; the term's pages still go out", () => {
+    const working = new Map([["home.md", "b-home"], ["current/fall-2026/syllabus.md", "b-syl"], ["alembic.json", "b-m"]]);
+    const m = on({ "home.md": "completed", "current/fall-2026/syllabus.md": "completed" });
+    const first = new Map(publishPlan({ manifest: m, working, published: new Map() }).map((x) => [x.path, x]));
+    expect(first.has("home.md")).toBe(false);
+    expect(first.get("current/fall-2026/syllabus.md")).toMatchObject({ fate: "up", first: true });
+    const later = new Map(publishPlan({ manifest: m, working, published: new Map([["home.md", { unit: "course", blobSha: "h", sourceBlob: "b-home" }]]) }).map((x) => [x.path, x]));
+    expect(later.get("home.md")).toMatchObject({ fate: "leaves", reason: "not-placed" });
+  });
+  it("after a move into Private (the page and its picture, statuses carried), the old public places leave and nothing private is planned, even completed and named in every list", () => {
+    const moved = "private/instructor/notes.md";
+    const pic = "private/instructor/figures/notes/a.png";
+    const working = new Map([[moved, "b-notes"], [pic, "b-png"], [GUIDE, "b-guide"], ["alembic.json", "b-m"]]);
+    const m = on({ [moved]: "completed", [pic]: "completed", [GUIDE]: "completed" } as Status);
+    const published = new Map([["current/fall-2026/notes.md", { unit: "course", blobSha: "n", sourceBlob: "b-notes" }], ["assets/notes/a.png", { unit: "asset:assets/notes/a.png", blobSha: "p", sourceBlob: "b-png" }]]);
+    const plan = publishPlan({ manifest: m, working, published, held: new Set(), linksPrivate: new Set() });
+    const by = new Map(plan.map((x) => [x.path, x]));
+    expect(by.get("current/fall-2026/notes.md")).toMatchObject({ fate: "leaves" });
+    expect(by.get("assets/notes/a.png")).toMatchObject({ fate: "leaves" });
+    for (const x of plan) expect(x.path.startsWith("private/"), x.path).toBe(false);
+    // And the job's assembly fails closed if a private file were ever handed to it as placed (the two-repo guard).
+    expect(() => assembleByFile({ working: new Map([[moved, { blobSha: "b-notes", unit: "course" }], [GUIDE, { blobSha: "b-guide", unit: "chapter:gases" }]]), published: new Map(), status: m.status, manifest: m })).toThrow(/private/);
+  });
+});
+
 describe("the migration's default ticks (§6.1)", () => {
   const items = [{ path: PLAN, first: true, listed: false }, { path: GUIDE, first: true, listed: true }, { path: "study-guide/x.md", first: false, listed: true }];
   it("under the rule: every first-time file ticked", () => {

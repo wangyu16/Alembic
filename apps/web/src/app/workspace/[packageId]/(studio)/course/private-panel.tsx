@@ -8,6 +8,7 @@ import { PRIVATE_FILES_FOLDER, STARTER_PRIVATE_FOLDERS, type SourceMarks } from 
 import { LocalDate } from "@/lib/local-time";
 import { sizeLabel } from "@/lib/size-label";
 import { FoldSection } from "@/components/fold-section";
+import { UploadAreaLabel } from "@/components/upload-area-label";
 import { SubmitButton } from "../../../submit-button";
 import { FilesTaskMenu, type FileTask } from "./files-task-menu";
 
@@ -203,6 +204,7 @@ export function PrivatePanel({ packageId, show, pages, hasPages, pageCount = 0, 
   );
   const examsBody = (
     <>
+      <UploadAreaLabel variant="private" testId="private-exams-label" className="mt-1" />
       <p className="mt-1 text-xs text-muted">Exams, quizzes and their answer keys, while you prepare them: private, never published. To give students a past exam to review, add it under This semester → Past exams (public).</p>
       {examCount ? exams : <p className="mt-2 text-sm text-muted" data-testid="private-exams-empty">No exams yet.</p>}
       {mayEdit && examAction ? (
@@ -225,6 +227,7 @@ export function PrivatePanel({ packageId, show, pages, hasPages, pageCount = 0, 
             className={`mt-2 flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-5 text-center text-sm transition-colors ${over ? "border-accent bg-elevated" : "border-edge"}`}
             data-testid="private-drop"
           >
+            <UploadAreaLabel variant="private" testId="private-files-label" />
             <p><span className="hidden sm:inline">Drag files here, or </span>
               <button type="button" className={`btn btn-ghost btn-sm ${TAP} align-middle`} onClick={() => picker.current?.click()} data-testid="private-choose">Choose files</button>
             </p>

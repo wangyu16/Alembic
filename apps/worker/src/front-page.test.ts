@@ -33,7 +33,7 @@ describe("the website's front page comes from the site type definition (FD-10)",
       names: { ...base.names, units: "weeks" },
       website: { ...base.website, unitLinks: ["practice"], front: [{ show: "title" }, { show: "units" }] },
     } as typeof base;
-    const text = courseIndexText(m, paths, null, def);
+    const text = courseIndexText(m, paths, def);
     expect(text).toContain("## Weeks");
     expect(text).toContain("[Practice questions]");
     expect(text).not.toContain("Study guide");
@@ -120,7 +120,7 @@ describe("public, not listed (contract draft 19: website:false documents are pub
     const nav2 = courseNav(m, p, def)!;
     for (const x of planning) expect(nav2.pages).not.toContain(x);
     expect(nav2.pages).toContain("study-guide/gases.md");
-    const text2 = courseIndexText(m, p, null, def);
+    const text2 = courseIndexText(m, p, def);
     for (const x of planning) expect(text2).not.toContain(x);
   });
   it("the generated front page (siteInputFiles) keeps them as files (reachable by address) but lists none", async () => {

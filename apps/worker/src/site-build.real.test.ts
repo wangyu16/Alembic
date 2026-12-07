@@ -80,7 +80,7 @@ describe("the course's own site settings (SITE-TYPE-CONTRACT §5, §8)", () => {
 
 
 describe("the course-website add-on's front page (course-website-addon §3)", () => {
-  it("[K1.30] the front page shows the home page's content first, then this semester's pages, then the chapters", async () => {
+  it("[K1.30] the front page shows this semester's pages, then the chapters; a retired home page's text (course-map-v3 §5) never shows, even if one is in the public files", async () => {
     const site = await inProcessBuilder();
     const doc = (t: string, body = "") => enc(`{{nyml\nkind: document\nformat: 1\ntitle: ${t}\n}}\n\n# ${t}\n\n${body}`);
     const manifest = { title: "Chem", chapters: [{ slug: "gases", title: "Gases" }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" };
@@ -93,8 +93,8 @@ describe("the course-website add-on's front page (course-website-addon §3)", ()
     expect(built.ok).toBe(true);
     const index = new TextDecoder().decode(built.files.get("index.md.html")!);
     const at = (s: string) => index.indexOf(s);
-    expect(at("Welcome to Chem")).toBeGreaterThan(0);
-    expect(at("This semester")).toBeGreaterThan(at("Welcome to Chem"));
+    expect(at("Welcome to Chem")).toBe(-1);
+    expect(at("This semester")).toBeGreaterThan(0);
     expect(at("Gases")).toBeGreaterThan(at("This semester"));
   }, 60_000);
 });
@@ -120,14 +120,15 @@ describe("the generated front page never carries markup from names (round 1 audi
   }, 60_000);
 });
 
-describe("the home page on the front page is cleaned like any page (round 2 H-A)", () => {
-  it("[K1.30] raw HTML hidden in the home page (an indented line, an empty heading before a fence) never becomes markup on the front page", async () => {
+describe("a retired home page never reaches the front page (round 2 H-A; course-map-v3 §5)", () => {
+  it("[K1.30] raw HTML hidden in a home page (an indented line, an empty heading before a fence) never becomes markup on the front page: the home page isn't read at all", async () => {
     for (const body of ["# Home\n    <img src=x onerror=alert(1)>\n", "#\n```\n<img src=x onerror=alert(1)>\n```\n", "    <img src=x onerror=alert(1)>\n"]) {
       const files = new Map<string, Uint8Array>([["alembic.json", enc(JSON.stringify({ title: "R&D 101_intro", chapters: [] }))], ["home.md", enc(`{{nyml\nkind: document\nformat: 1\ntitle: H\n}}\n${body}`)]]);
       const input = siteInputFiles(files);
       const index = new TextDecoder().decode(input.files.get("index.md")!);
       const { md } = await import("orz-markdown");
       expect(md.render(index), JSON.stringify(body)).not.toMatch(/<img[^>]*onerror/);
+      expect(index).not.toContain("onerror");
       expect(index).toContain("title: R&D 101_intro"); // the browser tab shows the title as written (round 2 L1)
     }
   }, 60_000);

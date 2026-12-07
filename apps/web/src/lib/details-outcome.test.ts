@@ -38,7 +38,9 @@ describe("the editor's wiring (CD.7)", () => {
     // No second write path: the only write is the queued course operation.
     expect(save).not.toMatch(/commit|writeFile|enqueueSync|directDb/);
     const page = settingsPage();
-    expect(page).toMatch(/const detailRows = mayLead \? detailFields\(def, details\) : \[\];/);
+    // Settings → Details & licence (step 2b): everyone sees the details; only the owner or deputy gets the form.
+    expect(page).toMatch(/const detailRows = detailFields\(def, details\);/);
+    expect(page).toMatch(/mayLead \? <CourseDetailsForm fields=\{detailRows\}/);
     expect(page).toMatch(/hint=\{DETAILS_SAVE_HINT\}/);
     const form = course("course-details-form.tsx");
     expect(form).toMatch(/name=\{`was:\$\{f\.id\}`\}/);

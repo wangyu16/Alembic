@@ -209,6 +209,16 @@ Each step is tested, shown on testing, and goes to production only with the owne
   for the teacher's choice before anything is published (§6.1). Nothing becomes public without that confirmation.
 - **Course map chapter list:** unchanged until the teacher confirms "Bring … up to date" (§4.2).
 - **Home page (`home.md`):** retired in step 2 with Look → Front page: no longer listed or published; kept in the course.
+  *As built (step 2b, 2026-12-06):* a `home.md` already public leaves the public copy at the next Publish (V4's mirror),
+  and its text is no longer shown on the generated front page (only this term's pages and the chapters are); switching
+  semester pages on no longer starts one. Settings → Website says the old home page is kept and links to it, so a
+  teacher can copy anything from it into the course's pages.
+- **Moves into and out of Private (V6), as built in step 2b:** pictures that move with a page into Private go to the
+  course type's place for a private page's figures (`assets.private`, Coursewerk's `private/instructor/figures/<doc>/`),
+  not Private → Files: Files are downloads only (the editor never shows them), and a move never changes a file's kind.
+  Out of Private (owner or deputy), Alembic offers back where the page came from (when its move is recorded) and This
+  semester (while semester pages are on); there is no other public place for a page of one's own yet. A page moved out
+  arrives as a draft (a private page has no status), so it is published only once someone marks it completed.
 - **Existing term pages (step 4):** shown as the teacher's own pages (`kind: page`) in their current order; those
   completed or already published start **on** (no change on the website), drafts start **off** (listed as "becoming
   public" only when the teacher switches them on). Common items start off. An existing Syllabus page can be adopted as the

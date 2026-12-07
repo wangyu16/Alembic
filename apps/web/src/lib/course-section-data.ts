@@ -6,7 +6,7 @@ import "server-only";
  * read per page, as the overview did before.
  */
 import { redirect } from "next/navigation";
-import { addonOn, addonsOn, COURSE_WEBSITE, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, siteTypeOf, WorkingManifestV3Schema, type AddonEntry, type FrontPageOption, type Role, type SiteType, type StatusMap } from "@alembic/package-contract";
+import { addonOn, addonRetired, addonsOn, COURSE_WEBSITE, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, siteTypeOf, WorkingManifestV3Schema, type AddonEntry, type FrontPageOption, type Role, type SiteType, type StatusMap } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { clientForCourse } from "@/lib/github";
@@ -80,7 +80,8 @@ export async function courseContext(packageId: string, here: string): Promise<Co
   const head = repo ? await freshHead(packageId, repo) : (await client.client.getBranchHead(coords)).commitSha;
   const tree = (await client.client.listTreeEntries(coords, head)).entries.filter((e) => e.type === "blob");
   const paths = tree.map((e) => e.path);
-  const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p));
+  // An add-on's retired file (the course website's old home page, course-map-v3 §5) is never listed.
+  const docs = paths.filter((p) => kindOfPath(p) && !p.startsWith(".") && !isServerOnlyPath(p) && !addonRetired(p));
   let chapters: CourseContext["chapters"] = [];
   let status: StatusMap | undefined;
   let editReturnsToDraft = false;

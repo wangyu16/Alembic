@@ -47,6 +47,12 @@ export interface RepoCoords {
   repo: string;
 }
 
+/** The files one commit changed (`getCommitFiles`); `truncated`: GitHub's list may be cut short (300 files). */
+export interface CommitFiles {
+  files: Array<{ path: string; status: "added" | "modified" | "removed" }>;
+  truncated: boolean;
+}
+
 /**
  * Read a file from a PUBLIC repo with NO authentication, via raw.githubusercontent.
  * Used for cross-owner adaptation (M31): an educator adapts a stranger's
@@ -771,6 +777,35 @@ export class GitHubClient {
       } else files.push({ path: f.filename, status: "modified" });
     }
     return { files, truncated: (data.files?.length ?? 0) >= 300 };
+  }
+
+  /**
+   * A branch's latest commits, newest first, each with the files it changed (a course-wide History, course-map-v3 §2):
+   * one `listCommits` page, then `getCommitFiles` per commit, at most `concurrency` at once. A commit's files never
+   * change, so `cache` (keyed by sha) skips the ones already read; a rate limit or any other error rejects the whole
+   * call (the caller shows its busy page), and nothing half-read is cached.
+   */
+  async listCommitsWithFiles(
+    coords: RepoCoords,
+    opts: {
+      sha?: string;
+      perPage?: number;
+      page?: number;
+      concurrency?: number;
+      cache?: {
+        get(sha: string): CommitFiles | undefined;
+        set(sha: string, files: CommitFiles): void;
+      };
+    } = {},
+  ): Promise<Array<{ sha: string; message: string; date: string; login: string | null } & CommitFiles>> {
+    const commits = await this.listCommits(coords, { sha: opts.sha, perPage: opts.perPage ?? 30, page: opts.page });
+    const read = await mapWithConcurrency(commits, Math.max(1, Math.min(opts.concurrency ?? 6, 10)), async (c) => {
+      const known = opts.cache?.get(c.sha);
+      return known ?? (await this.getCommitFiles(coords, c.sha));
+    });
+    // Cached only once every read succeeded (a rejected call caches nothing).
+    commits.forEach((c, i) => opts.cache?.set(c.sha, read[i]!));
+    return commits.map((c, i) => ({ ...c, files: read[i]!.files, truncated: read[i]!.truncated }));
   }
 
   /** Resolve a ref (e.g. "heads/gh-pages") to a commit sha, or null if absent. */

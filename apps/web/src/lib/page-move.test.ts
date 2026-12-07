@@ -1,0 +1,108 @@
+/**
+ * Moving a page into or out of Private (course-map-v3 V6, step 2b): adversarial where the boundary is involved. A
+ * must-have can't move into Private; moving out needs the owner or deputy; pictures go only when that page alone uses
+ * them; links follow the move. CM2b.4–CM2b.8.
+ */
+import { describe, expect, it } from "vitest";
+import { siteType, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
+import { relativeLinks } from "@alembic/package-ops";
+import { cameOutOfPrivate, filesTo, freePath, intoPrivateRefusal, linkedFiles, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, relativeHref, rewriteLinksForMove } from "./page-move";
+
+const def = siteType(DEFAULT_SITE_TYPE).definition;
+
+describe("[CM2b.4] what may move", () => {
+  it("the course type's own pages (course-wide and every chapter part) never move into Private, with a plain reason", () => {
+    for (const p of ["concepts/course.md", "README.md", "study-guide/gases.md", "slides/gases.slides.md", "concepts/gases.md", "practice/gases.md"]) {
+      const why = intoPrivateRefusal(def, p);
+      expect(why, p).toMatch(/every course of this type has/);
+      expect(why).not.toMatch(/repository|path|manifest/i);
+    }
+    expect(intoPrivateRefusal(def, "current/fall-2026/syllabus.md")).toBeNull();
+    expect(intoPrivateRefusal(def, "study-guide/chapters/gases/extra-reading.md")).toBeNull();
+    expect(intoPrivateRefusal(def, "private/instructor/key.md")).toMatch(/already in Private/);
+    expect(intoPrivateRefusal(def, "assets/a.png")).toMatch(/Only pages/);
+  });
+  it("moving out of Private: the owner or deputy only, and only from Private", () => {
+    expect(outOfPrivateRefusal("private/instructor/key.md", false)).toMatch(/owner or deputy/);
+    expect(outOfPrivateRefusal("private/instructor/key.md", true)).toBeNull();
+    expect(outOfPrivateRefusal("current/fall-2026/x.md", true)).toMatch(/isn't in Private/);
+  });
+});
+
+describe("[CM2b.5] where it goes", () => {
+  it("into Private: the type's place for private pages, its own name, made free", () => {
+    expect(privatePlaceFor("private/instructor", "current/fall-2026/notes.md", new Set())).toBe("private/instructor/notes.md");
+    expect(privatePlaceFor("private/instructor", "current/fall-2026/deck.slides.md", new Set(["private/instructor/deck.slides.md"]))).toBe("private/instructor/deck-2.slides.md");
+    expect(freePath("a/", "x.png", new Set(["a/x.png", "a/x-2.png"]))).toBe("a/x-3.png");
+  });
+  it("out of Private: back where it was (known, free, writable, same kind), else This semester when it is on; never a private place", () => {
+    const base = { path: "private/instructor/notes.md", taken: new Set<string>(), mayWrite: () => true };
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => [x.id, x.path]))
+      .toEqual([["origin", "current/fall-2026/notes.md"]]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2025/notes.md", term: { slug: "fall-2026", title: "Fall 2026" } }).map((x) => x.id)).toEqual(["origin", "term"]);
+    expect(outOfPrivatePlaces({ ...base, origin: null, term: null })).toEqual([]);
+    expect(outOfPrivatePlaces({ ...base, origin: "private/exams/x.md", term: null })).toEqual([]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", taken: new Set(["current/fall-2026/notes.md"]), term: null })).toEqual([]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.slides.md", term: null })).toEqual([]);
+    expect(outOfPrivatePlaces({ ...base, origin: "current/fall-2026/notes.md", term: null, mayWrite: () => false })).toEqual([]);
+  });
+});
+
+describe("[CM2b.6] pictures go only when that page alone uses them", () => {
+  const files = new Set(["assets/notes/a.png", "assets/notes/b.png", "assets/shared/c.png", "study-guide/gases.md", "private/instructor/figures/x/p.png"]);
+  const text = "![a](../../assets/notes/a.png)\n![b](<../../assets/notes/b.png>)\n<img src=\"../../assets/shared/c.png\">\n[g](../../study-guide/gases.md)\n![p](../../private/instructor/figures/x/p.png)\n";
+  const pub = (p: string) => p.startsWith("assets/");
+  it("only files (never pages), only in the place asked, by path", () => {
+    expect(linkedFiles("current/fall-2026/notes.md", text, files, pub)).toEqual(["assets/notes/a.png", "assets/notes/b.png", "assets/shared/c.png"]);
+  });
+  it("a file another page links to stays; any page that couldn't be read keeps every file where it is", () => {
+    const cands = ["assets/notes/a.png", "assets/notes/b.png", "assets/shared/c.png"];
+    expect(onlyUsedHere(cands, new Map([["study-guide/gases.md", new Set(["assets/shared/c.png"])], ["README.md", new Set()]]))).toEqual({ only: ["assets/notes/a.png", "assets/notes/b.png"], shared: ["assets/shared/c.png"] });
+    expect(onlyUsedHere(cands, new Map([["study-guide/gases.md", null]]))).toEqual({ only: [], shared: cands });
+    expect(onlyUsedHere(cands, new Map())).toEqual({ only: cands, shared: [] });
+  });
+  it("their new places, free and distinct", () => {
+    expect([...filesTo("private/instructor/figures/notes", ["assets/x/a.png", "assets/y/a.png"], new Set()).values()]).toEqual(["private/instructor/figures/notes/a.png", "private/instructor/figures/notes/a-2.png"]);
+  });
+});
+
+describe("[CM2b.7] links follow the move", () => {
+  it("relative addresses are rewritten for the new place; moved pictures point to theirs; the rest is untouched", () => {
+    const from = "current/fall-2026/notes.md";
+    const to = "private/instructor/notes.md";
+    const text = [
+      "# Notes", "", "![a](../../assets/notes/a.png =300x \"A\")", "![c](<../../assets/shared/my c.png>)", "<img src='../../assets/shared/c%20d.png'>",
+      "[guide](../../study-guide/gases.md#gases)", "[root](/study-guide/gases.md)", "[web](https://example.org/x.png)", "[here](#top)", "",
+      "[ref]: ../../assets/notes/a.png", "",
+    ].join("\n");
+    const moved = new Map([["assets/notes/a.png", "private/instructor/figures/notes/a.png"]]);
+    const out = rewriteLinksForMove(text, from, to, moved);
+    expect(out).toContain("![a](figures/notes/a.png =300x \"A\")");
+    expect(out).toContain("![c](<../../assets/shared/my c.png>)");
+    expect(out).toContain("<img src='../../assets/shared/c%20d.png'>");
+    expect(out).toContain("[guide](../../study-guide/gases.md#gases)");
+    expect(out).toContain("[root](/study-guide/gases.md)");
+    expect(out).toContain("[web](https://example.org/x.png)");
+    expect(out).toContain("[here](#top)");
+    expect(out).toContain("[ref]: figures/notes/a.png");
+    // Every address resolves from the new place to the same file (or the moved file's new place).
+    const before = relativeLinks(from, text).map((t) => moved.get(t) ?? t).sort();
+    expect(relativeLinks(to, out).sort()).toEqual(before);
+  });
+  it("a page moving to a place of another depth keeps every link working", () => {
+    const text = "![a](../assets/x/a.png)\n[b](other.md)\n";
+    const out = rewriteLinksForMove(text, "study-guide/chapters/x.md".replace("/chapters", ""), "private/instructor/sub/x.md", new Map());
+    expect(relativeLinks("private/instructor/sub/x.md", out).sort()).toEqual(relativeLinks("study-guide/x.md", text).sort());
+    expect(relativeHref("", "a/b.png")).toBe("a/b.png");
+    expect(relativeHref("a/b", "a/c/d.png")).toBe("../c/d.png");
+  });
+});
+
+describe("[CM2b.8] came out of Private (the Publish dialog's mark)", () => {
+  it("a move out of Private marks the new place; a move on keeps the mark; back into Private drops it; a move between public places doesn't mark", () => {
+    expect([...cameOutOfPrivate([{ from: "private/instructor/a.md", to: "current/fall-2026/a.md" }])]).toEqual(["current/fall-2026/a.md"]);
+    expect([...cameOutOfPrivate([{ from: "private/instructor/a.md", to: "current/fall-2026/a.md" }, { from: "current/fall-2026/a.md", to: "current/fall-2026/b.md" }])]).toEqual(["current/fall-2026/b.md"]);
+    expect([...cameOutOfPrivate([{ from: "private/instructor/a.md", to: "current/fall-2026/a.md" }, { from: "current/fall-2026/a.md", to: "private/instructor/a.md" }])]).toEqual([]);
+    expect([...cameOutOfPrivate([{ from: "current/x/a.md", to: "current/y/a.md" }, { from: "private/instructor/figures/a/p.png", to: "private/instructor/figures/b/p.png" }])]).toEqual([]);
+  });
+});

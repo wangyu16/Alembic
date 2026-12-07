@@ -132,16 +132,16 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
   // The course's own index, from its chapters in order (RC.16), unless the course has its own site settings or index.
   const ownIndex = ownConfig !== null || out.has("index.md") || out.has("index.html");
   if (!ownIndex && manifest) {
-    const home = files.get("home.md");
-    const full = cleanIndex(courseIndexText(manifest, [...out.keys()], home ? new TextDecoder().decode(home) : null));
-    const plain = cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()], null));
+    // The course website's old home page is retired (course-map-v3 §5): never read into the front page.
+    const full = cleanIndex(courseIndexText(manifest, [...out.keys()]));
+    const plain = cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()]));
     out.set("index.md", new TextEncoder().encode(full ?? plain ?? `# ${title ?? "Course"}\n`));
     // The bare address opens the course's front page; the stub carries the course's own title (escaped).
     const t = (title ?? "Course").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     out.set("index.html", new TextEncoder().encode(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=index.md.html"><title>${t}</title><a href="index.md.html">Open ${t}</a>\n`));
   }
-  // A plain front page to fall back on if the home page's content can't be built (round 1 audit L1).
-  const indexFallback = !ownIndex && manifest ? (cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()], null)) ?? undefined) : undefined;
+  // A plain front page to fall back on if this term's lines can't be built (round 1 audit L1).
+  const indexFallback = !ownIndex && manifest ? (cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()])) ?? undefined) : undefined;
   const nav = manifest ? courseNav(manifest, [...out.keys()]) : null;
   return { files: out, ownConfig, title, ownIndex, ...(indexFallback ? { indexFallback } : {}), ...(nav ? { nav } : {}), ...(settingsIgnored ? { settingsIgnored: true as const } : {}) };
 }
@@ -149,10 +149,11 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
 /**
  * The course website's front page (SITE-TYPE-CONTRACT §5 `website`), from the site type's own definition: its
  * `front` entries in order (the title, a detail, the units, links to site documents), each unit with the documents
- * `unitLinks` names (only those published), with the definition's labels and names. The course-website add-on's home
- * page and this term's pages come before the units. Alembic names no document itself (FD-10).
+ * `unitLinks` names (only those published), with the definition's labels and names. The course-website add-on's lines
+ * (this term's pages) come before the units; its retired home page is never read (course-map-v3 §5). Alembic names no
+ * document itself (FD-10).
  */
-export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown; type?: unknown }, paths: readonly string[], home: string | null = null, def: SiteType = definitionOf(m)): string {
+export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): string {
   const has = new Set(paths);
   // Every value written into the generated page is text, never markup (round 1 audit H1: the page is made after
   // Publish's raw-HTML cleaning, so titles and file names must be escaped here).
@@ -180,8 +181,8 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       // A detail's paragraphs (a blank line between them, as typed in Course details) stay paragraphs; each is text.
       if (typeof v === "string" && v.trim()) for (const para of v.split(/\n[ \t]*\n/)) if (para.trim()) lines.push(asText(clean(para)), "");
     } else if (e.show === "units") {
-      // The add-ons' lines (the registry: the course website's home page content, then this term's pages).
-      for (const a of ADDONS) lines.push(...a.front({ m: m as AddonManifest, paths, home, clean, target }));
+      // The add-ons' lines (the registry: the course website's term pages).
+      for (const a of ADDONS) lines.push(...a.front({ m: m as AddonManifest, paths, clean, target }));
       // The site's units (`chapters` in settings written before 2026-11-02, SITE-TYPE-CONTRACT §14).
       const list = Array.isArray(m.units) ? m.units : m.chapters;
       const chapters = Array.isArray(list) ? (list as Array<{ slug?: unknown; title?: unknown }>) : [];
@@ -199,7 +200,6 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
       if (d && d.scope === "site" && d.website !== false && has.has(d.path)) lines.push(`[${clean(d.label)}](${target(d.path)})  `);
     }
   }
-  // The home page is shown above; its own page is not linked again.
   // The last line of every Alembic website (owner 2026-11-28), as orz-site ends its own generated index.
   lines.push("", "---", "", `[${ALEMBIC_CREDIT.text}](${ALEMBIC_CREDIT.href})`);
   return lines.join("\n") + "\n";

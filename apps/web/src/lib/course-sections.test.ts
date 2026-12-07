@@ -45,3 +45,28 @@ describe("[CM2] section pages", () => {
     expect(legacyOverviewTarget("#something-else")).toBeNull();
   });
 });
+
+describe("[CM2b.1] Settings' tabs", () => {
+  it("the old anchors land on the right tab; ?tab= is read safely; the address names the tab", async () => {
+    const { settingsTabForHash, settingsTabOf, settingsHref, SETTINGS_TABS } = await import("./course-sections");
+    expect(SETTINGS_TABS.map((t) => t.label)).toEqual(["Details & licence", "Look", "Website", "Editing", "On your computer"]);
+    expect(settingsTabForHash("#course-details")).toBe("details");
+    expect(settingsTabForHash("#front-page")).toBe("look");
+    expect(settingsTabForHash("#page-themes")).toBe("look");
+    expect(settingsTabForHash("#on-my-computer")).toBe("computer");
+    expect(settingsTabForHash("#panel=needs-you")).toBeNull();
+    expect(settingsTabForHash("#%E0%A4%A")).toBeNull();
+    expect(settingsTabOf("look")).toBe("look");
+    expect(settingsTabOf("../x")).toBe("details");
+    expect(settingsTabOf(undefined)).toBe("details");
+    expect(settingsHref("c1", null, "front-page")).toBe("/workspace/c1/s/settings?tab=look#front-page");
+    expect(settingsHref("c1", "website")).toBe("/workspace/c1/s/settings?tab=website");
+    expect(settingsHref("c1", null, "course-details")).toBe("/workspace/c1/s/settings#course-details");
+    // Every old overview anchor that lands on Settings names a part one of its tabs holds.
+    for (const h of ["course-details", "front-page", "page-themes", "on-my-computer"]) {
+      const to = legacyOverviewTarget(`#${h}`);
+      expect(to?.section).toBe("settings");
+      expect(settingsTabForHash(to!.hash!), h).not.toBeNull();
+    }
+  });
+});

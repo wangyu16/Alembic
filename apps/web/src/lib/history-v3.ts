@@ -20,7 +20,7 @@ export async function ourCommits(packageId: string): Promise<Set<string>> {
 }
 
 /** Members' names by id (for "who"). */
-async function memberNames(packageId: string): Promise<Map<string, string>> {
+export async function memberNames(packageId: string): Promise<Map<string, string>> {
   const sql = directDb();
   if (!sql) return new Map();
   const { rows } = await sql.query<{ id: string; name: string | null }>(
