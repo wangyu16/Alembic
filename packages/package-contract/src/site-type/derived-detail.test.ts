@@ -72,9 +72,12 @@ describe("[DD.3] the definition's fields (draft 21)", () => {
   };
   const docs = (d: Record<string, unknown>) => d.documents as Array<Record<string, unknown>>;
   const details = (d: Record<string, unknown>) => d.details as Array<Record<string, unknown>>;
-  it("the vendored definition (fields absent) still parses: nothing is derived or generated", () => {
+  it("the vendored definition (dev.11) declares the description from the course map's Summary; without the fields nothing is derived", () => {
     expect(parseSiteType(vendored).ok).toBe(true);
-    expect(derivedDetails(vendored)).toEqual([]);
+    expect(derivedDetails(vendored)).toEqual([expect.objectContaining({ heading: "Summary", docLabel: "Course map" })]);
+    const bare = withFields((d) => { for (const x of details(d)) delete x.from; for (const x of docs(d)) delete x.generated; });
+    expect(bare.ok).toBe(true);
+    expect(bare.ok && derivedDetails(bare.def)).toEqual([]);
   });
   it("accepted: the description from the course map's Summary; the chapter list generated in it", () => {
     const r = withFields((d) => {

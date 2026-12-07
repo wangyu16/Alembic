@@ -52,7 +52,22 @@ const outside = (t: string) => { const l = t.split("\n"); return [...l.slice(0, 
  * §4.2 the generated block in the chapter operations
  * -------------------------------------------------------------------------- */
 
-describe("[OF.1] fields absent (the vendored definition): today's behaviour", () => {
+/** A definition without the draft-21 fields (dev.10 and earlier): today's behaviour. */
+function withoutFields() {
+  let g: unknown, f: unknown;
+  beforeAll(() => {
+    g = courseMap().generated; f = description().from;
+    delete courseMap().generated;
+    delete description().from;
+  });
+  afterAll(() => {
+    if (g) courseMap().generated = g as never;
+    if (f) description().from = f as never;
+  });
+}
+
+describe("[OF.1] fields absent (a dev.10 definition): today's behaviour", () => {
+  withoutFields();
   it("a chapter operation never reads or writes the course map; the new operations don't parse", () => {
     const r = applyCourseOp(manifest(), paths(), { op: "renameChapter", slug: "atoms", title: "Atoms and ions" }, uid, { generatedDoc: { path: MAP, content: mapText(listed) } });
     expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json"]);

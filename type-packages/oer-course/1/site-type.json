@@ -1,7 +1,7 @@
 {
   "schema": "alembic.site-type/1",
   "type": "oer-course",
-  "version": "1.0.0-dev.10",
+  "version": "1.0.0-dev.11",
   "names": { "site": "course", "unit": "chapter", "units": "chapters" },
   "units": { "first": "Introduction" },
   "documents": [
@@ -22,7 +22,8 @@
       "starter": "starters/practice.md", "group": "material", "edits": "sections" },
     { "id": "course-map", "scope": "site", "label": "Course map",
       "path": "concepts/course.md", "format": "md", "group": "course", "edits": "keep-both",
-      "starter": "starters/course-map.md", "website": false, "look": "plain" },
+      "starter": "starters/course-map.md", "website": false, "look": "plain",
+      "generated": { "heading": "Chapter sequence", "line": "{n}. **{slug}** — {title}" } },
     { "id": "readme", "scope": "site", "label": "About this course",
       "path": "README.md", "format": "md", "group": "course", "who": "lead",
       "required": true, "starter": "starters/README.md", "edits": "blocks", "look": "front" }
@@ -55,7 +56,8 @@
   "records": { "private": "private/coursewerk", "public": "provenance/coursewerk" },
   "sources": { "registry": "private/coursewerk/sources.json" },
   "details": [
-    { "id": "description", "label": "Description", "type": "text", "max": 2000 },
+    { "id": "description", "label": "Description", "type": "text", "max": 2000,
+      "from": { "doc": "course-map", "heading": "Summary" } },
     { "id": "subtitle", "label": "Course number", "type": "line", "max": 120 },
     { "id": "audience", "label": "Who it's for", "type": "line", "max": 200 },
     { "id": "subject", "label": "Subject", "type": "line", "max": 100 },
