@@ -14,6 +14,7 @@ describe("Go to…'s places (course-map-v3 §2)", () => {
       ["Course", sectionHref(id, "course")],
       ["Chapters", sectionHref(id, "chapters")],
       ["This semester", sectionHref(id, "semester")],
+      ["Earlier semesters", `${sectionHref(id, "semester")}#terms`],
       ["Pictures & media", mediaHref(id)],
       ["Private", sectionHref(id, "private")],
       ["History & snapshots", sectionHref(id, "history")],

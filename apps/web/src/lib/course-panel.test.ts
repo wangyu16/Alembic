@@ -68,7 +68,7 @@ describe("[CM2] the panel's model", () => {
   it("[CM2.6] This semester only while the course website is on; Pictures & media's count; Private's three counts", () => {
     expect(panelModel(outline()).semester).toBeNull();
     const on = panelModel(outline({ semester: { title: "Fall 2026", items: [{ label: "Syllabus", path: "current/fall-2026/syllabus.md", state: "draft" }] } }));
-    expect(on.semester).toEqual({ title: "Fall 2026", rows: [{ label: "Syllabus", path: "current/fall-2026/syllabus.md", mark: "draft" }] });
+    expect(on.semester).toEqual({ title: "Fall 2026", rows: [{ label: "Syllabus", path: "current/fall-2026/syllabus.md", mark: "draft" }], earlier: [] });
     expect(on.media).toBe(7);
     expect(on.private).toEqual({ pages: 1, exams: 1, files: 4 });
     // An outline kept from before the counts: pages and exams from the private pages, files unknown (0).

@@ -10,15 +10,17 @@ const base = { schemaVersion: 3, packageId: "pkg-a", title: "Chem", license: "CC
 
 /**
  * The publish rule as it was written before the registry (addon-course-website.ts, 2026-11-15), for comparison; since
- * course-map-v3 step 2 the home page is retired (never published).
+ * course-map-v3 step 2 the home page is retired (never published); since step 4 (This semester as a catalogue) a page
+ * of a declared term, current or earlier, publishes while its item is on (an older term's item: on when completed).
  */
-function before(path: string, m: { addons?: readonly string[]; terms?: ReadonlyArray<{ slug: string }>; currentTerm?: string }): boolean {
+function before(path: string, m: { addons?: readonly string[]; terms?: ReadonlyArray<{ slug: string }>; currentTerm?: string; status?: Record<string, string> }): boolean {
   const on = m.addons?.includes(COURSE_WEBSITE) === true;
   if (path === HOME_PAGE) return false;
   const term = termOfPath(path);
   if (!term) return true;
   if (!on && !(m.terms ?? []).length) return true;
-  return on && term === m.currentTerm;
+  // An older term (no items): only the current term's completed pages (no change on the website, course-map-v3 §7).
+  return on && term === m.currentTerm && m.status?.[path] === "completed";
 }
 
 describe("the add-on registry (extension-seams-v3 §7)", () => {
@@ -38,10 +40,12 @@ describe("the add-on registry (extension-seams-v3 §7)", () => {
   });
 
   it("[ES-13b] the publish filter is exactly today's, for both manifest shapes", () => {
-    const paths = [HOME_PAGE, "current/fall-2026/syllabus.md", "current/spring-2027/a.md", "current/loose.md", "study-guide/gases.md", `${EXAMS_FOLDER}/x.md`];
-    const terms = [{ slug: "fall-2026", title: "Fall 2026" }];
+    const paths = [HOME_PAGE, "current/fall-2026/syllabus.md", "current/spring-2026/old.md", "current/spring-2027/a.md", "current/loose.md", "study-guide/gases.md", `${EXAMS_FOLDER}/x.md`];
+    const terms = [{ slug: "fall-2026", title: "Fall 2026" }, { slug: "spring-2026", title: "Spring 2026" }];
+    const status = { "current/fall-2026/syllabus.md": "completed" as const, "current/spring-2026/old.md": "completed" as const };
     const cases = [
-      {}, { terms }, { addons: [COURSE_WEBSITE], terms, currentTerm: "fall-2026" }, { addons: [COURSE_WEBSITE] }, { addons: ["other"], terms, currentTerm: "fall-2026" },
+      {}, { terms }, { addons: [COURSE_WEBSITE], terms, currentTerm: "fall-2026" }, { addons: [COURSE_WEBSITE], terms, currentTerm: "fall-2026", status },
+      { addons: [COURSE_WEBSITE], terms, currentTerm: "spring-2026", status }, { addons: [COURSE_WEBSITE] }, { addons: ["other"], terms, currentTerm: "fall-2026", status },
     ];
     for (const m of cases) for (const p of paths) {
       expect([p, m, addonsAllowPublish(p, m)]).toEqual([p, m, before(p, m)]);
@@ -65,7 +69,7 @@ describe("the add-on registry (extension-seams-v3 §7)", () => {
   });
 
   it("[ES-13f] an add-on is on only at the major Alembic carries: an unknown major is off, never read as another version (audit L2)", () => {
-    const at = (major: number) => ({ addons: [{ id: COURSE_WEBSITE, major }], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" });
+    const at = (major: number) => ({ addons: [{ id: COURSE_WEBSITE, major }], terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus" as const, title: "Syllabus", on: true }] }], currentTerm: "fall-2026" });
     expect(addonOn(at(1), COURSE_WEBSITE)).toBe(true);
     expect(addonOn({ addons: [COURSE_WEBSITE] }, COURSE_WEBSITE)).toBe(true); // the old shape is major 1
     expect(addonOn(at(2), COURSE_WEBSITE)).toBe(false);

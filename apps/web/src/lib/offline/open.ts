@@ -44,7 +44,7 @@ export function keptOutline(s: CourseSnapshot): StudioOutline | null {
     ...o,
     units: o.units.map((u) => ({ ...u, items: u.items.filter(has) })).filter((u) => u.items.length),
     course: o.course.filter(has),
-    semester: o.semester ? { ...o.semester, items: o.semester.items.filter(has) } : null,
+    semester: o.semester ? { ...o.semester, items: o.semester.items.filter(has), ...(o.semester.earlier ? { earlier: o.semester.earlier.map((t) => ({ ...t, items: t.items.filter(has) })) } : {}) } : null,
     private: o.private.filter(has),
   };
 }

@@ -1,7 +1,8 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canWritePath, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type StatusMap } from "@alembic/package-contract";
+import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPlace, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
+import { semesterHref } from "@/lib/semester-view";
 import { pageName } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -69,9 +70,17 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   let editReturnsToDraft = false;
   let typeKey: string | undefined;
   let courseThemes: Record<string, unknown> | undefined;
+  // A term item's page (course-map-v3 §5): no draft/completed; it is on (public at the next Publish) or off.
+  let termItem: { term: string; title: string; on: boolean; current: boolean } | null = null;
   try {
-    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean; themes?: Record<string, unknown> }; type?: unknown };
+    const m = JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "{}") as { status?: StatusMap; options?: { editReturnsToDraft?: boolean; themes?: Record<string, unknown> }; type?: unknown; terms?: TermEntry[]; currentTerm?: string; addons?: AddonEntry[] };
     courseThemes = m.options?.themes;
+    const at = termPlace(path);
+    if (at?.id && at.how === "page" && addonOn(m, COURSE_WEBSITE)) {
+      const t = termsWithItems(m, tree.entries.filter((e) => e.type === "blob").map((e) => e.path)).find((x) => x.slug === at.term);
+      const item = t?.items.find((i) => i.id === at.id);
+      if (t && item) termItem = { term: t.slug, title: t.title, on: item.on, current: t.slug === m.currentTerm };
+    }
     statusMap = m.status;
     typeKey = siteTypeKeyOf(m); // the course's own type, for its related pages
     editReturnsToDraft = m.options?.editReturnsToDraft === true;
@@ -118,7 +127,12 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
             {/* The page's own controls: in the studio they sit in its bar, after where the page is. */}
             {/* The page by its name, as History and the bar say it ("Gases · Study guide"), never its file (G9 blind run). */}
             <h1 className="sr-only">{unitPartForPath(path) ? pageName(path, await chapterTitles(packageId)) : docTitle(text) ?? pageName(path)}</h1>
-            {isPage(path) ? (
+            {termItem ? (
+              <a className={`badge shrink-0 ${termItem.on ? "badge-ok" : ""}`} href={semesterHref(packageId, termItem.current ? null : termItem.term, undefined, "catalogue")} data-testid="term-item-status"
+                title="A semester item has no draft or completed: it is on or off. Switch it on This semester.">
+                {termItem.current ? "This semester" : termItem.title} · {termItem.on ? "On: public at your next Publish" : "Off: not published"}
+              </a>
+            ) : isPage(path) ? (
               <StatusControl packageId={packageId} path={path} status={pageStatus} published={!!pubRow}
                 canEdit={canWritePath(role as Role, path)} lead={can(role as Role, "edit.course-files")} editReturnsToDraft={editReturnsToDraft}
                 planning={(() => { const d = typeKey ? SITE_TYPES.get(typeKey)?.definition : undefined; return d ? !isOnWebsite(path, d) : false; })()} />

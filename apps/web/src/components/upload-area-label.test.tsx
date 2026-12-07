@@ -35,11 +35,13 @@ describe("each named upload area carries its label", () => {
     expect(read(`${STUDIO}/assets/page.tsx`)).toMatch(/<UploadAreaLabel variant="public"/);
   });
 
-  it("This semester → Past exams (public): named so, and Public on the area", () => {
+  it("This semester → Past exams (public): named so, and Public on every term item's upload area (course-map-v3 §5)", () => {
     const src = read(`${STUDIO}/s/semester/page.tsx`);
     expect(src).toContain("Past exams (public)");
-    const fold = src.slice(src.indexOf('testId="past-exams-section"'));
-    expect(fold.slice(0, 400)).toMatch(/<UploadAreaLabel variant="public"/);
+    expect(src).toContain('r.kind === "past-exams" ? " (public)"');
+    expect(src).toMatch(/<TermFileUpload /);
+    const upload = read(`${STUDIO}/s/semester/term-file-upload.tsx`);
+    expect(upload).toMatch(/<UploadAreaLabel variant="public"/);
   });
 
   it("Private → Files (the drop area) and Private → Exams: Private: never published.", () => {

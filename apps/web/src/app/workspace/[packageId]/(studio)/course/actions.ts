@@ -338,26 +338,6 @@ export async function renameCourseAction(packageId: string, form: FormData): Pro
   backToSettings(packageId, undefined, "course-title");
 }
 
-/** Add a term, optionally from the current term's pages (owner or deputy; course-website-addon §2). */
-export async function addTermAction(packageId: string, copyFrom: string | null, form: FormData): Promise<void> {
-  const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) backToSemester(packageId, "Only the owner or deputy adds terms.");
-  const title = String(form.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
-  if (!title) backToSemester(packageId, "Give the term a name, for example “Spring 2027”.");
-  const copy = form.get("copy") === "on" && copyFrom ? copyFrom : undefined;
-  if (!(await queueCourseOp(packageId, user.id, { op: "addTerm", title, makeCurrent: form.get("current") === "on", ...(copy ? { copyFrom: copy } : {}) }, "term"))) backToSemester(packageId, "That can't be changed right now; try again.");
-  backToSemester(packageId, `Adding “${title}”${copy ? " with copies of this term's pages (as drafts)" : ""}.`);
-}
-
-export async function setCurrentTermAction(packageId: string, form: FormData): Promise<void> {
-  const { user, role } = await member(packageId);
-  if (!can(role, "edit.course-files")) backToSemester(packageId, "Only the owner or deputy changes the current term.");
-  const slug = String(form.get("term") ?? "");
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) backToSemester(packageId, "Choose a term.");
-  if (!(await queueCourseOp(packageId, user.id, { op: "setCurrentTerm", slug }, "term"))) backToSemester(packageId, "That can't be changed right now; try again.");
-  backToSemester(packageId, "Changed the current term; the website shows it after the next Publish.");
-}
-
 /**
  * Start a page in this term's folder, its Past exams (public, for students to review), or the private Exams folder
  * (owner 2026-12-05: exams and answer keys are private, listed under Private): a recommended one (syllabus …) or any

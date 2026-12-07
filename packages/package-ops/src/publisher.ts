@@ -12,6 +12,7 @@ import {
   isCoursePagePath,
   coursePageTitleOf,
   addonsAllowPublish,
+  forPublish,
   assertPublishWritable,
   fileKind,
   inPrivateSpace,
@@ -211,7 +212,9 @@ export interface PlannedFile extends FileFate {
  * leave. (The job also keeps a deleted figure while a kept draft's published version still shows it; that needs the
  * published texts, so it is the job's alone.)
  */
-export function publishPlan(i: PlanInput): PlannedFile[] {
+export function publishPlan(i0: PlanInput): PlannedFile[] {
+  // This semester (course-map-v3 §5): every term's items written out, term pages' statuses as their items say (as the job).
+  const i = { ...i0, manifest: forPublish(i0.manifest, i0.working.keys(), new Set(i0.published.keys())) };
   const def = definitionOf(i.manifest);
   const chapters = new Set(i.manifest.units.map((c) => c.slug));
   const everPublished = new Set([...i.published.values()].filter((f) => f.unit.startsWith("chapter:")).map((f) => f.unit.slice(8)));
@@ -367,7 +370,8 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   for (const [p, f] of files) if (isCoursePagePath(p)) publishedPages.set(p, coursePageTitleOf(f.text ?? i.publishedTexts?.get(p)));
   // The details as published (a derived detail from its page's published version, course-map-v3 §4.1).
   const { details, derived } = publicDetailsOf(i.manifest, def, files, i.status, new Set(kept), i.publicDetails);
-  const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages, details);
+  // The public manifest names only what the public copy holds (term items: on and published, course-map-v3 §5, V2).
+  const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages, details, new Set(files.keys()));
   files.set("alembic.json", { text: JSON.stringify(pub, null, 2) + "\n", origin: "generated", unit: "course" });
   for (const [path, f] of i.generated ?? []) files.set(path, { ...f, origin: "generated", unit: "course" });
   for (const [path, f] of files) assertPublishWritable(path, f.origin);

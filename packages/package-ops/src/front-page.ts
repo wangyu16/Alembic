@@ -12,7 +12,7 @@
  *
  * Pure and client-safe: type imports only (the Front page panel runs it in the browser).
  */
-import { websiteTheme, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { websiteEarlierTerms, websiteTermItems, websiteTheme, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 
 /** orz-site 0.4's templates, as Course options offers them (the concept's words, owner 2026-11-28). */
 export const FRONT_TEMPLATES = [
@@ -323,17 +323,15 @@ export interface FrontPageSiteConfig {
   theme?: string;
 }
 
-/** The pages of the add-on's current term (`current/<term>/…`), in order, and its title. */
-function termPages(facts: FrontPageFacts): { title?: string; pages: string[] } {
+/** The add-on's current term on the website: its title and its items that are on, in their order (course-map-v3 §5). */
+function termPages(facts: FrontPageFacts): { title?: string; items: Array<{ title: string; path: string }> } {
   const term = typeof facts.manifest.currentTerm === "string" ? facts.manifest.currentTerm : null;
-  if (!term) return { pages: [] };
+  if (!term) return { items: [] };
   const terms = Array.isArray(facts.manifest.terms) ? (facts.manifest.terms as Array<{ slug?: unknown; title?: unknown }>) : [];
   const t = terms.find((x) => x.slug === term)?.title;
-  const pages = facts.paths.filter((p) => p.startsWith(`current/${term}/`) && /\.md$/i.test(p)).sort();
-  return { ...(typeof t === "string" ? { title: t } : {}), pages };
+  return { ...(typeof t === "string" ? { title: t } : {}), items: websiteTermItems(facts.manifest, facts.paths) };
 }
 
-const pageLabel = (p: string) => (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 /**
  * The front page's config from the person's choice and the course's facts (the website build and the preview).
@@ -392,11 +390,13 @@ export function frontPageSiteConfig(def: SiteType | undefined, stored: FrontPage
     data.instructor = { name, ...(t ? { title: t } : {}), ...(a ? { affiliation: a } : {}), ...(bio ? { bio } : {}) };
   }
 
-  // This semester: the current term's pages (only what is published; the add-on's old home page is retired).
+  // This semester: the current term's items that are on, in their order (only what is published; the add-on's old home
+  // page is retired), and last the link to the earlier terms' archive when there is one (course-map-v3 §5).
   const semester: Array<{ label: string; href: string }> = [];
-  for (const p of term.pages) semester.push({ label: plainLine(pageLabel(p), LIMIT.short) ?? "Page", href: pathHref(p) });
-  if (semester.length) data.semester = semester.slice(0, LIMIT.semester);
-  const announcements = term.pages.find((p) => /(^|\/)announcements\.md$/i.test(p));
+  for (const it of term.items) semester.push({ label: plainLine(it.title, LIMIT.short) ?? "Page", href: pathHref(it.path) });
+  const archive = websiteEarlierTerms(facts.manifest, facts.paths).length ? [{ label: TERM_ARCHIVE_TITLE, href: pathHref(TERM_ARCHIVE_PAGE) }] : [];
+  if (semester.length || archive.length) data.semester = [...semester.slice(0, LIMIT.semester - archive.length), ...archive];
+  const announcements = term.items.map((it) => it.path).find((p) => /(^|\/)announcements\.md$/i.test(p));
   if (announcements && on("announcement")) {
     const text = latestAnnouncement(facts.read(announcements));
     if (text) data.announcement = { text, href: pathHref(announcements) };

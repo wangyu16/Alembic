@@ -5,6 +5,7 @@
  */
 import { activeProfile, type MediaKind } from "./profile";
 import { isPrivateFilesPath } from "./private-files";
+import { isTermFilePath, termFileKind, termPlace } from "./site-type/semester";
 
 /** What a file is to the core: text, a picture the profile allows, or (only among the private files) any other file. */
 export type FileKind = "text" | MediaKind | "file";
@@ -30,6 +31,10 @@ export function fileKind(path: string): FileKind | null {
     const e = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
     return TEXT_EXTENSIONS.has(e) ? "text" : "file";
   }
+  // A term item's uploaded files (course-map-v3 §5: `current/<term>/files/<id>/<name>`): the kinds the add-on hands to
+  // students; anything else there (a page a browser would run, an SVG) has no kind and is never published.
+  if (isTermFilePath(path)) return termFileKind(name);
+  if (termPlace(path)?.how === "files") return null;
   if (/\.(ketcher|plot)\.svg$/i.test(name)) return "text";
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : name.toLowerCase();
   if (TEXT_EXTENSIONS.has(ext) || name === "LICENSE") return "text";

@@ -93,3 +93,28 @@ export async function cameOutSince(packageId: string, since: string | null): Pro
     return new Set();
   }
 }
+
+/**
+ * This semester's changes since `since` (the last committed Publish; null: ever), course-map-v3 §5: "their changes
+ * since the last Publish are listed in the dialog with who made them": each term operation that landed (switched on or
+ * off, added, renamed, moved, removed, a term started or moved to Private), in its own words, with who made it. Empty
+ * when the database can't be reached (a safeguard, never a reason to stop a Publish).
+ */
+export async function termChangesSince(packageId: string, since: string | null): Promise<Array<{ summary: string; who: string | null; at: string }>> {
+  const sql = directDb();
+  if (!sql) return [];
+  try {
+    const { rows } = await sql.query<{ summary: string | null; who: string | null; at: string }>(
+      `select w.result ->> 'summary' as summary, coalesce(nullif(p.display_name, ''), p.github_username) as who, w.finished_at::text as at
+         from public.write_queue w
+         left join public.profiles p on p.id = w.actor_id
+        where w.package_id = $1 and w.kind = 'courseop' and w.status = 'done' and w.idem_key like 'courseop:term:%'
+          and ($2::timestamptz is null or w.finished_at > $2::timestamptz)
+        order by w.finished_at asc
+        limit 50`,
+      [packageId, since]);
+    return rows.filter((r) => typeof r.summary === "string" && r.summary).map((r) => ({ summary: r.summary!, who: r.who, at: r.at }));
+  } catch {
+    return [];
+  }
+}

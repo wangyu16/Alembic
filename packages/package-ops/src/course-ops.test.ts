@@ -229,31 +229,34 @@ describe("the course-website add-on (course-website-addon)", () => {
     const again = applyCourseOp(m, new Set(["alembic.json", "home.md"]), { op: "setAddon", addon: "course-website", on: true }, uid);
     expect(again.ok && again.writes.map((w) => w.path)).toEqual(["alembic.json"]);
   });
-  it("[K1.31] a term's slug comes from its title; a new term can start from the last term's pages, never over a file; the current term must exist", () => {
+  it("[K1.31] a term's slug comes from its title; a new term can start from the last term's items (switched off), never over a file; the current term must exist", () => {
     const on = JSON.stringify({ ...JSON.parse(m), addons: ["course-website"], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026" });
-    const r = applyCourseOp(on, new Set(["alembic.json", "current/fall-2026/syllabus.md", "current/spring-2027/syllabus.md"]),
+    const r = applyCourseOp(on, new Set(["alembic.json", "current/fall-2026/syllabus.md", "current/fall-2026/schedule.md", "current/spring-2027/syllabus.md"]),
       { op: "addTerm", title: "Spring 2027", copyFrom: "fall-2026", makeCurrent: true }, uid,
       { termFiles: [{ path: "current/fall-2026/syllabus.md", content: "S" }, { path: "current/fall-2026/schedule.md", content: "T" }] });
     expect(r.ok && r.manifest.terms?.map((t) => t.slug)).toEqual(["fall-2026", "spring-2027"]);
     expect(r.ok && r.manifest.currentTerm).toBe("spring-2027");
     expect(r.ok && r.writes.map((w) => w.path)).toEqual(["alembic.json", "current/spring-2027/schedule.md"]); // the syllabus was already there
+    expect(r.ok && r.manifest.terms?.[1]?.items?.map((i) => [i.id, i.on])).toEqual([["schedule", false], ["syllabus", false]]);
     const bad = applyCourseOp(on, new Set(["alembic.json"]), { op: "setCurrentTerm", slug: "winter-2030" }, uid);
     expect(bad.ok).toBe(false);
   });
 });
 
-describe("copying a term (round 1 audit M3)", () => {
-  it("[K1.31] a copied term gets the figures too, new document ids, and keeps files taken off the website off", () => {
+describe("copying a term (round 1 audit M3; course-map-v3 §5)", () => {
+  it("[K1.31] a copied term gets its items' pages with new document ids, all switched off, never the uploaded files or other files", () => {
     const m0 = JSON.stringify({ schemaVersion: 3, packageId: "pkg-a", title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-30T00:00:00Z", chapters: [],
-      addons: ["course-website"], terms: [{ slug: "fall-2026", title: "Fall 2026" }], currentTerm: "fall-2026", status: { "current/fall-2026/old.csv": "withdrawn" } });
-    const r = applyCourseOp(m0, new Set(["alembic.json"]), { op: "addTerm", title: "Spring 2027", copyFrom: "fall-2026" }, () => "doc-new",
-      { termFiles: [{ path: "current/fall-2026/syllabus.md", content: "{{nyml\nkind: document\nuid: doc-old\n}}\n# S\n![f](fig.png)\n" },
-        { path: "current/fall-2026/fig.png", blobSha: "b".repeat(40) }, { path: "current/fall-2026/old.csv", content: "a,b\n" }] });
+      addons: ["course-website"], terms: [{ slug: "fall-2026", title: "Fall 2026", items: [{ id: "syllabus", kind: "syllabus", title: "Syllabus", on: true }, { id: "past-exams", kind: "past-exams", title: "Past exams", on: true }] }], currentTerm: "fall-2026" });
+    const r = applyCourseOp(m0, new Set(["alembic.json", "current/fall-2026/syllabus.md", "current/fall-2026/past-exams.md", "current/fall-2026/files/past-exams/mt1.pdf"]), { op: "addTerm", title: "Spring 2027", copyFrom: "fall-2026" }, () => "doc-new",
+      { termFiles: [{ path: "current/fall-2026/syllabus.md", content: "{{nyml\nkind: document\nuid: doc-old\n}}\n# S\n" },
+        { path: "current/fall-2026/past-exams.md", content: "# P\n" }, { path: "current/fall-2026/files/past-exams/mt1.pdf", blobSha: "b".repeat(40) }] });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const w = new Map(r.writes.map((x) => [x.path, x]));
     expect((w.get("current/spring-2027/syllabus.md") as { content: string }).content).toContain("uid: doc-new");
-    expect(w.get("current/spring-2027/fig.png")).toEqual({ path: "current/spring-2027/fig.png", blobSha: "b".repeat(40) });
-    expect(r.manifest.status?.["current/spring-2027/old.csv"]).toBe("withdrawn");
+    expect(w.has("current/spring-2027/past-exams.md")).toBe(true);
+    expect([...w.keys()].some((p) => p.includes("/files/"))).toBe(false); // a copied Past exams starts empty
+    expect(r.manifest.terms?.[1]?.items?.every((i) => !i.on)).toBe(true);
+    expect(r.manifest.terms?.[0]?.items?.every((i) => i.on)).toBe(true); // the earlier term stays as it was (public archive)
   });
 });

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
 import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, pathHref, plainLine, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
-import { ADDONS, coursePageNameTitle, definitionOf, MAX_COURSE_PAGES, publicCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { ADDONS, coursePageNameTitle, definitionOf, MAX_COURSE_PAGES, publicCoursePages, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, websiteEarlierTerms, websiteTermItems, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -167,6 +167,13 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
     const t = (title ?? "Course").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     out.set("index.html", new TextEncoder().encode(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=index.md.html"><title>${t}</title><a href="index.md.html">Open ${t}</a>\n`));
   }
+  // The earlier terms' archive (course-map-v3 §5, owner 2026-12-06: earlier semesters are a public archive): a page the
+  // website generates, linked at the bottom of the menu, never over a course file at that place.
+  if (manifest && !out.has(TERM_ARCHIVE_PAGE)) {
+    const archive = termArchiveText(manifest, [...out.keys()]);
+    const text = archive ? cleanIndex(archive) : null;
+    if (text) out.set(TERM_ARCHIVE_PAGE, new TextEncoder().encode(text));
+  }
   // A plain front page to fall back on if this term's lines can't be built (round 1 audit L1).
   const indexFallback = !ownIndex && manifest ? (cleanIndex(courseIndexText({ ...manifest, terms: undefined, currentTerm: undefined }, [...out.keys()])) ?? undefined) : undefined;
   const nav = manifest ? courseNav(manifest, [...out.keys()]) : null;
@@ -238,6 +245,32 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
   return lines.join("\n") + "\n";
 }
 
+/** Text for a generated page: never markup (titles and names escaped; the page is made after Publish's cleaning). */
+const cleanText = (t: string) => t.replace(/[\r\n]+/g, " ").replace(/\}\}/g, "} }").trim()
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\[\]\\`*_])/g, "\\$1");
+
+/**
+ * The earlier terms' archive page (course-map-v3 §5): each earlier term with its published items (only those on and in
+ * the public copy, from the public manifest), newest first. null when there is none. Links are relative to the page's
+ * place (`current/`).
+ */
+export function termArchiveText(m: { title?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[]): string | null {
+  const earlier = websiteEarlierTerms(m, paths);
+  if (!earlier.length) return null;
+  const folder = TERM_ARCHIVE_PAGE.split("/").slice(0, -1).join("/") + "/";
+  const target = (p: string) => `<${(p.startsWith(folder) ? p.slice(folder.length) : `../${p}`).split("/").map(encodeURIComponent).join("/").replace(/%2E%2E/g, "..")}>`;
+  const lines = ["{{nyml", "kind: document", "format: 1", `title: ${TERM_ARCHIVE_TITLE}`, "}}", "", `# ${TERM_ARCHIVE_TITLE}`, ""];
+  const course = typeof m.title === "string" && m.title.trim() ? m.title : null;
+  if (course) lines.push(`Earlier terms of ${cleanText(course)}: their pages as they were published.`, "");
+  for (const t of earlier) {
+    lines.push(`## ${cleanText(t.title)}`, "");
+    for (const i of t.items) lines.push(`- [${cleanText(i.title)}](${target(i.path)})`);
+    lines.push("");
+  }
+  lines.push("---", "", `[${ALEMBIC_CREDIT.text}](${ALEMBIC_CREDIT.href})`);
+  return lines.join("\n") + "\n";
+}
+
 /** A title or label as orz-site's `nav` takes it: one line, no control or format character, at most 200 code units. */
 const navText = (t: string): string | null => {
   let s = t.replace(/[\p{Cc}\p{Cs}\u2028\u2029]|(?![\u200c\u200d])\p{Cf}/gu, " ").replace(/\s+/g, " ").trim();
@@ -251,7 +284,7 @@ const navText = (t: string): string | null => {
  * then the site documents its front page links, then the course's own pages in their order; labels = "{unit title} ·
  * {document label}" (a site document: its label; an own page: its title). Null when nothing is published.
  */
-export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown; pages?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
+export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown; pages?: unknown; terms?: unknown; currentTerm?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
   const has = new Set(paths);
   const doc = (id: string) => def.documents.find((d) => d.id === id);
   // Never a document the type doesn't list (`website: false`, draft 19: public, not listed): reachable by its address only.
@@ -277,6 +310,9 @@ export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unkn
   }
   // Then the course's own pages (owner 2026-12-06), in their order: only those published.
   for (const p of publicCoursePages((m as { pages?: unknown }).pages)) push(p.path, navText(p.title));
+  // Then this term's items that are on, in their order, and last the earlier terms' archive (course-map-v3 §5).
+  for (const it of websiteTermItems(m as { terms?: unknown; currentTerm?: unknown }, paths)) push(it.path, navText(it.title));
+  push(TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE);
   if (pages.length === 0) return null;
   const title = (typeof m.title === "string" && navText(m.title)) || "Course";
   return { title, home: has.has("index.md") ? "index.md" : null, pages, labels };

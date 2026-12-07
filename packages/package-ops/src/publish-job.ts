@@ -19,6 +19,7 @@ import {
   type WorkingManifestV3,
   checkSvg,
   fileKind,
+  forPublish,
   definitionOf,
   UnknownCourseType,
   type SiteType,
@@ -283,6 +284,10 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   }
   const chapters = new Set(manifest.units.map((c) => c.slug));
   const previously = await store.publishedFiles(i.packageId);
+  // This semester (course-map-v3 §5): decided with every term's items written out (an older term's read from its
+  // folder, its pages public now starting on) and term pages' statuses as their items say (on = published). In memory
+  // only; the same rule as the Publish page's (`publishPlan`).
+  manifest = forPublish(manifest, tree.entries.filter((e) => e.type !== "tree" && e.mode !== "040000").map((e) => e.path), new Set(previously.map((f) => f.path)));
   const everPublished = new Set(previously.filter((f) => f.unit.startsWith("chapter:")).map((f) => f.unit.slice(8)));
 
   // 4. Public drift.
@@ -365,8 +370,9 @@ export async function runPublish(i: PublishInput, w: WorkingSide, pub: PublicSid
   // withdrawn file's current text never reaches the website (its last published version, or nothing, does).
   const goesOut = (path: string) => { const st = statusOf(manifest.status, path); return isPage(path) ? st === "completed" : st !== "withdrawn"; };
   const working = new Map<string, TreeFile & { unit: string }>();
-  for (const { e, unit } of toRead) if (!goesOut(e.path)) working.set(e.path, { blobSha: e.blobSha, unit, sourceBlob: e.blobSha });
-  const reading = toRead.filter(({ e }) => goesOut(e.path));
+  // A term item's uploaded file (a PDF, a sheet …) goes out as its blob, never read (course-map-v3 §5).
+  for (const { e, unit } of toRead) if (!goesOut(e.path) || fileKind(e.path) === "file") working.set(e.path, { blobSha: e.blobSha, unit, sourceBlob: e.blobSha });
+  const reading = toRead.filter(({ e }) => goesOut(e.path) && fileKind(e.path) !== "file");
   const contents = await mapLimit(reading, READ_CONCURRENCY, ({ e }) => w.readFile(W, e.path));
   // A completed page that can't be made safe keeps its last published version (as a draft does), rather than vanishing.
   const fallback = new Set<string>();

@@ -8,7 +8,8 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { adoptGeneratedBlock, derivedDetails, generatedDocument, regenerate, coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { commonTermItem, freeTermItemId, isCommonTermKind, isTermItemId, itemPublicPaths, MAX_TERM_ITEMS, PRIVATE_TERMS_FOLDER, termItemPath, termItemTitle, termPlace, termsWithItems, type TermItem } from "@alembic/package-contract";
+import { adoptGeneratedBlock, derivedDetails, generatedDocument, regenerate, coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
@@ -38,6 +39,19 @@ export type CourseOp =
   | { op: "setAddon"; addon: string; on: boolean }
   | { op: "addTerm"; title: string; copyFrom?: string; makeCurrent?: boolean }
   | { op: "setCurrentTerm"; slug: string }
+  /**
+   * This semester as a catalogue (course-map-v3 §5, step 4; owner/deputy; site-type/semester.ts): rename a term (its
+   * folder stays), switch an item on or off (a common item not yet listed joins the end, its page started), add the
+   * teacher's own page, rename, move (next to another item, by id) and remove an item (its page and files; History
+   * keeps them), and move a term to Private (its folder under `private/`, the term off the list: never published).
+   */
+  | { op: "renameTerm"; term: string; title: string }
+  | { op: "setTermItem"; term: string; id: string; on: boolean }
+  | { op: "addTermItem"; term: string; title: string }
+  | { op: "renameTermItem"; term: string; id: string; title: string }
+  | { op: "moveTermItem"; term: string; id: string; before?: string; after?: string }
+  | { op: "removeTermItem"; term: string; id: string; was?: string }
+  | { op: "moveTermToPrivate"; term: string; was?: string }
   /**
    * The course's theme for one kind of page (owner 2026-11-26; owner/deputy): `doc` is the course type's document id,
    * `theme` the carrier's theme id, `name` its name for people. Every page of that kind gets it in its header (pages
@@ -106,6 +120,9 @@ export const COURSE_OPS = ["addChapters", "renameChapter", "moveChapter", "remov
 
 /** The operations that change the course's units (and so its generated block, course-map-v3 §4.2). */
 export const CHAPTER_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addChapters", "renameChapter", "moveChapter", "removeChapter", "restoreChapter"]);
+
+/** The operations on This semester (course-map-v3 §5): owner or deputy; each writes every term's items (migration). */
+export const TERM_OPS: ReadonlySet<CourseOp["op"]> = new Set(["addTerm", "setCurrentTerm", "renameTerm", "setTermItem", "addTermItem", "renameTermItem", "moveTermItem", "removeTermItem", "moveTermToPrivate"]);
 
 /** A file a course operation writes: text (null deletes it), or an existing blob reused (a copied figure). */
 export type CourseOpWrite = { path: string; content: string | null } | { path: string; blobSha: string; mode?: "100644" | "100755" };
@@ -190,6 +207,39 @@ export function parseCourseOp(raw: unknown, def?: SiteType): CourseOp | null {
     }
     case "setCurrentTerm":
       return slugOk(r.slug) ? { op: "setCurrentTerm", slug: r.slug } : null;
+    case "renameTerm": {
+      const title = oneLine(r.title, 100);
+      return slugOk(r.term) && title && !/\}\}/.test(title) ? { op: "renameTerm", term: r.term, title } : null;
+    }
+    case "setTermItem":
+      return slugOk(r.term) && isTermItemId(r.id) && typeof r.on === "boolean" ? { op: "setTermItem", term: r.term, id: r.id, on: r.on } : null;
+    case "addTermItem": {
+      const title = typeof r.title === "string" && r.title.length <= 1000 ? termItemTitle(r.title) : "";
+      return slugOk(r.term) && title ? { op: "addTermItem", term: r.term, title } : null;
+    }
+    case "renameTermItem": {
+      const title = typeof r.title === "string" && r.title.length <= 1000 ? termItemTitle(r.title) : "";
+      return slugOk(r.term) && isTermItemId(r.id) && title ? { op: "renameTermItem", term: r.term, id: r.id, title } : null;
+    }
+    case "moveTermItem": {
+      if (!slugOk(r.term) || !isTermItemId(r.id)) return null;
+      if ((r.before === undefined) === (r.after === undefined)) return null; // exactly one neighbour
+      const beside = r.before ?? r.after;
+      if (!isTermItemId(beside) || beside === r.id) return null;
+      return { op: "moveTermItem", term: r.term, id: r.id, ...(r.before !== undefined ? { before: beside } : { after: beside }) };
+    }
+    case "removeTermItem": {
+      if (!slugOk(r.term) || !isTermItemId(r.id)) return null;
+      if (r.was === undefined) return { op: "removeTermItem", term: r.term, id: r.id };
+      const was = typeof r.was === "string" && r.was.length <= 1000 ? termItemTitle(r.was) : "";
+      return was ? { op: "removeTermItem", term: r.term, id: r.id, was } : null;
+    }
+    case "moveTermToPrivate": {
+      if (!slugOk(r.term)) return null;
+      if (r.was === undefined) return { op: "moveTermToPrivate", term: r.term };
+      const was = oneLine(r.was, 100);
+      return was ? { op: "moveTermToPrivate", term: r.term, was } : null;
+    }
     case "setOption":
       return r.option === "editReturnsToDraft" && typeof r.value === "boolean" ? { op: "setOption", option: r.option, value: r.value } : null;
     case "applyTheme": {
@@ -252,6 +302,14 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
     case "setAddon": return addonDef(op.addon)?.summary(op.on) ?? (op.on ? `Turned on ${op.addon}` : `Turned off ${op.addon}`);
     case "addTerm": return `Added the term “${op.title}”${op.copyFrom ? " from the last term's pages" : ""}`;
     case "setCurrentTerm": return `Made “${m.terms?.find((t) => t.slug === op.slug)?.title ?? op.slug}” the current term`;
+    // The term operations make their own line where they apply (they need the term's and the item's names).
+    case "renameTerm": return `Renamed a term to “${op.title}”`;
+    case "setTermItem": return op.on ? "Switched on a semester item" : "Switched off a semester item";
+    case "addTermItem": return `Added the semester page “${oneLine(op.title, 120)}”`;
+    case "renameTermItem": return `Renamed a semester item to “${oneLine(op.title, 120)}”`;
+    case "moveTermItem": return "Moved a semester item";
+    case "removeTermItem": return "Removed a semester item";
+    case "moveTermToPrivate": return "Moved a term to Private";
     case "setOption": return op.value ? "An edit now returns a completed page to draft" : "An edit no longer changes a page's status";
     case "applyTheme": return `Theme “${op.name ?? op.theme}” for every ${op.doc} page`; // the full line is made when it applies
     case "setFrontPage": return "Front page changed"; // the full line is made when it applies
@@ -291,6 +349,168 @@ export function withHeaderTitle(text: string, title: string, opts: { add?: boole
   }
 }
 
+type TermOp = Extract<CourseOp, { op: "addTerm" | "setCurrentTerm" | "renameTerm" | "setTermItem" | "addTermItem" | "renameTermItem" | "moveTermItem" | "removeTermItem" | "moveTermToPrivate" }>;
+
+/** A term item's page: its header and title (as a course page's), and a common item's documented starting form. */
+function termItemText(item: Pick<TermItem, "kind" | "title">, uid: string): string {
+  const body = commonTermItem(item.kind)?.body ?? "";
+  return `${coursePageText(item.title, uid)}${body}`;
+}
+
+/**
+ * This semester's operations (course-map-v3 §5, step 4). Each writes every term's items (an older term's read from
+ * its folder: `termsWithItems`, with the public copy's paths so a page on the website now starts on), then changes
+ * one thing. Decided on the course as it is at the head; the same request twice changes nothing the second time.
+ */
+function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermOp, newUid: () => string,
+  ctx: { termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; termPublished?: readonly string[]; termBlobs?: ReadonlyArray<{ path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }> }):
+  { ok: true; manifest: WorkingManifestV3; writes: CourseOpWrite[]; summary: string } | { ok: false; reason: string } {
+  const terms = termsWithItems(m, paths, new Set(ctx.termPublished ?? []));
+  const writes: CourseOpWrite[] = [];
+  const done = (t: typeof terms, summary: string, extra: Partial<WorkingManifestV3> = {}) => {
+    let next: WorkingManifestV3 = { ...m, ...extra, terms: t.map((x) => ({ slug: x.slug, title: x.title, items: x.items })) };
+    // Statuses follow their files (deleted or moved term files lose theirs).
+    const gone = writes.filter((w) => "content" in w && w.content === null).map((w) => w.path);
+    if (gone.length) {
+      const status = followFiles(m.status, { deletes: gone });
+      if (status) {
+        next = { ...next, status };
+        if (Object.keys(status).length === 0) delete (next as { status?: unknown }).status;
+      }
+    }
+    return { ok: true as const, manifest: next, writes, summary };
+  };
+  const termOf = (slug: string) => terms.find((t) => t.slug === slug);
+  const q = (t: string, n = 120) => `“${oneLine(t, n)}”`;
+  switch (op.op) {
+    case "addTerm": {
+      const slug = termSlug(op.title);
+      if (terms.some((t) => t.slug === slug)) return { ok: false, reason: `there is already a term called ${q(op.title)}` };
+      if (terms.length >= 60) return { ok: false, reason: "the course already has 60 terms" };
+      // A copy (§5): the items' titles, kinds and order and their pages' text (a new document id), all switched off;
+      // never the uploaded files (a copied Past exams starts empty), never over a file that is there.
+      const from = op.copyFrom ? termOf(op.copyFrom) : undefined;
+      if (op.copyFrom && !from) return { ok: false, reason: "the term to start from is no longer in the course" };
+      const items: TermItem[] = (from?.items ?? []).map((i) => ({ ...i, on: false }));
+      const texts = new Map((ctx.termFiles ?? []).flatMap((f) => ("content" in f ? [[f.path, f.content] as const] : [])));
+      for (const i of items) {
+        const fromPath = termItemPath(from!.slug, i.id);
+        const to = termItemPath(slug, i.id);
+        const text = texts.get(fromPath);
+        if (text === undefined || paths.has(to)) continue;
+        writes.push({ path: to, content: text.replace(/^\uFEFF?\{\{nyml\r?\n[\s\S]*?\r?\n\}\}/, (header) => header.replace(/^uid:[ \t]*[^\s\r]+/m, `uid: ${newUid()}`)) });
+      }
+      const makeCurrent = op.makeCurrent || !m.currentTerm;
+      return done([...terms, { slug, title: op.title, items }],
+        `Started the term ${q(op.title)}${from ? ` from ${q(from.title)}'s items (all switched off)` : ""}${makeCurrent ? "; it is the current term" : ""}`,
+        makeCurrent ? { currentTerm: slug } : {});
+    }
+    case "setCurrentTerm": {
+      const t = termOf(op.slug);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      if (m.currentTerm === op.slug) return { ok: false, reason: `${q(t.title)} is already the current term` };
+      return done(terms, `Made ${q(t.title)} the current term`, { currentTerm: op.slug });
+    }
+    case "renameTerm": {
+      const t = termOf(op.term);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      if (t.title === op.title) return { ok: false, reason: `that term is already called ${q(op.title)}` };
+      // Its folder (slug) stays: links and the website's addresses don't change.
+      return done(terms.map((x) => (x.slug === op.term ? { ...x, title: op.title } : x)), `Renamed the term ${q(t.title, 80)} to ${q(op.title)}`);
+    }
+    case "setTermItem": {
+      const t = termOf(op.term);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      let item = t.items.find((i) => i.id === op.id);
+      let items = t.items;
+      if (!item) {
+        // A common item not listed yet joins the end when switched on; an own page that isn't there can't be.
+        if (!op.on || !isCommonTermKind(op.id)) return { ok: false, reason: "that item is no longer in this term" };
+        if (items.length >= MAX_TERM_ITEMS) return { ok: false, reason: `a term lists at most ${MAX_TERM_ITEMS} items` };
+        item = { id: op.id, kind: op.id, title: commonTermItem(op.id)!.label, on: true };
+        items = [...items, item];
+      } else {
+        if (item.on === op.on) return { ok: false, reason: `${q(item.title)} is already ${op.on ? "on" : "off"}` };
+        items = items.map((i) => (i.id === op.id ? { ...i, on: op.on } : i));
+      }
+      // Switched on without its page (a common item the first time, or its page removed on GitHub): its page starts.
+      const page = termItemPath(t.slug, item.id);
+      if (op.on && !paths.has(page)) writes.push({ path: page, content: termItemText(item, newUid()) });
+      return done(terms.map((x) => (x.slug === t.slug ? { ...x, items } : x)),
+        op.on ? `Switched on ${q(item.title)} in ${q(t.title, 80)} (public at the next Publish)` : `Switched off ${q(item.title)} in ${q(t.title, 80)} (it leaves the website at the next Publish; nothing is deleted)`);
+    }
+    case "addTermItem": {
+      const t = termOf(op.term);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      if (t.items.length >= MAX_TERM_ITEMS) return { ok: false, reason: `a term lists at most ${MAX_TERM_ITEMS} items` };
+      // Its id: the title's slug, free among the term's items and the files in its folder (never a common kind's).
+      const taken = new Set([...t.items.map((i) => i.id), ...[...paths].map((p) => termPlace(p)).filter((x) => x?.term === t.slug && x.id).map((x) => x!.id!)]);
+      const id = freeTermItemId(op.title, taken);
+      const page = termItemPath(t.slug, id);
+      if (paths.has(page)) return { ok: false, reason: "no free name for that page; give it another title" };
+      // An own page starts on (the catalogue's "Add page"): it is listed as becoming public in the next Publish.
+      const item: TermItem = { id, kind: "page", title: op.title, on: true };
+      writes.push({ path: page, content: termItemText(item, newUid()) });
+      return done(terms.map((x) => (x.slug === t.slug ? { ...x, items: [...x.items, item] } : x)), `Added the page ${q(op.title)} to ${q(t.title, 80)}`);
+    }
+    case "renameTermItem": {
+      const t = termOf(op.term);
+      const item = t?.items.find((i) => i.id === op.id);
+      if (!t || !item) return { ok: false, reason: "that item is no longer in this term" };
+      if (item.title === op.title) return { ok: false, reason: `that item is already called ${q(op.title)}` };
+      // The page's header title follows (when it has a header); its address stays.
+      const page = termItemPath(t.slug, item.id);
+      const text = (ctx.pages ?? []).find((f) => f.path === page)?.content;
+      if (text !== undefined) {
+        const after = withHeaderTitle(text, op.title);
+        if (after !== text) writes.push({ path: page, content: after });
+      }
+      return done(terms.map((x) => (x.slug === t.slug ? { ...x, items: x.items.map((i) => (i.id === item.id ? { ...i, title: op.title } : i)) } : x)), `Renamed ${q(item.title, 80)} to ${q(op.title)} in ${q(t.title, 80)}`);
+    }
+    case "moveTermItem": {
+      const t = termOf(op.term);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      const from = t.items.findIndex((i) => i.id === op.id);
+      if (from < 0) return { ok: false, reason: "that item is no longer in this term" };
+      const beside = op.before ?? op.after!;
+      const rest = t.items.filter((i) => i.id !== op.id);
+      const k = rest.findIndex((i) => i.id === beside);
+      if (k < 0) return { ok: false, reason: "the item next to it changed meanwhile, so nothing was moved; look again and try once more" };
+      const at = op.before !== undefined ? k : k + 1;
+      if (at === from) return { ok: false, reason: `${q(t.items[from]!.title)} is already there` };
+      const items = [...rest.slice(0, at), t.items[from]!, ...rest.slice(at)];
+      return done(terms.map((x) => (x.slug === t.slug ? { ...x, items } : x)), `Moved ${q(t.items[from]!.title)} ${at < from ? "up" : "down"} in ${q(t.title, 80)}`);
+    }
+    case "removeTermItem": {
+      const t = termOf(op.term);
+      const item = t?.items.find((i) => i.id === op.id);
+      if (!t || !item) return { ok: false, reason: "that item is no longer in this term" };
+      if (op.was !== undefined && item.title !== op.was) return { ok: false, reason: `that item changed meanwhile (it is now called ${q(item.title)}), so nothing was removed; look again` };
+      // Its page, its folder's pages and its uploaded files go (History keeps them); a common item can be switched on again.
+      const gone = itemPublicPaths(t.slug, item.id, paths);
+      for (const p of gone) writes.push({ path: p, content: null });
+      return done(terms.map((x) => (x.slug === t.slug ? { ...x, items: x.items.filter((i) => i.id !== item.id) } : x)),
+        `Removed ${q(item.title)} from ${q(t.title, 80)}${gone.length > 1 ? ` with its ${gone.length - 1 === 1 ? "file" : `${gone.length - 1} files`}` : ""}`);
+    }
+    case "moveTermToPrivate": {
+      const t = termOf(op.term);
+      if (!t) return { ok: false, reason: "that term isn't in the course" };
+      if (op.was !== undefined && t.title !== op.was) return { ok: false, reason: `that term changed meanwhile (it is now called ${q(t.title)}), so nothing was moved; look again` };
+      if (m.currentTerm === t.slug) return { ok: false, reason: "the current term can't be moved to Private; make another term current first" };
+      // Its whole folder moves under Private (V1: a place), each file as it is; the term leaves the list, so neither it
+      // nor its name is ever published again (V2). A place there already taken: the next free one ("-2", "-3" …).
+      const prefix = `current/${t.slug}/`;
+      const files = (ctx.termBlobs ?? []).filter((f) => f.path.startsWith(prefix));
+      const inFolder = [...paths].filter((p) => p.startsWith(prefix));
+      if (files.length !== inFolder.length || !inFolder.every((p) => files.some((f) => f.path === p))) return { ok: false, reason: "the course changed while the term was being moved; try again" };
+      let dest = `${PRIVATE_TERMS_FOLDER}/${t.slug}/`;
+      for (let n = 2; [...paths].some((p) => p.startsWith(dest)) && n < 1000; n++) dest = `${PRIVATE_TERMS_FOLDER}/${t.slug}-${n}/`;
+      for (const f of files) writes.push({ path: `${dest}${f.path.slice(prefix.length)}`, blobSha: f.blobSha }, { path: f.path, content: null });
+      return done(terms.filter((x) => x.slug !== t.slug), `Moved the term ${q(t.title)} to Private (${files.length === 1 ? "1 file" : `${files.length} files`}; it leaves the website at the next Publish)`);
+    }
+  }
+}
+
 /**
  * Apply `op` to the manifest text and the file list at the head. `newUid`
  * mints document ids for started parts. Refuses (nothing written) when the
@@ -298,7 +518,11 @@ export function withHeaderTitle(text: string, title: string, opts: { add?: boole
  */
 export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<string>, op: CourseOp, newUid: () => string, ctx: { snapshot?: ChapterSnapshot; citation?: string | null; termFiles?: Array<{ path: string; content: string } | { path: string; blobSha: string }>; pages?: ReadonlyArray<{ path: string; content: string }>;
   /** The course type's generated-block document as it is at the head (null: the course doesn't have it), read by the caller for chapter operations. */
-  generatedDoc?: { path: string; content: string | null } } = {}): CourseOpResult {
+  generatedDoc?: { path: string; content: string | null };
+  /** This semester (term operations): the paths in the public copy now (an older term's items start on when published). */
+  termPublished?: readonly string[];
+  /** A term moved to Private: every file in its folder at the head, by blob (moved as they are). */
+  termBlobs?: ReadonlyArray<{ path: string; blobSha: string }> } = {}): CourseOpResult {
   let m: WorkingManifestV3;
   try {
     m = WorkingManifestV3Schema.parse(JSON.parse(manifestText ?? "null"));
@@ -453,27 +677,20 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       }
       break;
     }
-    case "addTerm": {
-      const slug = termSlug(op.title);
-      if (m.terms?.some((t) => t.slug === slug)) return { ok: false, reason: `there is already a term called “${op.title}”` };
-      next = { ...m, terms: [...(m.terms ?? []), { slug, title: op.title }], ...(op.makeCurrent || !m.currentTerm ? { currentTerm: slug } : {}) };
-      // The last term's files, copied (never over a file that is there; round 1 audit M3): pages as drafts with a
-      // new document id, figures and data files reused as they are, and anything taken off the website stays off.
-      const copiedStatus: Record<string, "withdrawn"> = {};
-      for (const f of ctx.termFiles ?? []) {
-        if (!op.copyFrom || !f.path.startsWith(termFolder(op.copyFrom))) continue;
-        const path = `${termFolder(slug)}${f.path.slice(termFolder(op.copyFrom).length)}`;
-        if (paths.has(path)) continue;
-        if ("blobSha" in f) writes.push({ path, blobSha: f.blobSha });
-        else writes.push({ path, content: f.content.replace(/^\uFEFF?\{\{nyml\r?\n[\s\S]*?\r?\n\}\}/, (header) => header.replace(/^uid:[ \t]*[^\s\r]+/m, `uid: ${newUid()}`)) });
-        if (m.status?.[f.path] === "withdrawn") copiedStatus[path] = "withdrawn";
-      }
-      if (Object.keys(copiedStatus).length) next = { ...next, status: { ...(next.status ?? {}), ...copiedStatus } };
-      break;
-    }
-    case "setCurrentTerm": {
-      if (!m.terms?.some((t) => t.slug === op.slug)) return { ok: false, reason: "that term isn't in the course" };
-      next = { ...m, currentTerm: op.slug };
+    case "addTerm":
+    case "setCurrentTerm":
+    case "renameTerm":
+    case "setTermItem":
+    case "addTermItem":
+    case "renameTermItem":
+    case "moveTermItem":
+    case "removeTermItem":
+    case "moveTermToPrivate": {
+      const r = applyTermOp(m, paths, op, newUid, ctx);
+      if (!r.ok) return r;
+      next = r.manifest;
+      writes.push(...r.writes);
+      summary = r.summary;
       break;
     }
     case "setOption": {

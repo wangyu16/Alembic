@@ -1,6 +1,6 @@
 # One course map (v3) — design and build plan
 
-**Status:** draft 4, 2026-12-06 (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
+**Status:** draft 4, 2026-12-06; steps 1–4 built (step 4 as-built note in §5, 2026-12-07) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
 map", `orz-family/output/course-map-mockup`). Draft 1 was read by three context-free reviewers (an implementer, a
 workshop teacher, an adversary), draft 2 by two more (implementer, adversary); draft 3 resolves both rounds (§9). Decisions the elephant took on the owner's
 behalf, for the owner to confirm, are marked **[confirm]**.
@@ -233,6 +233,47 @@ stays). Starting the course map from a starter with the markers fills them with 
 - **Website off:** term items are not published and This semester is not listed in the panel; their content stays.
   Turning the website on lists the items that are on as "becoming public" in the next Publish.
 
+*As built (step 4, 2026-12-07; on `phase5/workspace-v3`, not deployed, no database migration):* the rules are the
+course-website add-on's, in package-contract `site-type/semester.ts` (pure) and its row in `addons.ts`. **Data:**
+alembic.json `terms[]` gains `items: [{ id, kind, title, on }]` (additive; the term keeps its existing names `slug` and
+`title` for the spec's `id` and `name`; a common item's id is its kind; `files` is reserved; ≤ 60 items, unique ids).
+**Kinds** (the add-on's, like its starters before): announcements, syllabus, schedule, assignments, office-hours, links,
+past-exams, page; each common item starts from a plain documented Markdown form (the editors are the ordinary page
+editor; dedicated per-kind editors are not built). Past exams is a common item that takes files. **Files:**
+`current/<term>/files/<id>/<name>` (one level; PDF, Office/OpenDocument, text, CSV, ZIP, pictures, sound, video; no
+HTML/JS/SVG; ≤ 10 MB, the website build's per-file limit being 15 MB), uploaded through the upload ledger like Private →
+Files (`/api/term-files/<course>/upload`; the committer takes a ledger blob only at such a place, `isTermFilePath`).
+**Ownership of a path in a term folder** (`termPlace`): `<id>.md` (the item's page), `files/<id>/…` (its files),
+`<id>/…` (a folder of the item's pages, as older courses kept Past exams in `past-exams/`), else loose. **Migration on
+read** (§7): a term without `items` is read from its folder (`termItemsOf`): each page `<id>.md` and each folder holding
+pages is an item, a common kind when its name is one (the old starters wrote exactly those names, so an existing
+Syllabus page is adopted as the Syllabus item: its content is already the page the item opens), alphabetical; on when
+one of its pages is already public (the public copy's paths, where the reader has them: Publish, the Publish page, This
+semester, the committer) or, in the current term only, completed; else off. So nothing changes on the website: an
+earlier term's pages were never published before step 4, and they join the archive only when the teacher switches them
+on. The first term operation writes every term's items. A loose file stays
+in the course: a loose picture publishes while any item of its term is on (an older term's figures), a loose page never
+(no place). **Operations** (package-ops `course-ops.ts`, `TERM_OPS`, owner/deputy, one commit each, decided at the head;
+the assistant's hand-in refuses them): `addTerm` (copies the items' titles, kinds, order and pages, all off, never the
+uploaded files), `setCurrentTerm`, `renameTerm` (folder stays), `setTermItem` (a common item not listed joins the end
+with its page started), `addTermItem` (own page, a free slug never a common kind's, starts **on**), `renameTermItem`
+(the page's header follows), `moveTermItem` (next to an item by id), `removeTermItem` (its page, folder and files;
+History keeps them), `moveTermToPrivate` (every file of the folder moved by blob to `private/files/semesters/<slug>/`,
+"-2" when taken; the term leaves the list; not the current term). **Publish:** `forPublish` writes the items out in
+memory and gives an on item's pages "completed" (stored statuses of term paths don't apply), so `publishPlan`,
+`fileFate` and the job decide alike; the add-on's `allowsPublish` = `termPathPublishes`; term files go out by blob,
+never read. The public manifest names only terms with an item in the public copy (and the current term), each with
+only its on, published items (`publicTerms`). **Website** (worker): the menu (`courseNav`) lists this term's on items in
+order after the course's own pages, then **Earlier semesters** last; the generated front page lists them under "This
+semester" with the archive link after; a template's semester block (orz-site 0.5 `index.data.semester`) gets the items
+and "Earlier semesters" as its last entry (no orz-site change); the archive is a page the worker generates,
+`current/earlier-semesters.md` (never over a course file there), each earlier term with its published items, newest
+started first. **Studio:** This semester (`s/semester`, `?term=` for an earlier term) is the catalogue; the panel lists
+the current term's items that exist (on: "Public", off: muted, no draft/completed) and a folded "Earlier semesters"
+group; Go to finds both; a term item's page shows "On: public at your next Publish" / "Off" instead of the status
+control; the Publish dialog names term items by their catalogue titles and lists This semester's changes since the last
+Publish with who made them. A page moved out of Private into This semester lands as an own page, switched off.
+
 ## 6. Order of work
 
 Each step is tested, shown on testing, and goes to production only with the owner's go.
@@ -281,6 +322,11 @@ Each step is tested, shown on testing, and goes to production only with the owne
   completed or already published start **on** (no change on the website), drafts start **off** (listed as "becoming
   public" only when the teacher switches them on). Common items start off. An existing Syllabus page can be adopted as the
   Syllabus item only if its content maps to the editor without loss; otherwise it stays an own page.
+  *As built (step 4):* read from each term's folder until the first term operation writes the items (§5 as-built
+  note); no file moves or is deleted; the website doesn't change: the current term's completed (or public) pages stay
+  on, an earlier term's pages (never published before) start off and join the archive when switched on.
+  A page named like a common item (the old starters' `syllabus.md` …) is that item: its content is already the page
+  the item opens (no dedicated editor yet).
 - **Description:** stays as typed until a published Summary exists and the teacher accepts the switch (§4.1).
   *As built (step 3):* the switch is offered in Settings → Details and on the Publish page; nothing changes until the
   teacher presses it, and the typed text is kept (switching back shows it again).

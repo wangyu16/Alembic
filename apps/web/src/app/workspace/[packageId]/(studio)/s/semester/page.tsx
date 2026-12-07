@@ -1,116 +1,227 @@
 import Link from "next/link";
-import { addonDef, can, COURSE_WEBSITE, PAST_EXAMS_FOLDER, statusOf, termFolder } from "@alembic/package-contract";
+import { randomUUID } from "node:crypto";
+import { can, canWritePath, termItemFilesFolder, termsWithItems, TERM_FILE_MAX_BYTES, TERM_ITEM_TITLE_MAX, type TermEntry } from "@alembic/package-contract";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext, docLink } from "@/lib/course-section-data";
 import { sectionHref, settingsHref } from "@/lib/course-sections";
+import { catalogueRows, looseTermFiles, semesterHref } from "@/lib/semester-view";
+import { sizeLabel } from "@/lib/size-label";
 import { stopwatch } from "@/lib/slow-log";
-import { FoldSection } from "@/components/fold-section";
-import { MarkDot } from "@/components/course-marks";
-import { UploadAreaLabel } from "@/components/upload-area-label";
 import { SubmitButton } from "../../../../submit-button";
 import { RefreshWhile } from "../../publish/refresh-while";
-import { addTermAction, setCurrentTermAction, startTermPageAction } from "../../course/actions";
 import { Outcome, PublicNote, SectionHead, SectionMain, Unreachable } from "../section-ui";
+import { addTermItemAction, moveTermItemAction, moveTermToPrivateAction, removeTermFileAction, removeTermItemAction, renameTermAction, renameTermItemAction, setCurrentTermAction, setTermItemAction, startTermAction } from "./actions";
+import { AskFirst, RenameInPlace } from "./term-controls";
+import { TermFileUpload } from "./term-file-upload";
 
 export const dynamic = "force-dynamic";
 
 /**
- * This semester (course-map-v3 §2; §5 redoes it in step 4): today's term pages, as they were on the overview's This
- * semester tab: the current term's pages and their starters, Add page, Past exams (public), New term, Make current.
- * Listed in the panel only while the course website is on.
+ * This semester as a catalogue (course-map-v3 §5, step 4; owner 2026-12-06; the agreed mock-up): no term home page;
+ * the term's items in their order (the website's order), each switched on (public at the next Publish) or off (not
+ * published; nothing deleted); the common items it doesn't list yet, to switch on; the teacher's own pages; the files
+ * uploaded to items (public, in the term's folder); the terms: start one (from an earlier one's items, switched off),
+ * rename, make current, move to Private. Earlier terms are a public archive; `?term=` opens one. Listed in the panel
+ * only while the course website is on.
  */
-async function SemesterSectionInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string }> }) {
+async function SemesterSectionInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; term?: string }> }) {
   const sw = stopwatch("section semester");
   const { packageId } = await params;
-  const { m: message } = await searchParams;
+  const { m: message, term: asked } = await searchParams;
   const ctx = await courseContext(packageId, sectionHref(packageId, "semester"));
   if (!ctx) return <Unreachable />;
-  const { site, docs, status, role } = ctx;
+  const { site, paths, role, supabase, tree } = ctx;
   const mayLead = can(role, "edit.course-files");
-  const allTermDocs = site.current ? docs.filter((d) => d.startsWith(termFolder(site.current!))).sort() : [];
-  const pastExamDocs = site.current ? allTermDocs.filter((d) => d.startsWith(`${termFolder(site.current!)}${PAST_EXAMS_FOLDER}/`)) : [];
-  const termDocs = allTermDocs.filter((d) => !pastExamDocs.includes(d));
-  const currentTerm = site.terms.find((t) => t.slug === site.current) ?? null;
-  const missingStarters = (addonDef(COURSE_WEBSITE)?.starters ?? []).filter((x) => !termDocs.includes(`${termFolder(site.current ?? "")}${x.file}`));
-  const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-  const chip = (d: string, label = pageName(d)) => (
-    <a key={d} className="part inline-flex items-center gap-1.5" href={docLink(packageId, d)}>
-      <MarkDot mark={statusOf(status, d) === "completed" ? "completed" : statusOf(status, d) === "withdrawn" ? "withdrawn" : "draft"} />{label}
-    </a>
-  );
+  // The public copy's paths: an older term's item that is on the website now starts on (course-map-v3 §7).
+  const { data: pubRows } = await supabase.from("published_files").select("path").eq("package_id", packageId).like("path", "current/%");
+  const published = new Set(((pubRows ?? []) as Array<{ path: string }>).map((r) => r.path));
+  const settings = ctx.settings as { terms?: TermEntry[]; currentTerm?: string; status?: Record<string, "completed" | "withdrawn"> };
+  const terms = termsWithItems({ terms: settings.terms, currentTerm: settings.currentTerm, status: ctx.status }, paths, published);
+  const term = terms.find((t) => t.slug === (asked ?? site.current)) ?? terms.find((t) => t.slug === site.current) ?? null;
+  const isCurrent = !!term && term.slug === site.current;
+  const rows = term ? catalogueRows(term.slug, term.items, paths) : [];
+  const listed = rows.filter((r) => r.listed);
+  const loose = term ? looseTermFiles(term.slug, term.items, paths) : [];
+  const sizes = new Map(tree.map((e) => [e.path, e.size ?? 0]));
+  const shas = new Map(tree.map((e) => [e.path, e.sha]));
+  const mayUpload = term ? canWritePath(role, `${termItemFilesFolder(term.slug, "page")}x.pdf`) : false;
+  const nonce = randomUUID();
+  const busy = ctx.queued;
+  const here = term?.slug ?? null;
+  const fileName = (p: string) => p.split("/").pop() ?? p;
   sw.done();
+
   if (!site.on) {
     return (
       <SectionMain>
-        <SectionHead title="This semester" lead="Pages for one semester (syllabus, schedule, announcements …) go here while the course website is on." />
+        <SectionHead title="This semester" lead="What students see for one semester (syllabus, schedule, announcements, past exams …) goes here while the course website is on." />
         <Outcome message={message} />
         <p className="text-sm text-muted">The course website is off. {mayLead ? <>Turn it on in <Link prefetch={false} className="underline" href={settingsHref(packageId, "website")}>Settings → Website</Link>.</> : "The owner or deputy turns it on."}</p>
       </SectionMain>
     );
   }
+
+  const startForm = mayLead ? (
+    <form action={startTermAction.bind(null, packageId, nonce)} className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="start-term">
+      <input name="title" required maxLength={100} placeholder="New term, e.g. Spring 2027" aria-label="Name of the new term" className="input min-w-0 flex-1 basis-48" />
+      {terms.length ? (
+        <label className="flex items-center gap-1.5">start from
+          <select name="from" defaultValue={site.current ?? ""} className="input py-1" aria-label="Start from the items of">
+            <option value="">nothing (empty)</option>
+            {terms.map((t) => <option key={t.slug} value={t.slug}>{t.title}’s items</option>)}
+          </select>
+        </label>
+      ) : null}
+      <label className="flex items-center gap-1"><input type="checkbox" name="current" defaultChecked /> make it the current term</label>
+      <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…" disabled={busy}>Start term</SubmitButton>
+      <p className="w-full text-xs text-muted">A term started from another gets its items’ titles, order and pages, all switched off until you switch each on; uploaded files are not copied.</p>
+    </form>
+  ) : null;
+
   return (
     <SectionMain>
-      <SectionHead title={currentTerm ? `This semester · ${currentTerm.title}` : "This semester"} lead="Anything for this term only: add any page here. Only the current term’s pages are on the website." />
-      <PublicNote>These pages are on the website for the current term once completed and published.</PublicNote>
-      <RefreshWhile active={ctx.queued} everyMs={3000} />
+      <SectionHead title={term ? `${isCurrent ? "This semester" : "Earlier semester"} · ${term.title}` : "This semester"}
+        lead={isCurrent || !term
+          ? "What students see for this term. Switch common items on or off, add your own pages, and put them in any order: the website shows them in this order. Switching an item off hides it; nothing is deleted."
+          : "An earlier term: a public archive. Its items that are on stay on the website under “Earlier semesters”; switch any off, or move the whole term to Private."} />
+      <PublicNote>Items that are on — their pages and the files you upload to them — are on the website and in your course’s public GitHub repository from your next Publish{term ? <> (files in this term’s own folder, current/{term.slug}/files/)</> : null}. Only Private is private.</PublicNote>
+      <RefreshWhile active={busy} everyMs={3000} />
       <Outcome message={message} />
-      <section className="panel p-4" data-testid="this-semester">
-        <FoldSection title={currentTerm ? <>Current term: {currentTerm.title}</> : "No current term yet"} count={termDocs.length ? (termDocs.length === 1 ? "1 page" : `${termDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.term`} testId="term-section">
-          <div className="flex flex-wrap items-center gap-3">
-            {mayLead && site.terms.length > 1 ? (
-              <form action={setCurrentTermAction.bind(null, packageId)} className="flex flex-wrap items-center gap-2 text-sm sm:ml-auto">
-                <label className="sr-only" htmlFor="current-term">Current term</label>
-                <select id="current-term" name="term" defaultValue={site.current ?? ""} className="input py-1">{site.terms.map((t) => <option key={t.slug} value={t.slug}>{t.title}</option>)}</select>
-                <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">Make current</SubmitButton>
-              </form>
-            ) : null}
-          </div>
-          {currentTerm && !termDocs.length && !missingStarters.length ? <p className="mt-3 text-sm text-muted" data-testid="term-empty">No pages for this term yet.</p> : null}
-          {!currentTerm ? <p className="mt-3 text-sm text-muted" data-testid="term-empty">{!mayLead ? "No term yet." : site.terms.length > 1 ? "Make one of the terms current, or add one under New term." : "Add a term under New term to start its pages."}</p> : null}
-          {termDocs.length || (currentTerm && missingStarters.length) ? (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
-              {termDocs.map((d) => chip(d))}
-              {currentTerm ? missingStarters.map((x) => (
-                <form key={x.id} action={startTermPageAction.bind(null, packageId, "term", x.id, null)}>
-                  <SubmitButton className="part part-missing" pending={`Starting ${x.label}…`}>{`Start ${x.label.toLowerCase()}`}</SubmitButton>
-                </form>
-              )) : null}
-            </div>
-          ) : null}
-          {currentTerm ? (
-            <form action={startTermPageAction.bind(null, packageId, "term", null)} className="mt-3 flex flex-wrap gap-2 text-sm">
-              <input name="name" required maxLength={100} placeholder="Another page, e.g. Lab safety" aria-label="Name of another page for this term" className="input min-w-0 flex-1" />
-              <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">✎ Add page</SubmitButton>
+      {busy ? <p className="mb-3 text-sm text-muted" role="status" data-testid="term-busy">A change is on its way; this page updates by itself.</p> : null}
+
+      {!term ? (
+        <section className="panel p-4" data-testid="no-term">
+          <p className="text-sm text-muted">{mayLead ? "No term yet. Start one: its items are listed here to switch on." : "No term yet. The owner or deputy starts one."}</p>
+          {startForm}
+        </section>
+      ) : (<>
+        <section id="catalogue" className="panel p-0" data-testid="term-catalogue">
+          <ul>
+            {rows.map((r) => {
+              const k = listed.findIndex((x) => x.id === r.id);
+              const prev = k > 0 ? listed[k - 1]!.id : null;
+              const nxt = k >= 0 && k < listed.length - 1 ? listed[k + 1]!.id : null;
+              const name = `“${r.title}”`;
+              return (
+                <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-edge-soft px-4 py-2.5 first:border-t-0" data-testid="term-item" data-item={r.id} data-on={r.on ? "on" : "off"}>
+                  {mayLead && r.listed ? (
+                    <span className="flex shrink-0 items-center gap-1" role="group" aria-label={`Order of ${name}`}>
+                      <form action={moveTermItemAction.bind(null, packageId, term.slug, r.id, "up", prev ?? "", nonce)}>
+                        <SubmitButton className="btn btn-ghost btn-sm pointer-coarse:min-h-11" pending="Moving…" disabled={busy || !prev} title={`Move ${name} up`}>↑<span className="sr-only">{`Move ${name} up`}</span></SubmitButton>
+                      </form>
+                      <form action={moveTermItemAction.bind(null, packageId, term.slug, r.id, "down", nxt ?? "", nonce)}>
+                        <SubmitButton className="btn btn-ghost btn-sm pointer-coarse:min-h-11" pending="Moving…" disabled={busy || !nxt} title={`Move ${name} down`}>↓<span className="sr-only">{`Move ${name} down`}</span></SubmitButton>
+                      </form>
+                    </span>
+                  ) : null}
+                  <span className={`min-w-0 flex-1 basis-56 ${r.on ? "" : "text-muted"}`}>
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className={`font-medium [overflow-wrap:anywhere] ${r.on ? "text-ink" : ""}`}>{r.title}{r.kind === "past-exams" ? " (public)" : ""}</span>
+                      <span className="badge">{r.kind === "page" ? "your page" : `common · ${r.form}`}</span>
+                      <span className={`badge ${r.on ? "badge-ok" : ""}`} data-testid="term-item-state">{r.on ? "On · public" : r.listed ? "Off · not published" : "Off · not started"}</span>
+                    </span>
+                    {r.what ? <span className="mt-0.5 block text-xs text-muted">{r.what}</span> : null}
+                    {r.files.length || r.pages.length ? <span className="mt-0.5 block text-xs text-muted">{[r.pages.length ? `${r.pages.length} more page${r.pages.length === 1 ? "" : "s"}` : null, r.files.length ? `${r.files.length} file${r.files.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ")}</span> : null}
+                  </span>
+                  <span className="flex shrink-0 flex-wrap items-center gap-1">
+                    {r.page ? <a className="btn btn-ghost btn-sm pointer-coarse:min-h-11" href={docLink(packageId, r.page)}>Open</a> : null}
+                    {mayLead ? (
+                      <form action={setTermItemAction.bind(null, packageId, term.slug, r.id, !r.on, nonce)}>
+                        <SubmitButton className={`btn btn-sm pointer-coarse:min-h-11 ${r.on ? "btn-ghost" : "btn-primary"}`} pending={r.on ? "Switching off…" : "Switching on…"} disabled={busy}>{r.on ? "Switch off" : "Switch on"}</SubmitButton>
+                      </form>
+                    ) : null}
+                    {mayLead && r.listed ? <RenameInPlace action={renameTermItemAction.bind(null, packageId, term.slug, r.id, nonce)} title={r.title} label={name} max={TERM_ITEM_TITLE_MAX} busy={busy} note="Its address stays; the website shows the new title after your next Publish." testId="rename-term-item" /> : null}
+                    {mayLead && r.listed ? (
+                      <AskFirst action={removeTermItemAction.bind(null, packageId, term.slug, r.id, nonce)} opener="Remove…" was={r.title} busy={busy} testId="remove-term-item"
+                        question={`Remove ${name} from ${term.title}?`} confirm="Remove" pending="Removing…"
+                        lines={[
+                          `Its page${r.files.length || r.pages.length ? ", its other pages and its files" : ""} go from the course for everyone. If it is on the website, it comes off at your next Publish.`,
+                          "Its versions stay in History. To keep it but hide it, switch it off instead.",
+                        ]} />
+                    ) : null}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {mayLead ? (
+          <section id="own" className="mt-4" data-testid="term-own-page">
+            <h2 className="text-sm font-medium">✎ Your own page</h2>
+            <p className="text-xs text-muted">Any information you want students to have this term: a plain page with your title. It starts on (public at your next Publish).</p>
+            <form action={addTermItemAction.bind(null, packageId, term.slug, nonce)} className="mt-2 flex flex-wrap gap-2 text-sm">
+              <input name="title" required maxLength={TERM_ITEM_TITLE_MAX} placeholder="e.g. Field trip, Project guidelines" aria-label="Title of your own page for this term" className="input min-w-0 flex-1" />
+              <SubmitButton className="btn btn-ghost btn-sm" pending="Adding…" disabled={busy}>Add page</SubmitButton>
             </form>
-          ) : null}
-          {mayLead ? (
-            <details className="mt-3 text-sm">
-              <summary className="cursor-pointer text-muted">New term</summary>
-              <form action={addTermAction.bind(null, packageId, site.current)} className="mt-2 flex flex-wrap items-center gap-2">
-                <input name="title" required maxLength={100} placeholder="Spring 2027" aria-label="Name of the new term" className="input" />
-                {currentTerm ? <label className="flex items-center gap-1"><input type="checkbox" name="copy" defaultChecked /> start from {currentTerm.title}’s pages</label> : null}
-                <label className="flex items-center gap-1"><input type="checkbox" name="current" defaultChecked /> make it current</label>
-                <SubmitButton className="btn btn-ghost btn-sm" pending="Adding…">Add term</SubmitButton>
-              </form>
-            </details>
-          ) : null}
-        </FoldSection>
-        <div className="mt-4 border-t border-edge-soft pt-3 text-sm">
-          <FoldSection title={<>Past exams (public) <span className="text-xs font-normal text-muted">on the website for students to review</span></>} count={pastExamDocs.length ? (pastExamDocs.length === 1 ? "1 page" : `${pastExamDocs.length} pages`) : undefined} memory={`alembic.fold.${packageId}.past-exams`} testId="past-exams-section">
-            <UploadAreaLabel variant="public" testId="past-exams-public" className="mt-1" />
-            <p className="mt-1 text-xs text-muted">Exams you’re preparing, and answer keys, are private: they’re under <Link prefetch={false} className="underline" href={sectionHref(packageId, "private/exams")}>Private → Exams</Link>, never published.</p>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {pastExamDocs.map((d) => chip(d))}
-              {currentTerm ? (
-                <form action={startTermPageAction.bind(null, packageId, "past-exams", null)} className="flex flex-wrap gap-2">
-                  <input name="name" required maxLength={100} placeholder="Midterm 1 (2025)" aria-label="Name of the past exam page" className="input min-w-0 py-1" />
-                  <SubmitButton className="btn btn-ghost btn-sm" pending="Starting…">Add past exam</SubmitButton>
-                </form>
-              ) : null}
-            </div>
-          </FoldSection>
-        </div>
-      </section>
+          </section>
+        ) : null}
+
+        <section id="files" className="mt-5" data-testid="term-files">
+          <h2 className="text-sm font-medium">Files for students: Past exams (public), assignments and more</h2>
+          {listed.some((r) => r.files.length) || loose.length ? (
+            <ul className="mt-1 space-y-1 text-sm">
+              {listed.flatMap((r) => r.files.map((p) => (
+                <li key={p} className="flex flex-wrap items-center gap-2" data-testid="term-file">
+                  <span className="[overflow-wrap:anywhere]">{fileName(p)}</span>
+                  <span className="text-xs text-muted">{r.title} · {sizeLabel(sizes.get(p) ?? 0)}{r.on ? " · public" : " · not published (item off)"}</span>
+                  {mayUpload && shas.get(p) ? (
+                    <AskFirst action={removeTermFileAction.bind(null, packageId, term.slug, p, shas.get(p)!)} opener="Remove…" busy={busy}
+                      question={`Remove the file “${fileName(p)}”?`} confirm="Remove file" pending="Removing…"
+                      lines={["It goes from the course for everyone; if it is on the website, it comes off at your next Publish.", "Earlier published versions stay in your course’s public history on GitHub."]} />
+                  ) : null}
+                </li>
+              )))}
+              {loose.map((p) => (
+                <li key={p} className="flex flex-wrap items-center gap-2 text-muted" data-testid="term-loose-file">
+                  <span className="[overflow-wrap:anywhere]">{p.slice(`current/${term.slug}/`.length)}</span>
+                  <span className="text-xs">in this term’s folder, no item’s{/\.(md)$/i.test(p) ? " (a page without a place: not published)" : " (public while any item is on)"}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-1 text-xs text-muted">No files yet.</p>}
+          {mayUpload ? <TermFileUpload packageId={packageId} term={term.slug} items={listed.map((r) => ({ id: r.id, title: r.title }))} maxLabel={sizeLabel(TERM_FILE_MAX_BYTES)} folderLabel={`current/${term.slug}/files/`} /> : null}
+          <p className="mt-2 text-xs text-muted">Exams you’re preparing, and answer keys, are private: they’re under <Link prefetch={false} className="underline" href={sectionHref(packageId, "private/exams")}>Private → Exams</Link>, never published.</p>
+        </section>
+
+        <section id="terms" className="mt-6" data-testid="term-list">
+          <h2 className="text-sm font-medium">Terms</h2>
+          <p className="text-xs text-muted">Only one term is current; earlier terms stay public as an archive (an “Earlier semesters” link at the bottom of the website’s menu). A term you don’t want public: Move to Private.</p>
+          <ul className="mt-2 panel p-0">
+            {[...terms].reverse().map((t) => {
+              const current = t.slug === site.current;
+              const on = t.items.filter((i) => i.on).length;
+              return (
+                <li key={t.slug} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-edge-soft px-4 py-2.5 first:border-t-0" data-testid="term-row" data-term={t.slug}>
+                  <span className="min-w-0 flex-1 basis-48">
+                    <span className="font-medium">{t.title}</span>
+                    <span className="ml-2 text-xs text-muted">{current ? "current" : "earlier · public archive"} · {on === 1 ? "1 item on" : `${on} items on`}</span>
+                  </span>
+                  <span className="flex shrink-0 flex-wrap items-center gap-1">
+                    {t.slug !== term.slug ? <Link prefetch={false} className="btn btn-ghost btn-sm pointer-coarse:min-h-11" href={semesterHref(packageId, current ? null : t.slug)}>Open</Link> : <span className="text-xs text-muted">shown above</span>}
+                    {mayLead && !current ? (
+                      <form action={setCurrentTermAction.bind(null, packageId, t.slug, nonce)}>
+                        <SubmitButton className="btn btn-ghost btn-sm pointer-coarse:min-h-11" pending="Saving…" disabled={busy}>Make current</SubmitButton>
+                      </form>
+                    ) : null}
+                    {mayLead ? <RenameInPlace action={renameTermAction.bind(null, packageId, t.slug, nonce)} title={t.title} label={`the term “${t.title}”`} max={100} busy={busy} note="Its folder and addresses stay as they are." testId="rename-term" /> : null}
+                    {mayLead && !current ? (
+                      <AskFirst action={moveTermToPrivateAction.bind(null, packageId, t.slug, nonce)} opener="Move to Private…" was={t.title} busy={busy} testId="term-to-private"
+                        question={`Move “${t.title}” to Private?`} confirm="Move to Private" pending="Moving…"
+                        lines={[
+                          "Its pages and files move to Private → Files → semesters, and the term leaves This semester. Nothing in Private is ever published.",
+                          "It leaves the website at your next Publish. Earlier published versions stay in your course’s public history on GitHub.",
+                        ]} />
+                    ) : null}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {startForm}
+          {here && !isCurrent ? <p className="mt-2 text-xs"><Link prefetch={false} className="underline" href={semesterHref(packageId, null)}>Back to the current term</Link></p> : null}
+        </section>
+      </>)}
     </SectionMain>
   );
 }

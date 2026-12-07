@@ -53,6 +53,7 @@ function outlinePages(o: StudioOutline | null): Map<string, { label: string; whe
   for (const i of o.course) m.set(i.path, { label: i.label, where: "Course" });
   for (const u of o.units) for (const i of u.items) m.set(i.path, { label: i.label, where: u.title });
   for (const i of o.semester?.items ?? []) m.set(i.path, { label: i.label, where: "This semester" });
+  for (const t of o.semester?.earlier ?? []) for (const i of t.items) m.set(i.path, { label: i.label, where: `Earlier semesters · ${t.title}` });
   for (const i of o.private) m.set(i.path, { label: i.label, where: "Private" });
   return m;
 }

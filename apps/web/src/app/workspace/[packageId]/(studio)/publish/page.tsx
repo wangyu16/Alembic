@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { can, derivedDetails, isOpenLicenseId, isPage, profileFor, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
+import { can, derivedDetails, isOpenLicenseId, isPage, profileFor, termPlace, termsWithItems, UnknownCourseType, siteTypeOf, WorkingManifestV3Schema, type FileStatus, type Role } from "@alembic/package-contract";
 import { firstTimeTicks, frontPageChangedSincePublish, licenceLabelOf, publishPlan, type PlannedFile } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
@@ -16,7 +16,7 @@ import { creditedByHandle } from "@/lib/display-name";
 import { courseOutline } from "@/lib/course-outline";
 import { offWebsiteLabels } from "@/lib/site-type-words";
 import { intoPrivateRefusal } from "@/lib/page-move";
-import { cameOutSince, changedSinceBy, pagesLinkingPrivate, type ChangedBy } from "@/lib/publish-marks";
+import { cameOutSince, changedSinceBy, pagesLinkingPrivate, termChangesSince, type ChangedBy } from "@/lib/publish-marks";
 import { derivedDetailViews, expectedDetails, publicDetailsFrom } from "@/lib/derived-details-view";
 import { setDetailSourceAction } from "../course/actions";
 
@@ -116,7 +116,18 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const plan = linksPrivate.size ? publishPlan({ manifest, working: blobs, published, linksPrivate }) : plan0;
   // Whole-course pages by their names in the outline ("About this course", "Course map"), never a file name.
   const courseNames = new Map(courseOutline(manifest.units, [...blobs.keys()], manifest).course.map((x) => [x.path, x.label]));
-  const partLabel = (path: string) => courseNames.get(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
+  // A term item's page or file by its catalogue name (course-map-v3 §5): "This semester · Syllabus", "Fall 2025 · Past exams: mt1.pdf".
+  const termNames = termsWithItems(manifest, blobs.keys(), new Set(published.keys()));
+  const termLabel = (path: string): string | null => {
+    const at = termPlace(path);
+    if (!at) return null;
+    const t = termNames.find((x) => x.slug === at.term);
+    const item = at.id ? t?.items.find((i) => i.id === at.id) : undefined;
+    const where = t ? (t.slug === manifest.currentTerm ? "This semester" : t.title) : "An old term";
+    if (!item) return `${where}: ${path.split("/").pop()!}`;
+    return at.how === "page" ? `${where} · ${item.title}` : `${where} · ${item.title}: ${path.split("/").pop()!}`;
+  };
+  const partLabel = (path: string) => courseNames.get(path) ?? termLabel(path) ?? profile.unitParts.find((p) => manifest.units.some((ch) => p.path(ch.slug) === path))?.label ?? path.split("/").pop()!;
   type Row = { path: string; label: string; status: FileStatus; fate: Fate; listed: boolean; fresh?: boolean };
   const byChapter = new Map<string, Row[]>();
   const coursePages: Row[] = [];
@@ -153,7 +164,7 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
   const namedPage = (path: string) => { const ch = chapterOf.get(path); const label = partLabel(path); return ch ? `${ch}: ${label}` : label; };
   const planning = offWebsiteLabels(manifest);
   /** A file by its name for the person: a page as "Chapter: Part", any other file by its file name. */
-  const namedFile = (path: string) => (isPage(path) ? namedPage(path) : path.split("/").pop()!);
+  const namedFile = (path: string) => termLabel(path) ?? (isPage(path) ? namedPage(path) : path.split("/").pop()!);
 
   // The Publish dialog (course-map-v3 V5): what becomes public for the first time (each with a tick), changes, leaves,
   // and can't go yet. Before the course's first Publish under the visibility rule (no committed run recorded
@@ -190,6 +201,8 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
     ? await changedSinceBy(packageId, lastRun?.committed_at ?? null, user!.id) : new Map();
   // Came out of Private since the last Publish (V5): moved out by the owner or deputy; the dialog says so.
   const cameOut: Set<string> = canPublish && (firstTime.length || changing.length) ? await cameOutSince(packageId, lastRun?.committed_at ?? null) : new Set();
+  // This semester's changes since the last Publish, with who made them (course-map-v3 §5).
+  const termChanges = canPublish ? await termChangesSince(packageId, lastRun?.committed_at ?? null) : [];
   const byMark = (path: string) => {
     const b = changedBy.get(path);
     return (
@@ -392,6 +405,15 @@ async function PublishPageInner({ params, searchParams }: { params: Promise<{ pa
                     ))}
                   </ul>
                   <p className="mt-1 text-xs text-muted">Earlier published versions stay in your course’s public history on GitHub.</p>
+                </section>
+              ) : null}
+              {termChanges.length ? (
+                <section className="mt-3" data-testid="publish-term-changes">
+                  <h3 className="font-medium">This semester: changed since the last Publish</h3>
+                  <ul className="mt-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                    {termChanges.map((c, k) => <li key={k}>{c.summary}{c.who ? <span className="text-muted"> — {c.who}</span> : null}</li>)}
+                  </ul>
+                  <p className="mt-1 text-xs text-muted">Semester items have no draft: what is switched on is published, as it is now.</p>
                 </section>
               ) : null}
               {detailNotes.length ? (

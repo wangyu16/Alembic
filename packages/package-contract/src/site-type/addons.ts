@@ -9,8 +9,10 @@
  */
 import type { PathClass } from "../profile/types";
 import {
-  COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, TERM_ROOT, TERM_STARTERS, termFolder, termOfPath, termSlug,
+  COURSE_WEBSITE, EXAMS_FOLDER, HOME_PAGE, TERM_ROOT, TERM_STARTERS, termSlug,
 } from "./addon-course-website";
+import { itemPublicPaths, termItemsOf, termPathPublishes, websiteEarlierTerms, websiteTermItems, TERM_ARCHIVE_PAGE, TERM_ARCHIVE_TITLE, type TermEntry, type TermItem } from "./semester";
+import type { StatusMap } from "./status";
 
 /** An add-on's entry in a manifest: the old id string, or the contract's `{ id, major }`. */
 export type AddonEntry = string | { id: string; major: number };
@@ -19,8 +21,9 @@ export type AddonEntry = string | { id: string; major: number };
 export interface AddonManifest {
   title?: string;
   addons?: ReadonlyArray<AddonEntry> | undefined;
-  terms?: ReadonlyArray<{ slug: string; title: string }> | undefined;
+  terms?: ReadonlyArray<TermEntry> | undefined;
   currentTerm?: string | undefined;
+  status?: StatusMap | undefined;
 }
 
 /** A recommended page an add-on offers as a one-click starter. */
@@ -46,14 +49,20 @@ export interface AddonDef {
   pathClass(path: string): PathClass | null;
   /** Is the path one of its files (shown in its own section, not among the course-wide files, while it is on)? */
   owns(path: string): boolean;
-  /** May Publish take this file (K1.30)? Files outside its places: yes. `on`: whether the course has it on. */
-  allowsPublish(path: string, m: AddonManifest, on: boolean): boolean;
+  /**
+   * May Publish take this file (K1.30)? Files outside its places: yes. `on`: whether the course has it on. `paths`: the
+   * course's files (an add-on may read its places from them; Publish passes them).
+   */
+  allowsPublish(path: string, m: AddonManifest, on: boolean, paths?: Iterable<string>): boolean;
   /** Switching it on: the manifest's other changes and the files it starts (never over a file that is there). */
-  switchOn(m: AddonManifest, paths: ReadonlySet<string>, newUid: () => string, now?: Date): { manifest: { terms?: Array<{ slug: string; title: string }>; currentTerm?: string }; writes: Array<{ path: string; content: string }> };
+  switchOn(m: AddonManifest, paths: ReadonlySet<string>, newUid: () => string, now?: Date): { manifest: { terms?: TermEntry[]; currentTerm?: string }; writes: Array<{ path: string; content: string }> };
   /** The history line for switching it on or off. */
   summary(on: boolean): string;
-  /** Its places in the outline while it is on: files listed first among the course's, and its own section. */
-  outline(m: AddonManifest, docs: readonly string[]): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[] } };
+  /**
+   * Its places in the outline while it is on: files listed first among the course's, and its own section (the current
+   * term's items that exist, in order, and the earlier terms', course-map-v3 §5).
+   */
+  outline(m: AddonManifest, docs: readonly string[]): { course: Array<{ label: string; path: string }>; section: { title: string | null; paths: string[]; items?: OutlineTermItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineTermItem[] }> } };
   /** Recommended pages offered as one-click starters. */
   readonly starters: readonly AddonStarter[];
   /**
@@ -67,7 +76,18 @@ export interface AddonDef {
   readonly rules?: readonly never[];
 }
 
-const pageName = (p: string) => (p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "").replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+/** A term item in the outline: its page (it exists) and whether it is on. */
+export interface OutlineTermItem { id: string; title: string; path: string; on: boolean; kind: TermItem["kind"] }
+
+/** A term's items that have their page, for the outline. */
+function outlineItems(t: TermEntry, docs: readonly string[], status: StatusMap | undefined, current: boolean): OutlineTermItem[] {
+  const has = new Set(docs);
+  return termItemsOf(t, docs, status, undefined, current).flatMap((i) => {
+    const page = itemPublicPaths(t.slug, i.id, docs).find((p) => has.has(p) && /\.md$/i.test(p));
+    return page ? [{ id: i.id, title: i.title, path: page, on: i.on, kind: i.kind }] : [];
+  });
+}
+
 
 /**
  * The course-website add-on (docs/specs/v3/course-website-addon.md): This semester, Exams. Its home page (`home.md`) is
@@ -91,44 +111,45 @@ const courseWebsite: AddonDef = {
   // Exams are private files, listed with the rest under Private (owner 2026-12-05: "all private files are in one
   // place"); editors still write them (pathClass above). This semester has Past exams, public, in the term's folder.
   owns: (path) => path === HOME_PAGE || path.startsWith(`${TERM_ROOT}/`),
-  allowsPublish(path, m, on) {
+  allowsPublish(path, m, on, paths) {
     if (path === HOME_PAGE) return false; // retired: never published (it leaves the public copy at the next Publish)
-    // Every term-shaped folder (current/<slug>/) is the add-on's, declared or not yet (round 2 M-A: next term prepared
-    // early stays hidden); only loose files directly under current/ (a course's older files) are ordinary (L3).
-    const term = termOfPath(path);
-    if (!term) return true;
-    // A course that never used the add-on (no terms) keeps its own current/ subfolders as ordinary files (round 3 M).
-    if (!on && !(m.terms ?? []).length) return true;
-    return on && term === m.currentTerm;
+    // course-map-v3 §5 (step 4): a term item's page and files while it is on, current and earlier terms alike (the
+    // public archive); every term-shaped folder is the add-on's, declared or not (a term prepared on GitHub stays out);
+    // loose files directly under current/ and a course that never had terms keep their ordinary files.
+    return termPathPublishes(path, m, on, paths);
   },
   switchOn(m, _paths, _newUid, now = new Date()) {
     // A first term, if the course has none yet (no home page any more: the front page is Settings → Look's).
     const writes: Array<{ path: string; content: string }> = [];
     if (m.terms?.length) return { manifest: {}, writes };
     const title = `${now.getMonth() < 5 ? "Spring" : now.getMonth() < 7 ? "Summer" : "Fall"} ${now.getFullYear()}`;
-    return { manifest: { terms: [{ slug: termSlug(title), title }], currentTerm: termSlug(title) }, writes };
+    return { manifest: { terms: [{ slug: termSlug(title), title, items: [] }], currentTerm: termSlug(title) }, writes };
   },
   summary: (on) => (on ? "Turned on the course website (this semester's pages)" : "Turned off the course website"),
   outline(m, docs) {
-    const termDocs = m.currentTerm ? docs.filter((d) => d.startsWith(termFolder(m.currentTerm!))).sort() : [];
+    const current = m.currentTerm ? (m.terms ?? []).find((t) => t.slug === m.currentTerm) : undefined;
+    const items = current ? outlineItems(current, docs, m.status, true) : [];
+    const earlier = (m.terms ?? []).filter((t) => t.slug !== m.currentTerm).map((t) => ({ slug: t.slug, title: t.title, items: outlineItems(t, docs, m.status, false) })).reverse();
     return {
       course: [], // its home page is retired: never listed
-      section: { title: m.terms?.find((t) => t.slug === m.currentTerm)?.title ?? null, paths: termDocs },
+      section: { title: current?.title ?? null, paths: items.map((i) => i.path), items, earlier },
     };
   },
   starters: TERM_STARTERS,
   front({ m, paths, clean, target }) {
-    // course-website-addon §3: this term's pages (the retired home page's content is no longer shown).
+    // This term's items that are on, in their order (course-map-v3 §5); then a link to the earlier terms' archive
+    // (the website's generated page) when there is one. Titles are the items' (the public manifest's).
     const lines: string[] = [];
     const term = typeof m.currentTerm === "string" ? m.currentTerm : null;
-    const termPages = term ? paths.filter((p) => p.startsWith(`${TERM_ROOT}/${term}/`) && /\.md$/i.test(p)).sort() : [];
-    if (termPages.length) {
+    const items = websiteTermItems(m, paths);
+    if (term && items.length) {
       const terms = Array.isArray(m.terms) ? (m.terms as Array<{ slug?: unknown; title?: unknown }>) : [];
       const title = terms.find((t) => t.slug === term)?.title;
       lines.push(`## This semester${typeof title === "string" ? `: ${clean(title)}` : ""}`, "");
-      for (const p of termPages) lines.push(`- [${clean(pageName(p))}](${target(p)})`);
+      for (const i of items) lines.push(`- [${clean(i.title)}](${target(i.path)})`);
       lines.push("");
     }
+    if (websiteEarlierTerms(m, paths).length) lines.push(`[${clean(TERM_ARCHIVE_TITLE)}](${target(TERM_ARCHIVE_PAGE)})`, "");
     return lines;
   },
 };
@@ -178,8 +199,8 @@ export function addonsAfter(m: { addons?: ReadonlyArray<AddonEntry> | undefined 
 }
 
 /** May Publish take this file? Every carried add-on's rule (on or off) must allow it (K1.30). */
-export function addonsAllowPublish(path: string, m: AddonManifest): boolean {
-  return ADDONS.every((a) => a.allowsPublish(path, m, addonOn(m, a.id)));
+export function addonsAllowPublish(path: string, m: AddonManifest, paths?: Iterable<string>): boolean {
+  return ADDONS.every((a) => a.allowsPublish(path, m, addonOn(m, a.id), paths));
 }
 
 /** The class of a path in a carried add-on's places, or null. */

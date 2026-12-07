@@ -14,6 +14,7 @@ import { z } from "zod";
 import { RepoRefSchema } from "./manifest";
 import { isReservedChapterSlug } from "./contract-v3";
 import { COURSE_PAGE_PATH, COURSE_PAGE_TITLE_MAX, coursePagesInOrder, MAX_COURSE_PAGES, SITE_TYPES, siteTypeKeyOf } from "./site-type";
+import { MAX_TERM_ITEMS, publicTerms, TERM_FILES, TERM_ITEM_ID, TERM_ITEM_KINDS, TERM_ITEM_TITLE_MAX } from "./site-type/semester";
 import { profileFor } from "./profile";
 
 export const MANIFEST_SCHEMA_VERSION_V3 = 3;
@@ -116,6 +117,14 @@ export const FrontPageOptionSchema = z.looseObject({
 });
 export type FrontPageOption = z.infer<typeof FrontPageOptionSchema>;
 
+/** One item of a term's catalogue (course-map-v3 §5). */
+const TermItemSchema = z.object({
+  id: z.string().max(60).regex(TERM_ITEM_ID).refine((id) => id !== TERM_FILES, { message: "that id is reserved" }),
+  kind: z.enum(TERM_ITEM_KINDS),
+  title: z.string().min(1).max(TERM_ITEM_TITLE_MAX),
+  on: z.boolean(),
+}).strict();
+
 const v3Fields = {
   schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION_V3),
   /** The site's units in order (SITE-TYPE-CONTRACT §14: `chapters` before 2026-11-02, still read). */
@@ -136,8 +145,19 @@ const v3Fields = {
    * Alembic doesn't carry too. At most 16 KB per add-on. Never public.
    */
   addonData: z.record(AddonIdSchema, z.unknown().refine(fitsAddonData, { message: "an add-on's data is JSON of at most 16 KB" })).refine((r) => Object.keys(r).length <= 10, { message: "at most 10 add-ons' data" }).optional(),
-  /** The course's terms, and the current one (course-website-addon §2). */
-  terms: z.array(z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60), title: z.string().min(1).max(100) }).strict()).max(60).optional(),
+  /**
+   * The course's terms, and the current one (course-website-addon §2). `items` (course-map-v3 §5, step 4; additive):
+   * the term's catalogue in display order, `{ id, kind, title, on }` (site-type/semester.ts); a term written before has
+   * none and its items are read from its folder until the first term operation writes them.
+   */
+  terms: z.array(z.object({
+    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60),
+    title: z.string().min(1).max(100),
+    items: z.array(TermItemSchema).max(MAX_TERM_ITEMS)
+      .refine((a) => new Set(a.map((i) => i.id)).size === a.length, { message: "an item is listed twice in a term" })
+      .refine((a) => a.every((i) => i.kind === "page" || i.id === i.kind), { message: "a common item's id is its kind" })
+      .optional(),
+  }).strict()).max(60).refine((a) => new Set(a.map((t) => t.slug)).size === a.length, { message: "a term is listed twice" }).optional(),
   currentTerm: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional(),
   /**
    * The course's own pages (owner 2026-12-06, site-type/course-pages.ts): their paths (`pages/<slug>.md`) in the order
@@ -218,7 +238,7 @@ export type PublicManifestV3 = z.infer<typeof PublicManifestV3Schema>;
  * assembled public tree (`publishedPages`: path → the title read from the page as published). `details`: the details
  * Publish decided (derived ones included); without it, the working manifest's.
  */
-export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>, publishedPages: ReadonlyMap<string, string> = new Map(), details?: Readonly<Record<string, string>>): PublicManifestV3 {
+export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: ReadonlySet<string>, publishedPages: ReadonlyMap<string, string> = new Map(), details?: Readonly<Record<string, string>>, publicPaths?: ReadonlySet<string>): PublicManifestV3 {
   // Field by field (SITE-TYPE-CONTRACT §14): what the website and discovery read, never the working copy's settings
   // (repositories, statuses, options, add-ons and their data).
   const w = working;
@@ -232,7 +252,10 @@ export function toPublicManifest(working: WorkingManifestV3, publishedSlugs: Rea
     ...(w.type ? { type: w.type } : {}),
     ...(w.harness ? { harness: w.harness } : {}),
     ...(w.theme ? { theme: w.theme } : {}),
-    ...(w.terms ? { terms: w.terms } : {}),
+    // The terms (course-map-v3 §5, V2): only items that are on and in the public copy, only terms with one (and the
+    // current term); a term moved to Private is no longer listed, so its name never leaves. Without the public copy's
+    // paths (callers outside Publish), the items that are on.
+    ...(w.terms ? { terms: publicTerms(w, publicPaths ?? new Set(w.terms.flatMap((t) => (t.items ?? []).filter((i) => i.on).map((i) => `current/${t.slug}/${i.id}.md`)))) } : {}),
     ...(w.currentTerm ? { currentTerm: w.currentTerm } : {}),
     units: w.units.filter((c) => publishedSlugs.has(c.slug)).map(({ mode: _mode, ...c }) => c),
     // The course's own pages in the public copy only (a draft never published, a private one never: V2, V3).

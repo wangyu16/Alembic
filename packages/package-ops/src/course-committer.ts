@@ -8,8 +8,8 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
-import { applyCourseOp, CHAPTER_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
+import { isTermFilePath, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { applyCourseOp, CHAPTER_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
 import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
@@ -123,6 +123,8 @@ export interface QueueStore {
    * Null when it wasn't adapted.
    */
   upstreamLicences?(packageId: string): Promise<string[] | null>;
+  /** The paths in the course's public copy now (`published_files`), for This semester's first term operation (§7). */
+  publishedPaths?(packageId: string): Promise<string[]>;
   /** Record the commits built for this attempt, before the ref moves. */
   recordPlanned?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<void>;
   /**
@@ -539,7 +541,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       if ("refused" in special) return { status: "refused", reason: special.refused };
       for (const file of row.payload.files) {
         if (file.blob || file.movedFrom) continue; // decided above
-        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || (isPrivateFilesPath(file.path) && file.baseBlob))) continue; // a picture's (or a private file's) removal: decided above
+        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || ((isPrivateFilesPath(file.path) || isTermFilePath(file.path)) && file.baseBlob))) continue; // a picture's (or a private file's) removal: decided above
         const currentText = await repo.readFile(head, file.path);
         // A Door C undo restores exactly the last accepted state; no version rule (system rows only).
         if (row.kind === "system" && row.payload.force === true) {
@@ -772,7 +774,9 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
     } else if (f.blob) {
       // A private file (private/files/, owner 2026-12-03) is any file, kept by its blob whatever its kind, text too;
       // its upload ledger row says "file". Everywhere else a blob is a picture of the kind its name says.
-      const privateFile = isPrivateFilesPath(f.path);
+      // A term item's uploaded file (course-map-v3 §5, `current/<term>/files/<id>/`) is kept the same way: any kind the
+      // add-on hands to students, its ledger row "file".
+      const privateFile = isPrivateFilesPath(f.path) || isTermFilePath(f.path);
       const kind = privateFile ? "file" : fileKind(f.path);
       if (!kind || kind === "text") return { refused: `${f.path}: not a kind of file this course can hold` };
       if (row.kind === "restore") {
@@ -826,7 +830,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
       // rule: it is removed only when it is still the version the person saw (`baseBlob`); otherwise nothing changes
       // and they're told.
       const kind = fileKind(f.path);
-      if ((kind && kind !== "text") || (isPrivateFilesPath(f.path) && f.baseBlob)) {
+      if ((kind && kind !== "text") || ((isPrivateFilesPath(f.path) || isTermFilePath(f.path)) && f.baseBlob)) {
         const current = tree.get(f.path);
         if (!current) { out.outcomes.push({ path: f.path, outcome: "landed" }); continue; }
         if ((f.baseBlob ?? null) !== current.sha) return { refused: `${f.path}: it changed meanwhile; look again before removing it` };
@@ -946,7 +950,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const denied = op.paths.find((p) => !canWritePath(role, p));
       if (denied) return { status: "refused", reason: `not allowed to change ${denied.split("/").pop()}` };
     } else if (op.op === "setLicense" ? !can(role, "license.change") : !can(role, "edit.course-files")) {
-      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : op.op.endsWith("CoursePage") ? "only the owner or deputy changes the course's own pages" : "only the owner or deputy changes the course's chapters and details" };
+      return { status: "refused", reason: op.op === "setLicense" ? "only the owner changes the licence" : op.op === "applyTheme" ? "only the owner or deputy changes the course's themes" : op.op === "setFrontPage" ? "only the owner or deputy changes the website's front page" : op.op.endsWith("CoursePage") ? "only the owner or deputy changes the course's own pages" : TERM_OPS.has(op.op) ? "only the owner or deputy changes This semester" : "only the owner or deputy changes the course's chapters and details" };
     }
     if (op.op === "setLicense" && store.upstreamLicences) {
       for (const original of (await store.upstreamLicences(row.packageId)) ?? []) {
@@ -994,6 +998,21 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         if (pages.length > MAX_THEME_PAGES) return { status: "refused", reason: `that's more than ${MAX_THEME_PAGES} pages at once` };
         ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
           .filter((f): f is { path: string; content: string } => f.content !== null);
+      }
+      // This semester (course-map-v3 §5): what is public now (an older term's items start on when published: §7), the
+      // folder of a term moved to Private by blob, and an item's page for its rename.
+      if (TERM_OPS.has(op.op)) {
+        if (store.publishedPaths) ctx.termPublished = (await store.publishedPaths(row.packageId)).filter((p) => p.startsWith("current/"));
+        if (op.op === "moveTermToPrivate") {
+          const tree = repo.treeAt ? await repo.treeAt(head) : null;
+          if (!tree) return { status: "failed", error: "this repository can't list files by version" };
+          ctx.termBlobs = [...tree.entries()].filter(([p]) => p.startsWith(`current/${op.term}/`)).map(([p, t]) => ({ path: p, blobSha: t.sha }));
+        }
+        if (op.op === "renameTermItem" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(op.term)) {
+          const page = `current/${op.term}/${op.id}.md`;
+          const content = paths.includes(page) ? await repo.readFile(head, page) : null;
+          if (content !== null) ctx.pages = [{ path: page, content }];
+        }
       }
       // A course page's title lives in its header (owner 2026-12-06): renaming edits it in the same commit; a move or a
       // removal names the page by it (and a removal checks it is still the page the person saw).

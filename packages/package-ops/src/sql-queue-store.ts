@@ -329,6 +329,12 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     }
   }
 
+  /** The paths in the course's public copy now (course-map-v3 §7: an older term's published pages start on). */
+  async publishedPaths(packageId: string): Promise<string[]> {
+    const { rows } = await this.sql.query<{ path: string }>(`select path from public.published_files where package_id = $1`, [packageId]);
+    return rows.map((r) => r.path);
+  }
+
   async roleOf(packageId: string, userId: string): Promise<Role> {
     const { rows } = await this.sql.query<{ r: string | null }>(`select public.course_role_of($1, $2) as r`, [packageId, userId]);
     const r = rows[0]?.r;

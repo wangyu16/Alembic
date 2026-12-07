@@ -99,6 +99,23 @@ export function CoursePanel({ ref, outline, packageId, title, pathname, current,
               <Section href={sec("semester")} label="This semester" here={at(sec("semester"))} isPublic meta={model.semester.title ?? undefined} testId="panel-semester">
                 {model.semester.rows.length ? model.semester.rows.map((r) => <Row key={r.path} r={r} packageId={packageId} current={current} />)
                   : <p className="px-2 py-1 text-xs text-muted">Nothing yet.</p>}
+                <AddLink href={`${sec("semester")}#catalogue`}>Add or switch on an item</AddLink>
+                {model.semester.earlier.length ? (
+                  // Earlier semesters (course-map-v3 §5, owner 2026-12-06): a public archive, folded; each opens on This semester.
+                  <details className="mt-1" open={model.semester.earlier.some((t) => t.rows.some((r) => r.path === current))} data-testid="panel-earlier-semesters">
+                    <summary className="cursor-pointer rounded-md px-2 py-1 text-[13px] text-muted hover:bg-elevated hover:text-ink">Earlier semesters <span className="text-[11px]">({model.semester.earlier.length})</span></summary>
+                    <div className="ml-3 border-l border-edge-soft pl-1">
+                      {model.semester.earlier.map((t) => (
+                        <div key={t.slug} data-testid={`panel-term-${t.slug}`}>
+                          <Link prefetch={false} href={`${sec("semester")}?term=${encodeURIComponent(t.slug)}`} className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] text-ink hover:bg-elevated">
+                            <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                          </Link>
+                          {t.rows.map((r) => <Row key={r.path} r={r} packageId={packageId} current={current} />)}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </Section>
             ) : null}
 
@@ -141,6 +158,17 @@ function Section({ href, label, here, meta, isPublic, icon, testId, children }: 
 function Row({ r, packageId, current, missingHref }: { r: PanelRow; packageId: string; current: string | null; missingHref?: string }) {
   const here = r.path === current;
   const words = rowWords(r);
+  // A term item: on (public at the next Publish) or off (muted, not published); it has no draft/completed (§5).
+  if (r.termOn !== undefined) {
+    return (
+      <a href={docHref(packageId, r.path)} aria-current={here ? "page" : undefined} title={words} data-term-on={r.termOn ? "on" : "off"}
+        className={`flex items-center gap-2 rounded-md px-2 py-1 ${here ? "bg-[var(--accent-soft)] text-accent" : r.termOn ? "text-ink hover:bg-elevated" : "text-muted hover:bg-elevated"}`}>
+        <span className={`min-w-0 flex-1 truncate ${r.termOn ? "" : "opacity-70"}`}>{r.label}</span>
+        <span className="shrink-0 text-[10.5px] text-muted">{r.termOn ? "Public" : "off"}</span>
+        <span className="sr-only">: {words}</span>
+      </a>
+    );
+  }
   const inner = (
     <>
       <MarkDot mark={r.mark} said={false} />

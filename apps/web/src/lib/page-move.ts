@@ -7,7 +7,7 @@
  *
  * Path detection only, never a reading of what a page says (a picture is "used" by a page that links to it by path).
  */
-import { COURSE_PAGES_FOLDER, freeCoursePagePath, isCoursePagePath, pageKindOf, termFolder, type SiteType } from "@alembic/package-contract";
+import { COURSE_PAGES_FOLDER, freeCoursePagePath, freeTermItemId, isCoursePagePath, pageKindOf, termFolder, termPlace, type SiteType } from "@alembic/package-contract";
 import { relativeLinks } from "@alembic/package-ops";
 
 const isPrivate = (p: string) => p === "private" || p.startsWith("private/");
@@ -83,9 +83,12 @@ export function outOfPrivatePlaces(i: {
     const p = freeCoursePagePath(stem, i.taken);
     if (isCoursePagePath(p) && p.startsWith(`${COURSE_PAGES_FOLDER}/`) && i.mayWrite(p) && p !== out[0]?.path) out.push({ id: "page", label: "A course page (listed under Course)", path: p });
   }
-  if (i.term) {
-    const p = freePath(termFolder(i.term.slug), name, i.taken);
-    if (i.mayWrite(p) && !out.some((x) => x.path === p)) out.push({ id: "term", label: `This semester (${i.term.title})`, path: p });
+  // This semester (course-map-v3 §5): a plain page becomes one of the term's own pages, `<id>.md` (its id a free slug),
+  // listed switched off until the owner or deputy switches it on there.
+  if (i.term && ending.toLowerCase() === ".md") {
+    const ids = new Set([...i.taken].map((t) => termPlace(t)).filter((x) => x?.term === i.term!.slug && x.id).map((x) => x!.id!));
+    const p = `${termFolder(i.term.slug)}${freeTermItemId(stem, ids)}.md`;
+    if (!i.taken.has(p) && i.mayWrite(p) && !out.some((x) => x.path === p)) out.push({ id: "term", label: `This semester (${i.term.title}), switched off until you switch it on there`, path: p });
   }
   return out;
 }

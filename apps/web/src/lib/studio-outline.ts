@@ -4,7 +4,7 @@ import "server-only";
  * course type: the whole-course documents, the units with their documents, This semester (the course-website
  * add-on), Assets, Private. Read once per visit to a course (the studio layout persists across its pages).
  */
-import { addonRetired, addonsOn, coursePagesInOrder, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap } from "@alembic/package-contract";
+import { addonRetired, addonsOn, coursePagesInOrder, EXAMS_FOLDER, isAboutPath, isPrivateFilesPath, type AddonEntry, type Harness, isOnWebsite, isPage, isServerOnlyPath, SITE_TYPES, siteTypeKeyOf, statusOf, type StatusMap, type TermEntry } from "@alembic/package-contract";
 import { clientForCourse } from "@/lib/github";
 import { createServiceClient } from "@/lib/supabase/service";
 import { courseOutline } from "@/lib/course-outline";
@@ -19,6 +19,7 @@ export interface OutlineItem {
   /** A planning page: public, not listed (the type's `website: false`, contract draft 19). */ planning?: boolean;
   /** An extra page inside a chapter (a unit folder's, from before course-map-v3 §2): listed, marked "extra". */ extra?: boolean;
   /** One of the course's own pages (Course → ✎ Add a course page, owner 2026-12-06): its title is the label. */ own?: boolean;
+  /** A term item (This semester, course-map-v3 §5): on (public at Publish) or off (muted); it has no draft/completed. */ termOn?: boolean;
 }
 /** A document the course type expects (a must-have, course-map-v3 §2), listed whether it exists or not. */
 export interface ExpectedPage { label: string; path: string; planning?: boolean; /** A unit part's id. */ part?: string; /** A course-wide document's id. */ doc?: string }
@@ -31,8 +32,11 @@ export interface StudioOutline {
   units: OutlineUnit[];
   unitsLabel: string;
   course: OutlineItem[];
-  /** The course-website add-on's section while it is on (its row in the add-on registry). */
-  semester: { title: string | null; items: OutlineItem[] } | null;
+  /**
+   * The course-website add-on's section while it is on (its row in the add-on registry): the current term's items that
+   * exist, in order, and the earlier terms (a public archive, folded in the panel; course-map-v3 §5).
+   */
+  semester: { title: string | null; items: OutlineItem[]; earlier?: Array<{ slug: string; title: string; items: OutlineItem[] }> } | null;
   assets: number;
   private: OutlineItem[];
   /** The release of the course type's tools that last brought the course up to date, if recorded (D5/D6). */
@@ -74,10 +78,10 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   let units: Array<{ slug: string; title: string }> = [];
   let status: StatusMap | undefined;
   let harness: Harness | undefined;
-  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; pages?: unknown } = {};
+  let settings: { type?: unknown; addons?: AddonEntry[]; terms?: TermEntry[]; currentTerm?: string; pages?: unknown; status?: StatusMap } = {};
   if (manifest && typeof manifest === "object" && !Array.isArray(manifest)) {
     const m = manifest as {
-      units?: typeof units; chapters?: typeof units; status?: StatusMap; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string;
+      units?: typeof units; chapters?: typeof units; status?: StatusMap; addons?: AddonEntry[]; terms?: TermEntry[]; currentTerm?: string;
       harness?: Harness; coursewerk?: { version?: string }; type?: unknown; pages?: unknown;
     };
     units = Array.isArray(m.units) ? m.units : Array.isArray(m.chapters) ? m.chapters : []; // `chapters` in settings written before 2026-11-02
@@ -114,6 +118,7 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
   const expect = (e: { label: string; path: string; part?: string; doc?: string }): ExpectedPage => ({
     label: e.label, path: e.path, ...(planned(e.path) ? { planning: true } : {}), ...(e.part ? { part: e.part } : {}), ...(e.doc ? { doc: e.doc } : {}),
   });
+  const termRow = (t: { title: string; path: string; on: boolean }): OutlineItem => ({ label: t.title, path: t.path, state: null, termOn: t.on });
   // Assets: the files the Assets view shows (Alembic's kinds, under the course type's asset places; no descriptions).
   const roots = def ? assetRoots(def) : [];
   // The course website's section (the only add-on with one today).
@@ -131,7 +136,12 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
       ...own.map((p) => ({ ...item(p.title, p.path), label: p.title, own: true })),
       ...o.course.map((x) => item(x.label, x.path)),
     ],
-    semester: wsOutline ? { title: wsOutline.section.title, items: wsOutline.section.paths.map((p) => item(nice(p), p)) } : null,
+    semester: wsOutline ? {
+      title: wsOutline.section.title,
+      // Term items (step 4): titled by the catalogue, marked on or off (no draft/completed); else the pages by name.
+      items: wsOutline.section.items ? wsOutline.section.items.map(termRow) : wsOutline.section.paths.map((p) => item(nice(p), p)),
+      earlier: (wsOutline.section.earlier ?? []).map((t) => ({ slug: t.slug, title: t.title, items: t.items.map(termRow) })),
+    } : null,
     assets,
     private: o.private.map((x) => item(x.label, x.path)),
     ...(harness ? { harness } : {}),

@@ -1,0 +1,348 @@
+/**
+ * This semester as a catalogue (course-map-v3 §5, step 4; owner 2026-12-06): the course-website add-on's terms, each a
+ * list of items in display order (the website's order). Mechanism only (FD-09/FD-10): Alembic gives each item a place,
+ * an order, a title and on/off; what an item says is the teacher's. The common kinds are the add-on's own (as its
+ * starters were), never a course type's. Pure.
+ *
+ * - **Data** (alembic.json `terms[]`, additive): `{ slug, title, items?: [{ id, kind, title, on }] }`. `slug` is the
+ *   term's stable folder name (the spec's `id`; unchanged on rename), `title` its name. An item's page is always
+ *   `current/<term>/<id>.md` (no separate path, so nothing can point elsewhere); its uploaded files go under
+ *   `current/<term>/files/<id>/`. Each common kind at most once per term (its id is its kind); own pages any number.
+ * - **Migration on read:** a term written before step 4 has no `items`. Its items are read from its folder
+ *   (`termItemsOf`): each page `<id>.md` directly in it and each folder holding pages is an item (a common kind when its
+ *   name is one: the add-on's starters wrote exactly those names), alphabetical as they were listed; an item starts
+ *   **on** when one of its pages is already published, or (the current term only) completed: no change on the website,
+ *   since only the current term was published before; else off. A file in a
+ *   term folder that isn't any item's stays in the course. The first term operation writes every term's items.
+ * - **Publishing** (`termPathPublishes`): while the course website is on, an item's page and files are public when the
+ *   item is on, for the current term and earlier terms (the public archive, owner 2026-12-06); an item off, a term
+ *   moved to Private (its folder is under `private/` then, V1) or the website off: never. Term items have no
+ *   draft/completed status: on means published at the next Publish (the spec's [confirm] default).
+ */
+import { TERM_ROOT, TERM_STARTERS, termOfPath } from "./addon-course-website";
+import { isPage, statusOf, type StatusMap } from "./status";
+
+export const TERM_ITEM_KINDS = ["announcements", "syllabus", "schedule", "assignments", "office-hours", "links", "past-exams", "page"] as const;
+export type TermItemKind = (typeof TERM_ITEM_KINDS)[number];
+export type CommonTermKind = Exclude<TermItemKind, "page">;
+
+export interface TermItem { id: string; kind: TermItemKind; title: string; on: boolean }
+export interface TermEntry { slug: string; title: string; items?: TermItem[] | undefined }
+
+/** An item's id: a lowercase slug (its page's file name), at most 60 characters. */
+export const TERM_ITEM_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The most items one term lists. */
+export const MAX_TERM_ITEMS = 60;
+/** The most characters an item's title has. */
+export const TERM_ITEM_TITLE_MAX = 120;
+/** The folder of a term's uploaded files (never an item's id). */
+export const TERM_FILES = "files";
+/** The most bytes one uploaded term file may have (the website build copies it as it is; its limit is 15 MB a file). */
+export const TERM_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** Where a term moved to Private goes (V1: a place, never a flag): Private → Files, a folder per term. */
+export const PRIVATE_TERMS_FOLDER = "private/files/semesters";
+/** The website's generated archive of earlier terms (the worker writes it; never a course file's place). */
+export const TERM_ARCHIVE_PAGE = `${TERM_ROOT}/earlier-semesters.md`;
+export const TERM_ARCHIVE_TITLE = "Earlier semesters";
+
+export interface CommonTermItem {
+  kind: CommonTermKind;
+  /** Its title when switched on (the teacher may rename it). */
+  label: string;
+  /** What it is, in a line. */
+  what: string;
+  /** Its form, as the catalogue names it. */
+  form: string;
+  /** Its page's starting body (after the header and title): a plain, documented Markdown form. */
+  body: string;
+  /** Takes uploaded files (Past exams). */
+  files?: true;
+}
+
+const starter = (id: string) => TERM_STARTERS.find((s) => s.id === id)?.body ?? "";
+
+/** The common items, in the catalogue's order (the course-website add-on's; Alembic mechanism, no content rule). */
+export const COMMON_TERM_ITEMS: readonly CommonTermItem[] = [
+  { kind: "announcements", label: "Announcements", what: "A dated list, newest first.", form: "dated list", body: starter("announcements") },
+  { kind: "syllabus", label: "Syllabus", what: "The term's syllabus: description, goals, materials, grading, policies.", form: "page with sections", body: starter("syllabus") },
+  { kind: "schedule", label: "Schedule", what: "Week by week: topics, readings, what is due.", form: "table", body: starter("schedule") },
+  { kind: "assignments", label: "Assignments", what: "Items with due dates, each with a link or a file.", form: "list with due dates", body: starter("assignments") },
+  { kind: "office-hours", label: "Office hours", what: "When and where you meet students this term.", form: "a few fields", body: starter("office-hours") },
+  { kind: "links", label: "Links & resources", what: "Useful links for the term.", form: "list of links", body: "- [A useful site](https://example.org)\n" },
+  { kind: "past-exams", label: "Past exams", what: "Exams you release for students to review: files or a page. (Exams you are preparing, and answer keys, stay in Private → Exams.)", form: "collection of files", body: "Past exams released for review. Add the files below this page in This semester; link them here if you like.\n", files: true },
+];
+
+export const commonTermItem = (kind: string): CommonTermItem | undefined => COMMON_TERM_ITEMS.find((c) => c.kind === kind);
+export const isCommonTermKind = (k: string): k is CommonTermKind => COMMON_TERM_ITEMS.some((c) => c.kind === k);
+export const isTermItemId = (id: unknown): id is string => typeof id === "string" && id.length <= 60 && TERM_ITEM_ID.test(id) && id !== TERM_FILES;
+const isSlug = (s: unknown): s is string => typeof s === "string" && s.length <= 60 && TERM_ITEM_ID.test(s);
+
+/** An item's title as typed: one line, no control or format characters, at most 120 characters ("" if none). */
+export function termItemTitle(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").replace(/\}\}/g, "} }").replace(/\s+/g, " ").trim().slice(0, TERM_ITEM_TITLE_MAX).trim();
+}
+
+/** An item's page. */
+export function termItemPath(term: string, id: string): string {
+  if (!isSlug(term) || !isTermItemId(id)) throw new Error("not a term item");
+  return `${TERM_ROOT}/${term}/${id}.md`;
+}
+
+/** The folder an item's uploaded files go in (with its trailing slash). */
+export function termItemFilesFolder(term: string, id: string): string {
+  if (!isSlug(term) || !isTermItemId(id)) throw new Error("not a term item");
+  return `${TERM_ROOT}/${term}/${TERM_FILES}/${id}/`;
+}
+
+/** A new own page's id from its title: its slug, made free among `taken` (and never a common kind's id) with "-2", "-3" … */
+export function freeTermItemId(title: string, taken: ReadonlySet<string>): string {
+  const stem = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/, "") || "page";
+  const base = stem === TERM_FILES || isCommonTermKind(stem) ? `${stem}-page` : stem;
+  let id = base;
+  for (let n = 2; (taken.has(id) || isCommonTermKind(id)) && n < 1000; n++) id = `${base}-${n}`;
+  return id;
+}
+
+/**
+ * Where a path sits in a term folder: an item's page (`<id>.md`), an item's uploaded file (`files/<id>/…`), a file in
+ * a folder named like an item (`<id>/…`: older courses kept Past exams' pages in `past-exams/`), or loose (anything
+ * else in the term folder). null: not in a term folder. `id` is a candidate: whether such an item exists is the term's.
+ */
+export function termPlace(path: string): { term: string; id: string | null; how: "page" | "files" | "folder" | "loose" } | null {
+  const term = termOfPath(path);
+  if (!term || path.includes("\\") || path.split("/").some((s) => s === ".." || s === "." || s === "")) return null;
+  const rest = path.slice(TERM_ROOT.length + term.length + 2).split("/");
+  if (rest.length === 1) {
+    const m = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/.exec(rest[0]!);
+    return m && isTermItemId(m[1]) ? { term, id: m[1]!, how: "page" } : { term, id: null, how: "loose" };
+  }
+  if (rest[0] === TERM_FILES) return rest.length >= 3 && isTermItemId(rest[1]) ? { term, id: rest[1]!, how: "files" } : { term, id: null, how: "loose" };
+  return isTermItemId(rest[0]) ? { term, id: rest[0]!, how: "folder" } : { term, id: null, how: "loose" };
+}
+
+/**
+ * Is this an uploaded term file's place (`current/<term>/files/<id>/<name>`, one level, a kind the website may hand
+ * out)? The committer takes an uploaded blob there (the upload ledger's "file"), as it does under Private → Files.
+ */
+export function isTermFilePath(path: string): boolean {
+  const p = termPlace(path);
+  if (!p || p.how !== "files") return false;
+  const rest = path.split("/");
+  return rest.length === 5 && termFileKind(rest[4]!) !== null;
+}
+
+/**
+ * The kinds of file an item may hold for students (owner 2026-12-06: past exams, assignments …): documents, sheets,
+ * slides, archives, pictures, sound and video. Never anything a browser runs or the website's check doesn't read (html,
+ * js, svg: pictures that are drawings go in Pictures & media). `text`: read as text.
+ */
+const TERM_FILE_BINARY = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "zip", "png", "jpg", "jpeg", "gif", "webp", "mp3", "m4a", "mp4", "webm"]);
+const TERM_FILE_TEXT = new Set(["txt", "csv"]);
+export function termFileKind(name: string): "file" | "text" | null {
+  const m = /\.([A-Za-z0-9]{1,12})$/.exec(name);
+  const e = m ? m[1]!.toLowerCase() : "";
+  return TERM_FILE_BINARY.has(e) ? "file" : TERM_FILE_TEXT.has(e) ? "text" : null;
+}
+
+/** A safe name for an uploaded term file: its last part only, no folders or traversal, ≤ 100 characters, its ending kept. */
+export function termFileName(raw: string): string | null {
+  let name = String(raw ?? "").normalize("NFC").split(/[\\/]/).pop() ?? "";
+  name = name.replace(/[\p{Cc}\p{Cf}%<>:"|?*#\u2028\u2029]/gu, "").replace(/\s+/g, " ").trim().replace(/^[.\s]+/, "");
+  const m = /^(.*?)(\.[A-Za-z0-9]{1,12})$/.exec(name);
+  if (!m || !m[1]!.trim() || !termFileKind(name)) return null;
+  const stem = m[1]!.slice(0, 100 - m[2]!.length).trim();
+  return stem ? `${stem}${m[2]!.toLowerCase()}` : null;
+}
+
+/** The working manifest's parts this reads. */
+export interface SemesterManifest { terms?: ReadonlyArray<TermEntry> | undefined; currentTerm?: string | undefined; status?: StatusMap | undefined }
+
+const nameOf = (id: string) => { const s = id.replace(/-+/g, " ").trim(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Page"; };
+
+/** The items a term's folder holds, by id (a page `<id>.md`, a folder `<id>/` with pages): older courses' terms. */
+function itemIdsInFolder(term: string, paths: Iterable<string>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const p of paths) {
+    const at = termPlace(p);
+    if (!at || at.term !== term || !at.id) continue;
+    // A folder becomes an item only when it holds pages; a page `<id>.md` always.
+    if (at.how === "folder" && !isPage(p)) continue;
+    if (at.how === "files") continue; // uploaded files belong to an item, never make one
+    out.set(at.id, [...(out.get(at.id) ?? []), p]);
+  }
+  return out;
+}
+
+/**
+ * A term's items as they are listed: its stored items (a term of step 4), then any page or folder of pages in its
+ * folder the list doesn't name (put there on GitHub, or moved in), off, by name. A term from before (no `items`): its
+ * folder read as items (module comment), on when one of its pages is completed or already published.
+ */
+export function termItemsOf(term: TermEntry, paths: Iterable<string>, status?: StatusMap, published?: ReadonlySet<string>, current = true): TermItem[] {
+  const all = [...paths];
+  const found = itemIdsInFolder(term.slug, all);
+  const stored = Array.isArray(term.items) ? term.items.filter((i) => isTermItemId(i.id)) : null;
+  const out: TermItem[] = [];
+  const seen = new Set<string>();
+  for (const i of stored ?? []) {
+    if (seen.has(i.id)) continue;
+    seen.add(i.id);
+    out.push({ id: i.id, kind: (TERM_ITEM_KINDS as readonly string[]).includes(i.kind) ? i.kind : "page", title: termItemTitle(i.title) || nameOf(i.id), on: i.on === true });
+  }
+  for (const id of [...found.keys()].sort()) {
+    if (seen.has(id) || out.length >= MAX_TERM_ITEMS) continue;
+    seen.add(id);
+    const kind: TermItemKind = isCommonTermKind(id) ? id : "page";
+    const pages = found.get(id)!.filter((p) => isPage(p));
+    // No change on the website (§7): the current term's completed pages were going out, an earlier term's were not
+    // (only the current term was published before step 4), so an earlier term's item starts on only when public now.
+    const on = stored === null && pages.some((p) => {
+      const s = statusOf(status, p);
+      return (current && s === "completed") || (s !== "withdrawn" && (published?.has(p) ?? false));
+    });
+    out.push({ id, kind, title: commonTermItem(kind)?.label ?? nameOf(id), on });
+  }
+  return out;
+}
+
+/** Every term with its items listed (stored ones first; older terms read from their folders). */
+export function termsWithItems(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): Array<{ slug: string; title: string; items: TermItem[] }> {
+  const all = [...paths];
+  return (m.terms ?? []).filter((t) => isSlug(t.slug)).map((t) => ({ slug: t.slug, title: t.title, items: termItemsOf(t, all, m.status, published, t.slug === m.currentTerm) }));
+}
+
+/** Has every term its items written (nothing to read from a folder)? */
+export const termsWritten = (m: SemesterManifest): boolean => (m.terms ?? []).every((t) => Array.isArray(t.items));
+
+/**
+ * Is a term path public at Publish? `on`: the course website is on. Every term-shaped folder (`current/<slug>/`) is the
+ * add-on's, declared or not (a term prepared on GitHub stays out); loose files directly under `current/` are ordinary
+ * (an older course's own files), and so is every `current/` folder of a course that never had terms. In a declared
+ * term: an item's page and files while the item is on; a loose file (not a page) while any of the term's items is on
+ * (an older term's pictures); a loose page never (it has no place). `paths`: the course's files, to read an older term's
+ * items from its folder (without them, the term's stored items, else the page's own status).
+ */
+export function termPathPublishes(path: string, m: SemesterManifest, on: boolean, paths?: Iterable<string>, published?: ReadonlySet<string>): boolean {
+  const term = termOfPath(path);
+  if (!term) return true;
+  if (!on && !(m.terms ?? []).length) return true;
+  if (!on) return false;
+  const t = (m.terms ?? []).find((x) => x.slug === term);
+  if (!t) return false;
+  const place = termPlace(path);
+  if (!place) return false;
+  const items = termItemsOf(t, paths ?? [path], m.status, published, t.slug === m.currentTerm);
+  if (place.id) {
+    const item = items.find((i) => i.id === place.id);
+    if (item) return item.on;
+  }
+  if (isPage(path)) return false;
+  return items.some((i) => i.on);
+}
+
+/** The status every publish decision reads for a term path: an on item's page is "completed" (on = published), and stored statuses don't apply. */
+export function termPublishStatus(m: SemesterManifest, paths: Iterable<string>, published?: ReadonlySet<string>): StatusMap {
+  const all = [...paths];
+  const status: Record<string, "completed" | "withdrawn"> = {};
+  for (const [p, s] of Object.entries(m.status ?? {})) if (!termOfPath(p)) status[p] = s;
+  const terms = new Map(termsWithItems(m, all, published).map((t) => [t.slug, t]));
+  for (const p of all) {
+    const place = termPlace(p);
+    if (!place || !place.id || !isPage(p)) continue;
+    const item = terms.get(place.term)?.items.find((i) => i.id === place.id);
+    if (item?.on) status[p] = "completed";
+  }
+  return status;
+}
+
+/**
+ * The manifest Publish decides with (in memory, never written): every term's items written out (an older term's read
+ * from its folder) and term statuses as the items say. The same for the Publish page, the job and the website's facts.
+ */
+export function forPublish<M extends SemesterManifest>(m: M, paths: Iterable<string>, published?: ReadonlySet<string>): M {
+  if (!(m.terms ?? []).length) return m;
+  const all = [...paths];
+  const terms = termsWithItems(m, all, published).map((t) => ({ slug: t.slug, title: t.title, items: t.items }));
+  const status = termPublishStatus(m, all, published);
+  const out = { ...m, terms } as M;
+  if (Object.keys(status).length) (out as SemesterManifest).status = status; else delete (out as SemesterManifest).status;
+  return out;
+}
+
+/**
+ * The terms the public manifest names (V2, V3d): only those with an item in the public copy (and the current term),
+ * each with only its items that are on and in the public copy, in order. A term moved to Private is no longer in the
+ * list, so its name is never published.
+ */
+export function publicTerms(m: SemesterManifest, publicPaths: ReadonlySet<string>): Array<{ slug: string; title: string; items: TermItem[] }> {
+  const out: Array<{ slug: string; title: string; items: TermItem[] }> = [];
+  for (const t of m.terms ?? []) {
+    if (!isSlug(t.slug)) continue;
+    const items = (t.items ?? []).filter((i) => i.on && isTermItemId(i.id) && itemPublicPaths(t.slug, i.id, publicPaths).length).map((i) => ({ id: i.id, kind: i.kind, title: termItemTitle(i.title) || nameOf(i.id), on: true }));
+    if (items.length || t.slug === m.currentTerm) out.push({ slug: t.slug, title: t.title, items });
+  }
+  return out;
+}
+
+/** An item's paths in a set (its page first, then its folder's pages, then its files), sorted within each group. */
+export function itemPublicPaths(term: string, id: string, paths: Iterable<string>): string[] {
+  const page: string[] = [];
+  const folder: string[] = [];
+  const files: string[] = [];
+  for (const p of paths) {
+    const at = termPlace(p);
+    if (!at || at.term !== term || at.id !== id) continue;
+    (at.how === "page" ? page : at.how === "folder" ? folder : files).push(p);
+  }
+  return [...page, ...folder.sort(), ...files.sort()];
+}
+
+/** Where an item opens on the website: its page if published, else its first published page or file. */
+export function itemWebsitePath(term: string, id: string, paths: Iterable<string>): string | null {
+  const ps = itemPublicPaths(term, id, paths);
+  return ps.find((p) => isPage(p)) ?? ps[0] ?? null;
+}
+
+/** The public manifest's terms as the website reads them (anything malformed left out). */
+export function websiteTerms(raw: unknown): Array<{ slug: string; title: string; items: Array<{ id: string; title: string }> }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ slug: string; title: string; items: Array<{ id: string; title: string }> }> = [];
+  for (const t of raw as Array<{ slug?: unknown; title?: unknown; items?: unknown }>) {
+    if (!t || !isSlug(t.slug)) continue;
+    const items = Array.isArray(t.items) ? (t.items as Array<{ id?: unknown; title?: unknown; on?: unknown }>).filter((i) => i && isTermItemId(i.id) && i.on !== false).map((i) => ({ id: i.id as string, title: termItemTitle(i.title) || nameOf(i.id as string) })) : null;
+    out.push({ slug: t.slug, title: typeof t.title === "string" ? t.title : t.slug, items: items ?? [] });
+  }
+  return out;
+}
+
+/**
+ * This term's items on the website, in their order (`pages`: the public tree): each with where it opens. An older
+ * public copy (terms without items): its term pages by name, as it was listed.
+ */
+export function websiteTermItems(m: { terms?: unknown; currentTerm?: unknown }, paths: readonly string[], term = typeof m.currentTerm === "string" ? m.currentTerm : null): Array<{ title: string; path: string }> {
+  if (!term) return [];
+  const t = websiteTerms(m.terms).find((x) => x.slug === term);
+  const hasItems = Array.isArray(m.terms) && (m.terms as Array<{ slug?: unknown; items?: unknown }>).some((x) => x?.slug === term && Array.isArray(x.items));
+  if (!hasItems) {
+    return paths.filter((p) => p.startsWith(`${TERM_ROOT}/${term}/`) && /\.md$/i.test(p)).sort().map((p) => ({ title: nameOf((p.split("/").pop() ?? p).replace(/\.(slides|paged)?\.?md$/i, "")), path: p }));
+  }
+  const out: Array<{ title: string; path: string }> = [];
+  for (const i of t?.items ?? []) {
+    const path = itemWebsitePath(term, i.id, paths);
+    if (path) out.push({ title: i.title, path });
+  }
+  return out;
+}
+
+/** The earlier terms on the website (every term but the current one with an item in the public copy), newest listed first. */
+export function websiteEarlierTerms(m: { terms?: unknown; currentTerm?: unknown }, paths: readonly string[]): Array<{ title: string; items: Array<{ title: string; path: string }> }> {
+  const current = typeof m.currentTerm === "string" ? m.currentTerm : null;
+  const out: Array<{ title: string; items: Array<{ title: string; path: string }> }> = [];
+  for (const t of websiteTerms(m.terms)) {
+    if (t.slug === current) continue;
+    const items = websiteTermItems(m, paths, t.slug);
+    if (items.length) out.push({ title: t.title, items });
+  }
+  return out.reverse();
+}
