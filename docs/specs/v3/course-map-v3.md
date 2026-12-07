@@ -21,7 +21,7 @@ behalf, for the owner to confirm, are marked **[confirm]**.
   else whatever its path:
   (a) **pages** outside `private/` in the places the course type and Alembic define (course-wide pages, chapter
   documents and extra chapter pages that exist, term pages) that are **completed** — their latest saved text;
-  (b) **term items that are on**, of the **current term**, while the **course website is on** (their pages and files);
+  (b) **term items that are on**, of the **current term and earlier terms** (the archive, owner 2026-12-06), while the **course website is on** (their pages and files);
   (c) **Pictures & media** files (`assets/…`);
   (d) files Alembic generates for the public copy: the **filtered manifest** (no statuses, options, private entries,
   term items that are off, or assistant settings — as today), the licence and citation files, and the website build.
@@ -32,7 +32,7 @@ behalf, for the owner to confirm, are marked **[confirm]**.
   Publish it holds exactly V3's list, minus the items held back in that Publish (V5). A page set back to **draft** keeps
   its last published version public while it is revised (as today: the new draft text is never published, and the
   website doesn't lose the page); a page moved into Private, removed or taken off the website, a term item switched
-  off, an earlier term, or anything no longer on V3's list **leaves the public copy at the next Publish**; a file put in
+  off, a term moved to Private, or anything no longer on V3's list **leaves the public copy at the next Publish**; a file put in
   the public repository by hand is replaced. Wherever a teacher takes something already published off the public side,
   Alembic says: "Earlier published versions stay in your course's public history on GitHub." The public repository
   receives content only — never the private repository's history or commit messages.
@@ -75,7 +75,9 @@ published" to "not listed".
 The studio's left panel is the only map of the course. Clicking a page opens it in the editor and preview; clicking a
 section heading opens that section's page with its items and operations. The course's name opens the **course home**:
 website status (published when, what changed since), Publish, completion (completed must-have pages ÷ all must-have
-pages), what waits in Needs you. No overview page repeats the panel.
+pages), what waits in Needs you, and below them the course's **Settings** (owner 2026-12-06, "Settings joins the course
+name": no separate Settings entry in the panel or Go to; the name's hint says "The course home and its settings").
+No overview page repeats the panel.
 
 Sections, in order, with what each holds (for a Coursewerk course):
 
@@ -86,20 +88,30 @@ Sections, in order, with what each holds (for a Coursewerk course):
 | **This semester** (public; listed only while the course website is on) | — | Common items switched on, own pages (§5) |
 | **Pictures & media** (public) | — | Upload |
 | **Private** (highlighted box) | Pages, Exams, Files | Private pages, exam pages, folders and files |
-| **Settings** | Details & licence · Look (themes, front page) · Website · Editing · On your computer | — |
+| *Settings* (on the course home, below its cards; not a panel section since 2026-12-06) | Details & licence · Look (themes, front page) · Website · Editing · On your computer | — |
 
 *Own course pages, as built (owner 2026-12-06):* Course → ✎ Add a course page keeps "Start <missing page>" for the
 type's must-haves and always offers a title and Add. An own page is `pages/<slug>.md` (the slug from the title, made
-free with "-2", "-3" …; its title in its header), in a public place Alembic owns in every course (`pages/` is in
-`ALEMBIC_PATHS`, beside the course-website add-on's folders; no course type may place anything there). Its order and
-titles are in alembic.json (`pages: [{ path, title }]`), changed only by course operations, one saved change each:
-`addCoursePage`, `renameCoursePage` (the list's title and the page's header title; its address stays),
+free with "-2", "-3" …), in a public place Alembic owns in every course (`pages/` is in
+`ALEMBIC_PATHS`, beside the course-website add-on's folders; no course type may place anything there). **One title, one
+home** (owner 2026-12-06): a page's title lives only in its header; alembic.json `pages: ["pages/<slug>.md", …]` keeps
+the order only (older `{ path, title }` entries are still read, their title ignored). Everything that lists them (the
+panel, the Course page, Go to, the website's navigation, the public manifest) reads the title from the page: the studio
+once per version of the page (`course-page-titles.ts`, as Go to's index reads headings), Publish from the text it
+publishes (the public manifest's `pages` carry `{ path, title }` for the website); an edit of the title in the editor is
+the list's title from then on. The order changes by course operations, one saved change each:
+`addCoursePage`, `renameCoursePage` (edits the page's header, adding one if it has none; its address stays),
 `moveCoursePage` (next to another page, by path), `removeCoursePage` (the file, its place and its status; History keeps
 it). Owner or deputy (`edit.course-files`: own pages are course-wide files); the assistant can't propose them. The
 panel, the Course page and Go to list them after the type's must-haves in their order (a page in `pages/` the list
 doesn't name comes after them, titled from its file name). Publish treats them as every page outside Private (V3a): a
 draft stays unpublished, a completed one is published and listed on the website after the type's course pages (the
 navigation and the generated front page); the public manifest names only the published ones (`pages`, filtered).
+A move into `pages/` (out of Private) adds the page at the list's end in the same commit, and a move out of it (into
+Private) or a deletion takes it off the list (`followCoursePages`, beside a status following its file). orz-site 0.4's
+front-page *templates* (Settings → Look) have no block for such pages (their data has the About link, this term's
+links and numbered chapters only); listing them there needs an orz-site change (a `pages` list in `index.data`), not
+made here.
 
 Must-haves are always listed; a missing one shows "not started" with Start. Existing extra pages already inside a
 chapter (from before) stay listed under that chapter, marked "extra", and are published as before; no new ones are
@@ -190,8 +202,12 @@ description and course-map behaviour; the panel, the visibility rule and This se
   listed and is not published (a retired page); the file stays in the course.
 - **Terms:** only the owner or deputy starts a term. A new term starts a new folder; "start from <last term>" copies its
   items' titles, kinds, order and contents (not uploaded files: a copied Past exams starts empty), all **switched off**
-  until the teacher switches each on. Renaming a term keeps its folder. Only the current term is published (V3b);
-  earlier terms leave the public copy and stay in the course.
+  until the teacher switches each on. Renaming a term keeps its folder. **Earlier semesters are a public archive** (owner 2026-12-06): when a new
+  term starts, the earlier one stays published. In the panel they sit in a folded **Earlier semesters** group under This
+  semester (open, edit, or start a new term from any of them); on the website an **Earlier semesters** link sits at the
+  bottom of the menu, not in the main list, so past syllabi and past exams stay reachable. A term the teacher doesn't
+  want public: **Move to Private** on the term (its folder moves under `private/`, as a page does; V6), so "Only Private
+  is private" stays exactly true.
 - **Website off:** term items are not published and This semester is not listed in the panel; their content stays.
   Turning the website on lists the items that are on as "becoming public" in the next Publish.
 
@@ -233,6 +249,12 @@ Each step is tested, shown on testing, and goes to production only with the owne
   course page** (`pages/<slug>.md`, plain pages only; the default when where it came from isn't known; added 2026-12-06)
   and This semester (while semester pages are on). A page moved out
   arrives as a draft (a private page has no status), so it is published only once someone marks it completed.
+  *Links to a moved page (owner 2026-12-06):* in the same commit, the relative links to it in other pages are rewritten
+  for its new place (anchors and queries kept; every other address left exactly as written), from the scan the move
+  already makes for pictures (each page's links read once per version). Into Private, only private pages' links follow:
+  a public page that links to it is never rewritten (it would link into Private, which V6 keeps from being published);
+  the confirmation names those pages ("their links will stop working on the website") so the teacher edits them. Out of
+  Private, every page's links follow, private pages' too. Pages the mover can't change are named, not rewritten.
 - **Existing term pages (step 4):** shown as the teacher's own pages (`kind: page`) in their current order; those
   completed or already published start **on** (no change on the website), drafts start **off** (listed as "becoming
   public" only when the teacher switches them on). Common items start off. An existing Syllabus page can be adopted as the

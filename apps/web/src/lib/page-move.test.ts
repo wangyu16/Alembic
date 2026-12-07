@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { siteType, DEFAULT_SITE_TYPE } from "@alembic/package-contract";
 import { relativeLinks } from "@alembic/package-ops";
-import { cameOutOfPrivate, filesTo, freePath, intoPrivateRefusal, linkedFiles, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, relativeHref, rewriteLinksForMove } from "./page-move";
+import { cameOutOfPrivate, filesTo, freePath, intoPrivateRefusal, linkedFiles, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, relativeHref, retargetLinks, linkFollowers, rewriteLinksForMove } from "./page-move";
 
 const def = siteType(DEFAULT_SITE_TYPE).definition;
 
@@ -103,6 +103,66 @@ describe("[CM2b.7] links follow the move", () => {
     expect(relativeLinks("private/instructor/sub/x.md", out).sort()).toEqual(relativeLinks("study-guide/x.md", text).sort());
     expect(relativeHref("", "a/b.png")).toBe("a/b.png");
     expect(relativeHref("a/b", "a/c/d.png")).toBe("../c/d.png");
+  });
+});
+
+describe("[CP.16] links to a moved page follow it (owner 2026-12-06)", () => {
+  it("only links to the moved page change; anchors and queries stay; other links stay exactly as written", () => {
+    const moved = new Map([["pages/lab-safety.md", "private/instructor/lab-safety.md"]]);
+    const text = [
+      "See [safety](lab-safety.md#goggles) and [again](./lab-safety.md?v=2#top).",
+      "Unrelated [x](./other.md) and [y](../README.md) and [web](https://e.org/lab-safety.md).",
+      "<a href=\"lab-safety.md\">raw</a>",
+      "[ref]: lab-safety.md",
+      "[anchor only](#lab-safety)",
+    ].join("\n");
+    const out = retargetLinks(text, "pages/notes.md", moved);
+    expect(out).toContain("[safety](../private/instructor/lab-safety.md#goggles)");
+    expect(out).toContain("[again](../private/instructor/lab-safety.md?v=2#top)");
+    expect(out).toContain("[x](./other.md)"); // left exactly as written (not re-spelled)
+    expect(out).toContain("[y](../README.md)");
+    expect(out).toContain("https://e.org/lab-safety.md");
+    expect(out).toContain('href="../private/instructor/lab-safety.md"');
+    expect(out).toContain("[ref]: ../private/instructor/lab-safety.md");
+    expect(out).toContain("[anchor only](#lab-safety)");
+    expect(retargetLinks(text, "pages/notes.md", new Map())).toBe(text);
+  });
+  it("relative paths from pages at different depths (and from the root) all reach the new place", () => {
+    const moved = new Map([["private/instructor/notes/field-trips.md", "pages/field-trips.md"]]);
+    expect(retargetLinks("[a](field-trips.md)", "private/instructor/notes/plan.md", moved)).toBe("[a](../../../pages/field-trips.md)");
+    expect(retargetLinks("[a](../instructor/notes/field-trips.md)", "private/exams/final.md", moved)).toBe("[a](../../pages/field-trips.md)");
+    expect(retargetLinks("[a](private/instructor/notes/field-trips.md)", "README.md", moved)).toBe("[a](pages/field-trips.md)");
+    expect(retargetLinks("[a](/private/instructor/notes/field-trips.md#x)", "study-guide/gases.md", moved)).toBe("[a](/pages/field-trips.md#x)");
+    expect(retargetLinks("[a](../../private/instructor/notes/field-trips.md)", "current/fall-2026/syllabus.md", moved)).toBe("[a](../../pages/field-trips.md)");
+    // Each result resolves to the new place.
+    for (const [from, t] of [["private/instructor/notes/plan.md", "[a](field-trips.md)"], ["current/fall-2026/syllabus.md", "[a](../../private/instructor/notes/field-trips.md)"]] as const) {
+      expect(relativeLinks(from, retargetLinks(t, from, moved))).toEqual(["pages/field-trips.md"]);
+    }
+  });
+  it("into Private: a public page that links to it is never rewritten (it would link into Private), only named; private pages follow", () => {
+    const links = new Map<string, Set<string> | null>([
+      ["pages/notes.md", new Set(["pages/lab-safety.md"])],
+      ["README.md", new Set(["pages/lab-safety.md", "assets/x.png"])],
+      ["private/instructor/plan.md", new Set(["pages/lab-safety.md"])],
+      ["study-guide/gases.md", new Set(["assets/y.png"])],
+      ["private/exams/final.md", null],
+    ]);
+    const f = linkFollowers({ movedFrom: "pages/lab-safety.md", to: "private/instructor/lab-safety.md", links, mayWrite: () => true });
+    expect(f.rewrite).toEqual(["private/instructor/plan.md"]);
+    expect(f.publicLinkers).toEqual(["README.md", "pages/notes.md"]);
+    expect(f.rewrite.some((p) => !p.startsWith("private/"))).toBe(false);
+  });
+  it("out of Private: every page that links to it follows, private pages too; pages the person can't change are named, not rewritten", () => {
+    const links = new Map<string, Set<string> | null>([
+      ["pages/notes.md", new Set(["private/instructor/x.md"])],
+      ["private/instructor/plan.md", new Set(["private/instructor/x.md"])],
+      ["README.md", new Set(["private/instructor/x.md"])],
+      ["private/instructor/x.md", new Set(["private/instructor/x.md"])],
+    ]);
+    const f = linkFollowers({ movedFrom: "private/instructor/x.md", to: "pages/x.md", links, mayWrite: (p) => p !== "README.md" });
+    expect(f.rewrite).toEqual(["pages/notes.md", "private/instructor/plan.md"]);
+    expect(f.publicLinkers).toEqual([]);
+    expect(f.notYours).toEqual(["README.md"]);
   });
 });
 

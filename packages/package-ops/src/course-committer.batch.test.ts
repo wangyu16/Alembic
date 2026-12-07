@@ -996,3 +996,41 @@ describe("the line (door-c-v3 §2, G5 r3)", () => {
     expect(q.row("r4").status).toBe("done");
   });
 });
+
+/* -------------------------------------------------------------------------- *
+ * The course's own pages follow a move (owner 2026-12-06): a page moved into pages/ joins the list's end in the same
+ * commit (listed by its own title at once); one moved into Private, or deleted, leaves it. Claim CP.15.
+ * -------------------------------------------------------------------------- */
+describe("[CP.15] the course pages' list follows a move, in the same commit", () => {
+  const manifest = (pages: unknown[]) => `${JSON.stringify({ schemaVersion: 3, packageId: P, title: "Chem", license: "CC-BY-4.0", createdAt: "2026-10-29T00:00:00Z", units: [], pages }, null, 2)}\n`;
+  const sha1 = (t: string) => createHash("sha1").update(t).digest("hex");
+  const move = (id: string, from: string, to: string, text: string): Omit<QueueRow, "attempts"> => ({
+    id, packageId: P, kind: "sync", actorId: "owner", invokerId: null, payload: { files: [{ path: to, baseVersion: null, text: null, movedFrom: from, baseBlob: sha1(text) }] },
+  });
+  const listOf = (repo: FakeRepo) => (JSON.parse(repo.byId(repo.headSha).files.get("alembic.json")!) as { pages?: unknown[] }).pages;
+
+  it("out of Private into pages/: added at the end (an old { path, title } entry written back as its path)", async () => {
+    const key = "{{nyml\nkind: document\nformat: 1\ntitle: Field trips\nuid: doc_f\n}}\n\n# Field trips\n";
+    const { repo, q } = setup(false, { "alembic.json": manifest([{ path: "pages/a.md", title: "Stale title" }]), "pages/a.md": "# A\n", "private/instructor/field-trips.md": key });
+    q.add(move("m1", "private/instructor/field-trips.md", "pages/field-trips.md", key));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("m1").status).toBe("done");
+    expect(listOf(repo)).toEqual(["pages/a.md", "pages/field-trips.md"]);
+    expect(repo.history().length).toBe(2); // init + one commit: the move and the list together
+  });
+  it("into Private, or deleted: the entry leaves the list; nothing else in the list changes", async () => {
+    const { repo, q } = setup(false, { "alembic.json": manifest(["pages/a.md", "pages/b.md", "pages/c.md"]), "pages/a.md": "# A\n", "pages/b.md": "# B\n", "pages/c.md": "# C\n" });
+    q.add(move("m2", "pages/b.md", "private/instructor/b.md", "# B\n"));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("m2").status).toBe("done");
+    expect(listOf(repo)).toEqual(["pages/a.md", "pages/c.md"]);
+  });
+  it("a move that touches no course page leaves the list (and the settings) alone", async () => {
+    const { repo, q } = setup(false, { "alembic.json": manifest(["pages/a.md"]), "pages/a.md": "# A\n", "private/instructor/x.md": "# X\n" });
+    const before = repo.byId(repo.headSha).files.get("alembic.json");
+    q.add(move("m3", "private/instructor/x.md", "private/instructor/y.md", "# X\n"));
+    await drainCourse(P, "w", q, repo);
+    expect(q.row("m3").status).toBe("done");
+    expect(repo.byId(repo.headSha).files.get("alembic.json")).toBe(before);
+  });
+});

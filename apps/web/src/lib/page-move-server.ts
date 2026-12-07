@@ -9,11 +9,12 @@ import { addonOn, canWritePath, COURSE_WEBSITE, profileFor, privatePagesFolder, 
 import { mapLimit, relativeLinks } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { directDb } from "@/lib/db";
-import { filesTo, intoPrivateRefusal, linkedFiles, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, rewriteLinksForMove, type OutPlace } from "@/lib/page-move";
+import { filesTo, intoPrivateRefusal, linkedFiles, linkFollowers, onlyUsedHere, outOfPrivatePlaces, outOfPrivateRefusal, privatePlaceFor, retargetLinks, rewriteLinksForMove, type OutPlace } from "@/lib/page-move";
 
 export type MoveDirection = "in" | "out";
 
 export interface MovePlan {
+  packageId: string;
   direction: MoveDirection;
   path: string;
   /** The page's blob at the version read (the move is made from it: `baseBlob`). */
@@ -32,6 +33,14 @@ export interface MovePlan {
   tree: Map<string, string>;
   def: SiteType | undefined;
   manifest: Record<string, unknown>;
+  /** The version read (the other pages' links are rewritten from it). */
+  head: string;
+  /**
+   * The other pages that link to it (owner 2026-12-06): those whose links follow it in the same saved change; public
+   * pages that link to a page going into Private (never rewritten: named, their links stop working on the website); and
+   * pages this person can't change (named, not rewritten).
+   */
+  followers: { rewrite: string[]; publicLinkers: string[]; notYours: string[] };
 }
 
 const linksByBlob = new Map<string, string[] | null>();
@@ -93,7 +102,8 @@ export async function movePlan(packageId: string, path: string, direction: MoveD
   const def = SITE_TYPES.has(siteTypeKeyOf(manifest)) ? siteTypeOf(manifest).definition : undefined;
   const lead = role === "owner" || role === "deputy";
   const taken = new Set(tree.keys());
-  const base = { direction, path, blob, text, tree, def, manifest, places: [] as OutPlace[], only: [] as Array<{ path: string; to: string }>, shared: [] as string[] };
+  const noFollowers = { rewrite: [] as string[], publicLinkers: [] as string[], notYours: [] as string[] };
+  const base = { packageId, direction, path, blob, text, tree, def, manifest, head, followers: noFollowers, places: [] as OutPlace[], only: [] as Array<{ path: string; to: string }>, shared: [] as string[] };
   const refusal = direction === "in"
     ? (!def ? "This course's type isn't one this Alembic has, so its pages can't be moved here." : intoPrivateRefusal(def, path) ?? (canWritePath(role, path) ? null : "You can't change this page."))
     : outOfPrivateRefusal(path, lead) ?? (def ? null : "This course's type isn't one this Alembic has, so its pages can't be moved here.");
@@ -120,8 +130,10 @@ export async function movePlan(packageId: string, path: string, direction: MoveD
   const candidates = leaving ? linkedFiles(path, text, new Set(tree.keys()), (p) => p.startsWith(leaving) && !p.startsWith("private/files/")) : [];
   let only: Array<{ path: string; to: string }> = [];
   let shared: string[] = [];
+  // Every other page's links (each version read once): which pictures only this page uses, and which pages link to it.
+  const others = await othersLinks(async (sha) => Buffer.from(await c.client.getBlob(coords, sha)).toString("utf8"), tree, path);
+  const followers = linkFollowers({ movedFrom: path, to, links: others, mayWrite: (p) => canWritePath(role, p) });
   if (candidates.length) {
-    const others = await othersLinks(async (sha) => Buffer.from(await c.client.getBlob(coords, sha)).toString("utf8"), tree, path);
     const split = onlyUsedHere(candidates, others);
     let folder: string | null = null;
     try { folder = profileFor(manifest).figureFolder(to); } catch { folder = null; }
@@ -129,7 +141,29 @@ export async function movePlan(packageId: string, path: string, direction: MoveD
     only = split.only.filter((p) => dest.has(p)).map((p) => ({ path: p, to: dest.get(p)! }));
     shared = [...split.shared, ...split.only.filter((p) => !dest.has(p))];
   }
-  return { ...base, refusal: null, to, places, only, shared };
+  return { ...base, refusal: null, to, places, only, shared, followers };
+}
+
+/**
+ * The other pages whose links follow the move (`plan.followers.rewrite`), each with its text rewritten for the moved
+ * files (the page and the pictures moving with it) and the text it was rewritten from (the version rule's base). A page
+ * that can't be read now, or whose text doesn't change, is left out.
+ */
+export async function followerTexts(plan: MovePlan, to: string, withFiles: ReadonlyArray<{ path: string; to: string }>): Promise<Array<{ path: string; base: string; text: string }>> {
+  if (!plan.followers.rewrite.length) return [];
+  const c = await courseRepo(plan.packageId);
+  if (!c) return [];
+  const coords = { owner: c.owner, repo: c.name };
+  const moved = new Map([[plan.path, to], ...withFiles.map((f) => [f.path, f.to] as [string, string])]);
+  const out = await mapLimit(plan.followers.rewrite, 8, async (p) => {
+    const sha = plan.tree.get(p);
+    if (!sha) return null;
+    let base: string;
+    try { base = Buffer.from(await c.client.getBlob(coords, sha)).toString("utf8"); } catch { return null; }
+    const text = retargetLinks(base, p, moved);
+    return text === base ? null : { path: p, base, text };
+  });
+  return out.filter((x): x is { path: string; base: string; text: string } => x !== null);
 }
 
 /** The page's text for its new place, with the chosen pictures' links pointing at theirs. */

@@ -1,6 +1,7 @@
 /**
  * The left panel as the only map of the course (course-map-v3 §2, step 2a): its sections in order (Course, Chapters,
- * This semester while the course website is on, Pictures & media, Private, Settings), each page with its mark, the
+ * This semester while the course website is on, Pictures & media, Private; Settings is on the course home, under the
+ * course's name: owner 2026-12-06), each page with its mark, the
  * course type's must-haves always listed (a missing one "not started"), extra chapter pages marked "extra". Pure: from
  * the studio outline (lib/studio-outline), so the panel, the section pages and the course home count the same way.
  * Every word about a page's kind comes from the course type (its labels); nothing here names a course's documents.

@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -838,7 +838,7 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   return out;
 }
 
-/** The new alembic.json when files in this commit move, go or come back with a status; null when no status changes. */
+/** The new alembic.json when files in this commit move, go or come back with a status, or move in or out of the course pages' list; null when neither changes. */
 async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[]): Promise<ChainEntry | null> {
   if (top.some((e) => e.path === "alembic.json")) return null; // a settings write of its own decides the statuses
   const moves = row.payload.files.filter((f) => f.movedFrom).map((f) => ({ from: normalizePath(f.movedFrom!), to: f.path }));
@@ -846,7 +846,8 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
   const deletes = top.filter((e) => "content" in e && e.content === null && !moved.has(e.path)).map((e) => e.path);
   const restoring = row.kind === "restore" ? row.payload.files.filter((f) => f.restoreOf) : [];
   // Edited pages (the course option "an edit returns a completed page to draft": owner's ruling 2026-10-30, default off).
-  const edited = row.kind === "sync" || row.kind === "changeset" || row.kind === "restore"
+  // A move's other files are links following it (page-move), not edits: they keep their status.
+  const edited = (row.kind === "sync" || row.kind === "changeset" || row.kind === "restore") && !moves.length
     ? top.filter((e) => "content" in e && e.content !== null && !moves.some((m) => m.to === e.path)).map((e) => e.path) : [];
   if (!moves.length && !deletes.length && !restoring.length && !edited.length) return null;
   const text = await repo.readFile(head, "alembic.json");
@@ -863,9 +864,19 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
     restored.push({ path: f.path, status: then?.[f.path] });
   }
   const next = followFiles(manifest.status as StatusMap | undefined, { moves, deletes: [...deletes, ...draftAgain], restored });
-  if (!next) return null;
-  const out = { ...manifest, status: next };
-  if (Object.keys(next).length === 0) delete (out as { status?: unknown }).status;
+  // A course page's place in the list follows it too (owner 2026-12-06): moved out of Private into pages/, it joins
+  // the list's end, so it is listed (by its own title) at once; moved into Private or deleted, it leaves the list.
+  const pages = followCoursePages(manifest.pages, { moves, deletes });
+  if (!next && !pages) return null;
+  const out: Record<string, unknown> = { ...manifest };
+  if (next) {
+    out.status = next;
+    if (Object.keys(next).length === 0) delete out.status;
+  }
+  if (pages) {
+    out.pages = pages;
+    if (!pages.length) delete out.pages;
+  }
   if (!WorkingManifestV3Schema.safeParse(out).success) return null;
   return { path: "alembic.json", content: `${JSON.stringify(out, null, 2)}\n` };
 }
@@ -984,8 +995,9 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
         ctx.pages = (await mapLimit(pages, READ_CONCURRENCY, async (p) => ({ path: p, content: await repo.readFile(head, p) })))
           .filter((f): f is { path: string; content: string } => f.content !== null);
       }
-      // Renaming a course page: its text at this head, so its header's title follows in the same commit.
-      if (op.op === "renameCoursePage" && paths.includes(op.path)) {
+      // A course page's title lives in its header (owner 2026-12-06): renaming edits it in the same commit; a move or a
+      // removal names the page by it (and a removal checks it is still the page the person saw).
+      if ((op.op === "renameCoursePage" || op.op === "moveCoursePage" || op.op === "removeCoursePage") && paths.includes(op.path)) {
         const content = await repo.readFile(head, op.path);
         if (content !== null) ctx.pages = [{ path: op.path, content }];
       }

@@ -687,6 +687,19 @@ describe("files that aren't text, deletes and moves (contract v3 §11)", () => {
       expect(JSON.parse(repo.file("alembic.json")!).status, String(on)).toEqual(on ? undefined : { "study-guide/gases.md": "completed" });
     }
   });
+  it("[K1.26] a page whose links follow a move keeps its status: the rewrite isn't an edit", async () => {
+    const { repo, q } = files();
+    const m = JSON.parse(repo.file("alembic.json")!);
+    repo.push({ "alembic.json": `${JSON.stringify({ ...m, status: { "study-guide/gases.md": "completed" }, options: { editReturnsToDraft: true } }, null, 2)}\n` });
+    q.remember(base);
+    q.add({ id: "mv", packageId: P, kind: "sync", actorId: "owner", invokerId: null, payload: { files: [
+      { path: "private/instructor/key2.md", baseVersion: null, text: null, movedFrom: "private/instructor/key.md", baseBlob: createHash("sha1").update("answers\n").digest("hex") },
+      { path: "study-guide/gases.md", baseVersion: h(base), text: sg("linked", "two", "three") },
+    ] } });
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("mv")).toBe("done");
+    expect(JSON.parse(repo.file("alembic.json")!).status).toEqual({ "study-guide/gases.md": "completed" });
+  });
   it("[K1.22] marking pages draft or completed is for anyone who may edit them; taking files off the website is the owner's or deputy's, and a withdrawn page stays theirs", async () => {
     const { repo, q } = files();
     const op = (id: string, actor: string, o: unknown): Omit<QueueRow, "attempts"> => ({ id, packageId: P, kind: "courseop", actorId: actor, invokerId: null, payload: { files: [], op: o } });

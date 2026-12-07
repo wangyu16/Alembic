@@ -15,15 +15,17 @@ import { githubBusy } from "@/lib/github-busy";
 import { carrierThemes } from "@/lib/carrier-themes";
 import { DETAILS_AFTER_PUBLISH } from "@/lib/details-outcome";
 import { CHAPTERS_TAG } from "@/lib/chapter-outcome";
-import { settingsHref } from "@/lib/course-sections";
+import { settingsReturnHref } from "@/lib/course-sections";
 import { renameV3Course } from "@/lib/rename-course-v3";
 import { flushDiscovery } from "@/lib/discovery-flush";
 
 /**
  * Back to the section page the action was started from (course-map-v3 §2: Course, Chapters, a chapter, This semester,
- * Private → Exams, Settings), saying how it went; the panel is read again too (its marks and counts).
+ * Private → Exams), or to Settings on the course home (`where` "settings"; `at`: a part's anchor, for its tab), saying
+ * how it went; the panel is read again too (its marks and counts).
  */
 const back = (packageId: string, msg?: string, where = "course", at?: string) => {
+  if (where === "settings") return backToSettings(packageId, msg, at);
   revalidatePath(`/workspace/${packageId}`, "layout");
   return redirect(`/workspace/${packageId}/s/${where}${msg ? `?m=${encodeURIComponent(msg)}` : ""}${at ? `#${at}` : ""}`);
 };
@@ -31,24 +33,25 @@ const back = (packageId: string, msg?: string, where = "course", at?: string) =>
 /** Back to This semester (a term's pages, its past exams). */
 const backToSemester = (packageId: string, msg?: string) => back(packageId, msg, "semester");
 
-/** Back to Settings, at the tab that holds `at` (its part's anchor: `course-details`, `front-page` …; course-map-v3 §2). */
-const backToSettings = (packageId: string, msg?: string, at?: string): never => {
+/**
+ * Back to Settings on the course home (owner 2026-12-06), at the tab that holds `at` (its part's anchor:
+ * `course-details`, `front-page` …): `/course?tab=…&m=…#settings`, the outcome shown inside Settings (UI-3).
+ */
+function backToSettings(packageId: string, msg?: string, at?: string): never {
   revalidatePath(`/workspace/${packageId}`, "layout");
-  const [path, hash] = settingsHref(packageId, null, at).split("#");
-  const q = msg ? `${path!.includes("?") ? "&" : "?"}m=${encodeURIComponent(msg)}` : "";
-  return redirect(`${path}${q}${hash ? `#${hash}` : ""}`);
-};
+  return redirect(settingsReturnHref(packageId, null, at, msg));
+}
 
 /** Back to Chapters (its line says how the action went; `msg`: why nothing was sent). */
 const backToChapters = (packageId: string, msg?: string) => back(packageId, msg, "chapters");
 
 /** A GitHub rate limit inside an action becomes a message on the page, not an error page (RC.12). */
-async function withGithub(packageId: string, fn: () => Promise<void>, where = "course"): Promise<void> {
+async function withGithub(packageId: string, fn: () => Promise<void>, where = "course", at?: string): Promise<void> {
   try {
     await fn();
   } catch (e) {
     if (!githubBusy(e)) throw e; // includes Next's redirects
-    back(packageId, "GitHub is limiting how often Alembic may read this course right now; nothing was changed. Please try again in a few minutes.", where);
+    back(packageId, "GitHub is limiting how often Alembic may read this course right now; nothing was changed. Please try again in a few minutes.", where, at);
   }
 }
 
@@ -181,7 +184,7 @@ export async function applyThemeAction(packageId: string, doc: string, form: For
     if (!found) backToSettings(packageId, "Choose one of the themes in the list.", "page-themes");
     if (!(await queueCourseOp(packageId, user.id, { op: "applyTheme", doc: kind!.id, theme: found!.id, name: found!.name }, `theme:${kind!.id}`))) backToSettings(packageId, "That can't be changed right now; try again.", "page-themes");
     backToSettings(packageId, `Applying “${found!.name}” to every ${kind!.label.toLowerCase()} page. In a few seconds, this page says what changed.`, "page-themes");
-  }, "settings");
+  }, "settings", "page-themes");
 }
 
 /** Back to Settings at the Front page (its line says how the save went). */
@@ -249,7 +252,7 @@ export async function saveCourseDetailsAction(packageId: string, form: FormData)
     if (!Object.keys(changed).length) backToSettings(packageId, "Nothing to save: the details are as they were.", "course-details");
     if (!(await queueCourseOp(packageId, user.id, { op: "setCourseDetails", details: changed }, "details"))) backToSettings(packageId, "That can't be saved right now; try again.", "course-details");
     backToSettings(packageId, `Saving the course details. ${DETAILS_AFTER_PUBLISH}`, "course-details");
-  }, "settings");
+  }, "settings", "course-details");
 }
 
 /** The course-website add-on on or off (owner or deputy; course-website-addon §4). */
@@ -480,7 +483,7 @@ export async function addCoursePageAction(packageId: string, nonce: string, form
   back(packageId, `“${title}” is added.`, "course", "own-pages");
 }
 
-/** Rename a course page: its title in the list (panel, website menu) and in its header; its address stays. */
+/** Rename a course page: its title lives in its header (one home, owner 2026-12-06), which the list and the website menu read; its address stays. */
 export async function renameCoursePageAction(packageId: string, path: string, nonce: string, form: FormData): Promise<void> {
   const raw = String(form.get("title") ?? "");
   const title = coursePageTitle(raw);

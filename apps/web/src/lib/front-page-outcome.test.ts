@@ -11,7 +11,7 @@ import { nothingNew, publishSummary, siteView } from "./publish-view";
 
 const course = (f: string) => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/course", f), "utf8");
 /** Settings (course-map-v3 step 2a: Course options moved here from the overview, unchanged). */
-const settingsPage = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/s/settings/page.tsx"), "utf8");
+const settingsPage = () => readFileSync(join(__dirname, "../app/workspace/[packageId]/(studio)/course/course-settings.tsx"), "utf8");
 
 describe("the outcome line under Front page (FP.7)", () => {
   const now = Date.parse("2026-11-28T12:00:00Z");

@@ -10,6 +10,7 @@
 import {
   isOnWebsite,
   isCoursePagePath,
+  coursePageTitleOf,
   addonsAllowPublish,
   assertPublishWritable,
   fileKind,
@@ -323,8 +324,10 @@ export function assembleByFile(i: FileAssembleInput): FileAssembly {
   const publishedChapters = new Set<string>();
   for (const [path, f] of files) if (f.unit.startsWith("chapter:") && isPage(path) && isOnWebsite(path, def)) publishedChapters.add(f.unit.slice(8));
 
-  // The course's own pages the public copy holds (their titles and order go in the public manifest for the website).
-  const publishedPages = new Set([...files.keys()].filter((p) => isCoursePagePath(p)));
+  // The course's own pages the public copy holds, each with its title read from the page as published (the title's one
+  // home, owner 2026-12-06); their order and titles go in the public manifest for the website.
+  const publishedPages = new Map<string, string>();
+  for (const [p, f] of files) if (isCoursePagePath(p)) publishedPages.set(p, coursePageTitleOf(f.text ?? i.publishedTexts?.get(p)));
   const pub = toPublicManifest(i.manifest, publishedChapters, publishedPages);
   files.set("alembic.json", { text: JSON.stringify(pub, null, 2) + "\n", origin: "generated", unit: "course" });
   for (const [path, f] of i.generated ?? []) files.set(path, { ...f, origin: "generated", unit: "course" });

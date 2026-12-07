@@ -129,6 +129,43 @@ const LINK = /\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+=\d*x\d*)?(?:\s+"[^"]*")?\s*\)
  * (web links, anchors, permanent links) are left as they are. Nothing else in the text changes.
  */
 export function rewriteLinksForMove(text: string, from: string, to: string, moved: ReadonlyMap<string, string>): string {
+  return rewriteLinks(text, from, to, moved, false);
+}
+
+/**
+ * Another page's text with only its relative links to moved files (`moved`: old path → new path) pointing at their new
+ * places (owner 2026-12-06: links to a moved page follow it, in the same saved change). Every other address is left
+ * exactly as written; an anchor or query after the address stays (`a.md#part` → `../b/a.md#part`).
+ */
+export function retargetLinks(text: string, pagePath: string, moved: ReadonlyMap<string, string>): string {
+  return moved.size ? rewriteLinks(text, pagePath, pagePath, moved, true) : text;
+}
+
+/**
+ * Which pages a move should rewrite, and which it must not (owner 2026-12-06), from every other page's links (path
+ * detection only; `links`: page → the paths it links to, null for a page that couldn't be read). `movedFrom` → `to`.
+ * Into Private: a private page that links to it follows it; a public page never does (a public page that links into
+ * Private can't be published: step 1's rule), so it is named instead, its link left to stop working on the website.
+ * Out of Private: every page that links to it follows it, private pages too. `mayWrite`: pages this person can't change
+ * are named, never rewritten.
+ */
+export function linkFollowers(i: {
+  movedFrom: string; to: string; links: ReadonlyMap<string, ReadonlySet<string> | null>; mayWrite: (path: string) => boolean;
+}): { rewrite: string[]; publicLinkers: string[]; notYours: string[] } {
+  const into = !isPrivate(i.movedFrom) && isPrivate(i.to);
+  const rewrite: string[] = [];
+  const publicLinkers: string[] = [];
+  const notYours: string[] = [];
+  for (const [page, links] of i.links) {
+    if (page === i.movedFrom || page === i.to || !links?.has(i.movedFrom)) continue;
+    if (into && !isPrivate(page)) publicLinkers.push(page);
+    else if (!i.mayWrite(page)) notYours.push(page);
+    else rewrite.push(page);
+  }
+  return { rewrite: rewrite.sort(), publicLinkers: publicLinkers.sort(), notYours: notYours.sort() };
+}
+
+function rewriteLinks(text: string, from: string, to: string, moved: ReadonlyMap<string, string>, onlyMoved: boolean): string {
   const fromDir = from.split("/").slice(0, -1);
   const toDir = to.split("/").slice(0, -1).join("/");
   return text.replace(LINK, (whole: string, angle?: string, bare?: string, attr?: string, ref?: string) => {
@@ -147,6 +184,7 @@ export function rewriteLinksForMove(text: string, from: string, to: string, move
       else dir.push(seg);
     }
     const target = dir.join("/");
+    if (onlyMoved && !moved.has(target)) return whole;
     const next = moved.get(target) ?? target;
     let href = rooted ? `/${next}` : relativeHref(toDir, next);
     if (href === decoded) return whole;

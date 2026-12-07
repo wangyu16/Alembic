@@ -1,9 +1,9 @@
 "use client";
 /**
  * The left panel, the only map of the course (course-map-v3 §2, step 2a; the agreed mock-up): the course's name (the
- * course home), then its sections in order: Course · Chapters · This semester (while the course website is on) ·
- * Pictures & media · Private (a highlighted box with the rule) · Settings. A section heading opens its section page; a
- * page opens in the editor. Chapters fold, each with its must-haves done of all; a missing must-have is listed, dashed,
+ * course home, with the course's Settings below its status: owner 2026-12-06), then its sections in order: Course ·
+ * Chapters · This semester (while the course website is on) · Pictures & media · Private (a highlighted box with the
+ * rule). A section heading opens its section page; a page opens in the editor. Chapters fold, each with its must-haves done of all; a missing must-have is listed, dashed,
  * "not started"; a chapter's extra pages from before are marked "extra". One set of marks, explained in the legend.
  */
 import Link from "next/link";
@@ -37,7 +37,7 @@ export function CoursePanel({ ref, outline, packageId, title, pathname, current,
     <section ref={ref} id="studio-outline" aria-label="Course list" className="flex h-full flex-col" data-testid="studio-outline">
       <div className="flex items-center gap-1 border-b border-edge-soft px-2 py-1.5">
         <Link prefetch={false} href={`${base}/course`} aria-current={at(`${base}/course`) ? "page" : undefined}
-          className="min-w-0 flex-1 truncate rounded-md px-1.5 py-1 font-serif text-[15px] leading-5 text-ink hover:bg-elevated aria-[current=page]:text-accent" title={`${title}: the course home`} data-testid="panel-home">
+          className="min-w-0 flex-1 truncate rounded-md px-1.5 py-1 font-serif text-[15px] leading-5 text-ink hover:bg-elevated aria-[current=page]:text-accent" title="The course home and its settings" data-testid="panel-home">
           {title}
         </Link>
         <button type="button" onClick={onGoto} className="rounded p-1 text-muted hover:bg-elevated hover:text-ink" title="Go to a page or a section (⌘K)">
@@ -112,8 +112,6 @@ export function CoursePanel({ ref, outline, packageId, title, pathname, current,
                 <PlaceLink href={sec("private/files")} here={at(sec("private/files"))} label="Files" n={model.private.files} />
               </Section>
             </div>
-
-            <Section href={sec("settings")} label="Settings" here={at(sec("settings"))} testId="panel-settings" />
 
             <Legend />
           </>

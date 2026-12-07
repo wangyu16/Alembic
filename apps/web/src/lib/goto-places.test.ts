@@ -10,13 +10,12 @@ describe("Go to…'s places (course-map-v3 §2)", () => {
   it("lists the course home and every section page with its address, in the panel's order", () => {
     const list = gotoPlaces(id, { semester: true });
     expect(list.map((p) => [p.label, p.href])).toEqual([
-      ["Course home", `/workspace/${id}/course`],
+      ["Course home and settings", `/workspace/${id}/course`],
       ["Course", sectionHref(id, "course")],
       ["Chapters", sectionHref(id, "chapters")],
       ["This semester", sectionHref(id, "semester")],
       ["Pictures & media", mediaHref(id)],
       ["Private", sectionHref(id, "private")],
-      ["Settings", sectionHref(id, "settings")],
       ["History & snapshots", sectionHref(id, "history")],
     ]);
   });
@@ -33,10 +32,13 @@ describe("Go to…'s places (course-map-v3 §2)", () => {
     expect(matchPlaces(list, "hist")[0]!.label).toBe("History & snapshots");
     expect(matchPlaces(list, "snapshots")[0]!.label).toBe("History & snapshots");
     expect(matchPlaces(list, "media pictures")[0]!.label).toBe("Pictures & media");
-    expect(matchPlaces(list, "set")[0]!.label).toBe("Settings");
-    expect(matchPlaces(list, "licence").map((p) => p.label)).toEqual(["Settings"]);
+    // Settings is on the course home (owner 2026-12-06): no place of its own; its words find the course home.
+    expect(list.map((p) => p.label)).not.toContain("Settings");
+    expect(matchPlaces(list, "set")[0]!.label).toBe("Course home and settings");
+    expect(matchPlaces(list, "licence").map((p) => p.label)).toEqual(["Course home and settings"]);
+    for (const w of ["options", "details", "look", "themes", "front page", "editing", "computer"]) expect(matchPlaces(list, w)[0]?.href, w).toBe(`/workspace/${id}/course`);
     expect(matchPlaces(list, "syllabus").map((p) => p.label)).toEqual(["This semester"]);
-    expect(matchPlaces(list, "course").map((p) => p.label).slice(0, 2)).toEqual(["Course home", "Course"]);
+    expect(matchPlaces(list, "course").map((p) => p.label).slice(0, 2)).toEqual(["Course home and settings", "Course"]);
     expect(matchPlaces(list, "   ")).toEqual([]);
     expect(matchPlaces(list, "zzz")).toEqual([]);
   });

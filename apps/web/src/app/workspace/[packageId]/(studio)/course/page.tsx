@@ -5,7 +5,7 @@ import { publishPlan } from "@alembic/package-ops";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext } from "@/lib/course-section-data";
 import { panelModel } from "@/lib/course-panel";
-import { legacyOverviewTarget, sectionHref } from "@/lib/course-sections";
+import { legacyOverviewTarget, sectionHref, settingsHref, settingsReturnHref, settingsTabOf } from "@/lib/course-sections";
 import { blobsAt } from "@/lib/course-v3";
 import { siteView } from "@/lib/publish-view";
 import { LocalTime } from "@/lib/local-time";
@@ -18,6 +18,7 @@ import { RefreshWhile } from "../publish/refresh-while";
 import { answerItemAction, markBroughtInReadyAction } from "../needs-you/actions";
 import { RuleBanner, Unreachable } from "../s/section-ui";
 import { LegacyHashRedirect } from "./legacy-redirect";
+import { CourseSettings } from "./course-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -33,17 +34,22 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /**
  * The course home (course-map-v3 §2, step 2a): only the course's status. The website (published when, what changed
  * since), Publish…, completion (completed must-have pages ÷ all must-have pages), what waits in Needs you, and the rule.
- * Everything else is in the panel's sections; nothing here repeats it. The old overview's addresses go on to the
- * section that holds what they named.
+ * Everything else is in the panel's sections; nothing here repeats it. Below the cards, the course's Settings (owner
+ * 2026-12-06, "Settings joins the course name": `?tab=`, `#settings`; their own Suspense, so the cards never wait on a
+ * tab's reads). The old overview's addresses go on to the section, or the Settings tab, that holds what they named.
  */
-async function CourseHomeInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string; c?: string }> }) {
+async function CourseHomeInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; lo?: string; o?: string; c?: string; tab?: string }> }) {
   const sw = stopwatch("course home");
   const { packageId } = await params;
-  const { m: message, lo: leftOutDetails, o: openOptions, c: openChapters } = await searchParams;
-  // `?o=1` (Course options open) and `?c=1` (Chapters open): the old overview's addresses, to their sections now.
+  const { m: message, lo: leftOutDetails, o: openOptions, c: openChapters, tab: rawTab } = await searchParams;
+  // `?o=1` (Course options open: Settings now) and `?c=1` (Chapters open): the old overview's addresses.
   const old = legacyOverviewTarget("", { o: openOptions, c: openChapters });
-  if (old) redirect(`${sectionHref(packageId, old.section)}${message ? `?m=${encodeURIComponent(message)}` : ""}`);
-  const ctx = await courseContext(packageId, `/workspace/${packageId}/course`);
+  if (old) redirect("settings" in old ? settingsReturnHref(packageId, old.settings, undefined, message)
+    : `${sectionHref(packageId, old.section)}${message ? `?m=${encodeURIComponent(message)}` : ""}`);
+  const tab = settingsTabOf(rawTab);
+  // A Settings action came back here (`?tab=…&m=…#settings`): its outcome shows in Settings, near the controls (UI-3).
+  const inSettings = rawTab !== undefined;
+  const ctx = await courseContext(packageId, rawTab !== undefined ? settingsHref(packageId, tab) : `/workspace/${packageId}/course`);
   if (!ctx) return <Unreachable />;
   sw.mark("read");
   const { supabase, role, user } = ctx;
@@ -88,12 +94,12 @@ async function CourseHomeInner({ params, searchParams }: { params: Promise<{ pac
   sw.done();
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
-      <LegacyHashRedirect packageId={packageId} message={message} />
+      <LegacyHashRedirect packageId={packageId} message={message} hasTab={inSettings} />
       <p className="studio-hide text-sm text-muted"><Link href="/workspace">← Your courses</Link></p>
       <h1 className="page-title min-w-0">{ctx.title}</h1>
       <p className="mt-1 text-sm text-muted" data-testid="role">{ROLE_LINE[role as string] ?? ""}</p>
       <RefreshWhile active={ctx.queued} everyMs={3000} />
-      {message ? (
+      {message && !inSettings ? (
         <div className="notice mt-4" role="status">
           <p>{message}</p>
           {/* What a course brought in left out: in words above, the files and why only here (G9 re-check). */}
@@ -118,7 +124,7 @@ async function CourseHomeInner({ params, searchParams }: { params: Promise<{ pac
       {detailRows.length && detailRows.every((f) => !f.value.trim()) ? (
         <p className="mt-3 text-sm text-muted" data-testid="details-empty">
           This course has no details yet ({detailRows.map((f) => f.label.toLowerCase()).join(", ")}), so Discover lists it without them.{" "}
-          <Link prefetch={false} className="link-action" href={`${sectionHref(packageId, "settings")}#course-details`}>Fill them in under Settings</Link>.
+          <Link prefetch={false} className="link-action" href={settingsHref(packageId, "details")}>Fill them in under Settings</Link>.
         </p>
       ) : null}
       <div className="mt-6">
@@ -155,6 +161,7 @@ async function CourseHomeInner({ params, searchParams }: { params: Promise<{ pac
           {waiting ? <Link prefetch={false} className="btn btn-ghost btn-sm mt-2" href={`/workspace/${packageId}/needs-you?at=course`}>Open Needs you</Link> : null}
         </div>
       </section>
+      <CourseSettings ctx={ctx} packageId={packageId} tab={tab} message={inSettings ? message : undefined} />
     </main>
   );
 }

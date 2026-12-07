@@ -17,6 +17,7 @@ import { courseRepo, freshHead } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
 import { withWaitingStatus } from "@/lib/pending-status-map";
 import { outlineFrom, type StudioOutline } from "@/lib/studio-outline";
+import { coursePageTitles } from "@/lib/course-page-titles";
 
 export type CourseSettings = {
   type?: unknown; addons?: AddonEntry[]; terms?: Array<{ slug: string; title: string }>; currentTerm?: string; title?: string;
@@ -109,7 +110,7 @@ export async function courseContext(packageId: string, here: string): Promise<Co
   return {
     packageId, supabase, admin, user: { id: user!.id }, role: role as Role, title: (course?.title as string | undefined) ?? "Course",
     client, coords, repo, head, tree, paths, docs, chapters: Array.isArray(chapters) ? chapters : [], status, settings, manifest: raw, details, editReturnsToDraft, site, def, o,
-    outline: outlineFrom(paths, raw, status),
+    outline: outlineFrom(paths, raw, status, await coursePageTitles(client.client, coords, tree)),
     queued: (open ?? []).length > 0,
   };
 }

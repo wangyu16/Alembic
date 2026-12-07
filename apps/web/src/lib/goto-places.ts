@@ -1,6 +1,6 @@
 /**
- * Go to…'s places (course-map-v3 §2, step 2b): the course home and the section pages, found by typed words like the
- * pages are. This semester only while the course website is on (the panel lists it then only). Pure: used by the
+ * Go to…'s places (course-map-v3 §2, step 2b): the course home (with the course's Settings: owner 2026-12-06) and the
+ * section pages, found by typed words like the pages are. This semester only while the course website is on (the panel lists it then only). Pure: used by the
  * palette in the browser.
  */
 import { mediaHref, sectionHref } from "./course-sections";
@@ -24,13 +24,12 @@ export function score(hay: string, q: string): number {
 export function gotoPlaces(packageId: string, opts: { semester: boolean; unitsLabel?: string }): GotoPlace[] {
   const units = opts.unitsLabel?.trim() || "Chapters";
   return [
-    { label: "Course home", href: `/workspace/${packageId}/course`, words: "overview start publish website completion needs you" },
+    { label: "Course home and settings", href: `/workspace/${packageId}/course`, words: "overview start publish website completion needs you options details licence look themes front page editing computer" },
     { label: "Course", href: sectionHref(packageId, "course"), words: "course-wide pages about this course add a course page your own pages" },
     { label: units, href: sectionHref(packageId, "chapters"), words: "chapters units add rename move remove" },
     ...(opts.semester ? [{ label: "This semester", href: sectionHref(packageId, "semester"), words: "term syllabus schedule announcements past exams" }] : []),
     { label: "Pictures & media", href: mediaHref(packageId), words: "pictures and media images figures files descriptions" },
     { label: "Private", href: sectionHref(packageId, "private"), words: "private pages exams files answer keys" },
-    { label: "Settings", href: sectionHref(packageId, "settings"), words: "options details licence look themes front page website editing computer" },
     { label: "History & snapshots", href: sectionHref(packageId, "history"), words: "history and snapshots versions changes" },
   ];
 }

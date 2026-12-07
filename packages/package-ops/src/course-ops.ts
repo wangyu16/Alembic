@@ -8,7 +8,7 @@
  * Validity is the content profile's (FD-09, FD-10): the manifest schema, the
  * licence list and the tree-aware unit rule.
  */
-import { coursePagesInOrder, coursePageText, coursePageTitle, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
+import { coursePagesInOrder, coursePageText, coursePageTitle, coursePageTitleOf, courseOrderOf, freeCoursePagePath, isCoursePagePath, MAX_COURSE_PAGES, moveCoursePageInOrder, type CoursePageEntry, followFiles, themePagesOf, ThemeKeySchema, addonDef, addonsAfter, profileFor, siteTypeOf, SITE_TYPES, UnknownCourseType, termFolder, termSlug, isPage, normalizePath, setStatuses, statusOf, takesStatus, WorkingManifestV3Schema, type SiteType, type StatusChange, type WorkingManifestV3 } from "@alembic/package-contract";
 import { addChapters, chapterPartPath, chapterPartText, chapterParts, withTheme } from "./chapter-parts";
 import { detailsChangedLine } from "./course-details";
 import { canonical, chapterKinds, frontPageChoice, frontPageLine, parseFrontPage, type FrontBlock } from "./front-page";
@@ -239,19 +239,24 @@ function describe(op: CourseOp, m: WorkingManifestV3): string {
   }
 }
 
-/** The manifest with the course's own pages in this order (the key left out when there are none). */
-function withCoursePages(m: WorkingManifestV3, order: readonly CoursePageEntry[]): WorkingManifestV3 {
-  const next = { ...m, pages: order.map((e) => ({ path: e.path, title: e.title })) };
+/** The manifest with the course's own pages in this order (paths only: a title lives in its page; the key left out when there are none). */
+function withCoursePages(m: WorkingManifestV3, order: ReadonlyArray<{ path: string }>): WorkingManifestV3 {
+  const next = { ...m, pages: order.map((e) => e.path) };
   if (!next.pages.length) delete (next as { pages?: unknown }).pages;
   return next;
 }
 
-/** A page's text with its header's title changed (FC-18 §9, the kit's header writer); its body never changes. */
-export function withHeaderTitle(text: string, title: string): string {
+/**
+ * A page's text with its header's title changed (FC-18 §9, the kit's header writer); its body never changes. `add`: a
+ * page without a header gets one (a course page's title lives only there); else such a page is left as it is.
+ */
+export function withHeaderTitle(text: string, title: string, opts: { add?: boolean } = {}): string {
   try {
-    if (!readHeader(text)) return text;
+    if (!opts.add && !readHeader(text)) return text;
     const next = editHeader(text, { title });
-    return withoutHeader(next).body === withoutHeader(text).body ? next : text;
+    // A header added in front of a page that had none is followed by a blank line: the body is the same after it.
+    const body = (t: string) => withoutHeader(t).body.replace(/^(?:\r?\n)+/, "");
+    return body(next) === body(text) ? next : text;
   } catch {
     return text;
   }
@@ -531,31 +536,33 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       const order = coursePagesInOrder(m.pages, paths);
       if (order.length >= MAX_COURSE_PAGES) return { ok: false, reason: `the course already has ${MAX_COURSE_PAGES} pages of its own` };
       // Its place: the slug from the title, free among the files at the head (and the entries the list still names).
-      const taken = new Set([...paths, ...(m.pages ?? []).map((e) => e.path)]);
+      const taken = new Set([...paths, ...courseOrderOf(m.pages)]);
       const path = freeCoursePagePath(op.title, taken);
       if (paths.has(path)) return { ok: false, reason: "no free name for that page; give it another title" };
+      // The title goes in the page's header (its one home); the list keeps the order only.
       writes.push({ path, content: coursePageText(op.title, newUid()) });
-      next = withCoursePages(m, [...order, { path, title: op.title }]);
+      next = withCoursePages(m, [...order, { path }]);
       break;
     }
     case "renameCoursePage": {
+      // A title lives only in the page's header (owner 2026-12-06): renaming edits the header, read at the head by the
+      // caller; the list (paths) doesn't change, except that an old entry's stored title is dropped.
       const order = coursePagesInOrder(m.pages, paths);
-      const at = order.findIndex((e) => e.path === op.path);
-      if (at < 0) return { ok: false, reason: "that page is no longer in the course" };
-      const was = order[at]!.title;
-      if (was === op.title) return { ok: false, reason: `that page is already called “${oneLine(op.title, 120)}”` };
-      next = withCoursePages(m, order.map((e, k) => (k === at ? { ...e, title: op.title } : e)));
-      // Its header's title follows (read at the head by the caller); a page whose header can't take it keeps its text.
+      if (!order.some((e) => e.path === op.path)) return { ok: false, reason: "that page is no longer in the course" };
       const text = (ctx.pages ?? []).find((f) => f.path === op.path)?.content;
-      if (text !== undefined) {
-        const after = withHeaderTitle(text, op.title);
-        if (after !== text) writes.push({ path: op.path, content: after });
-      }
+      if (text === undefined) return { ok: false, reason: "that page can't be read right now; nothing was changed, try again" };
+      const was = coursePageTitleOf(text) || coursePagesInOrder(m.pages, [op.path])[0]!.title;
+      if (coursePageTitleOf(text) === op.title) return { ok: false, reason: `that page is already called “${oneLine(op.title, 120)}”` };
+      const after = withHeaderTitle(text, op.title, { add: true });
+      if (after === text) return { ok: false, reason: "that page's title can't be changed here; change it in the page's own settings" };
+      writes.push({ path: op.path, content: after });
+      next = Array.isArray(m.pages) && m.pages.some((e) => typeof e !== "string") ? withCoursePages(m, courseOrderOf(m.pages).map((path) => ({ path }))) : m;
       summary = `Renamed the course page “${oneLine(was, 80)}” to “${oneLine(op.title, 120)}”`;
       break;
     }
     case "moveCoursePage": {
-      const order = coursePagesInOrder(m.pages, paths);
+      const titles = new Map((ctx.pages ?? []).map((f) => [f.path, coursePageTitleOf(f.content)]));
+      const order = coursePagesInOrder(m.pages, paths, (p) => titles.get(p));
       const r = moveCoursePageInOrder(order, op.path, op.before !== undefined ? { before: op.before } : { after: op.after! });
       if (!r.ok) return { ok: false, reason: r.reason };
       next = withCoursePages(m, r.order);
@@ -565,11 +572,12 @@ export function applyCourseOp(manifestText: string | null, paths: ReadonlySet<st
       break;
     }
     case "removeCoursePage": {
-      const order = coursePagesInOrder(m.pages, paths);
+      const titles = new Map((ctx.pages ?? []).map((f) => [f.path, coursePageTitleOf(f.content)]));
+      const order = coursePagesInOrder(m.pages, paths, (p) => titles.get(p));
       const entry = order.find((e) => e.path === op.path);
       if (!entry) return { ok: false, reason: "that page is no longer in the course" };
-      // Renamed since the person asked: not the page they meant to remove.
-      if (op.was !== undefined && entry.title !== op.was) return { ok: false, reason: `that page changed meanwhile (it is now called “${oneLine(entry.title, 120)}”), so nothing was removed; look again` };
+      // Renamed since the person asked (its header's title, read at the head): not the page they meant to remove.
+      if (op.was !== undefined && titles.has(op.path) && entry.title !== op.was) return { ok: false, reason: `that page changed meanwhile (it is now called “${oneLine(entry.title, 120)}”), so nothing was removed; look again` };
       writes.push({ path: op.path, content: null });
       next = withCoursePages(m, order.filter((e) => e.path !== op.path));
       // Its status goes with it (a status follows its file); History keeps the page.

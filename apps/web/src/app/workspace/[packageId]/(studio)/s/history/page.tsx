@@ -5,7 +5,7 @@ import { can, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
-import { sectionHref } from "@/lib/course-sections";
+import { sectionHref, settingsHref as settingsAt } from "@/lib/course-sections";
 import { historyLink } from "@/lib/course-section-data";
 import { COURSE_HISTORY_PAGE, whoWords } from "@/lib/course-history";
 import { readCourseHistory } from "@/lib/course-history-server";
@@ -47,7 +47,7 @@ async function HistorySectionInner({ params, searchParams }: { params: Promise<{
   const owners = changes?.entries.some((e) => /computer/i.test(e.summary)) ? await computerOwners(packageId) : [];
   sw.mark("owners");
   const pageHref = (n: number) => `${sectionHref(packageId, "history")}${n > 1 ? `?page=${n}` : ""}#changes`;
-  const settingsHref = sectionHref(packageId, "settings");
+  const settingsHref = settingsAt(packageId);
   sw.done();
   return (
     <SectionMain>

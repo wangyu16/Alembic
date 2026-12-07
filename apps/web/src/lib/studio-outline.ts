@@ -11,6 +11,7 @@ import { courseOutline } from "@/lib/course-outline";
 import { kindOfPath } from "@/lib/orz-editor/kit";
 import { assetRoots } from "@/lib/assets-index";
 import { assetContentType } from "@/lib/course-assets";
+import { coursePageTitles } from "@/lib/course-page-titles";
 
 export type PageState = "completed" | "draft" | "withdrawn" | null;
 export interface OutlineItem {
@@ -52,20 +53,24 @@ export async function loadStudioOutline(packageId: string): Promise<StudioOutlin
   if (!c) return null;
   const coords = { owner: c.owner, repo: c.repos[0]! };
   const head = (await c.client.getBranchHead(coords)).commitSha;
-  const { paths } = await c.client.listTree(coords, head);
+  const entries = (await c.client.listTreeEntries(coords, head)).entries.filter((e) => e.type === "blob");
+  const paths = entries.map((e) => e.path);
   let manifest: unknown = {};
   try {
     manifest = JSON.parse((await c.client.getFileAtRef(coords, "alembic.json", head)) ?? "{}");
   } catch { /* an unreadable manifest: everything shows as course-wide */ }
-  return outlineFrom(paths, manifest);
+  // The course's own pages by their titles, read from the pages (once per version), never from the settings.
+  const titles = await coursePageTitles(c.client, coords, entries);
+  return outlineFrom(paths, manifest, undefined, titles);
 }
 
 /**
  * The outline from the course's files at one version and its settings (`status`: the statuses to show, e.g. with
- * changes still on their way; none given: the settings' own). Pure apart from reading the course type registry: the
+ * changes still on their way; none given: the settings' own; `pageTitles`: the course's own pages' titles as read from
+ * their headers, `course-page-titles.ts`, else their file names). Pure apart from reading the course type registry: the
  * section pages build it from what they already read, so they count as the panel counts.
  */
-export function outlineFrom(paths: readonly string[], manifest: unknown, statusOverride?: StatusMap): StudioOutline {
+export function outlineFrom(paths: readonly string[], manifest: unknown, statusOverride?: StatusMap, pageTitles?: ReadonlyMap<string, string>): StudioOutline {
   let units: Array<{ slug: string; title: string }> = [];
   let status: StatusMap | undefined;
   let harness: Harness | undefined;
@@ -91,9 +96,9 @@ export function outlineFrom(paths: readonly string[], manifest: unknown, statusO
 
   // The add-ons the course has on (the registry): their files have their own places, not among the course-wide ones.
   const on = addonsOn(settings);
-  // The course's own pages (Alembic's place, owner 2026-12-06): listed in their order with their titles, after the
-  // course type's must-haves, never among the leftover course-wide files.
-  const own = coursePagesInOrder(settings.pages, docs);
+  // The course's own pages (Alembic's place, owner 2026-12-06): listed in their order with their titles (from their
+  // headers: one title, one home), after the course type's must-haves, never among the leftover course-wide files.
+  const own = coursePagesInOrder(settings.pages, docs, (p) => pageTitles?.get(p));
   const ownPaths = new Set(own.map((p) => p.path));
   const rest = docs.filter((d) => !on.some((a) => a.owns(d)) && !ownPaths.has(d));
   const o = courseOutline(units, rest, settings);

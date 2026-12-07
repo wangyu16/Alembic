@@ -56,6 +56,13 @@ describe("[CP.13] the Publish job", () => {
     expect(JSON.stringify(m)).not.toContain("Draft page");
     expect(m.status).toBeUndefined();
   });
+  it("[CP.13a] the public manifest's titles are the pages' own (their headers), never a stale stored title", async () => {
+    const pub = new FakePublic();
+    const f = { ...files(), "pages/lab-safety.md": "{{nyml\nkind: document\nformat: 1\ntitle: Safety first\nuid: d1\n}}\n\n# Lab safety\n" };
+    await runPublish({ runId: id(3), packageId: "pkg-1", by: "owner", role: "owner", visibility: 2, shown: ["study-guide/gases.md", "pages/lab-safety.md", "pages/field-trips.md"] }, working(f), pub, new FakeStore());
+    const m = JSON.parse(pub.file("alembic.json")!) as { pages?: Array<{ path: string; title: string }> };
+    expect(m.pages).toEqual([{ path: "pages/lab-safety.md", title: "Safety first" }, { path: "pages/field-trips.md", title: "Field trips" }]);
+  });
   it("one held back in the dialog isn't named in the public manifest either", async () => {
     const pub = new FakePublic();
     await runPublish({ runId: id(2), packageId: "pkg-1", by: "owner", role: "owner", visibility: 2, shown: ["study-guide/gases.md", "pages/lab-safety.md", "pages/field-trips.md"], hold: ["pages/lab-safety.md"] }, working(files()), pub, new FakeStore());

@@ -35,11 +35,15 @@ const text = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 describe("[CM2] the panel", () => {
   it("[CM2.16] sections in order, each heading a link to its section page; This semester only while the website is on", () => {
     const h = render(outline());
-    const order = ["panel-home", "panel-course", "panel-chapters", "panel-media", "panel-private", "panel-settings"].map((id) => h.indexOf(`data-testid="${id}"`));
+    const order = ["panel-home", "panel-course", "panel-chapters", "panel-media", "panel-private"].map((id) => h.indexOf(`data-testid="${id}"`));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(h).not.toContain('data-testid="panel-semester"');
-    for (const href of ["/workspace/c1/course", "/workspace/c1/s/course", "/workspace/c1/s/chapters", "/workspace/c1/assets", "/workspace/c1/s/private", "/workspace/c1/s/settings", "/workspace/c1/s/private/files"]) expect(h).toContain(`href="${href}"`);
+    for (const href of ["/workspace/c1/course", "/workspace/c1/s/course", "/workspace/c1/s/chapters", "/workspace/c1/assets", "/workspace/c1/s/private", "/workspace/c1/s/private/files"]) expect(h).toContain(`href="${href}"`);
+    // Settings is on the course home, under the course's name (owner 2026-12-06): no section of its own in the panel.
+    expect(h).not.toContain('data-testid="panel-settings"');
+    expect(h).not.toContain("/s/settings");
+    expect(h).toMatch(/href="\/workspace\/c1\/course"[^>]*title="The course home and its settings"[^>]*data-testid="panel-home"/);
     const on = render(outline({ title: "Fall 2026", items: [{ label: "Syllabus", path: "current/fall-2026/syllabus.md", state: "draft" }] }));
     expect(on.indexOf('data-testid="panel-semester"')).toBeGreaterThan(on.indexOf('data-testid="panel-chapters"'));
     expect(on.indexOf('data-testid="panel-semester"')).toBeLessThan(on.indexOf('data-testid="panel-media"'));
@@ -67,6 +71,10 @@ describe("[CM2] the panel", () => {
     expect(h).toContain('href="/workspace/c1/s/chapters#add-chapters"');
     expect(h.match(/✎/g)?.length).toBe(3); // two Add places and the legend's line
     for (const w of ["completed", "draft", "not started (expected by the course type)", "public, not listed: published, kept out of the website’s menus", "private: only in the Private box"]) expect(text(h)).toContain(w);
+  });
+  it("the course's name is marked current on the course home", () => {
+    expect(render(outline(), "/workspace/c1/course")).toMatch(/aria-current="page"[^>]*data-testid="panel-home"/);
+    expect(render(outline())).not.toMatch(/aria-current="page"[^>]*data-testid="panel-home"/);
   });
   it("an outline that can't be read says so; the page stays", () => {
     expect(text(render(null))).toContain("The course list can’t be read right now.");

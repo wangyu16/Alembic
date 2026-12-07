@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { SiteBuilder } from "./site-build-loop";
 import { ALEMBIC_CREDIT, cleanRawHtml, frontPageSiteConfig, type FrontPageSiteConfig, type MdToken, type OwnerProfile } from "@alembic/package-ops";
-import { ADDONS, definitionOf, listedCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
+import { ADDONS, definitionOf, publicCoursePages, type AddonManifest, type FrontPageOption, type SiteType } from "@alembic/package-contract";
 import { md } from "orz-markdown";
 
 /** The generated front page as Publish would write any page: raw HTML outside the safe list turned into text (round 2 H-A). */
@@ -153,7 +153,7 @@ export function siteInputFiles(files: Map<string, Uint8Array>): { files: Map<str
  * (this term's pages) come before the units; its retired home page is never read (course-map-v3 §5). Alembic names no
  * document itself (FD-10).
  */
-export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): string {
+export function courseIndexText(m: { title?: unknown; details?: unknown; units?: unknown; chapters?: unknown; terms?: unknown; currentTerm?: unknown; type?: unknown; pages?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): string {
   const has = new Set(paths);
   // Every value written into the generated page is text, never markup (round 1 audit H1: the page is made after
   // Publish's raw-HTML cleaning, so titles and file names must be escaped here).
@@ -201,7 +201,7 @@ export function courseIndexText(m: { title?: unknown; details?: unknown; units?:
     }
   }
   // The course's own pages (owner 2026-12-06), in their order, after the course type's: only those published.
-  const own = listedCoursePages((m as { pages?: unknown }).pages).filter((p) => has.has(p.path));
+  const own = publicCoursePages((m as { pages?: unknown }).pages).filter((p) => has.has(p.path));
   if (own.length) {
     if (lines[lines.length - 1] !== "") lines.push("");
     for (const p of own) lines.push(`[${clean(p.title)}](${target(p.path)})  `);
@@ -224,7 +224,7 @@ const navText = (t: string): string | null => {
  * then the site documents its front page links, then the course's own pages in their order; labels = "{unit title} ·
  * {document label}" (a site document: its label; an own page: its title). Null when nothing is published.
  */
-export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
+export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unknown; type?: unknown; pages?: unknown }, paths: readonly string[], def: SiteType = definitionOf(m)): SiteNav | null {
   const has = new Set(paths);
   const doc = (id: string) => def.documents.find((d) => d.id === id);
   // Never a document the type doesn't list (`website: false`, draft 19: public, not listed): reachable by its address only.
@@ -249,7 +249,7 @@ export function courseNav(m: { title?: unknown; units?: unknown; chapters?: unkn
     if (d && d.scope === "site" && d.website !== false) push(d.path, navText(d.label));
   }
   // Then the course's own pages (owner 2026-12-06), in their order: only those published.
-  for (const p of listedCoursePages((m as { pages?: unknown }).pages)) push(p.path, navText(p.title));
+  for (const p of publicCoursePages((m as { pages?: unknown }).pages)) push(p.path, navText(p.title));
   if (pages.length === 0) return null;
   const title = (typeof m.title === "string" && navText(m.title)) || "Course";
   return { title, home: has.has("index.md") ? "index.md" : null, pages, labels };

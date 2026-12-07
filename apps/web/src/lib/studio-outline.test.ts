@@ -58,9 +58,12 @@ describe("[CP.15] the course's own pages in the outline", () => {
     const { panelModel } = await import("./course-panel");
     const p = [...paths, "pages/lab-safety.md", "pages/field-trips.md", "pages/zz.md", "pages/sub/x.md"];
     const m = { ...manifest, pages: [{ path: "pages/field-trips.md", title: "Field trips" }, { path: "pages/gone.md", title: "Gone" }, { path: "pages/lab-safety.md", title: "Lab SAFETY" }], status: { ...manifest.status, "pages/lab-safety.md": "completed" } };
-    const o = outlineFrom(p, m);
+    // Titles come from the pages' headers (one title, one home); the stored "Lab SAFETY" is ignored.
+    const o = outlineFrom(p, m, undefined, new Map([["pages/field-trips.md", "Field trips"], ["pages/lab-safety.md", "Lab safety rules"]]));
     const own = o.course.filter((i) => i.own);
-    expect(own.map((i) => [i.label, i.path, i.state])).toEqual([["Field trips", "pages/field-trips.md", "draft"], ["Lab SAFETY", "pages/lab-safety.md", "completed"], ["Zz", "pages/zz.md", "draft"]]);
+    expect(own.map((i) => [i.label, i.path, i.state])).toEqual([["Field trips", "pages/field-trips.md", "draft"], ["Lab safety rules", "pages/lab-safety.md", "completed"], ["Zz", "pages/zz.md", "draft"]]);
+    // Without the headers read: file names, never the stored titles.
+    expect(outlineFrom(p, m).course.filter((i) => i.own).map((i) => i.label)).toEqual(["Field trips", "Lab safety", "Zz"]);
     expect(o.course.filter((i) => i.path === "pages/lab-safety.md")).toHaveLength(1);
     const rows = panelModel(o).course;
     expect(rows.map((r) => r.label).slice(0, 2)).toEqual(["About this course", "Course map"]);

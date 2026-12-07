@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { settingsHref } from "@/lib/course-sections";
 import { useEffect, useState } from "react";
 
 /** "Tuesday" within the last week, otherwise "Nov 3" (the reader's own time zone once loaded). */
@@ -29,7 +30,7 @@ export function HandoutBanner({ packageId, name, at, mine, returning }: { packag
     <div role="status" className="notice mx-auto mt-3 flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-1 px-4 text-sm sm:px-6" data-testid="handout-banner">
       <span className="font-medium">{returning ? `Being brought back from ${whose} computer` : <>On {whose} computer since <Since at={at} /></>}</span>
       {returning ? null : <span className="text-muted">Editing works as usual; the assistant waits until it comes back.</span>}
-      {mine && !returning ? <Link className="underline" href={`/workspace/${packageId}/s/settings#on-my-computer`}>Bring it back</Link> : null}
+      {mine && !returning ? <Link className="underline" href={settingsHref(packageId, "computer")}>Bring it back</Link> : null}
     </div>
   );
 }

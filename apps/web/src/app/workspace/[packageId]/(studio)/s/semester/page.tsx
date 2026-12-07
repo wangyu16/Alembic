@@ -2,7 +2,7 @@ import Link from "next/link";
 import { addonDef, can, COURSE_WEBSITE, PAST_EXAMS_FOLDER, statusOf, termFolder } from "@alembic/package-contract";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { courseContext, docLink } from "@/lib/course-section-data";
-import { sectionHref } from "@/lib/course-sections";
+import { sectionHref, settingsHref } from "@/lib/course-sections";
 import { stopwatch } from "@/lib/slow-log";
 import { FoldSection } from "@/components/fold-section";
 import { MarkDot } from "@/components/course-marks";
@@ -44,7 +44,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
       <SectionMain>
         <SectionHead title="This semester" lead="Pages for one semester (syllabus, schedule, announcements …) go here while the course website is on." />
         <Outcome message={message} />
-        <p className="text-sm text-muted">The course website is off. {mayLead ? <>Turn it on in <Link prefetch={false} className="underline" href={sectionHref(packageId, "settings")}>Settings</Link>.</> : "The owner or deputy turns it on."}</p>
+        <p className="text-sm text-muted">The course website is off. {mayLead ? <>Turn it on in <Link prefetch={false} className="underline" href={settingsHref(packageId, "website")}>Settings → Website</Link>.</> : "The owner or deputy turns it on."}</p>
       </SectionMain>
     );
   }

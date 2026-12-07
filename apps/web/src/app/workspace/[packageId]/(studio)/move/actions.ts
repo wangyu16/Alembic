@@ -9,12 +9,14 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { githubBusy } from "@/lib/github-busy";
 import { docLink } from "@/lib/course-section-data";
-import { movedText, movePlan, type MoveDirection } from "@/lib/page-move-server";
+import { followerTexts, movedText, movePlan, type MoveDirection } from "@/lib/page-move-server";
+import { recordDocVersion } from "@/lib/course-v3";
 
 /**
  * Move a page into or out of Private (course-map-v3 V6, step 2b), from its confirmation page (`move/<path>`). One saved
- * change through the one write path: the page (its links rewritten for the new place) and the pictures chosen that only
- * it uses, each by the committer's move (`movedFrom` + the version seen), in one commit. Into Private: anyone who may
+ * change through the one write path: the page (its links rewritten for the new place), the pictures chosen that only
+ * it uses, each by the committer's move (`movedFrom` + the version seen), and the other pages' links to it (owner
+ * 2026-12-06; never a public page's link into Private, which the confirmation names instead), in one commit. Into Private: anyone who may
  * edit the page (the course type's own pages never). Out of Private: the owner or deputy, to a place Alembic offers.
  * The plan is made again here: only pictures that still only this page uses move, whatever the form says.
  */
@@ -77,16 +79,22 @@ async function move(packageId: string, rawPath: string, direction: MoveDirection
     const ticked = new Set(form.getAll("file").map(String));
     const files = plan!.only.filter((f) => ticked.has(f.path));
     const text = movedText(plan!, to, files);
+    // Links to it in other pages follow it, in the same commit (owner 2026-12-06): each page's text rewritten from the
+    // version read, combined by the version rule with any edit made since. Never a public page's link into Private.
+    const followers = await followerTexts(plan!, to, files);
+    const bases = await Promise.all(followers.map((f) => recordDocVersion(packageId, f.path, f.base, plan!.head)));
     const rows: RowFile[] = [
       { path: to, baseVersion: null, text: text !== plan!.text ? text : null, movedFrom: path, baseBlob: plan!.blob },
       ...files.map((f) => ({ path: f.to, baseVersion: null, text: null, movedFrom: f.path, baseBlob: plan!.tree.get(f.path) ?? null })),
+      ...followers.map((f, k) => ({ path: f.path, baseVersion: bases[k]!, text: f.text })),
     ];
     fromPublic = direction === "in" ? [path, ...files.map((f) => f.path)] : [];
     const n = files.length;
     const pics = n ? ` with ${n === 1 ? "its picture" : `${n} of its pictures`}` : "";
+    const links = followers.length ? `; links to it updated in ${followers.length === 1 ? "1 page" : `${followers.length} pages`}` : "";
     await enqueueSync(sql!, {
       actorId: user.id, packageId, syncId, files: rows, fromOpenEditor: false,
-      summary: direction === "in" ? `Moved “${title}” into Private${pics}` : `Moved “${title}” out of Private${pics}`,
+      summary: direction === "in" ? `Moved “${title}” into Private${pics}${links}` : `Moved “${title}” out of Private${pics}${links}`,
     });
   } catch (e) {
     if (e instanceof SyncRefused) backTo(here, `Not moved: ${e.reason}.`);
