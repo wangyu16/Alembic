@@ -27,14 +27,14 @@ export const isFrontTemplate = (t: unknown): t is FrontTemplateId => FRONT_TEMPL
 /** The blocks orz-site 0.4 draws, in its default order (the announcement off by default). */
 export const FRONT_BLOCKS = [
   { id: "header", label: "Title", hint: "The course title with its course number, level and term. Always first." },
-  { id: "semester", label: "This semester", hint: "Links to this semester's pages, when semester pages are on." },
-  { id: "chapters", label: "Chapters", hint: "Each chapter's title opens the first kind of page listed; the others follow as links." },
+  { id: "semester", label: "This semester", hint: "Links to this semester’s pages, when semester pages are on." },
+  { id: "chapters", label: "Chapters", hint: "Each chapter’s title opens the first kind of page listed; the others follow as links." },
   { id: "description", label: "Description", hint: "The description from Course details." },
   { id: "about", label: "About", hint: "The opening of the About page, with a link to it. A description, when there is one, is shown instead." },
   { id: "instructor", label: "Instructor", hint: "From your About you: name, title, affiliation and bio." },
   { id: "licence", label: "Licence and how to cite", hint: "The licence, a citation and, for an open licence, a link to adapt the course." },
   { id: "updated", label: "Last updated", hint: "The date of your latest Publish." },
-  { id: "announcement", label: "Latest announcement", hint: "The newest entry of this semester's announcements page.", off: true },
+  { id: "announcement", label: "Latest announcement", hint: "The newest entry of this semester’s announcements page.", off: true },
 ] as const;
 export type FrontBlockId = (typeof FRONT_BLOCKS)[number]["id"];
 

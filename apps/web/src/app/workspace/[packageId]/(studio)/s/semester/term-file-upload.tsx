@@ -57,8 +57,8 @@ export function TermFileUpload({ packageId, term, items, maxLabel, folderLabel }
     <div className="mt-2 rounded-md border border-dashed border-edge p-3" data-testid="term-file-upload">
       <UploadAreaLabel variant="public" testId="term-files-public">Files go in this term’s own folder ({folderLabel}) and are on the website while their item is on.</UploadAreaLabel>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <label className="flex items-center gap-1.5">Add to
-          <select className="input py-1" value={item} onChange={(e) => setItem(e.target.value)} disabled={busy} aria-label="The item the files are for">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5">Add to
+          <select className="input min-w-0 max-w-full truncate py-1" value={item} onChange={(e) => setItem(e.target.value)} disabled={busy} aria-label="The item the files are for">
             {items.map((i) => <option key={i.id} value={i.id}>{i.title}</option>)}
           </select>
         </label>

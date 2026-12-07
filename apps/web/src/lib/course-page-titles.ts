@@ -12,7 +12,8 @@ import { mapLimit } from "@alembic/package-ops";
 const titleByBlob = new Map<string, string>();
 
 /** A page whose title lives in its header: a course page, or a term item's page. */
-const titled = (p: string) => isCoursePagePath(p) || termPlace(p)?.how === "page";
+// Private pages too (a page moved into Private keeps its title in History and the top bar); Private → Files are not pages.
+const titled = (p: string) => isCoursePagePath(p) || termPlace(p)?.how === "page" || (p.startsWith("private/") && !p.startsWith("private/files/") && p.endsWith(".md"));
 
 /** path → title for those pages among `entries` (a page that can't be read is left out: its fallback name is shown). */
 export async function coursePageTitles(

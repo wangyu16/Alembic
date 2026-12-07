@@ -1,5 +1,5 @@
 /**
- * Publish records the website's front page as chosen in Course options (owner 2026-11-28) with the run
+ * Publish records the website’s front page as chosen in Course options (owner 2026-11-28) with the run
  * (`results.frontPage`): alembic.json options are never public, so the website build reads it from there, and the next
  * Publish page tells when only it changed. A front-page-only change publishes nothing new, yet the run is recorded
  * (the website is rebuilt from it). Claim FP.5.

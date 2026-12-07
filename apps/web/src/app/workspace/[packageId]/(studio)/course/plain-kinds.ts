@@ -9,5 +9,5 @@ export function plainKindsLine(labels: readonly string[]): string {
  */
 export function websiteThemeLine(themeKind: string, frontLabels: readonly string[]): string {
   const list = frontLabels.length <= 1 ? (frontLabels[0] ?? "") : `${frontLabels.slice(0, -1).join(", ")} and ${frontLabels[frontLabels.length - 1]}`;
-  return `The website's front page${list ? ` and ${list} use` : " uses"} the ${themeKind} theme.`;
+  return `The website’s front page${list ? ` and ${list} use` : " uses"} the ${themeKind} theme.`;
 }

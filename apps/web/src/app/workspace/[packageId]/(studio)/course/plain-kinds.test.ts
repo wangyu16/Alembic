@@ -11,7 +11,7 @@ describe("[PL-1] the plain kinds' line (contract draft 16)", () => {
 
 describe("[PL-2] the website's theme line (contract draft 17)", () => {
   it("names the theme kind and the pages that follow it", () => {
-    expect(websiteThemeLine("Study guide", ["About this course"])).toBe("The website's front page and About this course use the Study guide theme.");
-    expect(websiteThemeLine("Study guide", [])).toBe("The website's front page uses the Study guide theme.");
+    expect(websiteThemeLine("Study guide", ["About this course"])).toBe("The website’s front page and About this course use the Study guide theme.");
+    expect(websiteThemeLine("Study guide", [])).toBe("The website’s front page uses the Study guide theme.");
   });
 });

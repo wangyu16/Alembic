@@ -56,12 +56,12 @@ describe("Publish offers a Publish when only the front page changed (FP.5)", () 
     expect(nothingNew({ ...n, frontPageChanged: true })).toBe(false);
     expect(nothingNew({ ...n, onWebsite: 0, frontPageChanged: true })).toBe(true);
     const s = { saving: 0, goingUp: 0, comingOff: 0, otherChanges: 0, chapterDrafts: 0, courseDrafts: [], onWebsite: 3 };
-    expect(publishSummary({ ...s, frontPageChanged: true })).toBe("Publish will update the website's front page.");
-    expect(publishSummary({ ...s, detailsChanged: true, frontPageChanged: true })).toBe("Publish will update the course's details on Discover, its public page and its website, and its front page.");
+    expect(publishSummary({ ...s, frontPageChanged: true })).toBe("Publish will update the website’s front page.");
+    expect(publishSummary({ ...s, detailsChanged: true, frontPageChanged: true })).toBe("Publish will update the course’s details on Discover, its public page and its website, and its front page.");
     expect(publishSummary({ ...s, goingUp: 2, frontPageChanged: true })).toBe("Publish will put up 2 pages, with the new front page.");
     // As before without it.
-    expect(publishSummary({ ...s, detailsChanged: true })).toBe("Publish will update the course's details on Discover, its public page and its website.");
-    expect(publishSummary({ ...s, chaptersChanged: true })).toBe("Publish will update the chapters' titles and order on the website.");
+    expect(publishSummary({ ...s, detailsChanged: true })).toBe("Publish will update the course’s details on Discover, its public page and its website.");
+    expect(publishSummary({ ...s, chaptersChanged: true })).toBe("Publish will update the chapters’ titles and order on the website.");
   });
   it("[FP.5] a front page the website couldn't use is said on Publish (the simple list was built)", () => {
     const v = siteView({ status: "site-built", results: { site: { url: "https://x.github.io/y/", frontPageFallback: true } } });

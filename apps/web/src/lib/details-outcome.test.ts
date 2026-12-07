@@ -68,8 +68,8 @@ describe("Publish offers a Publish when only the details changed (CD.8)", () => 
     expect(nothingNew({ ...n, detailsChanged: true })).toBe(false);
     expect(nothingNew({ ...n, onWebsite: 0, detailsChanged: true })).toBe(true);
     const s = { saving: 0, goingUp: 0, comingOff: 0, otherChanges: 0, chapterDrafts: 0, courseDrafts: [], onWebsite: 3 };
-    expect(publishSummary({ ...s, detailsChanged: true })).toBe("Publish will update the course's details on Discover, its public page and its website.");
-    expect(publishSummary({ ...s, goingUp: 2, detailsChanged: true })).toBe("Publish will put up 2 pages, with the course's new details.");
+    expect(publishSummary({ ...s, detailsChanged: true })).toBe("Publish will update the course’s details on Discover, its public page and its website.");
+    expect(publishSummary({ ...s, goingUp: 2, detailsChanged: true })).toBe("Publish will put up 2 pages, with the course’s new details.");
     expect(publishSummary({ ...s, goingUp: 2 })).toBe("Publish will put up 2 pages.");
   });
 });

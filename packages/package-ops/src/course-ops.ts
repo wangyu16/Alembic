@@ -733,7 +733,7 @@ function applyTermOp(m: WorkingManifestV3, paths: ReadonlySet<string>, op: TermO
       const left = privateTermFiles(rec, paths).length;
       if (left) return { ok: false, reason: `${plural(left, "file")} of it ${left === 1 ? "is" : "are"} still in Private (${rec.pages.replace(/\/$/, "")}); move it back out of Private, or delete those first` };
       records = records.filter((r) => r !== rec);
-      return done(terms, `Forgot the term ${q(rec.title)} kept in Private (its pages and files were no longer there)`);
+      return done(terms, `Forgot the term ${q(rec.title)} kept in Private (nothing of it was left in Private)`);
     }
   }
 }

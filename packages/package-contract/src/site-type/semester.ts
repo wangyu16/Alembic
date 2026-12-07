@@ -94,7 +94,7 @@ const starter = (id: string) => TERM_STARTERS.find((s) => s.id === id)?.body ?? 
 /** The common items, in the catalogue's order (the course-website add-on's; Alembic mechanism, no content rule). */
 export const COMMON_TERM_ITEMS: readonly CommonTermItem[] = [
   { kind: "announcements", label: "Announcements", what: "A dated list, newest first.", form: "dated list", body: starter("announcements") },
-  { kind: "syllabus", label: "Syllabus", what: "The term's syllabus: description, goals, materials, grading, policies.", form: "page with sections", body: starter("syllabus") },
+  { kind: "syllabus", label: "Syllabus", what: "The term’s syllabus: description, goals, materials, grading, policies.", form: "page with sections", body: starter("syllabus") },
   { kind: "schedule", label: "Schedule", what: "Week by week: topics, readings, what is due.", form: "table", body: starter("schedule") },
   { kind: "assignments", label: "Assignments", what: "Items with due dates, each with a link or a file.", form: "list with due dates", body: starter("assignments") },
   { kind: "office-hours", label: "Office hours", what: "When and where you meet students this term.", form: "a few fields", body: starter("office-hours") },

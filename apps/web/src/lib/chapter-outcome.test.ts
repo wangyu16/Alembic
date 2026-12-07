@@ -82,7 +82,7 @@ describe("Publish after a rename or a move (CH.4)", () => {
     expect(chaptersChangedSincePublish({ units: [] }, null)).toBe(false);
     expect(nothingNew({ goingUp: 0, comingOff: 0, otherChanges: 0, onWebsite: 3, siteFailed: false, chaptersChanged: true })).toBe(false);
     expect(publishSummary({ saving: 0, goingUp: 0, comingOff: 0, otherChanges: 0, onWebsite: 3, chaptersChanged: true, chapterDrafts: 0, courseDrafts: [] }))
-      .toBe("Publish will update the chapters' titles and order on the website.");
+      .toBe("Publish will update the chapters’ titles and order on the website.");
   });
 });
 

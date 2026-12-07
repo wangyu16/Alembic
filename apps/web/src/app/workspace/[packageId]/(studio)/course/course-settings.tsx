@@ -238,7 +238,7 @@ async function SettingsTabInner({ ctx, packageId, tab }: { ctx: CourseContext; p
         <h3 id="semester-pages-h" className="text-base font-medium">Semester pages</h3>
         <p className="mt-1">{site.on
           ? "On: This semester is in the course list and its pages are on the website for the current term, with a private Exams folder."
-          : "Off: a place for this semester's pages (syllabus, schedule, announcements …) on the website, alongside the chapters, and a private Exams folder."}</p>
+          : "Off: a place for this semester’s pages (syllabus, schedule, announcements …) on the website, alongside the chapters, and a private Exams folder."}</p>
         {mayLead ? (
           <form action={setCourseWebsiteAction.bind(null, packageId, !site.on)} className="mt-2">
             <SubmitButton className="btn btn-ghost btn-sm" pending="Saving…">{site.on ? "Turn off semester pages" : "Turn on semester pages"}</SubmitButton>

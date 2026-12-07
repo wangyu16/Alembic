@@ -91,7 +91,7 @@ async function MovePageInner({ params, searchParams }: { params: Promise<{ packa
   if (direction === "in") {
     return (
       <SectionMain>
-        <SectionHead title={<>Move &ldquo;{title}&rdquo; into Private</>} lead="Private is never published: only the people working on this course see it. It goes to Private → Pages; its links are updated for its new place, and so are private pages' links to it." />
+        <SectionHead title={<>Move &ldquo;{title}&rdquo; into Private</>} lead="Private is never published: only the people working on this course see it. It goes to Private → Pages; its links are updated for its new place, and so are private pages’ links to it." />
         <Outcome message={message} />
         <form action={moveIntoPrivateAction.bind(null, packageId, path)} className="space-y-4" data-testid="move-in">
           {live ? (
@@ -134,7 +134,7 @@ async function MovePageInner({ params, searchParams }: { params: Promise<{ packa
 
   return (
     <SectionMain>
-      <SectionHead title={<>Move &ldquo;{title}&rdquo; out of Private <PrivateMark /></>} lead="Out of Private, it is public: it arrives as a draft, and once someone marks it completed it is published at the next Publish, marked “came out of Private”. Its links, and other pages' links to it, are updated for its new place." />
+      <SectionHead title={<>Move &ldquo;{title}&rdquo; out of Private <PrivateMark /></>} lead="Out of Private, it is public: it arrives as a draft, and once someone marks it completed it is published at the next Publish, marked “came out of Private”. Its links, and other pages’ links to it, are updated for its new place." />
       <Outcome message={message} />
       <form action={moveOutOfPrivateAction.bind(null, packageId, path)} className="space-y-4" data-testid="move-out">
         <fieldset className="panel p-4 text-sm">

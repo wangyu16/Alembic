@@ -135,11 +135,11 @@ export function publishSummary(i: { saving: number; goingUp: number; comingOff: 
   const front = i.frontPageChanged;
   const what = !nothingNew({ ...i, onWebsite: i.onWebsite ?? 1, siteFailed: false })
     ? !i.goingUp && !i.comingOff && !i.otherChanges && (i.detailsChanged || i.chaptersChanged || front)
-      ? !i.detailsChanged && !i.chaptersChanged ? "Publish will update the website's front page."
-        : (i.detailsChanged && i.chaptersChanged ? "Publish will update the course's details and its chapters' titles and order on the website"
-          : i.detailsChanged ? "Publish will update the course's details on Discover, its public page and its website"
-          : "Publish will update the chapters' titles and order on the website") + (front ? ", and its front page." : ".")
-      : `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}${i.detailsChanged ? ", with the course's new details" : ""}${i.chaptersChanged ? `${i.detailsChanged ? " and" : ", with"} the chapters' new titles and order` : ""}${front ? `${i.detailsChanged || i.chaptersChanged ? " and" : ", with"} the new front page` : ""}.`
+      ? !i.detailsChanged && !i.chaptersChanged ? "Publish will update the website’s front page."
+        : (i.detailsChanged && i.chaptersChanged ? "Publish will update the course’s details and its chapters’ titles and order on the website"
+          : i.detailsChanged ? "Publish will update the course’s details on Discover, its public page and its website"
+          : "Publish will update the chapters’ titles and order on the website") + (front ? ", and its front page." : ".")
+      : `Publish will put up ${plural(i.goingUp, "page", "pages")}${i.comingOff ? `, take ${i.comingOff} off` : ""}${i.otherChanges ? ` and update ${plural(i.otherChanges, "other file", "other files")}` : ""}${i.detailsChanged ? ", with the course’s new details" : ""}${i.chaptersChanged ? `${i.detailsChanged ? " and" : ", with"} the chapters’ new titles and order` : ""}${front ? `${i.detailsChanged || i.chaptersChanged ? " and" : ", with"} the new front page` : ""}.`
     : ch || course.length ? "Mark pages completed first: only completed pages go up."
     : "Everything completed is already on the website.";
   let drafts = "";
