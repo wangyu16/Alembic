@@ -498,3 +498,26 @@ bound_to = [
   "packages/package-ops/src/agent-drafts.test.ts :: any other command reads by its kind (second blind check: a continued conversation's steps all said Working…); the relay sends only the kind",
   "packages/package-ops/src/agent-relay.test.ts :: never sends a tool's input or output, a secret, a file's text or a path outside the working copy",
 ]
+
+[[claim]]
+id = "AS.51"
+claim = "Third blind check 2026-12-08 (§22.6 #1): a landing that brings back a version the page had before (any restore, an Undo in History, a revert on GitHub) moves that version's row to the new commit, so Realtime tells every open editor (it listens to INSERT and UPDATE); a stale editor's later save is combined over it or kept as both, never landed over it silently, and the editor says both were kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the restore of an earlier text is a row change an open editor hears (its version moves to the Undo's commit)",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: control: the old statement (`on conflict do nothing`) sent nothing for the Undo, so the editor kept the undone text",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the open editor listens to both INSERT and UPDATE of doc_versions",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: a stale editor (still on the kept text) typing elsewhere: combined over the Undo, the undone section stays out",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: a stale editor typing inside the undone section: both kept (never landed over it), and the editor is told",
+]
+
+[[claim]]
+id = "AS.52"
+claim = "Third blind check 2026-12-08 (§22.6 #2, #10): an Undo in History of a kept change leaves a note (paths and who, never text) for the person's live conversation it was kept in or that continues it, passed with the next message; Continue's recap tells each change with the reply it came after, so several changes to one page can be told apart; the panel's Keep line says it was undone."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the conversation it was kept in hears it with its next message; the note names the path and who, never the text",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a change kept in an ended conversation: the live one that continues it hears it; another person's, or one that continues nothing, does not",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: three changes to ONE page (the third blind check): each told with the reply it came after, so kept / kept-then-undone / discarded can be told apart",
+  "apps/web/src/lib/assistant-thread.test.ts :: #10 a Keep undone from History says so",
+]

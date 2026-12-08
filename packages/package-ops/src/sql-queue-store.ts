@@ -372,3 +372,21 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     return rows[0]!.id;
   }
 }
+
+/**
+ * Record what the course now holds of a file because a change landed at `commit` (the committer's rows, Door C's
+ * outside commits). A text the page had before (a restore, an Undo in History, a revert on GitHub) has its version
+ * row already: it moves to this commit and its `recorded_at` to now, so the row changes and Realtime tells every open
+ * editor (doc-editor listens to INSERT and UPDATE). It was `on conflict do nothing`: a restored version raised no event
+ * and an open editor kept showing the undone text (assistant-sessions-v3 §22.6 #1). Any commit holding the text serves
+ * as a merge base (readers check the text's hash), so moving the row loses nothing.
+ * Only for landings at a new head; versions merely seen (a read, a hand-out) keep `on conflict do nothing`.
+ */
+export const RECORD_LANDED_VERSION_SQL =
+  `insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, $2, $3, $4)
+   on conflict (package_id, path, version) do update set commit_sha = excluded.commit_sha, recorded_at = now()
+   where public.doc_versions.commit_sha is distinct from excluded.commit_sha`;
+
+export async function recordLandedVersion(sql: SqlClient, packageId: string, path: string, version: string, commit: string): Promise<void> {
+  await sql.query(RECORD_LANDED_VERSION_SQL, [packageId, path, version, commit]);
+}

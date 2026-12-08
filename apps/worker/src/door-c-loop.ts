@@ -27,7 +27,7 @@
 import { createHash } from "node:crypto";
 import { CompareIncompleteError, getAppBotLogin, GitHubClient, GitHubError, HeadMovedError, installationTokenSource, MoveOverturnedError, removePrivateFiles, treeReader, type RepoCoords } from "@alembic/github-bridge";
 import { editActionForPath } from "@alembic/package-contract";
-import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, privateFileLimitBytes, READ_CONCURRENCY, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
+import { pageName, classifyOutside, classifyPushedContent, mapLimit, outsideCommits, privateFileLimitBytes, READ_CONCURRENCY, recordLandedVersion, SqlQueueStore, undoKey, WAITING_FOR_DOOR_C, type PushedFile, type RowFile, type SqlClient } from "@alembic/package-ops";
 import { fileKind, inPrivateSpace, isPrivateFilesPath, MB, isProjectable, isSvgPath, licenceFileNames, MAX_UPLOAD_BYTES, privateSpaceFolders, profileFor, siteTypeKeyOf, SITE_TYPES } from "@alembic/package-contract";
 
 /** At most this many pushed files are fetched to check per push (the rest are checked again at Publish). */
@@ -450,8 +450,8 @@ async function checkPush(cfg: DoorCConfig, packageId: string, client: DoorCClien
   for (const [k, path] of texts.entries()) {
     const text = read[k];
     if (text != null) {
-      await sql.query(`insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, $2, $3, $4) on conflict do nothing`,
-        [course.id, path, sha256(text), ev.after_sha]);
+      // A revert on GitHub brings back a version the page had: it moves to this commit, so open editors hear of it.
+      await recordLandedVersion(sql, course.id, path, sha256(text), ev.after_sha!);
     }
   }
   for (const item of editedItems(verdict.edits, statusOf, who, ev.after_sha!)) {

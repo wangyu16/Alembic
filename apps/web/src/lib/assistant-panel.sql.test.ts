@@ -31,7 +31,7 @@ const KEY = { kid: "t1", secret: new Uint8Array(32).fill(5) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, handIn } = await import("./agent-endpoint");
 const { keepDraft } = await import("./assistant-conversations");
-const { conversationState, conversationView, continueConversation, recapChanges, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey, undoStateOf } = await import("./assistant-panel");
+const { changesSection, conversationState, conversationView, continueConversation, recapChanges, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey, undoStateOf } = await import("./assistant-panel");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const TOOLS = grantedAgentTools(undefined);
@@ -320,19 +320,61 @@ describe("[AS.P12] Continue's recap: what became of every change (second blind c
     }
     const got = await recapChanges(sql, [c]);
     expect(got).toEqual(expect.arrayContaining([
-      { path: "slides/gases.slides.md", outcome: "undone" }, // kept in P7b, undone from History in P7c
-      { path: "notes/kept.md", outcome: "kept" },
-      { path: "notes/both.md", outcome: "both-kept" },
-      { path: "notes/refused.md", outcome: "not-saved" },
-      { path: "notes/discarded-at-end.md", outcome: "discarded" },
-      { path: "notes/left.md", outcome: "left-out" },
-      { path: "notes/thrown.md", outcome: "discarded" },
-      { path: "notes/old.md", outcome: "put-back" },
+      expect.objectContaining({ path: "slides/gases.slides.md", outcome: "undone" }), // kept in P7b, undone from History in P7c
+      expect.objectContaining({ path: "notes/kept.md", outcome: "kept" }),
+      expect.objectContaining({ path: "notes/both.md", outcome: "both-kept" }),
+      expect.objectContaining({ path: "notes/refused.md", outcome: "not-saved" }),
+      expect.objectContaining({ path: "notes/discarded-at-end.md", outcome: "discarded" }),
+      expect.objectContaining({ path: "notes/left.md", outcome: "left-out" }),
+      expect.objectContaining({ path: "notes/thrown.md", outcome: "discarded" }),
+      expect.objectContaining({ path: "notes/old.md", outcome: "put-back" }),
     ]));
     expect(got.map((x) => x.path)).not.toContain("notes/kept-meanwhile.md");
+    // [AS.P13d] The panel's view names the Keeps undone from History (the one P7c undid), and only those (§22.6 #10).
+    const undoneIds = (await db.query<{ id: string }>(`select ch.id from public.agent_changesets ch join public.write_queue u on u.kind = 'restore' and u.status = 'done' and u.idem_key like 'restore:undo:' || ch.id || ':%' where ch.conversation_id = $1`, [c])).rows.map((r) => r.id);
+    expect(undoneIds.length).toBeGreaterThan(0);
+    const cv = await conversationView(sql, { conversationId: c, userId: ana, after: 0 });
+    expect(cv.ok && [...(cv.view.undone ?? [])].sort()).toEqual([...new Set(undoneIds)].sort());
+    expect(cv.ok && cv.view.undone).not.toContain("cset-recap-k1");
     // Nobody else's conversation counts; nothing but paths and outcomes.
     expect(await recapChanges(sql, [])).toEqual([]);
     expect(JSON.stringify(got)).not.toMatch(/SECRET|"x"/);
+  });
+
+  it("[AS.P12r] [AS.52] three changes to ONE page (the third blind check): each told with the reply it came after, so kept / kept-then-undone / discarded can be told apart", async () => {
+    // The blind check's conversation: reply 2 kept (stays), reply 3 kept then undone in History, reply 8 discarded.
+    const id = "ac-recapwhen001";
+    await db.query(`insert into public.agent_conversations (id, session_id, package_id, invoker_id, state, budget_credits, ended_at)
+                    select $2, session_id, package_id, invoker_id, 'ended', 5, now() from public.agent_conversations where id = $1`, [c, id]);
+    const t0 = Date.parse("2026-12-08T17:20:00Z");
+    const at = (min: number) => new Date(t0 + min * 60_000).toISOString();
+    for (let k = 1; k <= 9; k++) await db.query(`insert into public.agent_turns (id, conversation_id, seq, message, status, created_at) values ($1, $2, $3, $4, 'done', $5)`, [`at-recapwhen00${k}`, id, k, `Message ${k}`, at(k * 2)]);
+    const a = await agentOf(c);
+    const page = "study-guide/gases.md";
+    const kept = async (cs: string, keptAt: number) => {
+      const q = (await db.query<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result, created_at) values ($1, 'changeset', $2, $3::text::jsonb, $4, 'done', $5::text::jsonb, $6) returning id::text`,
+        [pkg, `changeset:${cs}`, JSON.stringify({ files: [{ path: page, baseVersion: null, text: "x" }] }), ana, JSON.stringify({ commits: ["e".repeat(40)], files: [{ path: page, outcome: "landed" }] }), at(keptAt)])).rows[0]!.id;
+      await db.query(`insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id, conversation_id, pending_paths, updated_at) values ($1, $2, $3, $4, 'done', 1, $5::uuid, $6, $7, $8)`,
+        [cs, pkg, a.jobId, ana, q, id, [page], at(30)]);
+    };
+    await kept("draft-recapwhen01", 5); // after reply 2 (started at 4 min)
+    await kept("draft-recapwhen02", 7); // after reply 3 (6 min)
+    // Its Undo, as queue_insert stores it (`restore:undo:<id>:…`), landed.
+    await db.query(`select public.queue_insert($1, 'restore', $2, $3::text::jsonb, $4)`, [pkg, `undo:draft-recapwhen02:${page}:u1`, JSON.stringify({ files: [{ path: page, baseVersion: null, text: "y" }] }), ana]);
+    await db.query(`update public.write_queue set status = 'done' where idem_key = $1`, [`restore:undo:draft-recapwhen02:${page}:u1`]);
+    await db.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload, created_at) values ($1, 'revert', $2::text::jsonb, $3)`, [id, JSON.stringify({ paths: [page], why: "discarded" }), at(17)]); // after reply 8 (16 min)
+    const got = await recapChanges(sql, [id]);
+    expect(got).toEqual([
+      { path: page, outcome: "kept", after: 2 },
+      { path: page, outcome: "undone", after: 3 },
+      { path: page, outcome: "discarded", after: 8 },
+    ]);
+    const text = changesSection(got);
+    expect(text).toContain(`- Kept (saved to the course; each in its History): ${page} (after your reply 2)`);
+    expect(text).toContain(`- Kept, then undone by them from History (back as it was before): ${page} (after your reply 3)`);
+    expect(text).toContain(`- Discarded by them (put back as it was): ${page} (after your reply 8)`);
+    // A conversation it continued: its changes are "in an earlier conversation".
+    expect((await recapChanges(sql, [c, id])).filter((x) => x.path === page && x.outcome === "undone")).toEqual([{ path: page, outcome: "undone", earlier: true }]);
   });
 });
 

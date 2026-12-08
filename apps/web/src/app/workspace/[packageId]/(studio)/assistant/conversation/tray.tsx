@@ -1,5 +1,6 @@
 "use client";
 
+import { TAP, TAP_SQ } from "@/components/tap";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, FileText, Lock, Pencil, ScrollText, Undo2 } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
@@ -55,18 +56,18 @@ export function ChangesTray({ conversationId, tray, working, ended, onKeep, onDi
       )}
       {tray.reason ? <p className="px-4 pb-1 text-xs text-warn" role="status">{tray.reason}</p> : null}
       <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-edge-soft bg-surface px-4 py-2.5 max-sm:py-1.5">
-        <BusyButton className="btn btn-primary btn-sm" pending="Saving…" disabled={waits} onClick={onKeep} testId="conversation-keep"
+        <BusyButton className={`btn btn-primary btn-sm ${TAP}`} pending="Saving…" disabled={waits} onClick={onKeep} testId="conversation-keep"
           title={working ? "Waits for this reply to end" : undefined}>
           <Check aria-hidden className="size-3.5" />Keep changes
         </BusyButton>
         {confirm ? (
           <span className="flex basis-full flex-wrap items-center gap-2 text-sm">
             <span>Discard {n === 0 ? "the proposed course changes" : n === 1 ? "the changed file" : `${n} changed files`}? The pages stay as they are.</span>
-            <BusyButton className="btn btn-danger btn-sm" pending="Discarding…" disabled={waits} onClick={async () => { await onDiscard(); setConfirm(false); }} testId="conversation-discard-yes">Discard</BusyButton>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirm(false)}>Cancel</button>
+            <BusyButton className={`btn btn-danger btn-sm ${TAP}`} pending="Discarding…" disabled={waits} onClick={async () => { await onDiscard(); setConfirm(false); }} testId="conversation-discard-yes">Discard</BusyButton>
+            <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} onClick={() => setConfirm(false)}>Cancel</button>
           </span>
         ) : (
-          <button type="button" className="btn btn-ghost btn-sm" disabled={waits} onClick={() => setConfirm(true)} data-testid="conversation-discard">Discard</button>
+          <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={waits} onClick={() => setConfirm(true)} data-testid="conversation-discard">Discard</button>
         )}
         <span className={`basis-full text-xs text-faint ${openFiles ? "max-sm:hidden" : ""}`}>Kept changes are saved like anyone’s edit, checked the usual way, and can be undone from History.</span>
       </div>
@@ -123,11 +124,11 @@ function FileEntry({ conversationId, f, disabled, onLeaveOut, startOpen = false,
             <span className="inline-flex overflow-hidden rounded-md border border-edge" role="group" aria-label="Show">
               {(["changes", "before", "after"] as const).map((m) => (
                 <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
-                  className={`min-h-[26px] px-2 text-xs max-sm:min-h-9 ${mode === m ? "bg-[var(--accent-soft)] text-ink" : "text-muted"}`}>{m === "changes" ? "Changes" : m === "before" ? "Before" : "After"}</button>
+                  className={`min-h-[26px] px-2 text-xs ${TAP_SQ} ${mode === m ? "bg-[var(--accent-soft)] text-ink" : "text-muted"}`}>{m === "changes" ? "Changes" : m === "before" ? "Before" : "After"}</button>
               ))}
             </span>
             <span className="flex-1" />
-            <BusyButton className="btn btn-ghost btn-sm shrink-0 max-sm:px-2" pending="Leaving it out…" disabled={disabled} onClick={() => onLeaveOut(f.path)} title="Drops this file from the changes and puts it back as it was in the assistant's copy; the assistant is told.">
+            <BusyButton className={`btn btn-ghost btn-sm shrink-0 max-sm:px-2 ${TAP}`} pending="Leaving it out…" disabled={disabled} onClick={() => onLeaveOut(f.path)} title="Drops this file from the changes and puts it back as it was in the assistant's copy; the assistant is told.">
               <Undo2 aria-hidden className="size-3.5" /><span className="max-sm:hidden">Leave this file out</span><span className="sm:hidden">Leave out</span>
             </BusyButton>
           </div>

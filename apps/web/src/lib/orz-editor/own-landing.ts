@@ -17,6 +17,8 @@ export interface OwnLanded {
   commit: string | null;
   /** The editor already knows a newer commit than this one (a co-author's): it keeps that one as its newest. */
   behind?: boolean;
+  /** The course changed meanwhile and kept both versions, this text on top: the editor says so (§22.6 #1). */
+  both?: boolean;
 }
 
 export interface ConfirmDeps {
@@ -32,6 +34,12 @@ export interface ConfirmDeps {
   /** How long to wait for the worker before counting an accepted sync as sent (default 60 s). */
   maxWaitMs?: number;
 }
+
+/**
+ * Said beside the page when this person's save went on top of a version made meanwhile (a co-author's, or an earlier
+ * version brought back in History, e.g. an Undo): the course kept both, so it is never just "Saved" (§22.6 #1).
+ */
+export const BOTH_KEPT_ON_TOP = "This page changed elsewhere meanwhile (someone's edit, or an earlier version brought back in History). Your text is saved on top and the other version is kept too: Needs you asks which to keep.";
 
 /** Send `d`, wait until the course has written it (a slow worker never holds the person), and learn its version. */
 export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): Promise<SendResult> {

@@ -1,20 +1,22 @@
 "use client";
 
+import { TAP, TAP_SQ } from "@/components/tap";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Archive, ArrowUp, Check, ChevronRight, Clock, Coins, History, Hourglass, LoaderCircle, Square, Undo2, Wallet } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
 import {
   ARCHIVED_LINE, balanceLine, buildThread, CAREFUL_WORDS, conversationLine, creditMeaning, creditWords, endedWhy, lifeLine, pendingKey, pendingShown, settled, singleFlight, stateLine,
-  trayOf, withContext, type ConversationView, type EndedItem, type PanelSnapshot,
+  SendLine, trayOf, undoneLine, withContext, type ConversationView, type EndedItem, type PanelSnapshot,
 } from "@/lib/assistant-thread";
 import { announceKept, noteWorking } from "@/lib/assistant-live";
+import { followBottom, nearBottom, toBottom } from "@/lib/stick-bottom";
 import { postAction, useConversation } from "./use-conversation";
 import { Thread } from "./thread";
 import { ChangesTray } from "./tray";
 
 const selectionKey = (packageId: string) => `alembic.selection.${packageId}`;
-type Said = { id: number; tone: "ok" | "warn" | "muted"; text: string; history?: string | null };
+type Said = { id: number; tone: "ok" | "warn" | "muted"; text: string; history?: string | null; kept?: { changesetId: string; files: number } };
 
 /**
  * The conversation with the assistant (assistant-sessions-v3 §2.2; phase 3; the approved mock-up): the state and the
@@ -51,7 +53,7 @@ export function ConversationPanel(p: {
   const [said, setSaid] = useState<Said[]>([]);
   const shownId = viewing ?? current;
   const { view, events, live, gone, refresh } = useConversation(shownId, packageId);
-  const say = (tone: Said["tone"], text: string, history?: string | null) => setSaid((s) => [...s.slice(-4), { id: Date.now() + Math.random(), tone, text, history: history ?? null }]);
+  const say = (tone: Said["tone"], text: string, history?: string | null, kept?: Said["kept"]) => setSaid((s) => [...s.slice(-4), { id: Date.now() + Math.random(), tone, text, history: history ?? null, ...(kept ? { kept } : {}) }]);
 
   // The page context for the scope chip (§2.2): the page the panel was opened from, by its name as the studio shows it.
   const [label, setLabel] = useState(p.fromLabel);
@@ -159,10 +161,12 @@ export function ConversationPanel(p: {
   const isEnded = state === "ended";
   const readOnly = Boolean(viewing) || isEnded;
   // The Assistant button shows that a reply is running, also once the panel is closed (§22.5).
+  // A message just sent counts as running until the server lists its turn (§22.6 #5).
+  const replyOn = working || (!viewing && shownPending.length > 0);
   useEffect(() => {
     if (!view || viewing || shownId !== current) return;
-    noteWorking(packageId, working && !isEnded ? view.conversation.id : null);
-  }, [working, isEnded, view?.conversation.id, viewing]); // eslint-disable-line react-hooks/exhaustive-deps
+    noteWorking(packageId, replyOn && !isEnded ? view.conversation.id : null);
+  }, [replyOn, isEnded, view?.conversation.id, viewing]); // eslint-disable-line react-hooks/exhaustive-deps
   // Continue (owner Q2) is offered while the person's own conversation is ended, unused (a pre-warm), or absent.
   const [currentUsed, setCurrentUsed] = useState(false);
   useEffect(() => { if (!viewing && view) setCurrentUsed(view.turns.length > 0 && view.conversation.state !== "ended"); }, [viewing, view]);
@@ -172,37 +176,43 @@ export function ConversationPanel(p: {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [composerNote, setComposerNote] = useState<string | null>(null);
-  const sendRef = useRef(false);
+  // One message at a time to the server; one written while another is on its way waits behind it (§22.6 #9).
+  const postRef = useRef<(body: string) => Promise<boolean>>(async () => false);
+  postRef.current = async (body: string): Promise<boolean> => {
+    const id = current ?? (await start());
+    if (!id) return false;
+    const page = scopePage && p.from ? { label: label ?? "this page", path: p.from } : null;
+    const r = await postAction(id, "messages", { text: withContext(body, page, page ? passage : null) });
+    if (!r.ok) { setComposerNote(String(r.data["message"] ?? "That couldn't be sent. Please try again.")); return false; }
+    if (page && passage) setPassage(null); // the selection goes with the first message only
+    // The Assistant button shows the reply running at once, also if the person goes Back before the panel's next read
+    // (§22.6 #5: on a desktop, Back right after Send left no mark).
+    noteWorking(packageId, id);
+    void refresh();
+    return true;
+  };
+  const [sendLine] = useState(() => new SendLine((body) => postRef.current(body)));
   const send = async (raw: string): Promise<boolean> => {
     const body = raw.trim();
-    if (!body || sendRef.current) return false;
-    sendRef.current = true;
+    if (!body) return false;
     setSending(true);
     setComposerNote(null);
     const key = pendingKey(body, view?.turns ?? []);
-    setPending((q) => [...q, { key, text: body, after: working }]);
-    let ok = false;
-    try {
-      const id = current ?? (await start());
-      if (!id) return false;
-      const page = scopePage && p.from ? { label: label ?? "this page", path: p.from } : null;
-      const r = await postAction(id, "messages", { text: withContext(body, page, page ? passage : null) });
-      if (!r.ok) { setComposerNote(String(r.data["message"] ?? "That couldn't be sent. Please try again.")); return false; }
-      if (page && passage) setPassage(null); // the selection goes with the first message only
-      ok = true;
-      void refresh();
-      return true;
-    } finally {
-      // Not sent: the bubble goes (the text stays in the box); sent: it stays until the server lists the turn.
-      if (!ok) setPending((q) => q.filter((m) => m.key !== key));
-      sendRef.current = false;
-      setSending(false);
-    }
+    // Behind a reply, or behind a message still on its way: it is sent after it.
+    setPending((q) => [...q, { key, text: body, after: working || sendLine.busy }]);
+    const ok = await sendLine.send(body);
+    // Not sent: the bubble goes (its words come back to the box); sent: it stays until the server lists the turn.
+    if (!ok) setPending((q) => q.filter((m) => m.key !== key));
+    if (!sendLine.busy) setSending(false);
+    return ok;
   };
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const t = text;
-    if (await send(t)) setText((now) => (now === t ? "" : now));
+    if (!t.trim()) return;
+    // The box empties at once (the bubble shows the message); a message that wasn't sent comes back to it.
+    setText((now) => (now === t ? "" : now));
+    if (!(await send(t))) setText((now) => (now.trim() ? `${t.trim()}\n\n${now}` : t));
   };
   const [stop] = useState(() => singleFlight(async (id: string) => {
     const r = await postAction(id, "stop");
@@ -231,7 +241,8 @@ export function ConversationPanel(p: {
       say("ok", "Sent to the course owner or deputy to approve (Needs you).");
     } else {
       const n = files.length;
-      say("ok", `Saved to the course: ${n} ${n === 1 ? "file" : "files"}, one entry in History. Nothing is published until someone publishes.${r.data["status"] === "pending" ? " A page someone is typing in takes it when they pause." : ""}`, files[0]?.path ?? null);
+      say("ok", `Saved to the course: ${n} ${n === 1 ? "file" : "files"}, one entry in History. Nothing is published until someone publishes.${r.data["status"] === "pending" ? " A page someone is typing in takes it when they pause." : ""}`, files[0]?.path ?? null,
+        typeof r.data["changesetId"] === "string" ? { changesetId: r.data["changesetId"], files: n } : undefined);
       // An editor open on a kept page beside the panel brings the kept version in at once, and takes no typing until
       // it has (§22.5: it lagged ~40 s and could be typed into meanwhile).
       announceKept(packageId, files.map((f) => f.path), r.data["status"] === "pending");
@@ -241,7 +252,17 @@ export function ConversationPanel(p: {
   const discard = async () => { if (await act("discard")) say("muted", "Discarded. The assistant's copy is back to the course as saved; the conversation goes on."); };
   const leaveOut = async (path: string) => { await act("discard", { paths: [path] }); };
   const raise = async (to: number) => { if (await act("budget", { to })) say("ok", `This conversation may now use up to ${to} credits.`); };
-  const end = async () => { if (await act("end")) void refreshList(); };
+  // End: busy until the panel shows it ended (§22.6 #3: the button came back ~2 s before the ended state was read, and
+  // looked like nothing happened). The request answers fast; the read after it is what takes the time.
+  const [ending, setEnding] = useState(false);
+  const end = async () => {
+    setEnding(true);
+    try {
+      if (!(await act("end"))) return;
+      await refresh();
+      void refreshList();
+    } finally { setEnding(false); }
+  };
   const [careful, setCareful] = useState<boolean | null>(null);
   const [carefulBusy, setCarefulBusy] = useState(false);
   const toggleCareful = async () => {
@@ -258,9 +279,13 @@ export function ConversationPanel(p: {
   // ---- scrolling: follow the reply while the person is at the bottom ----
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // A conversation opened (or reopened, mid-reply too) starts at its newest line (§22.6 #6: it opened at the top), and
+  // follows what is drawn after (rendered Markdown, the intro folding away) while the person stays there.
+  useEffect(() => { atBottom.current = true; if (box.current) toBottom(box.current); }, [shownId]);
+  useEffect(() => (box.current ? followBottom(box.current, () => atBottom.current) : undefined), []);
   useEffect(() => {
     const el = box.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (el && atBottom.current) toBottom(el);
   }, [turns, said]);
 
   const line = view ? stateLine(view, isSettled) : null;
@@ -285,14 +310,14 @@ export function ConversationPanel(p: {
         {view && !readOnly ? (
           <>
             {archived ? null : <button type="button" role="switch" aria-checked={carefulOn} disabled={carefulBusy} onClick={() => void toggleCareful()}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${carefulOn ? "border-accent text-ink" : "border-edge"}`}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${TAP} ${carefulOn ? "border-accent text-ink" : "border-edge"}`}
               aria-describedby="conversation-careful-words" data-testid="conversation-careful">
               {carefulBusy ? "Switching…" : <>{carefulOn ? <Check aria-hidden className="size-3" /> : null}More careful</>}
             </button>}
-            <BusyButton className="link-action text-xs" pending="Ending…" onClick={end} testId="conversation-end">End conversation</BusyButton>
+            <BusyButton className={`link-action text-xs ${TAP}`} pending="Ending…" disabled={ending} onClick={end} testId="conversation-end">{ending ? "Ending…" : "End conversation"}</BusyButton>
           </>
         ) : null}
-        {viewing ? <button type="button" className="link-action text-xs" onClick={() => setViewing(null)}>{current ? "Back to your conversation" : "Back"}</button> : null}
+        {viewing ? <button type="button" className={`link-action text-xs ${TAP}`} onClick={() => setViewing(null)}>{current ? "Back to your conversation" : "Back"}</button> : null}
         {/* "More careful" in words, not only a tooltip (§22.5). */}
         {view && !readOnly && !archived ? <p id="conversation-careful-words" className="basis-full text-[11.5px] text-faint" data-testid="conversation-careful-words">{CAREFUL_WORDS}</p> : null}
         {/* The balance, once: the credit set aside for this conversation counted in it and said in words (§22.5). */}
@@ -306,7 +331,7 @@ export function ConversationPanel(p: {
 
       {/* The thread. */}
       <div ref={box} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4" aria-live="polite"
-        onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+        onScroll={(e) => { atBottom.current = nearBottom(e.currentTarget); }}>
         {busy && !view ? (
           <div className="rounded-[10px] border border-edge border-l-[3px] border-l-warn bg-elevated px-3.5 py-3 text-sm" data-testid="conversation-busy-course">
             <p className="flex items-center gap-1.5 font-medium"><Hourglass aria-hidden className="size-4" />The assistant is busy on this course</p>
@@ -318,8 +343,8 @@ export function ConversationPanel(p: {
           <div className="notice text-sm" role="status" data-testid="conversation-elsewhere">
             <p>{elsewhere.message}</p>
             <p className="mt-2 flex flex-wrap items-center gap-2">
-              <Link className="btn btn-ghost btn-sm" href={`/workspace/${encodeURIComponent(elsewhere.packageId)}/assistant`}>Open it</Link>
-              <BusyButton className="btn btn-ghost btn-sm" pending="Ending it…" testId="conversation-elsewhere-end" onClick={async () => {
+              <Link className={`btn btn-ghost btn-sm ${TAP}`} href={`/workspace/${encodeURIComponent(elsewhere.packageId)}/assistant`}>Open it</Link>
+              <BusyButton className={`btn btn-ghost btn-sm ${TAP}`} pending="Ending it…" testId="conversation-elsewhere-end" onClick={async () => {
                 const r = await postAction(elsewhere.conversationId, "end");
                 if (!r.ok) { setNotice(String(r.data["message"] ?? "That conversation couldn't be ended. Please try again.")); return; }
                 await start();
@@ -331,7 +356,7 @@ export function ConversationPanel(p: {
           <div className="notice text-sm" role="status" data-testid="conversation-notice">
             <p>{notice}</p>
             {p.noCredit || /credit/i.test(notice) ? <p className="mt-1"><a className="underline" href="/workspace/credit">Add credit</a></p> : null}
-            {!current && !busy && !archived ? <BusyButton className="btn btn-ghost btn-sm mt-2" pending="Starting…" onClick={() => start()}>Try again</BusyButton> : null}
+            {!current && !busy && !archived ? <BusyButton className={`btn btn-ghost btn-sm mt-2 ${TAP}`} pending="Starting…" onClick={() => start()}>Try again</BusyButton> : null}
           </div>
         ) : null}
         {!current && !busy && !archived && p.noCredit && !viewing ? <p className="notice text-sm" role="status">{p.noCredit} <a className="underline" href="/workspace/credit">Add credit</a></p> : null}
@@ -348,7 +373,7 @@ export function ConversationPanel(p: {
         {/* The introduction, earlier conversations and the rest of the assistant (folded once the conversation runs). */}
         {!viewing ? (
           <details className="group text-sm" open={introOpen} data-testid="conversation-intro">
-            <summary className={introOpen ? "sr-only" : "cursor-pointer text-xs text-muted"}>Ready-made tasks and earlier work</summary>
+            <summary className={introOpen ? "sr-only" : `flex cursor-pointer items-center text-xs text-muted ${TAP}`}>Ready-made tasks and earlier work</summary>
             {view && view.turns.length === 0 && !isEnded && !archived ? (
               <p className="text-muted">{p.from ? "Ask about this page, or anything in the course." : "Ask for work anywhere in this course."} You’ll see each step as it works, and nothing is saved until you choose <b className="text-ink">Keep changes</b>.</p>
             ) : null}
@@ -364,12 +389,17 @@ export function ConversationPanel(p: {
             working={working} onAnswer={(t) => send(t)} onRaise={raise} onEnd={end} pending={viewing ? [] : shownPending} />
         ) : null}
 
-        {said.map((s) => (
-          <div key={s.id} className={`flex items-start gap-2 rounded-lg border border-edge-soft bg-elevated px-2.5 py-2 text-xs ${s.tone === "ok" ? "text-ok" : s.tone === "warn" ? "text-warn" : "text-muted"}`} role="status" data-testid="conversation-said">
-            {s.tone === "ok" ? <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : <Undo2 aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
-            <span>{s.text}{s.history ? <> <Link className="underline" prefetch={false} href={`/workspace/${packageId}/history/${s.history.split("/").map(encodeURIComponent).join("/")}`}>Undo in History</Link></> : null}</span>
-          </div>
-        ))}
+        {said.map((s) => {
+          // A Keep undone from History since (§22.6 #10): the line says so, not "Undo in History" any more.
+          const undone = s.kept ? undoneLine(s.kept, view?.undone) : null;
+          const tone = undone ? "muted" : s.tone;
+          return (
+            <div key={s.id} className={`flex items-start gap-2 rounded-lg border border-edge-soft bg-elevated px-2.5 py-2 text-xs ${tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-muted"}`} role="status" data-testid="conversation-said">
+              {tone === "ok" ? <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : <Undo2 aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+              <span>{undone ?? s.text}{s.history ? <> <Link className="underline" prefetch={false} href={`/workspace/${packageId}/history/${s.history.split("/").map(encodeURIComponent).join("/")}`}>{undone ? "Undone in History" : "Undo in History"}</Link></> : null}</span>
+            </div>
+          );
+        })}
         {view && isEnded && !viewing ? (
           <div className="flex items-start gap-2 rounded-lg border border-edge-soft bg-elevated px-2.5 py-2 text-xs text-muted" role="status" data-testid="conversation-ended">
             <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" />
@@ -394,7 +424,7 @@ export function ConversationPanel(p: {
       ) : isEnded ? (
         <div className="shrink-0 border-t border-edge-soft px-3 py-3 text-xs text-faint">
           <p className="flex flex-wrap items-center gap-2"><History aria-hidden className="size-3.5" />{lifeLine(view!)}
-            <BusyButton className="btn btn-primary btn-sm" pending="Starting…" onClick={() => start()} testId="conversation-new">New conversation</BusyButton>
+            <BusyButton className={`btn btn-primary btn-sm ${TAP}`} pending="Starting…" onClick={() => start()} testId="conversation-new">New conversation</BusyButton>
           </p>
         </div>
       ) : (
@@ -402,7 +432,7 @@ export function ConversationPanel(p: {
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-faint">Working on</span>
             {p.from ? (
-              <button type="button" className="chip inline-flex items-center gap-1 text-xs" onClick={() => setScopePage(!scopePage)} title="The assistant can always work on the whole course; this tells it what you're looking at.">
+              <button type="button" className={`chip inline-flex items-center gap-1 text-xs ${TAP}`} onClick={() => setScopePage(!scopePage)} title="The assistant can always work on the whole course; this tells it what you're looking at.">
                 <b className="font-medium text-ink">{scopePage ? `This page · ${label ?? "this page"}` : "Whole course"}</b><ChevronRight aria-hidden className="size-3" />
               </button>
             ) : <span className="chip text-xs"><b className="font-medium text-ink">Whole course</b></span>}
@@ -410,7 +440,7 @@ export function ConversationPanel(p: {
           {passage && scopePage ? (
             <div className="mb-2 flex items-start gap-2">
               <blockquote className="max-h-16 flex-1 overflow-auto rounded-md border-l-2 border-accent bg-elevated px-2.5 py-1.5 text-xs text-muted">{passage.replace(/\s+/g, " ").slice(0, 400)}</blockquote>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPassage(null)} title="Don't send the selection">Leave out</button>
+              <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} onClick={() => setPassage(null)} title="Don't send the selection">Leave out</button>
             </div>
           ) : null}
           <div className="flex items-end gap-2 rounded-xl border border-edge bg-canvas py-1.5 pl-3 pr-1.5 focus-within:border-accent">
@@ -425,16 +455,17 @@ export function ConversationPanel(p: {
             />
             {working && shownId ? (
               <>
-                {text.trim() ? <button type="submit" disabled={sending} className="btn btn-ghost btn-sm shrink-0" data-testid="conversation-send-after">{sending ? "Sending…" : "Send after this reply"}</button> : null}
-                <BusyButton className="grid h-9 min-w-9 shrink-0 place-items-center rounded-[9px] border border-edge bg-elevated px-2 text-xs text-ink" pending="Stopping…" ariaLabel="Stop (the conversation stays open)"
+                {text.trim() ? <button type="submit" disabled={!text.trim()} className={`btn btn-ghost btn-sm shrink-0 ${TAP}`} data-testid="conversation-send-after">Send after this reply</button> : null}
+                <BusyButton className={`grid h-9 min-w-9 shrink-0 place-items-center rounded-[9px] border border-edge bg-elevated px-2 text-xs text-ink pointer-coarse:h-11 max-sm:h-11 ${TAP_SQ}`} pending="Stopping…" ariaLabel="Stop (the conversation stays open)"
                   title="Stop (the conversation stays open)" onClick={() => stop(shownId)} testId="conversation-stop">
                   <Square aria-hidden className="size-3.5 fill-current" />
                 </BusyButton>
               </>
             ) : (
-              <button type="submit" disabled={sending || !text.trim() || (!!busy && !view)} aria-label={sending ? "Sending…" : "Send"} title={sending ? "Sending…" : "Send"}
-                className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-accent text-[var(--accent-ink)] disabled:opacity-45" data-testid="conversation-send">
-                {sending ? <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" /> : <ArrowUp aria-hidden className="size-4" />}
+              // While a message is on its way, another one written meanwhile can still be sent: it goes after it (§22.6 #9).
+              <button type="submit" disabled={!text.trim() || (!!busy && !view)} aria-label={sending && !text.trim() ? "Sending…" : "Send"} title={sending && !text.trim() ? "Sending…" : "Send"}
+                className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-accent text-[var(--accent-ink)] disabled:opacity-45 max-sm:size-11 pointer-coarse:size-11" data-testid="conversation-send">
+                {sending && !text.trim() ? <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" /> : <ArrowUp aria-hidden className="size-4" />}
               </button>
             )}
           </div>
@@ -497,12 +528,12 @@ export function EndedList({ items, onOpen, onContinue, canContinue, continuedHer
                 {e.unsaved ? <span className="text-warn"> · {e.unsaved} unsaved {e.unsaved === 1 ? "file" : "files"}</span> : null}
               </span>
             </span>
-            <button type="button" className="link-action text-xs" onClick={() => onOpen(e.id)}>Read</button>
+            <button type="button" className={`link-action text-xs ${TAP}`} onClick={() => onOpen(e.id)}>Read</button>
             {/* Continued by the conversation open now (§22.5): said, not offered again. */}
             {continuedHere === e.id || (e.continuedIn === "current" && !continuedHere) ? (
               <span className="text-xs text-muted" data-testid="conversation-continued-here">Continued in the current conversation</span>
             ) : canContinue ? (
-              <BusyButton className="btn btn-ghost btn-sm" pending="Starting…" testId="conversation-continue" title="A new conversation that starts from a summary of this one"
+              <BusyButton className={`btn btn-ghost btn-sm ${TAP}`} pending="Starting…" testId="conversation-continue" title="A new conversation that starts from a summary of this one"
                 onClick={async () => { setNotes((n) => ({ ...n, [e.id]: "" })); const m = await onContinue(e.id); if (m) setNotes((n) => ({ ...n, [e.id]: m })); }}>Continue</BusyButton>
             ) : null}
             {notes[e.id] ? <p className="basis-full text-xs text-warn" role="status" data-testid="conversation-continue-note">{notes[e.id]}</p> : null}
@@ -522,7 +553,7 @@ export function ReadFooter({ onContinue, canContinue, archived }: { onContinue: 
         : canContinue ? (
           <p className="flex flex-wrap items-center gap-2">
             <span className="flex-1">Go on from here: a new conversation starts with a summary of this one.</span>
-            <BusyButton className="btn btn-primary btn-sm" pending="Starting…" testId="conversation-read-continue" onClick={async () => { setNote(null); setNote(await onContinue()); }}>Continue</BusyButton>
+            <BusyButton className={`btn btn-primary btn-sm ${TAP}`} pending="Starting…" testId="conversation-read-continue" onClick={async () => { setNote(null); setNote(await onContinue()); }}>Continue</BusyButton>
           </p>
         ) : <p>End your current conversation to continue this one.</p>}
       {note ? <p className="mt-1.5 text-warn" role="status" data-testid="conversation-continue-note">{note}</p> : null}

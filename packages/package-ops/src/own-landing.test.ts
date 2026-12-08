@@ -31,7 +31,7 @@ describe("the version a person's own sync left in the course", () => {
     expect(await ownLandedVersion(row("both-changed"), "slides/intro.slides.md", async () => false)).toBeNull();
     let asked: [string, string] | null = null;
     expect(await ownLandedVersion(row("both-changed"), "slides/intro.slides.md", async (ver, commit) => { asked = [ver, commit]; return true; }))
-      .toEqual({ version: v, commit: C2 });
+      .toEqual({ version: v, commit: C2, both: true });
     expect(asked).toEqual([v, C2]);
   });
 

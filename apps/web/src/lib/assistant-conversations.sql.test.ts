@@ -1342,3 +1342,66 @@ describe("blind check 2026-12-08 (§22): an unreachable AI service, credit held 
     expect(m.ok && m.seq).toBe(3);
   });
 });
+
+describe("[AS.52] §22.6 #2: an Undo in History of a kept change is told to the live conversation (paths only)", () => {
+  const keptIn = async (convId: string, id: string, path: string) => {
+    const q = (await db.query<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result) values ($1, 'changeset', $2, '{"files":[]}', $3, 'done', $4::text::jsonb) returning id::text`,
+      [pkg, `changeset:${id}`, ana, JSON.stringify({ head: "c2", base: "b0", commits: ["c2"], files: [{ path, outcome: "landed" }] })])).rows[0]!.id;
+    const a = await agentOf(convId);
+    await db.query(`insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id, conversation_id) values ($1, $2, $3, $4, 'done', 1, $5::uuid, $6)`, [id, pkg, a.jobId, ana, q, convId]);
+  };
+  const reader = { text: async (ref: string, p: string) => ({ "b0:study-guide/ideal.md": "Before\n", "c2:study-guide/ideal.md": "SECRET kept text\n" } as Record<string, string>)[`${ref}:${p}`] ?? null };
+  const note = async (id: string) => (await db.query<{ n: string | null }>(`select pending_note as n from public.agent_conversations where id = $1`, [id])).rows[0]!.n;
+
+  it("[AS.52a] [AS.52] the conversation it was kept in hears it with its next message; the note names the path and who, never the text", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const a = await agentOf(c);
+    await keptIn(c, "draft-undonote0001", "study-guide/ideal.md");
+    await db.query(`update public.agent_conversations set pending_note = null where id = $1`, [c]);
+    const r = await undoAssistantChange(sql, { packageId: pkg, changesetId: "draft-undonote0001", userId: ben }, reader);
+    expect(r.ok).toBe(true);
+    const n = await note(c);
+    // The old code left the conversation unaware: it later said the undone section "was never kept".
+    expect(n).toMatch(/You kept a change to study-guide\/ideal\.md; ben then undid it from History/);
+    expect(n).not.toMatch(/SECRET|Before/);
+    // The relay passes it before the next message, as Keep's note.
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "What is on the page now?" });
+    const items = (await inboxPoll(sql, a, 0)).body["items"] as Array<{ type: string; text?: string }>;
+    const msg = items.find((x) => x.type === "message");
+    expect(msg?.text).toMatch(/ben then undid it from History/);
+    expect(await note(c)).toBeNull();
+  });
+
+  it("[AS.52b] [AS.52] a change kept in an ended conversation: the live one that continues it hears it; another person's, or one that continues nothing, does not", async () => {
+    await clearBox();
+    const first = await warm(pkg, ana);
+    await keptIn(first, "draft-undonote0002", "study-guide/ideal.md");
+    await endByPerson(sql, { conversationId: first, userId: ana });
+    await pass();
+    // A live conversation that doesn't continue it: told nothing.
+    const plain = await warm(pkg, ana);
+    expect(await undoAssistantChange(sql, { packageId: pkg, changesetId: "draft-undonote0002", userId: ana }, reader)).toMatchObject({ ok: true });
+    expect(await note(plain)).toBeNull();
+    await endByPerson(sql, { conversationId: plain, userId: ana });
+    await pass();
+    // Ben's own live conversation on the course (even one marked as continuing Ana's): never told of Ana's change.
+    const again = async () => {
+      await db.query(`delete from public.write_queue where kind = 'restore' and idem_key like 'restore:undo:draft-undonote0002:%'`);
+      expect(await undoAssistantChange(sql, { packageId: pkg, changesetId: "draft-undonote0002", userId: ana }, reader)).toMatchObject({ ok: true });
+    };
+    const bens = await warm(pkg, ben);
+    await db.query(`update public.agent_conversations set scope = scope || jsonb_build_object('continues', $2::text) where id = $1`, [bens, first]);
+    await again();
+    expect(await note(bens)).toBeNull();
+    await endByPerson(sql, { conversationId: bens, userId: ben });
+    await pass();
+    // Ana's continuation (Continue sets scope.continues), two links back: told.
+    const mid = plain;
+    await db.query(`update public.agent_conversations set scope = scope || jsonb_build_object('continues', $2::text) where id = $1`, [mid, first]);
+    const cont = await warm(pkg, ana);
+    await db.query(`update public.agent_conversations set scope = scope || jsonb_build_object('continues', $2::text), pending_note = null where id = $1`, [cont, mid]);
+    await again();
+    expect(await note(cont)).toMatch(/You kept a change to study-guide\/ideal\.md; ana then undid it from History/);
+  });
+});

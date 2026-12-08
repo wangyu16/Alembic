@@ -145,7 +145,10 @@ export function useConversation(id: string | null, packageId: string | null = nu
     if (!id) return;
     const every = link === "live" ? SAFETY_MS : POLL_MS;
     const t = setInterval(() => { if (document.visibilityState === "visible") void syncRef.current?.sync(); }, every);
-    return () => clearInterval(t);
+    // Back in this tab (an Undo made in History in another one, §22.6 #10): read at once, not at the next tick.
+    const back = () => { if (document.visibilityState === "visible") void syncRef.current?.sync(); };
+    document.addEventListener("visibilitychange", back);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); };
   }, [id, link]);
 
   // "The panel is open" while the page is in front and the conversation goes on.

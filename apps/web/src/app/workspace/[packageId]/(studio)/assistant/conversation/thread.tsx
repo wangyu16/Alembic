@@ -1,5 +1,6 @@
 "use client";
 
+import { TAP } from "@/components/tap";
 import { BookOpen, Check, CircleAlert, CircleStop, Coins, LoaderCircle, MessageSquare, Pencil, RotateCcw } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
 import { costLine, stoppedLine, type Block, type Question, type Step, type TurnView } from "@/lib/assistant-thread";
@@ -76,9 +77,9 @@ function Reply({ t, conv, changes, working, onAnswer, onRaise, onEnd }: { t: Tur
             {t.end.reason === "budget" ? (
               <span className="mt-2 flex flex-wrap items-center gap-2">
                 {t.end.raiseTo && t.end.raiseTo > conv.budget && conv.state !== "ended" ? (
-                  <BusyButton className="btn btn-primary btn-sm" pending="Raising…" onClick={() => onRaise(t.end!.raiseTo!)} testId="conversation-raise">Raise to {t.end.raiseTo}</BusyButton>
+                  <BusyButton className={`btn btn-primary btn-sm ${TAP}`} pending="Raising…" onClick={() => onRaise(t.end!.raiseTo!)} testId="conversation-raise">Raise to {t.end.raiseTo}</BusyButton>
                 ) : null}
-                {conv.state !== "ended" ? <BusyButton className="btn btn-ghost btn-sm" pending="Ending…" onClick={onEnd}>End</BusyButton> : null}
+                {conv.state !== "ended" ? <BusyButton className={`btn btn-ghost btn-sm ${TAP}`} pending="Ending…" onClick={onEnd}>End</BusyButton> : null}
               </span>
             ) : null}
           </span>
@@ -118,7 +119,7 @@ function BlockView({ b, working, onAnswer }: { b: Block; working: boolean; onAns
 }
 
 function StepLine({ s }: { s: Step }) {
-  const Icon = s.state === "error" ? CircleAlert : s.state === "retried" ? RotateCcw : s.state === "live" ? (s.verb === "Editing" ? Pencil : s.verb === "Reading" ? BookOpen : LoaderCircle) : Check;
+  const Icon = s.state === "error" ? CircleAlert : s.state === "retried" || s.state === "retrying" ? RotateCcw : s.state === "live" ? (s.verb === "Editing" ? Pencil : s.verb === "Reading" ? BookOpen : LoaderCircle) : Check;
   return (
     <li className="flex min-h-6 items-start gap-2 text-[13px] text-muted">
       <Icon aria-hidden className={`mt-[3px] size-3.5 shrink-0 ${s.state === "live" ? "text-accent" : s.state === "error" ? "text-warn" : ""} ${s.state === "live" && Icon === LoaderCircle ? "motion-safe:animate-spin" : ""}`} />
@@ -126,8 +127,9 @@ function StepLine({ s }: { s: Step }) {
         <span className="whitespace-nowrap">{s.verb}</span>
         {s.label ? <span className="text-ink"> {s.label}</span> : null}
         {s.path ? <span className="ml-1.5 break-all font-mono text-[11.5px] text-faint">{s.path}</span> : null}
-        {s.state === "error" && s.error ? <span className="block text-xs text-warn">{s.error}</span> : null}
-        {s.state === "retried" ? null : <span className="sr-only">{s.state === "live" ? " (working)" : s.state === "error" ? " (didn't work)" : " (done)"}</span>}
+        {/* A failure says so once: its own words, or "didn't work" (§22.6 #7: "This step didn't work. (didn't work)"). */}
+        {s.state === "error" ? <span className="block text-xs text-warn">{s.error ?? "This step didn't work."}</span> : null}
+        {s.state === "live" || s.state === "done" ? <span className="sr-only">{s.state === "live" ? " (working)" : " (done)"}</span> : null}
       </span>
       {s.seconds !== null ? <span className="mt-0.5 shrink-0 text-[11.5px] text-faint">{s.seconds} s</span> : null}
     </li>
@@ -146,7 +148,7 @@ function Questions({ qs, open, onAnswer }: { qs: Question[]; open: boolean; onAn
           {open && q.choices.length ? (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {q.choices.map((c) => (
-                <BusyButton key={c} className={c === q.recommended ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"} pending="Sending…"
+                <BusyButton key={c} className={`${c === q.recommended ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm"} ${TAP}`} pending="Sending…"
                   onClick={() => onAnswer(qs.length === 1 ? c : `${q.text.slice(0, 200)} → ${c}`)}>
                   {c}{c === q.recommended ? " (suggested)" : ""}
                 </BusyButton>

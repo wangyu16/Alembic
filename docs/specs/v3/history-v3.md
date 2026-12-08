@@ -33,6 +33,8 @@ course has already had, through the one write path.
   - **kept:** marked when the commit is a kept version (`Alembic-Kept: true`)
     from Both changed;
   - **published:** marked from a database join (`doc_versions` × `published_files`), with no GitHub call (G0r1 B10).
+    A version brought back (a restore, an Undo) moves its `doc_versions` row to the restoring commit, so the mark sits on
+    the newest commit holding the published text, and open editors hear of the restore (assistant-sessions-v3 §22.6 #1).
 - **Who sees it:** members (`history.see`). Instructor-only documents follow
   the same read rule as the document.
 - **Deeper history:** older versions are reachable on GitHub; the page says

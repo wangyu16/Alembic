@@ -8,7 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { GitHubClient, installationTokenSource, workingRepo } from "@alembic/github-bridge";
-import { drainCourse, itemsForLandedChange, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
+import { drainCourse, itemsForLandedChange, recordLandedVersion, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
 import { fileKind, profileFor, siteTypeKeyOf, SITE_TYPES, unitPartForPath, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
 import { adaptiveReads } from "./adaptive-reads";
 
@@ -89,8 +89,8 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
         if (f.text === null) continue;
         const text = outcomeOf.get(f.path) === "landed" ? f.text : await repo.readFile(head, f.path);
         if (text === null) continue;
-        await cfg.sql.query(`insert into public.doc_versions (package_id, path, version, commit_sha) values ($1, $2, $3, $4) on conflict do nothing`,
-          [packageId, f.path, sha256(text), head]);
+        // A version the page had before (a restore, an Undo) moves to this commit, so open editors hear of it (§22.6 #1).
+        await recordLandedVersion(cfg.sql, packageId, f.path, sha256(text), head);
       }
       await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
       await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));

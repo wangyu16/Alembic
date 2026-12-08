@@ -69,14 +69,19 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       const { data } = await sb.auth.getSession();
       if (gone || !data.session) return;
       await sb.realtime.setAuth(data.session.access_token);
+      const onVersion = (msg: { new: unknown }) => {
+        const row = msg.new as { path?: string; version?: string; commit_sha?: string };
+        if (row.path !== p.path || !row.version || !row.commit_sha) return;
+        if (row.commit_sha === have.current) return;
+        void take({ version: row.version, commit_sha: row.commit_sha });
+      };
+      // A new version is an INSERT; a version the page had before (a restore, an Undo in History, a revert on GitHub)
+      // is an UPDATE of its row to the new commit (`recordLandedVersion`, §22.6 #1): both are this page changing.
+      const filter = `package_id=eq.${p.packageId}`;
       channel = sb
         .channel(`doc:${p.packageId}:${p.path}`)
-        .on("postgres_changes", { event: "INSERT", schema: "public", table: "doc_versions", filter: `package_id=eq.${p.packageId}` }, (msg: { new: unknown }) => {
-          const row = msg.new as { path?: string; version?: string; commit_sha?: string };
-          if (row.path !== p.path || !row.version || !row.commit_sha) return;
-          if (row.commit_sha === have.current) return;
-          void take({ version: row.version, commit_sha: row.commit_sha });
-        })
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "doc_versions", filter }, onVersion)
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "doc_versions", filter }, onVersion)
         .subscribe((state: string) => {
           if (state !== "SUBSCRIBED" || gone) return;
           // Catch up (audit r5 MEDIUM-2): a version recorded after this page was made, before we listened.

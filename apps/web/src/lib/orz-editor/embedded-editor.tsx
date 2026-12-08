@@ -26,7 +26,7 @@ import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { mergeRemote } from "./merge";
-import { rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
+import { BOTH_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
 import { activeProfile, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
@@ -388,6 +388,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // (2026-11-12: it went from the version before, and the course kept both). Only while nothing newer came in
           // meanwhile (a co-author's version brought into the editor is then the base, and its live update follows).
           onOwnVersion: (landed, text) => {
+            if (landed.both && !disposed) setConflict(BOTH_KEPT_ON_TOP);
             if (base.current !== sentFrom && base.current !== landed.version) return;
             adopted = landed;
             base.current = landed.version;

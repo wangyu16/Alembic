@@ -138,6 +138,12 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
       `select max(resting_until)::text as r from public.agent_sandboxes where retired_at is null and resting_until > now() and ($1::text is null or ref = $1)`, [c.sandbox_ref])).rows[0]?.r ?? null
     : null;
   const waiting = (c.state === "ready" || c.state === "working") && c.sandbox_ref ? await someoneWaiting(sql, c.sandbox_ref).catch(() => false) : false;
+  // Kept changes of this conversation whose Undo in History landed (the key queue_insert stores: `restore:undo:<id>:`).
+  const undone = (await sql.query<{ id: string }>(
+    `select ch.id from public.agent_changesets ch
+      where ch.conversation_id = $1 and ch.queue_row_id is not null
+        and exists (select 1 from public.write_queue u where u.package_id = ch.package_id and u.kind = 'restore' and u.status = 'done'
+                       and left(u.idem_key, length('restore:undo:' || ch.id || ':')) = 'restore:undo:' || ch.id || ':')`, [conv.id])).rows.map((r) => r.id);
   const view: ConversationView = {
     conversation: {
       id: conv.id, state: c.state, budget: Number(c.budget), careful: c.careful, credits: Number(usage?.credits ?? 0), estimated: usage?.estimated === true,
@@ -155,6 +161,7 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
     box: { otherCourse, restingUntil, someoneWaiting: waiting },
     balance: await balanceOf(sql, i.userId),
     ceiling: await jobCeiling(sql),
+    undone,
   };
   return { ok: true, view };
 }
@@ -197,7 +204,17 @@ export interface RecapTurn { message: string; reply: string | null; status: stri
  * once", so a change kept and then undone read as still in the course): paths and outcomes only, never a file's text.
  */
 export type ChangeOutcome = "kept" | "undone" | "both-kept" | "saving" | "not-saved" | "left-out" | "discarded" | "put-back" | "unsaved";
-export interface RecapChange { path: string; outcome: ChangeOutcome }
+export interface RecapChange {
+  path: string;
+  outcome: ChangeOutcome;
+  /**
+   * When it happened, so several changes to one page can be told apart (third blind check, §22.6 #2: three changes to
+   * one page read as "kept; kept, then undone; discarded" and the assistant said "I can't tell which"): the number of
+   * replies of the recapped conversation before it (`after`), or `earlier` for a conversation it continued.
+   */
+  after?: number;
+  earlier?: boolean;
+}
 
 /** The outcomes in the recap's order, each in plain words for the assistant. */
 export const OUTCOME_WORDS: ReadonlyArray<[ChangeOutcome, string]> = [
@@ -219,10 +236,12 @@ export function changesSection(changes: readonly RecapChange[], max = RECAP_CHAN
   const seen = new Set<string>();
   const by = new Map<ChangeOutcome, string[]>();
   for (const c of changes) {
-    const k = `${c.outcome}\u0000${c.path}`;
+    const when = c.earlier ? " (in an earlier conversation)" : c.after ? ` (after your reply ${c.after})` : "";
+    const named = `${c.path}${when}`;
+    const k = `${c.outcome}\u0000${named}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    by.set(c.outcome, [...(by.get(c.outcome) ?? []), c.path]);
+    by.set(c.outcome, [...(by.get(c.outcome) ?? []), named]);
   }
   if (!by.size) return "";
   const head = "What happened to the changes you made (paths only):";
@@ -337,45 +356,57 @@ async function continuedFrom(sql: SqlClient, conversationId: string): Promise<st
  */
 export async function recapChanges(sql: SqlClient, conversationIds: readonly string[]): Promise<RecapChange[]> {
   if (!conversationIds.length) return [];
-  const sets = (await sql.query<{ id: string; status: string; reason: string | null; paths: string[] | null; q_status: string | null; result: { files?: Array<{ path: string; outcome: string }> } | null; q_paths: string[] | null; undone: boolean; at: string }>(
-    `select ch.id, ch.status, ch.reason, ch.pending_paths as paths, q.status as q_status, q.result, ch.updated_at::text as at,
+  const sets = (await sql.query<{ id: string; conv: string; status: string; reason: string | null; paths: string[] | null; q_status: string | null; result: { files?: Array<{ path: string; outcome: string }> } | null; q_paths: string[] | null; undone: boolean; at: string; kept_at: string | null }>(
+    `select ch.id, ch.conversation_id as conv, ch.status, ch.reason, ch.pending_paths as paths, q.status as q_status, q.result, ch.updated_at::text as at,
+            q.created_at::text as kept_at,
             (select coalesce(array_agg(f ->> 'path'), '{}') from jsonb_array_elements(
                 case when jsonb_typeof(q.payload -> 'files') = 'array' then q.payload -> 'files' else '[]'::jsonb end
                 || case when jsonb_typeof(q.payload -> 'appends') = 'array' then q.payload -> 'appends' else '[]'::jsonb end) f) as q_paths,
             exists (select 1 from public.write_queue u where u.package_id = ch.package_id and u.kind = 'restore' and u.status = 'done'
                        and left(u.idem_key, length('restore:undo:' || ch.id || ':')) = 'restore:undo:' || ch.id || ':') as undone
        from public.agent_changesets ch left join public.write_queue q on q.id = ch.queue_row_id
-      where ch.conversation_id = any($1::text[]) order by ch.updated_at`, [conversationIds])).rows;
-  const reverts = (await sql.query<{ payload: { paths?: unknown; why?: unknown }; at: string }>(
-    `select payload, created_at::text as at from public.agent_conversation_inbox where conversation_id = any($1::text[]) and kind = 'revert' order by id`, [conversationIds])).rows;
+      where ch.conversation_id = any($1::text[]) order by coalesce(q.created_at, ch.updated_at)`, [conversationIds])).rows;
+  const reverts = (await sql.query<{ conv: string; payload: { paths?: unknown; why?: unknown }; at: string }>(
+    `select conversation_id as conv, payload, created_at::text as at from public.agent_conversation_inbox where conversation_id = any($1::text[]) and kind = 'revert' order by id`, [conversationIds])).rows;
+  // The recapped conversation's replies, by when each started: a change is told as "after your reply N".
+  const own = conversationIds[0]!;
+  const starts = (await sql.query<{ at: string }>(`select created_at::text as at from public.agent_turns where conversation_id = $1 order by seq`, [own])).rows.map((r) => Date.parse(r.at));
+  const when = (conv: string, at: string | null): Pick<RecapChange, "after" | "earlier"> => {
+    if (conv !== own) return { earlier: true };
+    const t = at ? Date.parse(at) : NaN;
+    if (!Number.isFinite(t)) return {};
+    const n = starts.filter((s) => s <= t).length;
+    return n ? { after: n } : {};
+  };
   const out: Array<RecapChange & { at: string }> = [];
   for (const r of reverts) {
     const paths = Array.isArray(r.payload.paths) ? r.payload.paths.filter((p): p is string => typeof p === "string") : [];
     const outcome: ChangeOutcome = r.payload.why === "left-out" ? "left-out" : r.payload.why === "discarded" ? "discarded" : "put-back";
-    for (const path of paths) out.push({ path, outcome, at: r.at });
+    for (const path of paths) out.push({ path, outcome, ...when(r.conv, r.at), at: r.at });
   }
   for (const s of sets) {
-    if (s.status === "draft") { for (const path of s.paths ?? []) out.push({ path, outcome: "unsaved", at: s.at }); continue; }
+    if (s.status === "draft") { for (const path of s.paths ?? []) out.push({ path, outcome: "unsaved", ...(s.conv === own ? {} : { earlier: true }), at: s.at }); continue; }
     if (s.status === "discarded") {
       // A draft emptied because its files were kept meanwhile, or joined into a newer draft, is no outcome of its own.
       if (s.reason === "kept meanwhile" || s.reason === "joined the newer draft") continue;
-      for (const path of s.paths ?? []) out.push({ path, outcome: "discarded", at: s.at });
+      for (const path of s.paths ?? []) out.push({ path, outcome: "discarded", ...when(s.conv, s.at), at: s.at });
       continue;
     }
     if (s.status === "purged") continue;
     const paths = s.q_paths?.length ? s.q_paths : s.paths ?? [];
+    const at = s.kept_at ?? s.at;
     if (s.status === "keeping" || !s.q_status || ["queued", "processing", "retry"].includes(s.q_status) || s.status === "pending") {
-      for (const path of paths) out.push({ path, outcome: "saving", at: s.at });
+      for (const path of paths) out.push({ path, outcome: "saving", ...when(s.conv, at), at });
       continue;
     }
-    if (s.q_status !== "done") { for (const path of paths) out.push({ path, outcome: "not-saved", at: s.at }); continue; }
+    if (s.q_status !== "done") { for (const path of paths) out.push({ path, outcome: "not-saved", ...when(s.conv, at), at }); continue; }
     const landed = new Map((s.result?.files ?? []).map((f) => [f.path, f.outcome]));
     for (const path of paths) {
       const o = landed.get(path);
-      out.push({ path, outcome: o === "both-changed" ? "both-kept" : s.undone && !isRecordsPath(path) ? "undone" : "kept", at: s.at });
+      out.push({ path, outcome: o === "both-changed" ? "both-kept" : s.undone && !isRecordsPath(path) ? "undone" : "kept", ...when(s.conv, at), at });
     }
   }
-  return out.sort((a, b) => a.at.localeCompare(b.at)).map(({ path, outcome }) => ({ path, outcome }));
+  return out.sort((a, b) => a.at.localeCompare(b.at)).map(({ at: _at, ...c }) => c);
 }
 
 /** The recap of the person's own ended conversation, read on the server (the starter only). */

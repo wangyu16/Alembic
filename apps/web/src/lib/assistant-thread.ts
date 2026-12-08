@@ -46,6 +46,11 @@ export interface ConversationView {
   usdPerCredit?: number | null;
   /** The most one conversation may set aside (a raise stops there). */
   ceiling: number;
+  /**
+   * This conversation's kept changes undone from History since (their Undo landed): the panel's "Saved to the course"
+   * line for that Keep then says "Undone in History" (§22.6 #10).
+   */
+  undone?: string[];
 }
 
 /** The person's own ended conversation, as the panel lists it. */
@@ -231,7 +236,8 @@ export function nextDrainAt(live: ReadonlyMap<string, LiveTurn>): number | null 
 
 export interface Question { id: string; text: string; choices: string[]; recommended?: string; detail?: string }
 /** `retried`: a step that didn't work and the reply went on another way (said in plain words, not as an error). */
-export interface Step { id?: string; verb: string; label?: string; path?: string; state: "live" | "done" | "error" | "retried"; error?: string; seconds: number | null }
+/** `retrying`: it didn't work and the reply is still running (it may yet go on another way): never shown as failed then. */
+export interface Step { id?: string; verb: string; label?: string; path?: string; state: "live" | "done" | "error" | "retried" | "retrying"; error?: string; seconds: number | null }
 export type Block =
   | { kind: "steps"; steps: Step[] }
   | { kind: "text"; text: string; live: boolean; html?: string }
@@ -292,6 +298,11 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
   }
   // A question is open until the person writes again (a later turn starts) or the conversation goes on without it.
   const lastSeq = Math.max(0, ...turns.map((t) => t.seq));
+  // The conversation's total at each reply's end (third blind check, §22.6 #8: every reply line showed the live total):
+  // the turns' own credits up to and including it. A reply's line keeps it, whatever later replies cost.
+  const through = new Map<string, number>();
+  let sum = 0;
+  for (const t of [...turns].sort((a, b) => a.seq - b.seq)) { sum += Number.isFinite(t.credits) ? t.credits : 0; through.set(t.id, sum); }
   return [...turns].sort((a, b) => a.seq - b.seq).map((t): TurnView => {
     const blocks: Block[] = [];
     const steps = new Map<string, { step: Step; at: string }>();
@@ -371,6 +382,8 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
     // its cost line, "about".
     const c0 = cost as TurnCost | null;
     if (t.final || (c0 === null && ended && t.credits > 0)) cost = { credits: t.credits, about: !t.final || t.estimated, conversation: c0?.conversation ?? 0, budget: c0?.budget ?? 0, estimated: t.final && t.estimated };
+    // Frozen at this reply: its cost line's total then, or the replies' credits through it if a charge came after.
+    if (cost) cost = { ...cost, conversation: Math.max(cost.conversation, through.get(t.id) ?? 0) };
     // The last question of the newest answered turn waits for an answer.
     if (t.seq === lastSeq) {
       const q = [...blocks].reverse().find((b) => b.kind === "question");
@@ -403,6 +416,8 @@ export const CHECK_VERB = "Running the course type's check";
 
 /** What a step that didn't work says once the reply went on (§22.5). */
 export const RETRIED_WORDS = "A step didn't work; it tried another way.";
+/** …and while the reply still runs with nothing after it yet (§22.6 #7: it showed as failed for ~4 s, then recovered). */
+export const RETRYING_WORDS = "A step didn't work; trying another way…";
 
 /**
  * Steps that didn't work, where the reply went on (a later step finished, text followed, or the reply ended done): each
@@ -415,20 +430,30 @@ export function settleRetries(blocks: Block[], end: TurnEnd | null, status: Turn
   blocks.forEach((b, bi) => { if (b.kind === "steps") b.steps.forEach((_, si) => flat.push({ b: bi, s: si })); });
   const stepAt = (x: { b: number; s: number }) => (blocks[x.b] as Extract<Block, { kind: "steps" }>).steps[x.s]!;
   const doneAll = end?.kind === "done" || status === "done";
+  // Still running (and no end line yet): a failure is not the reply's last word until the reply ends (§22.6 #7).
+  const running = (status === "working" || status === "queued") && !end;
   for (let k = 0; k < flat.length; k++) {
     const st = stepAt(flat[k]!);
     if (st.state !== "error" || st.verb === CHECK_VERB) continue;
     const laterStep = flat.slice(k + 1).some((x) => stepAt(x).state === "done" || stepAt(x).state === "live");
     const laterText = blocks.slice(flat[k]!.b + 1).some((b) => b.kind === "text");
-    if (!(laterStep || laterText || doneAll)) continue;
-    st.state = "retried";
-    st.verb = RETRIED_WORDS;
+    const recovered = laterStep || laterText || doneAll;
+    if (!recovered && !running) continue;
+    st.state = recovered ? "retried" : "retrying";
+    st.verb = recovered ? RETRIED_WORDS : RETRYING_WORDS;
     delete st.error; delete st.label; delete st.path;
   }
-  // One line for a run of them.
+  // One line for a run of them (still trying, if the last of the run is).
+  const again = (st: Step | undefined) => st?.state === "retried" || st?.state === "retrying";
   for (const b of blocks) {
     if (b.kind !== "steps") continue;
-    b.steps = b.steps.filter((st, k) => !(st.state === "retried" && b.steps[k - 1]?.state === "retried"));
+    const out: Step[] = [];
+    for (const st of b.steps) {
+      const prev = out[out.length - 1];
+      if (again(st) && again(prev)) { if (st.state === "retrying") { prev!.state = "retrying"; prev!.verb = RETRYING_WORDS; } continue; }
+      out.push(st);
+    }
+    b.steps = out;
   }
 }
 
@@ -496,7 +521,9 @@ export const conversationLine = (used: number, budget: number) => `${creditAmoun
  * 2026-12-08, §22): the panel shows the balance now once (`balanceLine`).
  */
 export function costLine(cost: TurnCost, conv: { credits: number; budget: number }, stopped = false): string {
-  const total = Math.max(cost.conversation, conv.credits);
+  // The total at this reply's end (frozen by buildThread), never the live one (§22.6 #8); the live one only for a line
+  // that carries none.
+  const total = cost.conversation > 0 ? cost.conversation : conv.credits;
   const budget = cost.budget || conv.budget;
   return [
     `This reply: ${creditWords(cost.credits)}${stopped ? " (until stopped)" : cost.estimated ? " (estimated)" : ""}`,
@@ -623,4 +650,43 @@ export function pendingKey(text: string, turns: readonly ViewTurn[], now = Date.
   const t = text.trim();
   const before = turns.filter((x) => stripContext(x.message).text.trim() === t).length;
   return `${now}-${Math.random().toString(36).slice(2, 8)}:${before}`;
+}
+
+/**
+ * The panel's line for a Keep once it was undone from History (third blind check, §22.6 #10: it went on saying "Saved
+ * to the course … Undo in History"); null while it stands. Its History link then reads "Undone in History".
+ */
+export function undoneLine(kept: { changesetId: string; files: number }, undone: readonly string[] | undefined): string | null {
+  if (!undone?.includes(kept.changesetId)) return null;
+  return `Saved to the course, then undone: ${kept.files === 1 ? "the page is" : `the ${kept.files} files are`} back as before this change.`;
+}
+
+/**
+ * The composer's line of messages (third blind check, §22.6 #9: Enter while the first message was still "Sending…" did
+ * nothing): a message written while another is on its way waits behind it and goes next, in order, as a follow-up. When
+ * one isn't sent, the ones behind it aren't either (each answers false, so its words come back to the box): never lost,
+ * never out of order.
+ */
+export class SendLine {
+  private running = false;
+  private waiting: Array<{ text: string; done: (ok: boolean) => void }> = [];
+  constructor(private readonly run: (text: string) => Promise<boolean>) {}
+  /** A message is on its way. */
+  get busy(): boolean { return this.running; }
+  send(text: string): Promise<boolean> {
+    return new Promise((done) => { this.waiting.push({ text, done }); void this.pump(); });
+  }
+  private async pump(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      while (this.waiting.length) {
+        const next = this.waiting.shift()!;
+        let ok = false;
+        try { ok = await this.run(next.text); } catch { ok = false; }
+        next.done(ok);
+        if (!ok) for (const r of this.waiting.splice(0)) r.done(false);
+      }
+    } finally { this.running = false; }
+  }
 }

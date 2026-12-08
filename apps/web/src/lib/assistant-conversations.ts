@@ -186,8 +186,8 @@ export async function draftDiff(sql: SqlClient, i: { conversationId: string; use
 export async function undoAssistantChange(sql: SqlClient, i: { packageId: string; changesetId: string; userId: string }, reader?: { text(ref: string, path: string): Promise<string | null> }): Promise<Result<{ queued: string[]; byPath: Record<string, string> }>> {
   const role = ((await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [i.packageId, i.userId])).rows[0]?.r ?? "none") as Role;
   if (!can(role, "history.restore-doc")) return no(403, "You can't change this course's pages.");
-  const row = (await sql.query<{ result: KeptResult | null; status: string; conversation_id: string | null }>(
-    `select q.result, q.status, c.conversation_id from public.agent_changesets c join public.write_queue q on q.id = c.queue_row_id
+  const row = (await sql.query<{ result: KeptResult | null; status: string; conversation_id: string | null; invoker_id: string | null }>(
+    `select q.result, q.status, c.conversation_id, c.invoker_id::text as invoker_id from public.agent_changesets c join public.write_queue q on q.id = c.queue_row_id
       where c.id = $1 and c.package_id = $2 and q.kind = 'changeset'`, [i.changesetId, i.packageId])).rows[0];
   if (!row || row.status !== "done" || !row.result) return no(404, "That change isn't in the course.");
   const read = reader ?? await (async () => {
@@ -209,7 +209,42 @@ export async function undoAssistantChange(sql: SqlClient, i: { packageId: string
     queued.push(id);
     byPath[f.path] = id;
   }
+  if (row.conversation_id && row.invoker_id && plan.rows.length) {
+    await noteUndoToLive(sql, { packageId: i.packageId, conversationId: row.conversation_id, invokerId: row.invoker_id, byUserId: i.userId, paths: plan.rows.map((f) => f.path) })
+      .catch((e) => console.error("[assistant] telling the conversation about an Undo failed", (e as Error).message));
+  }
   return { ok: true, queued, byPath };
+}
+
+/** The note an Undo leaves for the live conversation (paths only, never text; §22.6 #2). */
+export function undoNote(who: string, paths: readonly string[]): string {
+  const shown = paths.slice(0, 8).join(", ") + (paths.length > 8 ? ` and ${paths.length - 8} more` : "");
+  return `You kept a change to ${shown}; ${who} then undid it from History, so ${paths.length === 1 ? "that page is" : "those pages are"} back as before that change (your copy follows before this message). Don't make it again unless they ask`;
+}
+
+/**
+ * Tell the person's live conversation that a change it kept was undone from History (third blind check, §22.6 #2: it
+ * said the undone section "was never kept"): a note the next message carries, like Keep's. The conversation the change
+ * was kept in, or the live one that continues it (Continue's chain, up to 5 back, the same person's). Nothing when no
+ * conversation of theirs is live.
+ */
+export async function noteUndoToLive(sql: SqlClient, i: { packageId: string; conversationId: string; invokerId: string; byUserId: string; paths: readonly string[] }): Promise<string | null> {
+  const live = (await sql.query<{ id: string }>(
+    `with recursive live as (
+       select id from public.agent_conversations where package_id = $1 and invoker_id = $2::uuid and state <> 'ended' limit 1
+     ), chain(id, n) as (
+       select id, 0 from live
+       union all
+       select c.scope ->> 'continues', chain.n + 1 from chain join public.agent_conversations c on c.id = chain.id
+        where chain.n < 5 and c.invoker_id = $2::uuid and c.scope ->> 'continues' is not null
+     )
+     select (select id from live) as id where exists (select 1 from chain where id = $3)`,
+    [i.packageId, i.invokerId, i.conversationId])).rows[0]?.id ?? null;
+  if (!live) return null;
+  const who = await nameOf(sql, i.byUserId);
+  await sql.query(`update public.agent_conversations set pending_note = left(coalesce(pending_note || '; ', '') || $2, 4000) where id = $1 and state <> 'ended'`,
+    [live, undoNote(who, i.paths)]);
+  return live;
 }
 
 /**

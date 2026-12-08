@@ -78,7 +78,7 @@ export async function ownLandedVersion(
   row: { status: string; payload: { files?: Array<{ path: string; text?: string | null; version?: string }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null },
   path: string,
   onTop?: (version: string, commit: string) => Promise<boolean>,
-): Promise<{ version: string; commit: string | null } | null> {
+): Promise<{ version: string; commit: string | null; both?: true } | null> {
   if (row.status !== "done") return null;
   const sent = row.payload?.files?.find((f) => f.path === path);
   if (!sent) return null;
@@ -89,6 +89,8 @@ export async function ownLandedVersion(
   const commit = row.result?.at ?? row.result?.head ?? null;
   const version = typeof sent.text === "string" ? await sha256Hex(sent.text) : kept!;
   if (outcome === "landed") return { version, commit };
-  if (outcome === "both-changed" && commit && onTop && (await onTop(version, commit))) return { version, commit };
+  // On top of a version someone else made meanwhile (a co-author's, a restore or Undo in History): the editor says the
+  // other one is kept too (assistant-sessions-v3 §22.6 #1), never just "Saved".
+  if (outcome === "both-changed" && commit && onTop && (await onTop(version, commit))) return { version, commit, both: true };
   return null;
 }

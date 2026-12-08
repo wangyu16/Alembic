@@ -3,7 +3,10 @@
  * nothing of the conversation, nothing to send), the thread's controls and the tray's, each a button that says what it
  * is (UI-2), the ones that wait showing their busy words (UI-1: BusyButton), and the assistant's text as plain text.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { TAP, TAP_SQ } from "@/components/tap";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ARCHIVED_LINE, buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
 import { ConversationPanel, EndedList, ReadFooter } from "./conversation-panel";
@@ -80,7 +83,7 @@ describe("[AS.P8] the panel as rendered", () => {
     expect(idle).toContain("2 files changed");
     expect(idle).toContain("Instructors only");
     expect(idle).toMatch(/\+12.*−15/);
-    expect(idle).toMatch(/<button type="button" class="btn btn-primary btn-sm" aria-busy="false" data-testid="conversation-keep"/);
+    expect(idle).toMatch(/<button type="button" class="btn btn-primary btn-sm[^"]*" aria-busy="false" data-testid="conversation-keep"/);
     expect(buttons(idle).every((b) => /type="button"/.test(b))).toBe(true);
     const working = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={tray} working ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
     expect(working).toContain("still working");
@@ -248,5 +251,75 @@ describe("second blind check 2026-12-08 (§22.5): the panel's words and controls
     expect(src).toMatch(/data-testid="conversation-careful-words">\{CAREFUL_WORDS\}/);
     expect(src).toMatch(/balanceLine\(view\.balance, view\.setAside \?\? 0, isEnded\)\}\. \{creditMeaning\(view\.usdPerCredit\)\}/);
     expect(src).not.toMatch(/title="Uses the stronger model/);
+  });
+});
+
+describe("third blind check 2026-12-08 (§22.6): the panel's controls", () => {
+  const src = (f: string) => readFileSync(resolve(__dirname, f), "utf8");
+  /** The opening tag (or call) around a marker in a source file: up to the next `>` that closes it, roughly. */
+  const tagAt = (text: string, marker: string) => {
+    const at = text.indexOf(marker);
+    if (at < 0) throw new Error(`no ${marker}`);
+    const from = Math.max(text.lastIndexOf("<button", at), text.lastIndexOf("<BusyButton", at), text.lastIndexOf("<Link", at), text.lastIndexOf("<summary", at), text.lastIndexOf("tabClass = ", at));
+    return text.slice(from, text.indexOf(">", at) + 1);
+  };
+  const tall = /\$\{TAP(?:_SQ)?\}|pointer-coarse:(?:min-h|size|h)-11/;
+
+  it("[AS.P13f] [AS.P13] #4 every control of the panel is at least 44 px on a phone: the panel's tabs, Pin, Close; More careful, End, the tasks summary, Working on, Send, Stop; the tray's buttons and Changes/Before/After", () => {
+    expect(TAP).toMatch(/pointer-coarse:min-h-11/);
+    expect(TAP_SQ).toMatch(/pointer-coarse:min-w-11/);
+    const panel = src("conversation-panel.tsx");
+    for (const m of ['data-testid="conversation-careful"', 'testId="conversation-end"', 'Ready-made tasks and earlier work', 'onClick={() => setScopePage(!scopePage)}', 'data-testid="conversation-send"', 'testId="conversation-stop"', 'data-testid="conversation-send-after"', '>Read</button>', 'testId="conversation-continue"', 'testId="conversation-new"']) {
+      expect(tagAt(panel, m), m).toMatch(tall);
+    }
+    const shell = src("../../studio-panel.tsx");
+    expect(tagAt(shell, "rounded-md px-2.5 py-1.5")).toMatch(tall); // the Assistant / Needs you tabs
+    expect(tagAt(shell, 'data-testid="studio-panel-close"')).toMatch(/TAP_SQ/);
+    expect(tagAt(shell, "localStorage.setItem(PIN_KEY")).toMatch(/TAP_SQ/);
+    const tray = src("tray.tsx");
+    expect(tagAt(tray, 'm === "changes" ? "Changes"')).toMatch(/TAP_SQ/);
+    expect(tagAt(tray, 'pending="Leaving it out…"')).toMatch(tall);
+    // As rendered: every button of the tray and of a budget stop carries the size.
+    const t = { id: "draft-1", keeping: false, reason: null, files: [{ path: "a.md", label: "A", private: false, added: 1, removed: 0 }], proposals: [] as string[] };
+    const html = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={t} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    for (const b of buttons(html)) expect(b, b).toMatch(/min-h-11/);
+    const stop = turn("at-000000000401", 1, "failed", { endReason: "budget" });
+    const th = renderToStaticMarkup(<Thread turns={buildThread([stop], [{ seq: 1, turnId: stop.id, kind: "error", payload: { reason: "budget", text: "Reached.", raiseTo: 400 }, at: at(1) }])} conv={{ credits: 1, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(buttons(th).length).toBe(2);
+    for (const b of buttons(th)) expect(b, b).toMatch(/min-h-11/);
+  });
+
+  it("[AS.P13g] [AS.P13] #3 End stays busy (Ending…, disabled) until the panel has read the ended state, not only until the request answers", () => {
+    const panel = src("conversation-panel.tsx");
+    expect(tagAt(panel, 'testId="conversation-end"')).toMatch(/disabled=\{ending\}/);
+    expect(panel).toMatch(/\{ending \? "Ending…" : "End conversation"\}/);
+    const end = panel.slice(panel.indexOf("const end = async"), panel.indexOf("const [careful, setCareful]"));
+    expect(end).toMatch(/setEnding\(true\)[\s\S]*await act\("end"\)[\s\S]*await refresh\(\)[\s\S]*finally \{ setEnding\(false\); \}/);
+  });
+
+  it("[AS.P13h] [AS.P13] #5 a message sent marks the reply running at once (Back right after Send still shows the working dot); a message waiting to be listed counts as running", () => {
+    const panel = src("conversation-panel.tsx");
+    const post = panel.slice(panel.indexOf("postRef.current = async"), panel.indexOf("const [sendLine]"));
+    expect(post).toMatch(/if \(!r\.ok\)[\s\S]*noteWorking\(packageId, id\)/);
+    expect(panel).toMatch(/const replyOn = working \|\| \(!viewing && shownPending\.length > 0\)/);
+    expect(panel).toMatch(/noteWorking\(packageId, replyOn && !isEnded \? view\.conversation\.id : null\)/);
+  });
+
+  it("[AS.P13i] [AS.P13] #6 the panel and its opening placeholder follow the newest line", () => {
+    expect(src("opening.tsx")).toMatch(/followBottom\(box\.current, \(\) => true\)/);
+    const panel = src("conversation-panel.tsx");
+    expect(panel).toMatch(/useEffect\(\(\) => \{ atBottom\.current = true; if \(box\.current\) toBottom\(box\.current\); \}, \[shownId\]\)/);
+    expect(panel).toMatch(/followBottom\(box\.current, \(\) => atBottom\.current\)/);
+  });
+
+  it("[AS.P13j] [AS.P13] #7 a failed step says so once, with no second didn't-work after its words", () => {
+    const t = turn("at-000000000402", 1, "failed", { endReason: "error" });
+    const html = renderToStaticMarkup(<Thread turns={buildThread([t], [
+      { seq: 1, turnId: t.id, kind: "step", payload: { verb: "Editing", id: "x" }, at: at(1) },
+      { seq: 2, turnId: t.id, kind: "step-done", payload: { id: "x", ok: false, error: "This step didn't work." }, at: at(2) },
+      { seq: 3, turnId: t.id, kind: "error", payload: { text: "Stopped." }, at: at(3) },
+    ])} conv={{ credits: 0, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(html).toContain("This step didn&#x27;t work.");
+    expect(html).not.toMatch(/\(didn(&#x27;|')t work\)/);
   });
 });

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  applyDeltas, balanceLine, buildThread, CAREFUL_WORDS, costLine, creditAmount, creditMeaning, CursorSync, pendingKey, pendingShown, RETRIED_WORDS, stepVerb, DRAIN_MS, isWorking, lifeLine, liveRemainder, mergeEvents, nextDrainAt, queuedTurns, settled, settleLive, singleFlight, stateLine, stripContext, trayOf, withContext,
+  applyDeltas, balanceLine, buildThread, CAREFUL_WORDS, costLine, creditAmount, creditMeaning, CursorSync, pendingKey, pendingShown, RETRIED_WORDS, RETRYING_WORDS, SendLine, stepVerb, undoneLine, DRAIN_MS, isWorking, lifeLine, liveRemainder, mergeEvents, nextDrainAt, queuedTurns, settled, settleLive, singleFlight, stateLine, stripContext, trayOf, withContext,
   type ConversationView, type LiveTurn, type ViewEvent, type ViewTurn,
 } from "./assistant-thread";
 
@@ -116,7 +116,8 @@ describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
   it("[AS.P1f] [AS.P1] a turn's credits: final from its row (a stopped call counts a moment later), about until then", () => {
     const t1 = turn("at-000000000009", 1, "done", { credits: 5.2, final: true, estimated: true });
     const events = [ev(t1.id, "done", {}, 4), ev(t1.id, "cost", { credits: 4.6, about: true, conversation: 4.6, budget: 200 }, 4)];
-    expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 4.6, budget: 200, estimated: true });
+    // The total at this reply's end counts its own late charge too (the turns' credits through it, §22.6 #8).
+    expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 5.2, budget: 200, estimated: true });
     expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, true)).toBe("This reply: 5.2 credits (until stopped) · this conversation: 9.1 of 200 credits");
   });
 });
@@ -332,5 +333,80 @@ describe("[AS.P12] second blind check 2026-12-08 (§22.5): credits in words, ste
     expect(pendingShown(p, turns, now)).toBe(p);
     expect(pendingShown(p, [...turns, turn("at-000000000202", 2, "queued", { message: "Again" })], now)).toEqual([]);
     expect(pendingShown(p, turns, now + 61_000)).toEqual([]);
+  });
+});
+
+describe("[AS.P13] third blind check 2026-12-08 (§22.6): the panel's thread", () => {
+  it("[AS.P13a] [AS.P13] #7 a step that didn't work while the reply runs reads as trying another way, never as failed; it fails only if the reply ends without recovering", () => {
+    const t = turn("at-000000000301", 1, "working");
+    const evs = [ev(t.id, "step", { verb: "Editing", id: "x", path: "a.md" }, 1), ev(t.id, "step-done", { id: "x", ok: false, error: "This step didn't work." }, 2)];
+    // The old thread showed "Editing a.md — This step didn't work." for the ~4 s before the next step.
+    const running = buildThread([t], evs)[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(running).toEqual([expect.objectContaining({ verb: RETRYING_WORDS, state: "retrying" })]);
+    expect(running[0]!.error).toBeUndefined();
+    // Two in a row while running: one line.
+    const two = buildThread([t], [...evs, ev(t.id, "step", { verb: "Editing", id: "y" }, 3), ev(t.id, "step-done", { id: "y", ok: false }, 4)])[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(two.map((x) => x.state)).toEqual(["retrying"]);
+    // It went on: tried another way.
+    const on = buildThread([t], [...evs, ev(t.id, "step", { verb: "Reading", id: "z" }, 3)])[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(on.map((x) => [x.verb, x.state])).toEqual([[RETRIED_WORDS, "retried"], ["Reading", "live"]]);
+    // It ended without recovering: now it failed, with its words.
+    const ended = turn("at-000000000301", 1, "failed", { endedAt: at(5), endReason: "error" });
+    const failed = buildThread([ended], [...evs, ev(t.id, "error", { text: "Stopped." }, 3)])[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(failed[0]).toMatchObject({ state: "error", error: "This step didn't work." });
+    // The course type's check keeps its own words even mid-reply (FD-09/FD-10).
+    const check = buildThread([t], [ev(t.id, "step", { verb: "Running the course type's check", id: "c" }, 1), ev(t.id, "step-done", { id: "c", ok: false, error: "2 problems" }, 2)])[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(check[0]).toMatchObject({ state: "error", error: "2 problems" });
+  });
+
+  it("[AS.P13b] [AS.P13] #8 each reply's line keeps the conversation's total at its own end, whatever later replies cost", () => {
+    const t1 = turn("at-000000000311", 1, "done", { credits: 3.9, final: true });
+    const t2 = turn("at-000000000312", 2, "done", { credits: 1.1, final: true });
+    const t3 = turn("at-000000000313", 3, "working", { credits: 0.4 });
+    const events = [
+      ev(t1.id, "done", {}, 1), ev(t1.id, "cost", { credits: 3.9, about: true, conversation: 3.9, budget: 200 }, 1),
+      ev(t2.id, "done", {}, 2), ev(t2.id, "cost", { credits: 1.1, about: true, conversation: 5, budget: 200 }, 2),
+    ];
+    const live = { credits: 26.5, budget: 200 }; // the conversation now (the old line showed this on every reply)
+    const v = buildThread([t1, t2, t3], events);
+    expect(costLine(v[0]!.cost!, live)).toBe("This reply: 3.9 credits · this conversation: 3.9 of 200 credits");
+    expect(costLine(v[1]!.cost!, live)).toBe("This reply: 1.1 credits · this conversation: 5 of 200 credits");
+    // An old reply without a cost line of its own: the replies' credits through it.
+    const bare = buildThread([turn("at-000000000314", 1, "done", { credits: 2, final: true }), turn("at-000000000315", 2, "done", { credits: 3, final: true })], []);
+    expect(bare.map((x) => costLine(x.cost!, live))).toEqual(["This reply: 2 credits · this conversation: 2 of 200 credits", "This reply: 3 credits · this conversation: 5 of 200 credits"]);
+  });
+
+  it("[AS.P13c] [AS.P13] #9 a message written while the first is still on its way is sent after it, in order; one that fails takes the ones behind it back", async () => {
+    const sent: string[] = [];
+    let release: (ok: boolean) => void = () => {};
+    const line = new SendLine((t) => { sent.push(t); return t === "first" ? new Promise<boolean>((r) => { release = r; }) : Promise.resolve(true); });
+    const a = line.send("first");
+    expect(line.busy).toBe(true);
+    const b = line.send("second"); // Enter while "Sending…" (the old composer dropped it silently)
+    expect(sent).toEqual(["first"]);
+    release(true);
+    expect(await a).toBe(true);
+    expect(await b).toBe(true);
+    expect(sent).toEqual(["first", "second"]);
+    expect(line.busy).toBe(false);
+    // A failure: the one behind it isn't sent and answers false (its words go back to the box).
+    const sent2: string[] = [];
+    let fail: (ok: boolean) => void = () => {};
+    const l2 = new SendLine((t) => { sent2.push(t); return t === "x" ? new Promise<boolean>((r) => { fail = r; }) : Promise.resolve(true); });
+    const x = l2.send("x"); const y = l2.send("y");
+    fail(false);
+    expect([await x, await y]).toEqual([false, false]);
+    expect(sent2).toEqual(["x"]);
+    // A thrown send is a failure, and the line goes on afterwards.
+    const l3 = new SendLine(async (t) => { if (t === "boom") throw new Error("net"); return true; });
+    expect(await l3.send("boom")).toBe(false);
+    expect(await l3.send("ok")).toBe(true);
+  });
+
+  it("[AS.P13d] [AS.52] #10 a Keep undone from History says so", () => {
+    expect(undoneLine({ changesetId: "draft-a", files: 1 }, ["draft-a"])).toBe("Saved to the course, then undone: the page is back as before this change.");
+    expect(undoneLine({ changesetId: "draft-a", files: 2 }, ["draft-a"])).toMatch(/the 2 files are back/);
+    expect(undoneLine({ changesetId: "draft-a", files: 1 }, ["draft-b"])).toBeNull();
+    expect(undoneLine({ changesetId: "draft-a", files: 1 }, undefined)).toBeNull();
   });
 });

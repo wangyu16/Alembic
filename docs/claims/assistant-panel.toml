@@ -126,3 +126,19 @@ bound_to = [
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: More careful is explained in visible words, and the balance counts the set-aside credit and says what a credit is",
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the earlier list: the conversation the current one continues says so instead of offering Continue",
 ]
+
+[[claim]]
+id = "AS.P13"
+claim = "Third blind check 2026-12-08 (§22.6 #3–#9): End stays busy until the ended state is shown; every panel control is at least 44 px on a phone; a message sent marks the reply running at once (Back right after Send keeps the working dot); the panel and its opening placeholder open at the newest line; a failed step mid-reply reads as trying another way, failing only if the reply ends without recovering, said once; each reply line keeps the conversation total at its own end; a message written while another is on its way is sent after it."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #3 End stays busy (Ending…, disabled) until the panel has read the ended state, not only until the request answers",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #4 every control of the panel is at least 44 px on a phone: the panel's tabs, Pin, Close; More careful, End, the tasks summary, Working on, Send, Stop; the tray's buttons and Changes/Before/After",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #5 a message sent marks the reply running at once (Back right after Send still shows the working dot); a message waiting to be listed counts as running",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #6 the panel and its opening placeholder follow the newest line",
+  "apps/web/src/lib/stick-bottom.test.ts :: goes to the end at once, then again on each change while following; not once the person scrolled up",
+  "apps/web/src/lib/assistant-thread.test.ts :: #7 a step that didn't work while the reply runs reads as trying another way, never as failed; it fails only if the reply ends without recovering",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #7 a failed step says so once, with no second didn't-work after its words",
+  "apps/web/src/lib/assistant-thread.test.ts :: #8 each reply's line keeps the conversation's total at its own end, whatever later replies cost",
+  "apps/web/src/lib/assistant-thread.test.ts :: #9 a message written while the first is still on its way is sent after it, in order; one that fails takes the ones behind it back",
+]
