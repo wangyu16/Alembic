@@ -26,5 +26,5 @@ export async function POST(req: Request) {
   // A question while the starter's panel is closed: one content-free Needs-you item for them (phase 3; §5 Q8).
   const asked = Array.isArray((body as { events?: unknown } | null)?.events) && ((body as { events: unknown[] }).events).some((e) => (e as { kind?: unknown } | null)?.kind === "question");
   if (r.conversationId && r.status < 300 && asked) await raiseQuestionIfAway(auth.ctx.sql, r.conversationId).catch((e) => console.error("question item:", (e as Error).message));
-  return send({ status: r.status, body: r.body });
+  return send({ status: r.status, body: r.body, ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) });
 }

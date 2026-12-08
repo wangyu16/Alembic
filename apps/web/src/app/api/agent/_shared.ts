@@ -11,4 +11,6 @@ export async function jsonBody(req: Request): Promise<unknown | { tooBig: true }
   try { return JSON.parse(text); } catch { return { invalid: true }; }
 }
 
-export const send = (r: Reply) => NextResponse.json(r.body, { status: r.status, headers: { "cache-control": "no-store" } });
+/** The answer; `retryAfter` (seconds, on a 429): how long the relay waits before it asks again (phase 4 attack round M1). */
+export const send = (r: Reply & { retryAfter?: number }) =>
+  NextResponse.json(r.body, { status: r.status, headers: { "cache-control": "no-store", ...(r.retryAfter ? { "retry-after": String(Math.max(1, Math.min(Math.ceil(r.retryAfter), 120))) } : {}) } });

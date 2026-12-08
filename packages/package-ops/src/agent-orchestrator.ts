@@ -425,7 +425,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
               where j2.status = 'starting' and (s2.sandbox_ref is null or s2.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = s2.sandbox_ref and ob.retired_at is null))
                 and s2.state not like 'paused%'
                 and (select free from room) > 0
-              order by j2.started_at limit 1 for update of j2 skip locked) old
+              -- A conversation nobody has written in yet (the panel's pre-warm) never takes the box while other work
+              -- waits for it (phase 4 attack round M2): it goes after every request and every conversation with a message.
+              order by (j2.kind = 'conversation' and not exists (select 1 from public.agent_turns t where t.conversation_id = j2.conversation_id)), j2.started_at
+              limit 1 for update of j2 skip locked) old
       where j.id = old.id
       returning j.id, j.session_id, j.package_id, j.invoker_id::text, j.task, j.budget_credits::text, j.payer, j.started_at::text, j.ai_job_id::text, j.course_user, j.tools, j.kind, j.conversation_id, old.queued::text as queued, old.was_ref)
      -- The session's sandbox is set in the same statement: a crash can't leave a claim recovery doesn't see (round 2, M1).
@@ -536,9 +539,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     const why = e instanceof Error ? e.message : String(e);
     c.log?.(`agent job ${j.id} failed to start: ${why}`);
     const plain = (e as { plain?: string }).plain ?? (/credit|balance/i.test(why) ? PLAIN.credit : PLAIN.start);
-    // Whatever the launch may have started ends too (round 2, L5).
-    await sandbox.exec({ cmd: killScript(courseUser(j.package_id)), timeoutSeconds: 60 }).catch(() => {});
+    // Whatever the launch may have started ends too (round 2, L5); a cleanup that failed is tried again later (L1).
+    const clean = await cleanUp(c, j.id, courseUser(j.package_id), { home: false }).catch(() => false);
     await finishJob(c, j, "failed", plain);
+    if (!clean) await sql.query(`update public.agent_jobs set cleanup_pending = true, course_user = coalesce(course_user, $2) where id = $1`, [j.id, courseUser(j.package_id)]);
     return null;
   }
 }
@@ -581,8 +585,11 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
     }
     const end = async (status: "done" | "failed" | "cancelled", summary: string, note?: Record<string, unknown>, why?: EndReason) => {
       // Nothing outlives its job (H1): its processes, schedules, temporary files and home (round 3, M1).
-      await sandbox.exec({ cmd: `set -e\n${killScript(j.course_user!)}\nsudo find /home/${j.course_user} -mindepth 1 -delete`, timeoutSeconds: 60 });
+      const clean = await cleanUp(c, j.id, j.course_user!);
       await finishJob(c, j, status, summary, note, undefined, why);
+      // A cleanup that failed (a process that wouldn't die, a home that wouldn't go) is tried again at every pass until
+      // it succeeds (phase 4 attack round L1): never forgotten, never cleared before it worked.
+      if (!clean) await sql.query(`update public.agent_jobs set cleanup_pending = true where id = $1`, [j.id]);
       finished++;
     };
     try {
@@ -806,9 +813,22 @@ async function cleanUpAfterRest(c: OrchestratorConfig): Promise<void> {
       where j.cleanup_pending and j.course_user is not null and s.sandbox_ref = $1
         and not exists (select 1 from public.agent_jobs r where r.course_user = j.course_user and r.status = 'running')`, [c.sandbox.ref]);
   for (const j of rows) {
-    await c.sandbox.exec({ cmd: `set -e\n${killScript(j.course_user)}\nsudo find /home/${j.course_user} -mindepth 1 -delete`, timeoutSeconds: 60 });
-    await c.sql.query(`update public.agent_jobs set cleanup_pending = false where id = $1`, [j.id]);
+    // Cleared only when the cleanup worked; else it stays pending, is logged, and is tried again at the next pass (L1).
+    if (await cleanUp(c, j.id, j.course_user)) await c.sql.query(`update public.agent_jobs set cleanup_pending = false where id = $1`, [j.id]);
   }
+}
+
+/**
+ * A course user's cleanup after its job (attack round H1: nothing outlives its job): its schedules and processes
+ * (killScript fails while one survives), and its home unless `home: false`. Returns whether it worked; a failure is
+ * logged with its words (phase 4 attack round L1: its exit code was ignored, and a failed cleanup left the ended job's
+ * home behind unnoticed). A resting sandbox is thrown, as for any call (the pass waits).
+ */
+async function cleanUp(c: OrchestratorConfig, jobId: string, user: string, opts: { home?: boolean } = {}): Promise<boolean> {
+  const r = await c.sandbox.exec({ cmd: `set -e\n${killScript(user)}${opts.home === false ? "" : `\nsudo find /home/${user} -mindepth 1 -delete`}`, timeoutSeconds: 60 });
+  if (r.exitCode === 0) return true;
+  c.log?.(`agent job ${jobId}: cleanup of ${user} failed (exit ${r.exitCode}): ${(r.stderr || r.stdout).slice(-300)}; tried again at the next pass`);
+  return false;
 }
 
 /**

@@ -17,7 +17,8 @@ export interface ViewTurn {
   id: string; seq: number; message: string; status: TurnStatus; model: "default" | "strong";
   credits: number; estimated: boolean; final: boolean; endReason: string | null; startedAt: string | null; endedAt: string | null;
 }
-export interface ViewDraftFile { path: string; label: string; private: boolean }
+/** `records`: a Coursewerk records file (its label says so; its diff is viewable like any file's). */
+export interface ViewDraftFile { path: string; label: string; private: boolean; records?: boolean }
 export interface ConversationView {
   conversation: {
     id: string; state: ConvState; budget: number; careful: boolean; credits: number; estimated: boolean;
@@ -29,7 +30,7 @@ export interface ConversationView {
   cursor: number;
   more: boolean;
   /** The draft (paths only, named; its text and diffs come from the diff endpoint). `keeping`: a Keep on its way. */
-  draft: { id: string; status: "draft" | "keeping"; reason: string | null; files: ViewDraftFile[] } | null;
+  draft: { id: string; status: "draft" | "keeping"; reason: string | null; files: ViewDraftFile[]; proposals?: string[] } | null;
   box: { otherCourse: boolean; restingUntil: string | null; someoneWaiting: boolean };
   balance: number;
   /** The most one conversation may set aside (a raise stops there). */
@@ -386,10 +387,11 @@ export function endWords(reason: string): string | null {
 // ---------------------------------------------------------------------------------------------------------------
 
 export interface TrayFile extends ViewDraftFile { added: number | null; removed: number | null }
-export interface Tray { id: string; keeping: boolean; reason: string | null; files: TrayFile[] }
+/** `proposals`: course operations the assistant proposes, in plain words (raised for the owner or deputy at Keep). */
+export interface Tray { id: string; keeping: boolean; reason: string | null; files: TrayFile[]; proposals: string[] }
 
 export function trayOf(draft: ConversationView["draft"], events: readonly ViewEvent[]): Tray | null {
-  if (!draft || !draft.files.length) return null;
+  if (!draft || (!draft.files.length && !draft.proposals?.length)) return null;
   const counts = new Map<string, { added: number; removed: number }>();
   for (const e of events) {
     if (e.kind !== "file") continue;
@@ -401,6 +403,7 @@ export function trayOf(draft: ConversationView["draft"], events: readonly ViewEv
   return {
     id: draft.id, keeping: draft.status === "keeping", reason: draft.reason,
     files: draft.files.map((f) => ({ ...f, added: counts.get(f.path)?.added ?? null, removed: counts.get(f.path)?.removed ?? null })),
+    proposals: draft.proposals ?? [],
   };
 }
 

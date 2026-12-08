@@ -56,11 +56,25 @@ export const CONVERSATION_LIMITS = {
   eventsPerBatch: 40,
   deltasPerBatch: 200,
   batchBytes: 512 * 1024,
+  /**
+   * Flood bounds on the relay's stream (phase 4 attack round M1), counted on the server per conversation (the relay's
+   * own, lower limits are its courtesy, not the guard): stream POSTs (delta-only ones too: each is a Broadcast) at most
+   * `postsPerWindow` in `postsWindowSeconds` (about 5 a second; the relay posts about 4); the stored events' bytes at
+   * most 1 MiB a minute and 8 MiB per turn (past that a reply's lines are no longer stored, its end still is); the
+   * Broadcast's text at most 2 MiB a minute. A refusal is a 429 with Retry-After, which the relay waits out.
+   */
+  postsPerWindow: 25,
+  postsWindowSeconds: 5,
+  storedBytesPerMinute: 1024 * 1024,
+  storedBytesPerTurn: 8 * 1024 * 1024,
+  deltaBytesPerMinute: 2 * 1024 * 1024,
 } as const;
 
 export type ConversationState = "warming" | "ready" | "working" | "waiting" | "resting" | "ended";
 export type EndReason = "person" | "idle" | "limit" | "role" | "handout" | "credit" | "failed" | "rest" | "start";
-export type Outcome<T extends object = object> = ({ ok: true } & T) | { ok: false; status: number; message: string };
+/** `elsewhere`: the person's own conversation open on another course (one at a time, phase 4 attack round M2). */
+export interface Elsewhere { conversationId: string; packageId: string; title: string }
+export type Outcome<T extends object = object> = ({ ok: true } & T) | { ok: false; status: number; message: string; elsewhere?: Elsewhere };
 
 const hex12 = () => randomBytes(6).toString("hex");
 export const newConversationId = () => `ac-${hex12()}`;
@@ -148,6 +162,11 @@ export async function startConversation(sql: SqlClient, i: { packageId: string; 
   if (i.budget !== undefined && (!Number.isInteger(i.budget) || i.budget < 1 || i.budget > ceiling)) return no(400, `A conversation's budget is between 1 and ${ceiling} credits.`);
   const scope = scopeOf(i.scope);
   await sql.query(`insert into public.agent_sessions (id, package_id) values ($1, $2) on conflict (package_id) do nothing`, [newSessionId(), i.packageId]);
+  // One live conversation per person (phase 4 attack round M2; 0114's index): one on another course is ended here when
+  // nobody wrote in it and it holds no unsaved changes (a pre-warm the person walked away from); else they are told
+  // where it is, with what they need to go there or end it.
+  const other = await openElsewhere(sql, i.userId, i.packageId);
+  if (other) return other;
   const live = async (): Promise<Outcome<{ conversationId: string; state: ConversationState; existing: boolean }> | null> => {
     const { rows } = await sql.query<{ id: string; invoker_id: string | null; state: ConversationState }>(
       `select id, invoker_id::text as invoker_id, state from public.agent_conversations where package_id = $1 and state <> 'ended'`, [i.packageId]);
@@ -189,9 +208,31 @@ export async function startConversation(sql: SqlClient, i: { packageId: string; 
     if (!ins.rows.length) return no(409, "The assistant is paused for this course, so nothing was started or charged.");
   } catch (e) {
     if ((e as { code?: string }).code !== "23505") throw e;
-    return (await live()) ?? no(409, "The assistant is busy with this course. Please try again in a moment.");
+    return (await live()) ?? (await openElsewhere(sql, i.userId, i.packageId)) ?? no(409, "The assistant is busy with this course. Please try again in a moment.");
   }
   return { ok: true, conversationId, state: "waiting", existing: false };
+}
+
+/** The words for a conversation open elsewhere (the panel adds its link and End). */
+export const elsewhereWords = (title: string) => `You have a conversation with the assistant open in ${title || "another course"}; end it first to start one here.`;
+
+/**
+ * The person's own live conversation on another course: none (or an unused one, ended now) → null; else the refusal
+ * that names it. An unused one: no message sent, no unsaved changes; ending it costs nothing (a pre-warm holds no
+ * credit until it is claimed, and one claimed was never charged a call).
+ */
+async function openElsewhere(sql: SqlClient, userId: string, packageId: string): Promise<{ ok: false; status: number; message: string; elsewhere: Elsewhere } | null> {
+  const { rows } = await sql.query<{ id: string; package_id: string; job_id: string | null; title: string | null; used: boolean }>(
+    `select c.id, c.package_id, c.job_id, p.title,
+            exists (select 1 from public.agent_turns t where t.conversation_id = c.id)
+              or exists (select 1 from public.agent_changesets ch where ch.conversation_id = c.id and ch.status in ('draft', 'keeping')) as used
+       from public.agent_conversations c join public.packages p on p.id = c.package_id
+      where c.invoker_id = $1::uuid and c.state <> 'ended' and c.package_id <> $2`, [userId, packageId]);
+  for (const r of rows) {
+    if (!r.used) { await endConversationNow(sql, { id: r.id, job_id: r.job_id }, "person"); continue; }
+    return { ok: false, status: 409, message: elsewhereWords(r.title ?? ""), elsewhere: { conversationId: r.id, packageId: r.package_id, title: r.title ?? "" } };
+  }
+  return null;
 }
 
 /** The scope chip (workspace UI §5): the whole course, or one page by its path. Never a permission, only words. */
@@ -317,14 +358,19 @@ export async function endByPerson(sql: SqlClient, i: { conversationId: string; u
   const m = await mine(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   if (m.conv.state === "ended") return { ok: true };
-  if (m.conv.job_id) {
-    // Never started: nothing was held; settled at once (as a waiting request's Stop).
-    await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), settled_at = now(), spent_credits = 0, summary = 'Conversation ended.' where id = $1 and status = 'starting' and ai_job_id is null`, [m.conv.job_id]);
-    await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), summary = 'Conversation ended.' where id = $1 and status = 'starting'`, [m.conv.job_id]);
-    await sql.query(`update public.agent_jobs set status = 'cancelled', summary = 'Conversation ended.' where id = $1 and status = 'running'`, [m.conv.job_id]);
-  }
-  await closeConversation(sql, m.conv.id, "person");
+  await endConversationNow(sql, m.conv, "person");
   return { ok: true };
+}
+
+/** End a conversation and cancel its job (the orchestrator ends its processes and frees the box at its next pass). */
+async function endConversationNow(sql: SqlClient, conv: { id: string; job_id: string | null }, reason: EndReason): Promise<void> {
+  if (conv.job_id) {
+    // Never started: nothing was held; settled at once (as a waiting request's Stop).
+    await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), settled_at = now(), spent_credits = 0, summary = 'Conversation ended.' where id = $1 and status = 'starting' and ai_job_id is null`, [conv.job_id]);
+    await sql.query(`update public.agent_jobs set status = 'cancelled', ended_at = now(), summary = 'Conversation ended.' where id = $1 and status = 'starting'`, [conv.job_id]);
+    await sql.query(`update public.agent_jobs set status = 'cancelled', summary = 'Conversation ended.' where id = $1 and status = 'running'`, [conv.job_id]);
+  }
+  await closeConversation(sql, conv.id, reason);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -489,9 +535,41 @@ type InboxLook = ConvRow & { promotable: boolean; items: Array<{ id: number | st
  * reads it before the next message (§20); `applied`: the `kept` items the relay's working copy took.
  * Each look is one query; a quiet poll costs one query every `pollMs` (§19.3 #6).
  */
-export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opts: { waitMs?: number; pollMs?: number; aborted?: () => boolean; applied?: readonly number[] } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opts: { waitMs?: number; pollMs?: number; aborted?: () => boolean; applied?: readonly number[] } = {}): Promise<{ status: number; body: Record<string, unknown>; retryAfter?: number }> {
   if (!Number.isSafeInteger(after) || after < 0) return { status: 400, body: { error: "after: the last item's id (0 to start)" } };
-  const until = Date.now() + Math.min(opts.waitMs ?? 0, CONVERSATION_LIMITS.inboxWaitSeconds * 1000);
+  const waitMs = Math.min(Math.max(opts.waitMs ?? 0, 0), CONVERSATION_LIMITS.inboxWaitSeconds * 1000);
+  const until = Date.now() + waitMs;
+  // At most one open long poll per conversation (phase 4 attack round M1): each holds a server handler and looks at
+  // the database every `pollMs`, so a relay (or anything holding its job's headers) opening many at once could tie up
+  // the web server. A long poll claims the conversation's poll slot (its token, until its deadline plus a margin, for a
+  // server that died mid-poll) and frees it when it answers; a second one is answered at once with 429 and Retry-After
+  // (never 409, which the relay reads as "not a running conversation"). A look without waiting (`wait=0`) holds nothing.
+  if (waitMs > 0) {
+    const token = randomBytes(9).toString("base64url");
+    const claimed = (await sql.query<{ id: string }>(
+      `insert into public.agent_conversation_meters as m (conversation_id, poll_token, poll_until)
+       select c.id, $4, now() + make_interval(secs => $5) from public.agent_jobs j
+         join public.agent_conversations c on c.id = j.conversation_id and c.job_id = j.id and c.package_id = j.package_id
+        where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3
+       on conflict (conversation_id) do update set poll_token = excluded.poll_token, poll_until = excluded.poll_until
+        where m.poll_token is null or m.poll_until is null or m.poll_until < now()
+       returning m.conversation_id as id`, [a.jobId, a.sessionId, a.packageId, token, Math.ceil(waitMs / 1000) + 15])).rows[0];
+    if (!claimed) {
+      const isConv = (await sql.query<{ id: string }>(`select conversation_id as id from public.agent_jobs where id = $1 and kind = 'conversation' and session_id = $2 and package_id = $3`, [a.jobId, a.sessionId, a.packageId])).rows[0];
+      if (!isConv) return { status: 409, body: { error: "this job isn't a conversation" } };
+      return { status: 429, body: { error: "another long poll of this inbox is open", retryAfter: 1 }, retryAfter: 1 };
+    }
+    try {
+      return await inboxLooks(sql, a, after, until, opts);
+    } finally {
+      await sql.query(`update public.agent_conversation_meters set poll_token = null, poll_until = null where conversation_id = $1 and poll_token = $2`, [claimed.id, token]).catch(() => {});
+    }
+  }
+  return inboxLooks(sql, a, after, until, opts);
+}
+
+/** The looks of one inbox poll (inboxPoll's body, after its claim). */
+async function inboxLooks(sql: SqlClient, a: ConvAgent, after: number, until: number, opts: { pollMs?: number; aborted?: () => boolean; applied?: readonly number[] }): Promise<{ status: number; body: Record<string, unknown> }> {
   // The relay is marked alive once per poll, not on every 250 ms look inside it: each write is an UPDATE of the
   // conversation's row, which Realtime sends to the panel as a signal to read again (found live on testing: one
   // read of the panel's events every ~0.8 s while the conversation sat idle).
@@ -673,7 +751,7 @@ export type StreamDelta = { turnId: string; kind: "text" | "thinking"; text: str
  * Broadcast, before any write: the text reaches the panel without waiting for the rows), one insert for every event of
  * the batch, and the turn's end when there is one.
  */
-export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, onDeltas?: (conversationId: string, deltas: StreamDelta[]) => void): Promise<{ status: number; body: Record<string, unknown>; deltas: StreamDelta[]; conversationId?: string }> {
+export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, onDeltas?: (conversationId: string, deltas: StreamDelta[]) => void): Promise<{ status: number; body: Record<string, unknown>; deltas: StreamDelta[]; conversationId?: string; retryAfter?: number }> {
   const bad = (reason: string) => ({ status: 400, body: { error: reason }, deltas: [] });
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("a batch is { events, deltas }");
   const b = raw as { events?: unknown; deltas?: unknown };
@@ -682,16 +760,39 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
   if (!Array.isArray(events) || events.length > CONVERSATION_LIMITS.eventsPerBatch) return bad(`events: at most ${CONVERSATION_LIMITS.eventsPerBatch}`);
   if (!Array.isArray(deltas) || deltas.length > CONVERSATION_LIMITS.deltasPerBatch) return bad(`deltas: at most ${CONVERSATION_LIMITS.deltasPerBatch}`);
   if (Buffer.byteLength(JSON.stringify(raw), "utf8") > CONVERSATION_LIMITS.batchBytes) return bad("a batch is at most 512 KiB");
-  const conv = (await sql.query<ConvRow & { turns: Record<string, string> | null; minute: number }>(
-    `select ${CONV_COLS},
+  // What this batch would send and store (before its checks: a refused or invalid batch counts too, so hammering with
+  // bad batches is bounded as well).
+  const deltaBytes = deltas.reduce((n: number, d) => n + (d && typeof d === "object" && typeof (d as { text?: unknown }).text === "string" ? Buffer.byteLength((d as { text: string }).text, "utf8") : 0), 0);
+  const L = CONVERSATION_LIMITS;
+  // One read, as before, with the conversation's meter counted in the same statement (phase 4 attack round M1): this
+  // POST, the Broadcast's bytes, the minute's and the turn's stored bytes so far.
+  const conv = (await sql.query<ConvRow & { turns: Record<string, string> | null; minute: number; posts: number | null; stored_bytes: string | null; delta_bytes: string | null; meter_turn: string | null; turn_bytes: string | null; minute_left: number | null }>(
+    `with m as (
+       insert into public.agent_conversation_meters as m (conversation_id, posts_at, posts, minute_at, delta_bytes)
+       select c.id, now(), 1, now(), $4 from public.agent_jobs j join public.agent_conversations c on c.id = j.conversation_id and c.job_id = j.id and c.package_id = j.package_id
+        where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3
+       on conflict (conversation_id) do update set
+         posts = case when m.posts_at > now() - make_interval(secs => $5) then m.posts + 1 else 1 end,
+         posts_at = case when m.posts_at > now() - make_interval(secs => $5) then m.posts_at else now() end,
+         stored_bytes = case when m.minute_at > now() - interval '1 minute' then m.stored_bytes else 0 end,
+         delta_bytes = case when m.minute_at > now() - interval '1 minute' then m.delta_bytes else 0 end + $4,
+         minute_at = case when m.minute_at > now() - interval '1 minute' then m.minute_at else now() end
+       returning m.posts, m.stored_bytes, m.delta_bytes, m.turn_id, m.turn_bytes, m.minute_at)
+     select ${CONV_COLS},
             (select jsonb_object_agg(t.id, t.status) from public.agent_turns t where t.conversation_id = c.id) as turns,
-            (select count(*)::int from public.agent_session_events e where e.conversation_id = c.id and e.at > now() - interval '1 minute') as minute
+            (select count(*)::int from public.agent_session_events e where e.conversation_id = c.id and e.at > now() - interval '1 minute') as minute,
+            m.posts, m.stored_bytes::text as stored_bytes, m.delta_bytes::text as delta_bytes, m.turn_id as meter_turn, m.turn_bytes::text as turn_bytes,
+            greatest(1, ceil(extract(epoch from m.minute_at + interval '1 minute' - now())))::int as minute_left
        from public.agent_jobs j
        join public.agent_conversations c on c.id = j.conversation_id and c.job_id = j.id and c.package_id = j.package_id
        join public.agent_sessions s on s.id = c.session_id
-      where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3`, [a.jobId, a.sessionId, a.packageId])).rows[0];
+       left join m on true
+      where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3`, [a.jobId, a.sessionId, a.packageId, deltaBytes, L.postsWindowSeconds])).rows[0];
   if (!conv) return { status: 409, body: { error: "this job isn't a conversation" }, deltas: [] };
   if (conv.state === "ended") return { status: 409, body: { error: "the conversation has ended" }, deltas: [] };
+  const slow = (error: string, retryAfter: number) => ({ status: 429, body: { error, retryAfter }, deltas: [] as StreamDelta[], retryAfter });
+  if ((conv.posts ?? 0) > L.postsPerWindow) return slow(`at most ${L.postsPerWindow} stream posts in ${L.postsWindowSeconds} seconds`, 1);
+  if (Number(conv.delta_bytes ?? 0) > L.deltaBytesPerMinute) return slow("at most 2 MiB of streamed text a minute", conv.minute_left ?? 60);
   const turns = new Map(Object.entries(conv.turns ?? {}));
   const outDeltas: StreamDelta[] = [];
   for (const d of deltas as Array<Record<string, unknown>>) {
@@ -702,9 +803,7 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
   }
   // A batch over the minute's events is refused whole and posted again later (its deltas with it: not sent now, so
   // they are never shown twice).
-  if ((conv.minute ?? 0) + events.length > CONVERSATION_LIMITS.eventsPerMinute) return { status: 429, body: { error: `at most ${CONVERSATION_LIMITS.eventsPerMinute} events a minute` }, deltas: [] };
-  // Deltas are never stored, so they don't wait for the rows: the text reaches the panel as soon as it arrives.
-  if (outDeltas.length && onDeltas) onDeltas(conv.id, outDeltas);
+  if ((conv.minute ?? 0) + events.length > CONVERSATION_LIMITS.eventsPerMinute) return slow(`at most ${CONVERSATION_LIMITS.eventsPerMinute} events a minute`, 5);
   const rows: Array<{ turn_id: string; kind: string; payload: Record<string, unknown> }> = [];
   const ended: Array<{ turnId: string; kind: "done" | "stopped" | "error" }> = [];
   for (const e of events as Array<Record<string, unknown>>) {
@@ -723,15 +822,30 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
     if (!p) return bad(`${kind}: not a valid payload`);
     rows.push({ turn_id: turnId, kind, payload: p });
   }
-  // One insert for the whole batch, in the batch's order (the events' seq follows it).
+  // The stored bytes (phase 4 attack round M1): a minute's over 1 MiB waits (429, its Retry-After the minute's end);
+  // a turn's over 8 MiB stores no more of that reply's lines (waiting can't help it), its end line still is.
+  const bytes = rows.reduce((n, r) => n + Buffer.byteLength(JSON.stringify(r.payload), "utf8"), 0);
+  const turnNow = rows[0]?.turn_id ?? null;
+  const turnSoFar = turnNow && conv.meter_turn === turnNow ? Number(conv.turn_bytes ?? 0) : 0;
+  let dropped = 0;
+  if (bytes && turnSoFar + bytes > L.storedBytesPerTurn) { dropped = rows.length; rows.length = 0; }
+  else if (bytes && Number(conv.stored_bytes ?? 0) + bytes > L.storedBytesPerMinute) return slow("at most 1 MiB of stored lines a minute", conv.minute_left ?? 60);
+  // Deltas are never stored, so they don't wait for the rows: the text reaches the panel as soon as it arrives.
+  if (outDeltas.length && onDeltas) onDeltas(conv.id, outDeltas);
+  // One insert for the whole batch, in the batch's order (the events' seq follows it), its bytes on the meter.
   if (rows.length) {
     await sql.query(
-      `insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
-       select $1, $2, $3, x.e ->> 'turn_id', x.e ->> 'kind', x.e -> 'payload' from jsonb_array_elements($4::text::jsonb) with ordinality as x(e, n) order by x.n`,
-      [conv.session_id, conv.job_id, conv.id, JSON.stringify(rows)]);
+      `with ins as (
+         insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
+         select $1, $2, $3, x.e ->> 'turn_id', x.e ->> 'kind', x.e -> 'payload' from jsonb_array_elements($4::text::jsonb) with ordinality as x(e, n) order by x.n
+         returning 1)
+       update public.agent_conversation_meters set stored_bytes = stored_bytes + $5,
+              turn_bytes = case when turn_id = $6 then turn_bytes + $5 else $5 end, turn_id = $6
+        where conversation_id = $3 and exists (select 1 from ins)`,
+      [conv.session_id, conv.job_id, conv.id, JSON.stringify(rows), bytes, turnNow]);
   }
   for (const x of ended) await endTurn(sql, conv, x.turnId, x.kind === "done" ? "done" : x.kind === "stopped" ? "stopped" : "failed");
-  return { status: 201, body: { stored: rows.length, ended: ended.length }, deltas: outDeltas, conversationId: conv.id };
+  return { status: 201, body: { stored: rows.length, ended: ended.length, ...(dropped ? { dropped, reason: "this reply's lines are past what is stored for one reply" } : {}) }, deltas: outDeltas, conversationId: conv.id };
 }
 
 /**

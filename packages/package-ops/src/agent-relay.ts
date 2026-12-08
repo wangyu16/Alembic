@@ -7,14 +7,15 @@
  * What it does:
  * - starts the harness at once (pre-warm, §2.1: it waits silently on stdin) in its own session and process group;
  * - asks Alembic what to do next by a long poll of `GET /api/agent/inbox?after=<cursor>` (the cursor survives a relay
- *   restart in `.relay-state.json`), and does it in order: a message (one in flight: the next is written only after the
+ *   restart in `.relay-state.json`; one open poll per job: a 429 waits its Retry-After, 1–30 s), and does it in order: a message (one in flight: the next is written only after the
  *   current turn's `result`), Stop (the `interrupt` control line, never a signal), a model change (`set_model`, between
  *   turns), a revert (files the person left out or discarded, between turns), a Keep that landed (`kept`: the working
  *   copy takes the kept versions as its base, between turns and before a revert, §20), the end; what waits for the
  *   turn's end survives a relay restart (`.relay-state.json`);
  * - before each message, brings the working copy up to the course's head (`sync.mjs sync`, keeping the assistant's
- *   own unsaved changes); after each step that may have written, and at the turn's end, sets the changed files aside
- *   in the conversation's draft (`sync.mjs draft`): the relay itself never reads a course file;
+ *   own unsaved changes); after a step that may have written (at most once per `draftGapMs` during a turn: a step
+ *   inside the gap arms one timer for the rest of it) and always at the turn's end, before its end line, sets the
+ *   changed files aside in the conversation's draft (`sync.mjs draft`): the relay itself never reads a course file;
  * - maps the harness's stream-json to the closed event list (`text`, `step`, `step-done`, `file`, `progress`, `done`,
  *   `stopped`, `error`) and text/thinking deltas, batched to `POST /api/agent/stream` (at most `RELAY_LIMITS` per batch,
  *   about 4 a second, below the endpoint's 600 stored events a minute; 429 waits as told). Tool inputs never leave
@@ -84,6 +85,11 @@ export const RELAY_TIMING = Object.freeze({
   controlMs: 5000,
   syncMs: 120_000,
   draftMs: 120_000,
+  /**
+   * Mid-turn, at most one set-aside (`sync.mjs draft`) per this gap: the server takes about 120 draft hand-ins an hour
+   * per conversation. A writing step inside the gap arms one timer for the rest of it; the turn's end always sets aside.
+   */
+  draftGapMs: 30_000,
   restartMinMs: 500,
   restartWindowMs: 10 * 60_000,
   shutdownFlushMs: 3000,
@@ -215,8 +221,9 @@ const storedAt = [];
 function wake() { if (wakeFlusher) { const w = wakeFlusher; wakeFlusher = null; w(); } }
 function bound() {
   while (out.length > LIMITS.queueItems) {
-    let i = out.findIndex((x) => x.delta);
-    if (i < 0) i = out.findIndex((x) => x.ev && !END.has(x.ev.kind));
+    // Never an item taken into a batch being posted (sealed): the batch's items leave by their count when it lands.
+    let i = out.findIndex((x) => x.delta && !x.sealed);
+    if (i < 0) i = out.findIndex((x) => x.ev && !x.sealed && !END.has(x.ev.kind));
     if (i < 0) break;
     out.splice(i, 1);
     stats.dropped++;
@@ -533,7 +540,7 @@ function handleLine(me, o) {
       enqueueEvent("step-done", t.id, payload);
       if (!tool || WRITES.has(tool.name)) wrote = true;
     }
-    if (wrote) scheduleDraft(t.id);
+    if (wrote) draftSoon(t);
     return;
   }
   if (o.type === "result") {
@@ -569,6 +576,20 @@ function runSync(args, ms, input) {
 
 let drafting = null;
 let draftAgain = null;
+let draftAt = 0;
+let draftTimer = null;
+/**
+ * A writing step's set-aside, paced (the server caps draft hand-ins an hour): at once when the last set-aside started
+ * at least draftGapMs ago, else one timer for the rest of the gap (one, however many steps write meanwhile). The timer
+ * does nothing for a turn that has ended or is ending: the turn's end sets aside itself (finishTurnNow).
+ */
+function draftSoon(t) {
+  if (draftTimer || closing || turn !== t || t.finishing) return;
+  const wait = draftAt + T.draftGapMs - Date.now();
+  if (wait <= 0) { scheduleDraft(t.id); return; }
+  draftTimer = setTimeout(() => { draftTimer = null; if (!closing && turn === t && !t.finishing) scheduleDraft(t.id); }, wait);
+}
+function clearDraftTimer() { if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; } }
 /** One draft run at a time; asked again while one runs: once more after it. turnId "" (between turns): no lines. */
 function scheduleDraft(turnId) {
   if (drafting) { draftAgain = turnId; return drafting; }
@@ -585,6 +606,7 @@ function scheduleDraft(turnId) {
   return drafting;
 }
 async function draftOnce(turnId) {
+  draftAt = Date.now();
   const r = await runSync(["draft", COURSE], T.draftMs);
   for (const l of r.lines) {
     let o;
@@ -693,6 +715,7 @@ function finishTurn(t, kind) {
 }
 async function finishTurnNow(t, kind) {
   if (t.timer) clearTimeout(t.timer);
+  clearDraftTimer();
   // Every file it changed is set aside before its end line (the tray is whole when the reply ends).
   if (drafting) await drafting;
   if (t.written) await scheduleDraft(t.id);
@@ -780,6 +803,14 @@ async function inboxLoop() {
       await sleep(T.backoffMinMs);
       continue;
     }
+    if (res.status === 429) {
+      // One open long poll per job: another is still open (a relay restart's old one, say). Wait as told (1–30 s, 1 s
+      // when not told), not the doubling backoff, and never toward the end.
+      const ra = Number(res.headers.get("retry-after"));
+      backoff = 0;
+      await sleep(ra > 0 ? Math.min(Math.max(ra * 1000, 1000), 30000) : 1000);
+      continue;
+    }
     if (!res.ok) { backoff = nextBackoff(backoff); await sleep(backoff); continue; }
     backoff = 0;
     authFails = 0;
@@ -804,6 +835,7 @@ let closing = false;
 async function shutdown(code, why) {
   if (closing) return;
   closing = true;
+  clearDraftTimer();
   log("ending: " + why + " " + JSON.stringify(stats));
   const me = h;
   if (me) { me.intentional = true; try { me.proc.stdin.end(); } catch {} killGroup(me.pid); }

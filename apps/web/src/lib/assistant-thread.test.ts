@@ -132,8 +132,11 @@ describe("[AS.P2] the tray and the panel's words (§2.1, §6)", () => {
     expect(tray).toEqual({ id: "draft-1", keeping: false, reason: null, files: [
       { path: "slides/gases.slides.md", label: "Gases — slides", private: false, added: 12, removed: 15 },
       { path: "private/coursewerk/checks.jsonl", label: "checks", private: true, added: null, removed: null },
-    ] });
+    ], proposals: [] });
     expect(trayOf(null, events)).toBeNull();
+    // A draft of proposals only (phase 4 attack round L2): the tray shows them.
+    expect(trayOf({ id: "d", status: "draft", reason: null, files: [], proposals: ["Add chapters: Gases"] }, [])).toMatchObject({ files: [], proposals: ["Add chapters: Gases"] });
+    expect(trayOf({ id: "d", status: "draft", reason: null, files: [] }, [])).toBeNull();
     expect(trayOf({ id: "d", status: "keeping", reason: null, files: [{ path: "a.md", label: "a", private: false }] }, [])?.keeping).toBe(true);
   });
   it("[AS.P2b] [AS.P2] state and lifecycle lines: ready, working, waiting its turn, resting, someone waiting, ended", () => {

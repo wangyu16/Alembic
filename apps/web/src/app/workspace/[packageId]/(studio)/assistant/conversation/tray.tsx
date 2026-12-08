@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, FileText, Lock, Pencil, Undo2 } from "lucide-react";
+import { Check, ChevronRight, FileText, Lock, Pencil, ScrollText, Undo2 } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
 import type { Tray } from "@/lib/assistant-thread";
 
@@ -22,18 +22,26 @@ export function ChangesTray({ conversationId, tray, working, ended, onKeep, onDi
   useEffect(() => { if (window.matchMedia("(max-width: 639px)").matches) setFolded(true); }, []);
   const [confirm, setConfirm] = useState(false);
   const n = tray.files.length;
+  const k = tray.proposals.length;
   const waits = working || tray.keeping;
+  const what = [n ? `${n} ${n === 1 ? "file" : "files"} changed` : "", k ? `${k} ${k === 1 ? "course change" : "course changes"} proposed` : ""].filter(Boolean).join(" · ");
   return (
     <section className="flex max-h-[46%] shrink-0 flex-col border-t border-edge bg-surface max-sm:max-h-[52%]" aria-label="Changed files" data-testid="conversation-tray">
       <button type="button" className="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
         <Pencil aria-hidden className="size-3.5" />
-        <span className="font-semibold">{n} {n === 1 ? "file" : "files"} changed</span>
+        <span className="font-semibold">{what}</span>
         <span className="text-faint">· {tray.keeping ? "saving…" : working ? "still working" : "not saved yet"}</span>
         <span className="ml-auto text-xs text-accent">{folded ? "Show" : "Hide"}</span>
       </button>
       {folded ? null : (
         <div className="min-h-0 overflow-auto px-2.5 pb-1.5">
           {tray.files.map((f) => <FileEntry key={f.path} conversationId={conversationId} f={f} disabled={waits || ended} onLeaveOut={onLeaveOut} />)}
+          {k ? (
+            <div className="border-t border-edge-soft px-1.5 py-2 text-sm" data-testid="conversation-tray-proposals">
+              <p className="text-xs text-muted">Proposed course changes: Keep sends them to the course owner or deputy to approve.</p>
+              <ul className="mt-1 list-disc pl-5">{tray.proposals.map((p, i) => <li key={i}>{p}</li>)}</ul>
+            </div>
+          ) : null}
         </div>
       )}
       {tray.reason ? <p className="px-4 pb-1 text-xs text-warn" role="status">{tray.reason}</p> : null}
@@ -44,7 +52,7 @@ export function ChangesTray({ conversationId, tray, working, ended, onKeep, onDi
         </BusyButton>
         {confirm ? (
           <span className="flex basis-full flex-wrap items-center gap-2 text-sm">
-            <span>Discard {n === 1 ? "the changed file" : `${n} changed files`}? The pages stay as they are.</span>
+            <span>Discard {n === 0 ? "the proposed course changes" : n === 1 ? "the changed file" : `${n} changed files`}? The pages stay as they are.</span>
             <BusyButton className="btn btn-danger btn-sm" pending="Discarding…" disabled={waits} onClick={async () => { await onDiscard(); setConfirm(false); }} testId="conversation-discard-yes">Discard</BusyButton>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirm(false)}>Cancel</button>
           </span>
@@ -85,7 +93,7 @@ function FileEntry({ conversationId, f, disabled, onLeaveOut }: { conversationId
     <div className="border-b border-edge-soft last:border-b-0" data-testid="conversation-tray-file">
       <button type="button" className="flex w-full items-center gap-2 px-1.5 py-2 text-left text-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
-        {f.private ? <Lock aria-hidden className="size-3.5 shrink-0 text-muted" /> : <FileText aria-hidden className="size-3.5 shrink-0 text-muted" />}
+        {f.records ? <ScrollText aria-hidden className="size-3.5 shrink-0 text-muted" /> : f.private ? <Lock aria-hidden className="size-3.5 shrink-0 text-muted" /> : <FileText aria-hidden className="size-3.5 shrink-0 text-muted" />}
         <span className="min-w-0 flex-1 truncate"><span>{f.label}</span> <span className="font-mono text-[11.5px] text-faint">{f.path}</span></span>
         {f.private ? <span className="shrink-0 rounded-full border border-edge px-1.5 text-[11px] text-muted">Instructors only</span> : null}
         {added !== null && removed !== null ? <span className="shrink-0 font-mono text-xs"><span className="text-ok">+{added}</span> <span className="text-danger">−{removed}</span></span> : null}

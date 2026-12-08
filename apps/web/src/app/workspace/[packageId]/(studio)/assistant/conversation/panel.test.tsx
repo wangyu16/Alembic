@@ -74,7 +74,7 @@ describe("[AS.P8] the panel as rendered", () => {
     const tray = { id: "draft-1", keeping: false, reason: null, files: [
       { path: "slides/gases.slides.md", label: "Gases · Slides", private: false, added: 12, removed: 15 },
       { path: "private/notes.md", label: "Notes", private: true, added: null, removed: null },
-    ] };
+    ], proposals: [] as string[] };
     const idle = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={tray} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
     expect(idle).toContain("2 files changed");
     expect(idle).toContain("Instructors only");
@@ -85,5 +85,21 @@ describe("[AS.P8] the panel as rendered", () => {
     expect(working).toContain("still working");
     expect(working).toMatch(/<button type="button"[^>]*disabled=""[^>]*data-testid="conversation-keep"/);
     expect(working).toMatch(/<button type="button"[^>]*disabled=""[^>]*data-testid="conversation-discard"/);
+  });
+
+  it("[AS.P8e] [AS.40] the tray (phase 4 attack round H1, L2): a Coursewerk records file is listed as the course type's records, openable like any file; proposed course changes are listed", () => {
+    const tray = { id: "draft-1", keeping: false, reason: null, files: [
+      { path: "provenance/coursewerk/log.jsonl", label: "the course type's records", private: false, records: true, added: 1, removed: 0 },
+    ], proposals: ["Add chapters: Gases"] };
+    const html = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={tray} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    expect(html).toContain("1 file changed · 1 course change proposed");
+    expect(html).toContain("the course type&#x27;s records");
+    expect(html).toContain("provenance/coursewerk/log.jsonl");
+    expect(html).toContain("Add chapters: Gases");
+    expect(html).toMatch(/data-testid="conversation-tray-proposals"/);
+    // Only proposals: the tray still shows (Keep sends them to the owner or deputy).
+    const only = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={{ ...tray, files: [] }} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    expect(only).toContain("1 course change proposed");
+    expect(only).not.toContain("files changed");
   });
 });

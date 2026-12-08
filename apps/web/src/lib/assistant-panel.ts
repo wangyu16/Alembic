@@ -9,11 +9,12 @@ import "server-only";
  * Every read here goes through `ownConversation` (the starter, still an editor) or filters by the caller's own id: a
  * co-author learns only that the course is busy and by whom (the same line the start refusal gives, §2.1).
  */
-import { canWritePath, repoForPath, type Role } from "@alembic/package-contract";
+import { isRecordsPath, repoForPath, type Role } from "@alembic/package-contract";
 import {
-  draftPaths, jobCeiling, nameOf, ownConversation, pageName, readDraft, someoneWaiting, startConversation,
+  draftPaths, draftPathShown, jobCeiling, nameOf, ownConversation, pageName, parseCourseOp, readDraft, someoneWaiting, startConversation,
   type SqlClient,
 } from "@alembic/package-ops";
+import { describeOp } from "./course-op-words";
 import type { ConversationView, ConvState, EndedItem, PanelSnapshot, TurnStatus, ViewEvent, ViewTurn } from "./assistant-thread";
 export type { EndedItem, PanelSnapshot } from "./assistant-thread";
 
@@ -24,7 +25,9 @@ const no = (status: number, message: string) => ({ ok: false as const, status, m
 export const EVENTS_PER_READ = 300;
 
 const isPrivate = (p: string) => { try { return repoForPath(p) === "private"; } catch { return false; } };
-const labelOf = (p: string) => { try { return pageName(p); } catch { return p.split("/").pop() ?? p; } };
+/** A path's name in the tray: its page's name; the type package's records as such (phase 4 attack round H1). */
+export const RECORDS_LABEL = "the course type's records";
+const labelOf = (p: string) => { try { return isRecordsPath(p) ? RECORDS_LABEL : pageName(p); } catch { return p.split("/").pop() ?? p; } };
 
 async function balanceOf(sql: SqlClient, userId: string): Promise<number> {
   const { rows } = await sql.query<{ b: string | null }>(
@@ -107,7 +110,12 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
   const d = (await sql.query<{ id: string; status: "draft" | "keeping"; reason: string | null; payload: unknown }>(
     `select id, status, reason, pending_payload as payload from public.agent_changesets
       where conversation_id = $1 and invoker_id = $2::uuid and status in ('draft', 'keeping') order by status limit 1`, [conv.id, i.userId])).rows[0];
-  const files = d ? draftPaths(readDraft(d.payload)).filter((p) => { try { return canWritePath(role as Role, p); } catch { return false; } }) : [];
+  // The draft's files the person may be shown (the hand-in's rule: their rights, or Coursewerk's records; a private
+  // path while they hold its rights), and its proposed course operations (L2: proposals, raised for the owner or
+  // deputy at Keep, never applied by it).
+  const draft = d ? readDraft(d.payload) : null;
+  const files = draft ? draftPaths(draft).filter((p) => draftPathShown(p, role as Role)) : [];
+  const proposals = draft ? draft.courseOps.flatMap((o) => { const op = parseCourseOp(o); return op ? [describeOp(op)] : []; }) : [];
   // The box (§2.1): another course holds it while this one waits; it rests; someone waits for it while this one holds it.
   const otherCourse = c.state === "waiting"
     ? Number((await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where status = 'running' and package_id <> $1`, [conv.package_id])).rows[0]?.n ?? 0) > 0
@@ -123,7 +131,7 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
       endReason: c.end_reason, startedAt: c.started_at, endedAt: c.ended_at,
     },
     turns, events, cursor, more,
-    draft: d && files.length ? { id: d.id, status: d.status, reason: d.reason, files: files.map((p) => ({ path: p, label: labelOf(p), private: isPrivate(p) })) } : null,
+    draft: d && (files.length || proposals.length) ? { id: d.id, status: d.status, reason: d.reason, files: files.map((p) => ({ path: p, label: labelOf(p), private: isPrivate(p), ...(isRecordsPath(p) ? { records: true } : {}) })), proposals } : null,
     box: { otherCourse, restingUntil, someoneWaiting: waiting },
     balance: await balanceOf(sql, i.userId),
     ceiling: await jobCeiling(sql),

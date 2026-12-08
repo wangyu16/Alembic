@@ -277,9 +277,20 @@ async function draftHandIn(ctx: AgentCtx, h: HandIn): Promise<Reply> {
     files.push({ path: stored.path, baseVersion: null, text: null, blob: { sha: stored.sha, size: stored.size }, baseBlob: fig.baseBlob });
   }
   if (!files.length && !h.appends.length && !h.courseOps.length) return { status: 202, body: { changesetId: h.changesetId, status: "draft", files: 0 } };
-  const saved = await saveToDraft(sql, { conversationId, packageId: claims.package_id, jobId: claims.job_id, invokerId: claims.invoker_id }, { files, appends: h.appends, courseOps: h.courseOps });
+  // Proposals stay within the hand-in's bound (phase 4 attack round L2): those of this conversation still waiting for the
+  // owner or deputy, with the draft's own (checked again at Keep).
+  const openProposals = h.courseOps.length ? await openProposalsOf(sql, claims.package_id, claims.job_id) : 0;
+  const saved = await saveToDraft(sql, { conversationId, packageId: claims.package_id, jobId: claims.job_id, invokerId: claims.invoker_id }, { files, appends: h.appends, courseOps: h.courseOps }, { openProposals });
   if (!saved.ok) return refuse(saved.reason);
   return { status: 202, body: { changesetId: h.changesetId, status: "draft", draftId: saved.draftId, files: saved.files, reason: "set aside: the person keeps or discards it" } };
+}
+
+/** The assistant's proposals of this job still waiting for the owner or deputy (the hand-in's `openProposals` bound). */
+export async function openProposalsOf(sql: SqlClient, packageId: string, jobId: string): Promise<number> {
+  const { rows } = await sql.query<{ n: number }>(
+    `select count(*)::int as n from public.needs_you y where y.package_id = $1 and y.kind = 'approve' and y.state in ('waiting','shown')
+        and y.payload->>'from' = 'assistant' and y.payload->>'jobId' = $2`, [packageId, jobId]);
+  return rows[0]?.n ?? 0;
 }
 
 /** Course operations are proposals (§11.2): one approve item each, for the owner and deputy (the licence: the owner). */

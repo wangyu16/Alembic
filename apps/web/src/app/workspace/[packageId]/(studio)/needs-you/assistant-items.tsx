@@ -1,4 +1,5 @@
-import { licenceLabelOf, type CourseOp } from "@alembic/package-ops";
+import type { CourseOp } from "@alembic/package-ops";
+import { describeOp } from "@/lib/course-op-words";
 import { pageName } from "@/lib/page-name";
 import { shownDetail } from "@/lib/digest-answers";
 import { answerDigestAction, decideProposalAction } from "./actions";
@@ -130,19 +131,8 @@ export function answeredLine(n: number): string {
   return `Answered${n > 1 ? ` (${n})` : ""} — the assistant takes your answers next time`;
 }
 
-/** A course change in plain words. */
-export function describeOp(op: CourseOp): string {
-  switch (op.op) {
-    case "addChapters": return `Add chapters: ${op.titles.join(", ")}`;
-    case "renameChapter": return `Rename chapter “${op.slug}” to “${op.title}”`;
-    case "moveChapter": return `Move chapter “${op.slug}”`;
-    case "removeChapter": return `Remove chapter “${op.slug}”`;
-    case "setLicense": return `Change the licence to ${licenceLabelOf(op.license)}`;
-    case "setCourseDetails": return "Change the course's title or details";
-    case "setStatus": return `Mark ${op.paths.length} page${op.paths.length === 1 ? "" : "s"} ${op.status}`;
-    default: return `Change the course (${op.op})`;
-  }
-}
+/** A course change in plain words (shared with the conversation's tray). */
+export { describeOp };
 
 export function ProposalItem({ packageId, id, op, mayDecide }: { packageId: string; id: string; op: CourseOp; mayDecide: boolean }) {
   return (

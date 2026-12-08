@@ -15,9 +15,29 @@
  * refuses the hand-in. Unknown question, group and place fields are dropped.
  * A figure: { path, encoding: "base64", content, baseBlob? } — the upload checks apply (agent-runtime §11.1).
  */
-import { canWritePath, isRecordsPath, normalizePath, type Role } from "@alembic/package-contract";
+import { can, canWritePath, isRecordsPath, normalizePath, repoForPath, type Role } from "@alembic/package-contract";
 import { parseCourseOp, TERM_OPS, type CourseOp } from "./course-ops";
 import type { RowFile } from "./course-committer";
+
+/**
+ * The hand-in's write rule (one rule for every place that asks it: the hand-in, the draft's fold, Keep, the tray and
+ * the diff; phase 4 attack round H1): the agent may write a path its asker's rights allow (`canWritePath("agent", …)`,
+ * capped by the invoker), or a Coursewerk records path, which no person's right covers (records arrive only through
+ * the type package's tools, through the hand-in; the committer checks them again). A path no place of the course holds
+ * is simply not writable (never an exception).
+ */
+export function agentMayWrite(path: string, invoker: Role): boolean {
+  try { return isRecordsPath(path) || canWritePath("agent", path, { invoker }); } catch { return false; }
+}
+
+/**
+ * Whether the person may be shown a drafted path (the tray, its diff): what the hand-in rule lets the assistant write
+ * for them, and a private path (records under private/ too) only while they hold `edit.private` (§6, §7.1).
+ */
+export function draftPathShown(path: string, role: Role): boolean {
+  if (!agentMayWrite(path, role)) return false;
+  try { return repoForPath(path) !== "private" || can(role, "edit.private"); } catch { return false; }
+}
 
 export const HANDIN_LIMITS = {
   /** Files that aren't records, per changeset (§12 M6, §15 M1). */
@@ -114,7 +134,7 @@ export function parseHandIn(body: unknown, invoker: Role): ParseResult<HandIn> {
     return p;
   };
   // A path no place of the course holds is simply not writable (never an exception: L1 of the C4 attack round).
-  const writable = (p: string) => { try { return isRecordsPath(p) || canWritePath("agent", p, { invoker }); } catch { return false; } };
+  const writable = (p: string) => agentMayWrite(p, invoker);
 
   const files: RowFile[] = [];
   const figures: HandIn["figures"] = [];

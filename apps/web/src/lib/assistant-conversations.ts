@@ -8,7 +8,7 @@ import "server-only";
  */
 import { randomUUID } from "node:crypto";
 import {
-  diffLines, discardFromDraft, saveToDraft, draftPaths, nameOf, noteKept, ownConversation, pausedWords, readDraft, settleUnsavedItem, SqlQueueStore, undoEntries,
+  agentMayWrite, diffLines, discardFromDraft, draftPathShown, saveToDraft, draftPaths, HANDIN_LIMITS, nameOf, noteKept, ownConversation, pausedWords, readDraft, settleUnsavedItem, SqlQueueStore, undoEntries,
   type DraftPayload, type KeptResult, type SqlClient,
 } from "@alembic/package-ops";
 import { can, canWritePath, fileKind, normalizePath, type Role } from "@alembic/package-contract";
@@ -21,11 +21,20 @@ const no = (status: number, message: string) => ({ ok: false as const, status, m
 /** The course's files as the landing step reads them (its appends, its records budgets); a seam for tests. */
 export interface KeepDeps { land?: typeof landFiles }
 
+/** A Keep's claim on the draft older than this is a request that died part-way: the next Keep takes it over (L5). */
+export const KEEP_CLAIM_STALE_SECONDS = 120;
+
 /**
  * Keep changes (§6): the conversation's draft, without the files the person leaves out, goes through the same landing
  * as a hand-in (records' budgets, the typing wait, the queue) as ONE changeset, and the committer checks it again at
- * execution. Idempotent: the draft is claimed (`keeping`) in one statement, so a double click keeps it once (the
- * second answers with what happened); a refusal puts the draft back for the person to leave files out or discard.
+ * execution. Idempotent: the draft is claimed (`keeping`) in one statement with a token of this request (phase 4 attack
+ * round L5), and only the claimer lands it: a second click while it lands answers "being kept"; one after answers with
+ * what happened; a claim left by a request that died part-way is taken over once it is stale. A refusal puts the draft
+ * back for the person to leave files out or discard.
+ *
+ * Every file must be one the assistant may write for the person NOW, by the hand-in's own rule (`agentMayWrite`:
+ * their rights, or Coursewerk's records, which no person's right covers; phase 4 attack round H1), and the proposals
+ * waiting for the owner or deputy stay within the hand-in's bound (L2).
  */
 export async function keepDraft(sql: SqlClient, i: { conversationId: string; userId: string; draftId?: string; leaveOut?: readonly string[] }, deps: KeepDeps = {}): Promise<Result<{ changesetId: string; status: string; reason?: string; again?: boolean }>> {
   const m = await ownConversation(sql, i.conversationId, i.userId);
@@ -41,52 +50,63 @@ export async function keepDraft(sql: SqlClient, i: { conversationId: string; use
     const left = await discardFromDraft(sql, { conversationId: conv.id, userId: i.userId, paths: i.leaveOut });
     if (!left.ok) return left;
   }
-  // The draft the person sees (its id, from the tray; none: the conversation's current draft). Claimed in one
-  // statement; a Keep already on its way is resumed (a retry after a failure part-way); one that went answers with
-  // what happened to it (a second click).
+  // The draft the person sees (its id, from the tray; none: the conversation's current draft).
   type Row = { id: string; job_id: string; status: string; reason: string | null; payload: unknown };
   const find = async (): Promise<Row | undefined> => (await sql.query<Row>(
     i.draftId
       ? `select id, job_id, status, reason, pending_payload as payload from public.agent_changesets where id = $3 and conversation_id = $1 and invoker_id = $2::uuid`
       : `select id, job_id, status, reason, pending_payload as payload from public.agent_changesets where conversation_id = $1 and invoker_id = $2::uuid and status in ('draft', 'keeping') order by status limit 1`,
     i.draftId ? [conv.id, i.userId, i.draftId] : [conv.id, i.userId])).rows[0];
-  let target = await find();
+  const target = await find();
   if (!target) return no(404, "There are no changes to keep.");
-  if (target.status === "draft") {
-    const got = (await sql.query<Row>(
-      `update public.agent_changesets set status = 'keeping', reason = null, updated_at = clock_timestamp()
-        where id = $1 and status = 'draft' returning id, job_id, status, reason, pending_payload as payload`, [target.id])).rows[0];
-    target = got ?? (await find());
-    if (!target) return no(404, "There are no changes to keep.");
+  // This request's claim: from a draft, or over a stale claim (a Keep that died part-way). Only the claimer lands.
+  const token = randomUUID();
+  const claim = (await sql.query<Row>(
+    `update public.agent_changesets set status = 'keeping', reason = case when status = 'draft' then null else reason end,
+            keep_token = $2, keep_claimed_at = clock_timestamp(), updated_at = clock_timestamp()
+      where id = $1 and (status = 'draft'
+             or (status = 'keeping' and coalesce(keep_claimed_at, updated_at) < clock_timestamp() - make_interval(secs => $3)))
+      returning id, job_id, status, reason, pending_payload as payload`, [target.id, token, KEEP_CLAIM_STALE_SECONDS])).rows[0];
+  if (!claim) {
+    const now = (await find()) ?? target;
+    if (now.status === "keeping") return { ok: true, changesetId: now.id, status: "keeping", again: true };
+    if (now.status === "discarded" || now.status === "purged" || now.status === "draft") return no(409, "Those changes were discarded.");
+    return { ok: true, changesetId: now.id, status: now.status, ...(now.reason ? { reason: now.reason } : {}), again: true };
   }
-  if (target.status !== "keeping") {
-    if (target.status === "discarded" || target.status === "purged" || target.status === "draft") return no(409, "Those changes were discarded.");
-    return { ok: true, changesetId: target.id, status: target.status, ...(target.reason ? { reason: target.reason } : {}), again: true };
-  }
-  const claimed = target;
+  const claimed = claim;
   const d: DraftPayload = readDraft(claimed.payload);
   const putBack = async (reason: string): Promise<Reply> => {
     // Back to a draft the person can change (one draft per conversation: a newer draft meanwhile takes this one's
-    // entries, newest last).
+    // entries, newest last). Only while this request still holds the claim.
     try {
-      await sql.query(`update public.agent_changesets set status = 'draft', reason = $2, updated_at = clock_timestamp() where id = $1 and status = 'keeping'`, [claimed.id, reason.slice(0, 500)]);
+      await sql.query(`update public.agent_changesets set status = 'draft', reason = $2, keep_token = null, updated_at = clock_timestamp() where id = $1 and status = 'keeping' and keep_token = $3`, [claimed.id, reason.slice(0, 500), token]);
     } catch (e) {
       if ((e as { code?: string }).code !== "23505") throw e;
-      await sql.query(`update public.agent_changesets set status = 'discarded', reason = $2, pending_payload = null, updated_at = clock_timestamp() where id = $1 and status = 'keeping'`, [claimed.id, "joined the newer draft"]);
+      await sql.query(`update public.agent_changesets set status = 'discarded', reason = $2, pending_payload = null, keep_token = null, updated_at = clock_timestamp() where id = $1 and status = 'keeping' and keep_token = $3`, [claimed.id, "joined the newer draft", token]);
       await saveToDraft(sql, { conversationId: conv.id, packageId: conv.package_id, jobId: claimed.job_id, invokerId: i.userId }, { files: d.files, appends: d.appends, courseOps: d.courseOps });
     }
     return { status: 409, body: { changesetId: claimed.id, status: "refused", reason } };
   };
   // The person's rights now, not when the assistant drafted (a role can change in between): every file must still be
-  // one the assistant may write for them. The committer checks again at execution.
-  const notNow = draftPaths(d).find((p) => { try { return !canWritePath("agent", p, { invoker: role }); } catch { return true; } });
+  // one the assistant may write for them, by the hand-in's rule. The committer checks again at execution.
+  const notNow = [...draftPaths(d), ...d.files.flatMap((f) => (f.movedFrom ? [f.movedFrom] : []))].find((p) => !agentMayWrite(p, role as Role));
   if (notNow) {
     const r = await putBack(`You can no longer change ${notNow}. Leave it out to keep the rest.`);
     return no(r.status, String(r.body["reason"]));
   }
   const ctx: AgentCtx = { claims: { package_id: conv.package_id, session_id: conv.session_id, job_id: claimed.job_id, invoker_id: i.userId }, invoker: role, rightsCap: null, sessionState: conv.session_state, sql, conversationId: null };
-  // Proposals (course operations) are raised for the owner or deputy, deduplicated per draft (never applied by Keep).
-  if (d.courseOps.length) await raiseKeptProposals(sql, ctx, claimed.id, d.courseOps);
+  // Proposals (course operations) are raised for the owner or deputy, deduplicated per draft (never applied by Keep),
+  // within the hand-in's bound on those waiting (L2; this draft's own, raised by an earlier try, don't count twice).
+  if (d.courseOps.length) {
+    const waiting = (await sql.query<{ n: number }>(
+      `select count(*)::int as n from public.needs_you y where y.package_id = $1 and y.kind = 'approve' and y.state in ('waiting','shown')
+          and y.payload->>'from' = 'assistant' and y.payload->>'jobId' = $2 and coalesce(y.payload->>'changesetId', '') <> $3`, [conv.package_id, claimed.job_id, claimed.id])).rows[0]?.n ?? 0;
+    if (waiting + d.courseOps.length > HANDIN_LIMITS.openProposals) {
+      const r = await putBack("Too many of the assistant's proposals are waiting for the owner or deputy. Once they decide some, keep again, or discard.");
+      return no(r.status, String(r.body["reason"]));
+    }
+    await raiseKeptProposals(sql, ctx, claimed.id, d.courseOps);
+  }
   await sql.query(`update public.agent_changesets set files = $2, record_bytes = $3 where id = $1`,
     [claimed.id, draftPaths(d).length, d.appends.reduce((n, a) => n + Buffer.byteLength(a.append, "utf8"), 0)]);
   const land = deps.land ?? landFiles;
@@ -132,7 +152,9 @@ export async function draftDiff(sql: SqlClient, i: { conversationId: string; use
   if (!m.ok) return m;
   let path: string;
   try { path = normalizePath(i.path); } catch { return no(400, "That isn't a file of this course."); }
-  if (!canWritePath(m.role as Role, path)) return no(404, "No such change.");
+  // The tray's own rule (H1): what the hand-in let the assistant write for them (records too), a private path only
+  // while they hold its rights.
+  if (!draftPathShown(path, m.role as Role)) return no(404, "No such change.");
   const row = (await sql.query<{ payload: unknown }>(
     `select pending_payload as payload from public.agent_changesets where conversation_id = $1 and invoker_id = $2::uuid and status = 'draft'`, [m.conv.id, i.userId])).rows[0];
   if (!row) return no(404, "No such change.");
@@ -217,5 +239,5 @@ export async function draftFiles(sql: SqlClient, i: { conversationId: string; us
   const m = await ownConversation(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   const row = (await sql.query<{ payload: unknown }>(`select pending_payload as payload from public.agent_changesets where conversation_id = $1 and invoker_id = $2::uuid and status = 'draft'`, [m.conv.id, i.userId])).rows[0];
-  return { ok: true, files: row ? draftPaths(readDraft(row.payload)).filter((p) => { try { return canWritePath(m.role as Role, p); } catch { return false; } }) : [] };
+  return { ok: true, files: row ? draftPaths(readDraft(row.payload)).filter((p) => draftPathShown(p, m.role as Role)) : [] };
 }

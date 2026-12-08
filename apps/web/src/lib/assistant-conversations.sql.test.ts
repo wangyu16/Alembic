@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import {
+  AFTER_THIS_REPLY, CONVERSATION_LIMITS, DRAFT_LIMITS, drainCourse, elsewhereWords, revertItems, SqlQueueStore, type QueueStore, type WorkingRepo,
   ARCHIVED_WORDS, CONVERSATION_TASK, courseUser, SandboxResting, discardFromDraft, endByPerson, inboxPoll, keptRebases, noteKept, saveToDraft, orchestratorPass, raiseBudget, sandboxKeyHash, sendMessage, setCareful, signAgentToken, startConversation, stopTurn, streamBatch,
   type SandboxExec, type SqlClient,
 } from "@alembic/package-ops";
@@ -37,7 +38,7 @@ vi.mock("@/lib/course-v3", async () => {
 const KEY = { kid: "t1", secret: new Uint8Array(32).fill(3) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, agentAuthWith, handIn } = await import("./agent-endpoint");
-const { keepDraft, discardDraft, draftDiff, undoAssistantChange, broadcastDeltas } = await import("./assistant-conversations");
+const { keepDraft, discardDraft, draftDiff, draftFiles, undoAssistantChange, broadcastDeltas } = await import("./assistant-conversations");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 let sql: SqlClient;
@@ -50,11 +51,14 @@ const stdins: string[] = [];
 let harness = `HARNESS ${ASSISTANT_HARNESS_VERSION}`;
 const exited = new Set<string>();
 let resting: Date | null = null;
+/** A cleanup that fails (a process of the course user that won't die): the stand-in answers killScript's exit 4. */
+let cleanupFails = false;
 const sandbox: SandboxExec = {
   ref: "instabox:m_conv",
   async exec({ cmd, stdin }) {
     if (resting) throw new SandboxResting(resting, "409 machine_cooldown");
     ran.push(cmd);
+    if (cleanupFails && /-mindepth 1 -delete/.test(cmd)) return { exitCode: 4, stdout: "", stderr: "processes of cX are still running" };
     if (stdin !== undefined) stdins.push(stdin);
     if (cmd.includes("claude --version")) return { exitCode: 0, stdout: `${harness}\n`, stderr: "" };
     const look = /\/(?:jobs|conv)\/(aj-[a-z0-9]{12})\/exit\.code/.exec(cmd);
@@ -182,10 +186,14 @@ describe("[AS.1] a conversation is visible only to the person who started it (ow
     expect(await readErr(null, `select id from public.agent_changesets`)).toBe("42501");
   });
 
-  it("[AS.1d] [AS.2] the relay's inbox is the server's alone; the job row shows only the fixed task (the busy line), never a message", async () => {
+  it("[AS.1d] [AS.2] [AS.45] the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message", async () => {
     for (const who of [ana, ben, null]) expect(await readErr(who, `select * from public.agent_conversation_inbox`)).toBe("42501");
-    const j = await read<{ task: string; kind: string; invoker_id: string }>(ben, `select task, kind, invoker_id::text from public.agent_jobs where kind = 'conversation' and package_id = $1`, [pkg]);
+    // Phase 4 attack round (Info): a co-author read the credits set aside and spent by someone else's conversation.
+    expect(await read(ben, `select id, spent_credits, budget_credits from public.agent_jobs where kind = 'conversation' and package_id = $1`, [pkg])).toEqual([]);
+    const j = await read<{ task: string; kind: string; invoker_id: string }>(ana, `select task, kind, invoker_id::text from public.agent_jobs where kind = 'conversation' and package_id = $1`, [pkg]);
     expect(j[0]).toEqual({ task: CONVERSATION_TASK, kind: "conversation", invoker_id: ana });
+    // A request's job stays every member's, credits and all.
+    expect((await read<{ id: string }>(ben, `select id, spent_credits, budget_credits from public.agent_jobs where id = $1`, [reqJob])).map((r) => r.id)).toEqual([reqJob]);
     expect(await readErr(ben, `select conversation_id from public.agent_jobs`)).toBe("42501");
     // A conversation's job can't carry anything else as its task.
     await expect(db.query(`insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits, kind) select 'aj-zzzzzzzzzzzz', session_id, package_id, invoker_id, 'invoker', 'Tighten the Gases slides', 'done', 5, 'conversation' from public.agent_jobs where id = $1`, [(await jobOf(c))["id"]])).rejects.toMatchObject({ code: "23514" });
@@ -808,7 +816,10 @@ describe("[AS.7k] a Keep landing reaches the relay (§20; found live on testing,
     await keepAndLand();
     await handIn(ctx.ctx, { changesetId: "cset-kept-c2", files: [{ path: "study-guide/thermo.md", baseVersion: null, text: K2 }] });
     expect(await draftRow()).toBeUndefined();
-    // Discard: exactly the files the draft held (a Keep on its way is never put back).
+    // Discard: exactly the files the draft held (a Keep on its way is never put back). Between replies (L4): the
+    // reply AS.7k1 started ends first.
+    const working = (await turns(c)).find((t) => t.status === "working");
+    if (working) expect((await streamBatch(sql, a, { events: [{ kind: "done", turnId: working.id }] })).status).toBe(201);
     await handIn(ctx.ctx, { changesetId: "cset-kept-d1", files: [{ path: "study-guide/one.md", baseVersion: null, text: "1\n" }, { path: "study-guide/two.md", baseVersion: null, text: "2\n" }] });
     expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
     expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id desc limit 1`, [c])).rows[0]!.payload).toEqual({ paths: ["study-guide/one.md", "study-guide/two.md"] });
@@ -851,7 +862,8 @@ describe("[AS.7m] an archived course, and the round trips of the relay's routes 
       deltas: [{ turnId: t.id, kind: "text", text: "tw" }],
     }, () => { log.push("BROADCAST"); });
     expect(r.status).toBe(201);
-    expect(log.map((l) => (l === "BROADCAST" ? l : l.split(" ")[0]))).toEqual(["select", "BROADCAST", "insert"]);
+    // (The read carries the conversation's meter in the same statement, and the insert its bytes: phase 4 attack round M1.)
+    expect(log.map((l) => (l === "BROADCAST" ? l : l.split(" ")[0]))).toEqual(["with", "BROADCAST", "with"]);
     const stored = (await db.query<{ kind: string; payload: { text?: string } }>(`select kind, payload from public.agent_session_events where turn_id = $1 and kind in ('text', 'step') order by seq`, [t.id])).rows;
     expect(stored.map((x) => x.payload.text ?? x.kind)).toEqual(["one", "step", "two"]);
     // The turn's end: bounded, whatever the batch held before it.
@@ -867,6 +879,304 @@ describe("[AS.7m] an archived course, and the round trips of the relay's routes 
     await inboxPoll(counting, a, 1_000_000_000, { waitMs: 500, pollMs: 100 });
     const looks = log.filter((l) => l.startsWith("select c.id, c.session_id")).length;
     expect(looks).toBeGreaterThanOrEqual(3);
-    expect(log.length - looks).toBeLessThanOrEqual(first - 1);
+    // Besides the looks: the first look's writes, and a long poll's claim of the conversation's one poll slot and its
+    // release (phase 4 attack round M1), one query each per poll.
+    expect(log.filter((l) => /agent_conversation_meters/.test(l))).toHaveLength(2);
+    expect(log.length - looks).toBeLessThanOrEqual(first - 1 + 2);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase 4 attack round (assistant-sessions-v3 §21): each test fails on the code before the fix.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A fake course repository for the committer (as course-committer.sql.test.ts's). */
+function fakeRepo(initial: Record<string, string>): WorkingRepo & { file(p: string): string | null } {
+  const commits = [{ sha: "c0".padEnd(40, "0"), parent: null as string | null, files: new Map(Object.entries(initial)), message: "init" }];
+  let head = commits[0]!.sha;
+  const by = (x: string) => commits.find((c) => c.sha === x)!;
+  return {
+    async head() { return head; },
+    async readFile(ref, p) { return by(ref).files.get(p) ?? null; },
+    async recentCommits(n) { const out = []; let c: string | null = head; while (c && out.length < n) { const x = by(c); out.push({ sha: x.sha, message: x.message, byAlembic: false }); c = x.parent; } return out; },
+    async commitChain({ expectedHead, steps, beforeMove }) {
+      if (expectedHead !== head) throw new Error("moved");
+      let parent = head; let fs = new Map(by(head).files); const shas: string[] = []; const staged: typeof commits = [];
+      for (const st of steps) { fs = new Map(fs); for (const f of st.files) "blobSha" in f ? fs.set(f.path, `blob:${f.blobSha}`) : f.content === null ? fs.delete(f.path) : fs.set(f.path, f.content); const x = createHash("sha1").update(`c${commits.length + staged.length}`).digest("hex"); staged.push({ sha: x, parent, files: fs, message: st.message }); shas.push(x); parent = x; }
+      await beforeMove?.(shas);
+      commits.push(...staged);
+      head = parent; return { commitShas: shas, head };
+    },
+    file(p) { return by(head).files.get(p) ?? null; },
+  };
+}
+const ctxFor = async (packageId: string, a: Awaited<ReturnType<typeof agentOf>>, invoker: string) => {
+  const r = await agentAuth(new Request("https://x/api/agent/draft", { headers: { authorization: `Bearer ${signAgentToken({ package_id: packageId, session_id: a.sessionId, job_id: a.jobId, invoker_id: invoker }, KEY)}` } }));
+  if (!r.ok) throw new Error(JSON.stringify(r.reply));
+  return r.ctx;
+};
+
+describe("[AS.40] H1: Coursewerk's records in a conversation's draft can be seen and kept", () => {
+  it("[AS.40a] [AS.40] a records log (append) and a records file (whole) set aside are listed, opened and kept, landing through the committer", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const a = await agentOf(c);
+    const ctx = await ctxFor(pkg, a, ana);
+    const LOG = "provenance/coursewerk/runs.jsonl", SUM = "provenance/coursewerk/summary.json";
+    const log0 = '{"run":1}\n';
+    files.set(LOG, log0);
+    const r = await handIn(ctx, { changesetId: "cset-h1-rec1", files: [{ path: SUM, baseVersion: null, text: '{"checked":3}\n' }], appends: [{ path: LOG, baseVersion: sha(log0), append: '{"run":2}\n' }] });
+    expect(r.body).toMatchObject({ status: "draft" });
+    // The tray's list and the diff: both records paths (the hand-in took them; the old rule hid them).
+    expect(await draftFiles(sql, { conversationId: c, userId: ana })).toEqual({ ok: true, files: [SUM, LOG] });
+    expect(await draftDiff(sql, { conversationId: c, userId: ana, path: LOG }, async () => null)).toMatchObject({ ok: true, diff: { kind: "log", after: '{"run":2}\n', added: 1 } });
+    expect(await draftDiff(sql, { conversationId: c, userId: ana, path: SUM }, async () => null)).toMatchObject({ ok: true, diff: { kind: "text", before: null, after: '{"checked":3}\n' } });
+    // Keep: one changeset through the queue (the old Keep refused "You can no longer change provenance/…").
+    const k = await keepDraft(sql, { conversationId: c, userId: ana });
+    expect(k).toMatchObject({ ok: true, status: "queued" });
+    const q = (await db.query<{ payload: { files: Array<{ path: string; text: string }> } }>(`select payload from public.write_queue where idem_key = $1`, [`changeset:${k.ok ? k.changesetId : ""}`])).rows[0]!;
+    expect(q.payload.files.map((f) => f.path).sort()).toEqual([LOG, SUM].sort());
+    // The committer lands it (its own re-check lets records through for an editor who asked).
+    const store = new SqlQueueStore(sql);
+    const full: QueueStore = { acquire: store.acquire.bind(store), next: store.next.bind(store), finish: store.finish.bind(store), roleOf: store.roleOf.bind(store), changesetBlocked: store.changesetBlocked.bind(store), baseText: async (_p, path, v) => (path === LOG && v === sha(log0) ? log0 : undefined) };
+    const repo = fakeRepo({ [LOG]: log0 });
+    await drainCourse(pkg, "w1", full, repo);
+    const row = (await db.query<{ status: string; result: { files: Array<{ path: string; outcome: string }> } }>(`select status, result from public.write_queue where idem_key = $1`, [`changeset:${k.ok ? k.changesetId : ""}`])).rows[0]!;
+    expect(row.status).toBe("done");
+    expect(row.result.files.map((f) => f.outcome)).toEqual(["landed", "landed"]);
+    expect(repo.file(LOG)).toBe('{"run":1}\n{"run":2}\n');
+    expect(repo.file(SUM)).toBe('{"checked":3}\n');
+  });
+
+  it("[AS.40b] [AS.40] Undo of a kept change leaves the type package's records alone (append-only, §6)", async () => {
+    const id = "draft-undorec00001";
+    const q = (await db.query<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result) values ($1, 'changeset', $2, '{"files":[]}', $3, 'done', $4::text::jsonb) returning id::text`,
+      [pkg, `changeset:${id}`, ana, JSON.stringify({ head: "c2", base: "b0", commits: ["c2"], files: [{ path: "study-guide/gases.md", outcome: "landed" }, { path: "provenance/coursewerk/runs.jsonl", outcome: "landed" }] })])).rows[0]!.id;
+    const a = await agentOf((await db.query<{ id: string }>(`select id from public.agent_conversations where package_id = $1 order by started_at desc limit 1`, [pkg])).rows[0]!.id);
+    await db.query(`insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id) values ($1, $2, $3, $4, 'done', 2, $5::uuid)`, [id, pkg, a.jobId, ana, q]);
+    const texts: Record<string, string | null> = { "b0:study-guide/gases.md": "A\n", "c2:study-guide/gases.md": "B\n", "b0:provenance/coursewerk/runs.jsonl": "1\n", "c2:provenance/coursewerk/runs.jsonl": "1\n2\n" };
+    const r = await undoAssistantChange(sql, { packageId: pkg, changesetId: id, userId: ana }, { text: async (ref, p) => texts[`${ref}:${p}`] ?? null });
+    // The old Undo refused the whole change ("You can't change provenance/…").
+    expect(r).toMatchObject({ ok: true });
+    expect(Object.keys(r.ok ? r.byPath : {})).toEqual(["study-guide/gases.md"]);
+  });
+});
+
+describe("[AS.41] M2: one live conversation per person; a pre-warm never takes the box from waiting work", () => {
+  it("[AS.41a] [AS.41] a conversation open on another course: an unused one is ended, one written in is named with what's needed to go there or end it; the database allows one", async () => {
+    await clearBox();
+    const first = await startConversation(sql, { packageId: pkg, userId: ana, tools: TOOLS });
+    expect(first.ok).toBe(true);
+    const id1 = first.ok ? first.conversationId : "";
+    // Unused (the panel's pre-warm): starting on another course ends it, nothing to ask.
+    const second = await startConversation(sql, { packageId: pkg3, userId: ana, tools: TOOLS });
+    expect(second).toMatchObject({ ok: true, existing: false });
+    expect((await conv(id1))["state"]).toBe("ended");
+    // Written in: refused, in plain words, naming the course (the old code started a second one).
+    const id2 = second.ok ? second.conversationId : "";
+    expect((await sendMessage(sql, { conversationId: id2, userId: ana, text: "Hello" })).ok).toBe(true);
+    const third = await startConversation(sql, { packageId: pkg, userId: ana, tools: TOOLS });
+    const title = (await db.query<{ title: string }>(`select title from public.packages where id = $1`, [pkg3])).rows[0]!.title;
+    expect(third).toEqual({ ok: false, status: 409, message: elsewhereWords(title), elsewhere: { conversationId: id2, packageId: pkg3, title } });
+    expect((await db.query(`select 1 from public.agent_conversations where package_id = $1 and state <> 'ended'`, [pkg])).rows).toHaveLength(0);
+    // 0114: the database itself holds one live conversation per person.
+    const s3 = (await db.query<{ id: string }>(`select id from public.agent_sessions where package_id = $1`, [pkg])).rows[0]!.id;
+    await expect(db.query(`insert into public.agent_conversations (id, session_id, package_id, invoker_id, state, budget_credits) values ('ac-dup000000001', $1, $2, $3, 'waiting', 5)`, [s3, pkg, ana])).rejects.toMatchObject({ code: "23505" });
+    // Ended, a new one starts.
+    expect((await endByPerson(sql, { conversationId: id2, userId: ana })).ok).toBe(true);
+    expect(await startConversation(sql, { packageId: pkg, userId: ana, tools: TOOLS })).toMatchObject({ ok: true, existing: false });
+  });
+
+  it("[AS.41b] [AS.41] the box goes to a conversation with a message before an older pre-warm nobody wrote in", async () => {
+    await clearBox();
+    const warmOnly = await startConversation(sql, { packageId: pkg, userId: ben, tools: TOOLS });
+    const asked = await startConversation(sql, { packageId: pkg2, userId: other, tools: TOOLS });
+    if (!warmOnly.ok || !asked.ok) throw new Error("not started");
+    await db.query(`update public.agent_jobs set started_at = now() - interval '5 minutes' where conversation_id = $1`, [warmOnly.conversationId]);
+    expect((await sendMessage(sql, { conversationId: asked.conversationId, userId: other, text: "Fix the units" })).ok).toBe(true);
+    await pass();
+    expect(String((await jobOf(asked.conversationId))["status"])).toBe("running");
+    expect(String((await jobOf(warmOnly.conversationId))["status"])).toBe("starting");
+  });
+});
+
+describe("[AS.42] M1: flooding the stream, the draft and the inbox", () => {
+  let c: string;
+  let a: Awaited<ReturnType<typeof agentOf>>;
+  let t: string;
+  beforeAll(async () => {
+    await clearBox();
+    c = await warm(pkg, ana);
+    a = await agentOf(c);
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Go" });
+    await inboxPoll(sql, a, 0);
+    t = (await turns(c)).find((x) => x.status === "working")!.id;
+  });
+  const meter = () => db.query(`update public.agent_conversation_meters set posts = 0, posts_at = now(), stored_bytes = 0, delta_bytes = 0, minute_at = now() where conversation_id = $1`, [c]);
+
+  it("[AS.42a] [AS.42] stream posts are counted per conversation, delta-only ones too (each is a Broadcast): past ~5 a second, 429 with Retry-After, nothing sent", async () => {
+    let sent = 0;
+    const codes: number[] = [];
+    for (let k = 0; k < CONVERSATION_LIMITS.postsPerWindow + 3; k++) {
+      const r = await streamBatch(sql, a, { deltas: [{ turnId: t, kind: "text", text: "x" }] }, () => { sent++; });
+      codes.push(r.status);
+      if (r.status === 429) expect(r.retryAfter).toBeGreaterThanOrEqual(1);
+    }
+    expect(codes.filter((x) => x === 429).length).toBeGreaterThanOrEqual(3);
+    expect(sent).toBeLessThanOrEqual(CONVERSATION_LIMITS.postsPerWindow);
+    await meter();
+  });
+
+  it("[AS.42b] [AS.42] stored lines: past 1 MiB a minute the batch waits (429, Retry-After to the minute's end); past 8 MiB a reply stores no more lines, its end still is", async () => {
+    const big = (n: number) => Array.from({ length: n }, (_, k) => ({ kind: "text", turnId: t, payload: { text: `${k}`.padEnd(30_000, "y") } }));
+    const codes: number[] = [];
+    for (let k = 0; k < 4; k++) { const r = await streamBatch(sql, a, { events: big(14) }); codes.push(r.status); if (r.status === 429) expect(r.retryAfter).toBeGreaterThan(0); }
+    expect(codes.slice(0, 2)).toEqual([201, 201]);
+    expect(codes.slice(2)).toContain(429);
+    // A whole reply's worth: the turn has 8 MiB stored; more lines are dropped, its end is stored.
+    await db.query(`update public.agent_conversation_meters set stored_bytes = 0, minute_at = now(), turn_id = $2, turn_bytes = $3 where conversation_id = $1`, [c, t, CONVERSATION_LIMITS.storedBytesPerTurn - 1000]);
+    const n0 = (await db.query<{ n: number }>(`select count(*)::int as n from public.agent_session_events where turn_id = $1`, [t])).rows[0]!.n;
+    const r = await streamBatch(sql, a, { events: [...big(2), { kind: "done", turnId: t }] });
+    expect(r).toMatchObject({ status: 201, body: { stored: 0, ended: 1, dropped: 2 } });
+    const kinds = (await db.query<{ kind: string }>(`select kind from public.agent_session_events where turn_id = $1 order by seq offset $2`, [t, n0])).rows.map((x) => x.kind);
+    expect(kinds).toEqual(["done", "cost"]);
+  });
+
+  it("[AS.42c] [AS.42] the draft: at most 120 hand-ins an hour, and never past 10 MB", async () => {
+    expect(DRAFT_LIMITS).toMatchObject({ updatesPerHour: 120, bytes: 10 * 1024 * 1024 });
+    const ctx = await ctxFor(pkg, a, ana);
+    await db.query(`update public.agent_conversations set draft_window_n = 0, draft_window_at = now() where id = $1`, [c]);
+    let last: Awaited<ReturnType<typeof handIn>> | null = null;
+    for (let k = 0; k < DRAFT_LIMITS.updatesPerHour; k++) last = await handIn(ctx, { changesetId: `cset-flood-${k}`, files: [{ path: "study-guide/flood.md", baseVersion: null, text: `v${k}\n` }] });
+    expect(last!.body["status"]).toBe("draft");
+    expect((await handIn(ctx, { changesetId: "cset-flood-over", files: [{ path: "study-guide/flood.md", baseVersion: null, text: "over\n" }] })).body).toMatchObject({ status: "refused", reason: expect.stringMatching(/too many hand-ins this hour/) });
+    // Size: three files of nearly 4 MB each (each within a hand-in's own limits) would make the draft over 10 MB.
+    await db.query(`update public.agent_conversations set draft_window_n = 0, draft_window_at = now() where id = $1`, [c]);
+    const mb = (ch: string) => ch.repeat(3_900_000);
+    const r1 = await handIn(ctx, { changesetId: "cset-size-1", files: [{ path: "study-guide/big1.md", baseVersion: null, text: mb("a") }, { path: "study-guide/big2.md", baseVersion: null, text: mb("b") }] });
+    expect(r1.body["status"]).toBe("draft");
+    const r2 = await handIn(ctx, { changesetId: "cset-size-2", files: [{ path: "study-guide/big3.md", baseVersion: null, text: mb("c") }] });
+    expect(r2.body).toMatchObject({ status: "refused", reason: expect.stringMatching(/too large/) });
+    // Smaller again is always taken (leaving a file out, or replacing it with less).
+    expect((await handIn(ctx, { changesetId: "cset-size-3", files: [{ path: "study-guide/big2.md", baseVersion: null, text: "small\n" }] })).body["status"]).toBe("draft");
+  });
+
+  it("[AS.42d] [AS.42] at most one open long poll of the inbox per conversation: a second is answered at once (429, Retry-After), a look without waiting is not held back", async () => {
+    const first = inboxPoll(sql, a, 1_000_000_000, { waitMs: 1500, pollMs: 100 });
+    await new Promise((r) => setTimeout(r, 150));
+    const t0 = Date.now();
+    const second = await inboxPoll(sql, a, 1_000_000_000, { waitMs: 1500, pollMs: 100 });
+    expect(second).toMatchObject({ status: 429, retryAfter: 1 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    // The relay's acknowledgement look (wait=0) still goes through.
+    expect((await inboxPoll(sql, a, 1_000_000_000, { waitMs: 0 })).status).toBe(200);
+    expect((await first).status).toBe(200);
+    // Once the first answered, the slot is free again.
+    expect((await inboxPoll(sql, a, 1_000_000_000, { waitMs: 200, pollMs: 50 })).status).toBe(200);
+    // A slot left by a server that died mid-poll frees itself after its deadline.
+    await db.query(`update public.agent_conversation_meters set poll_token = 'dead', poll_until = now() - interval '1 second' where conversation_id = $1`, [c]);
+    expect((await inboxPoll(sql, a, 1_000_000_000, { waitMs: 200, pollMs: 50 })).status).toBe(200);
+  });
+});
+
+describe("[AS.43] L2–L5: proposals, revert lists, Discard during a reply, Keep's claim", () => {
+  let c: string;
+  let a: Awaited<ReturnType<typeof agentOf>>;
+  let ctx: Awaited<ReturnType<typeof ctxFor>>;
+  beforeAll(async () => {
+    await clearBox();
+    c = await warm(pkg, ana);
+    a = await agentOf(c);
+    ctx = await ctxFor(pkg, a, ana);
+  });
+  const raiseOpen = async (n: number) => {
+    for (let k = 0; k < n; k++) await db.query(`select public.needs_you_raise($1, 'approve', 'platform', $2, $3::text::jsonb, null, null, false, array[$4::uuid], false)`,
+      [pkg, `agent-op:test-open:${k}`, JSON.stringify({ from: "assistant", action: { op: "addChapters", titles: [`T${k}`] }, changesetId: "draft-other", jobId: a.jobId, invokerId: ana }), owner]);
+  };
+  const clearOpen = () => db.query(`update public.needs_you set state = 'obsolete' where package_id = $1 and dedupe_key like 'agent-op:%'`, [pkg]);
+
+  it("[AS.43a] [AS.43] L2: proposals in a draft count against the open-proposal bound when folded and at Keep; the panel lists them", async () => {
+    const op = { op: "addChapters", titles: ["Gases"], startParts: false };
+    expect((await handIn(ctx, { changesetId: "cset-prop-1", courseOps: [op] })).body["status"]).toBe("draft");
+    const v = await (await import("./assistant-panel")).conversationView(sql, { conversationId: c, userId: ana, after: 0 });
+    expect(v.ok && v.view.draft).toMatchObject({ files: [], proposals: ["Add chapters: Gases"] });
+    await raiseOpen(20);
+    // Folding another: over the bound (the old fold took any number).
+    expect((await handIn(ctx, { changesetId: "cset-prop-2", courseOps: [{ op: "addChapters", titles: ["Atoms"], startParts: false }] })).body).toMatchObject({ status: "refused", reason: expect.stringMatching(/too many proposals/) });
+    // Keep: over the bound too; the draft goes back, nothing raised.
+    const k = await keepDraft(sql, { conversationId: c, userId: ana });
+    expect(k).toMatchObject({ ok: false, status: 409, message: expect.stringMatching(/proposals are waiting/) });
+    expect((await db.query(`select 1 from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c])).rows).toHaveLength(1);
+    await clearOpen();
+    expect(await keepDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, status: "proposed" });
+  });
+
+  it("[AS.43b] [AS.43] L3: a revert names only the draft's files, split into items within the relay's bounds, never {} (everything)", async () => {
+    const long = (k: number) => `study-guide/${"a-rather-long-page-name-".repeat(12)}${k}.md`;
+    const files0 = Array.from({ length: 250 }, (_, k) => ({ path: long(k), baseVersion: null, text: `${k}\n` }));
+    expect(await saveToDraft(sql, { conversationId: c, packageId: pkg, jobId: a.jobId, invokerId: ana }, { files: files0, appends: [], courseOps: [] })).toMatchObject({ ok: true, files: 250 });
+    const before = (await db.query<{ n: number }>(`select count(*)::int as n from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert'`, [c])).rows[0]!.n;
+    // A path the draft doesn't hold is never put back (the old code reverted whatever was named).
+    expect(await discardDraft(sql, { conversationId: c, userId: ana, paths: ["study-guide/not-in-draft.md"] })).toMatchObject({ ok: true, left: 250 });
+    expect((await db.query(`select 1 from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' offset $2`, [c, before])).rows).toHaveLength(0);
+    expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
+    const items = (await db.query<{ payload: { paths?: string[] } }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id offset $2`, [c, before])).rows.map((r) => r.payload);
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    for (const it of items) {
+      expect(Array.isArray(it.paths) && it.paths.length > 0).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(it), "utf8")).toBeLessThanOrEqual(60 * 1024);
+    }
+    expect(items.flatMap((x) => x.paths!).sort()).toEqual(files0.map((f) => f.path).sort());
+    expect(revertItems([])).toEqual([]);
+  });
+
+  it("[AS.43c] [AS.43] L4: Leave out and Discard wait for the reply being written (409, after this reply); Keep with a file left out too", async () => {
+    expect((await handIn(ctx, { changesetId: "cset-l4-1", files: [{ path: "study-guide/l4.md", baseVersion: null, text: "x\n" }] })).body["status"]).toBe("draft");
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Go on" });
+    await inboxPoll(sql, a, 0);
+    const t = (await turns(c)).find((x) => x.status === "working")!;
+    expect(await discardDraft(sql, { conversationId: c, userId: ana, paths: ["study-guide/l4.md"] })).toEqual({ ok: false, status: 409, message: AFTER_THIS_REPLY });
+    expect(await discardDraft(sql, { conversationId: c, userId: ana })).toEqual({ ok: false, status: 409, message: AFTER_THIS_REPLY });
+    expect(await keepDraft(sql, { conversationId: c, userId: ana, leaveOut: ["study-guide/l4.md"] })).toMatchObject({ ok: false, status: 409 });
+    expect((await db.query(`select 1 from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c])).rows).toHaveLength(1);
+    await streamBatch(sql, a, { events: [{ kind: "done", turnId: t.id }] });
+    expect(await discardDraft(sql, { conversationId: c, userId: ana, paths: ["study-guide/l4.md"] })).toMatchObject({ ok: true, left: 0 });
+  });
+
+  it("[AS.43d] [AS.43] L5: a Keep on its way holds the draft; another request never lands it too; a claim left by a dead request is taken over", async () => {
+    expect((await handIn(ctx, { changesetId: "cset-l5-1", files: [{ path: "study-guide/l5.md", baseVersion: null, text: "y\n" }] })).body["status"]).toBe("draft");
+    const id = (await db.query<{ id: string }>(`select id from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c])).rows[0]!.id;
+    // Another request claimed it a moment ago and is landing it.
+    await db.query(`update public.agent_changesets set status = 'keeping', updated_at = clock_timestamp() where id = $1`, [id]);
+    let landed = 0;
+    const land = async () => { landed++; return { status: 202, body: { status: "queued" } }; };
+    expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: id }, { land })).toMatchObject({ ok: true, status: "keeping", again: true });
+    expect(landed).toBe(0);
+    // That request died part-way: after a while the claim is stale, and the next Keep lands it.
+    await db.query(`update public.agent_changesets set updated_at = now() - interval '10 minutes', keep_claimed_at = null where id = $1`, [id]);
+    expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: id }, { land })).toMatchObject({ ok: true, status: "queued" });
+    expect(landed).toBe(1);
+  });
+});
+
+describe("[AS.44] L1: a cleanup that fails is kept pending, logged and tried again until it works", () => {
+  it("[AS.44a] [AS.44] the end's cleanup exit code is read: on failure cleanup_pending stays true and it is retried; cleared only after it worked", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const jobId = String((await jobOf(c))["id"]);
+    const logs: string[] = [];
+    const run = () => orchestratorPass({ sql, sandbox, keys: [KEY], host: "https://alembic-test.orz.how", models: ["claude-haiku-5-5", "claude-sonnet-5-5"], maxMinutes: 30, holder: "w1", log: (m) => logs.push(m) });
+    cleanupFails = true;
+    try {
+      expect((await endByPerson(sql, { conversationId: c, userId: ana })).ok).toBe(true);
+      await run();
+      const j = (await db.query<{ status: string; cleanup_pending: boolean }>(`select status, cleanup_pending from public.agent_jobs where id = $1`, [jobId])).rows[0]!;
+      expect(j).toEqual({ status: "cancelled", cleanup_pending: true });
+      expect(logs.some((l) => l.includes(jobId) && /cleanup .* failed \(exit 4\)/.test(l))).toBe(true);
+      await run();
+      expect((await db.query<{ p: boolean }>(`select cleanup_pending as p from public.agent_jobs where id = $1`, [jobId])).rows[0]!.p).toBe(true);
+    } finally { cleanupFails = false; }
+    await run();
+    expect((await db.query<{ p: boolean }>(`select cleanup_pending as p from public.agent_jobs where id = $1`, [jobId])).rows[0]!.p).toBe(false);
   });
 });

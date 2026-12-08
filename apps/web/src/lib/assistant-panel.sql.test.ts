@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import {
-  endByPerson, inboxPoll, orchestratorPass, sendMessage, signAgentToken, startConversation, streamBatch,
+  saveToDraft, endByPerson, inboxPoll, orchestratorPass, sendMessage, signAgentToken, startConversation, streamBatch,
   type SandboxExec, type SqlClient,
 } from "@alembic/package-ops";
 import { ASSISTANT_HARNESS_VERSION } from "@alembic/ai-assist";
@@ -263,5 +263,23 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     await db.query(`update public.write_queue set status = 'done' where id = $1::uuid`, [row]);
     expect(await undoOf()).toBe("undone");
     expect(await undoStateOf(sql, pkg, d.id)).toBe("undone");
+  });
+});
+
+describe("[AS.P10] the tray's list (phase 4 attack round H1, L2)", () => {
+  it("[AS.P10a] [AS.40] a Coursewerk records file in the draft is listed as the course type's records (the old list hid it), and proposed course changes in plain words", async () => {
+    const job = (await db.query<{ job_id: string }>(`select job_id from public.agent_conversations where id = $1`, [c])).rows[0]!.job_id;
+    expect(await saveToDraft(sql, { conversationId: c, packageId: pkg, jobId: job, invokerId: ana }, {
+      files: [{ path: "provenance/coursewerk/summary.json", baseVersion: null, text: "{}\n" }],
+      appends: [{ path: "private/coursewerk/runs.jsonl", baseVersion: sha("x"), append: "{}\n" }],
+      courseOps: [{ op: "addChapters", titles: ["Gases"], startParts: false }],
+    })).toMatchObject({ ok: true });
+    const v = await conversationView(sql, { conversationId: c, userId: ana, after: 0 });
+    if (!v.ok) throw new Error(v.message);
+    expect(v.view.draft?.files).toEqual(expect.arrayContaining([
+      { path: "provenance/coursewerk/summary.json", label: "the course type's records", private: false, records: true },
+      { path: "private/coursewerk/runs.jsonl", label: "the course type's records", private: true, records: true },
+    ]));
+    expect(v.view.draft?.proposals).toEqual(["Add chapters: Gases"]);
   });
 });

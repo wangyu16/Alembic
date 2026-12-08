@@ -55,7 +55,18 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   // (its Stop is the conversation's own, its content its starter's alone, §7.1).
   const allJobs = (jobRows ?? []) as unknown as Job[];
   const jobs = allJobs.filter((j) => j.kind !== "conversation").slice(0, 10);
-  const convJobs = allJobs.filter((j) => j.kind === "conversation" && !["starting", "running"].includes(j.status));
+  const ownConvJobs = allJobs.filter((j) => j.kind === "conversation" && !["starting", "running"].includes(j.status));
+  // Someone else's conversation: its job row is its starter's alone (0114, §7.1), so that there was one (and when) is
+  // read on the server, nothing more (no credits, no state of it beyond ended).
+  const othersConv: Job[] = convOn ? await (async () => {
+    const sql = directDb();
+    if (!sql) return [];
+    const { rows } = await sql.query<{ id: string; started_at: string }>(
+      `select id, started_at::text as started_at from public.agent_jobs where package_id = $1 and kind = 'conversation' and invoker_id is distinct from $2::uuid
+          and status not in ('starting', 'running') order by started_at desc limit 10`, [packageId, user.id]).catch(() => ({ rows: [] as Array<{ id: string; started_at: string }> }));
+    return rows.map((r) => ({ id: r.id, kind: "conversation", invoker_id: null, task: "", status: "done", summary: null, spent_credits: 0, budget_credits: 0, started_at: r.started_at, ended_at: null, settled_at: null }));
+  })() : [];
+  const convJobs = [...ownConvJobs, ...othersConv.filter((o) => !ownConvJobs.some((j) => j.id === o.id))];
   // The course on its owner's computer (design §7.5 b): nothing can be asked; a request would be refused, never queued.
   const out = await openHandout(packageId).catch(() => null);
   sw.mark("handout");
@@ -74,7 +85,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     : { data: [] as Array<{ seq: number; kind: string; payload: unknown }> };
   const lines = progressLines(lineRows ?? []);
   // What each job has used, from the meter (owner 2026-12-01: the shown figure is the metered one, however it ended).
-  const metered = await meteredCredits(packageId, [...jobs, ...convJobs].map((j) => j.id)).catch(() => new Map<string, number>());
+  const metered = await meteredCredits(packageId, [...jobs, ...ownConvJobs].map((j) => j.id)).catch(() => new Map<string, number>());
   sw.mark("metered");
   const creditsOf = (j: Job) => jobCreditsText(j, metered.get(j.id));
   let balance = 0;

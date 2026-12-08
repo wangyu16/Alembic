@@ -30,9 +30,15 @@ export interface FakeAlembic {
   applied: number[];
   ended: boolean;
   batches: StreamBatch[];
-  /** Answer the next N stream posts with 429 (Retry-After as given). */
-  rateLimit(n: number, retryAfter?: string): void;
+  /** Answer the next N stream posts with 429 (Retry-After as given); with `when`, only the posts it picks count. */
+  rateLimit(n: number, retryAfter?: string, when?: (b: Pick<StreamBatch, "events" | "deltas">) => boolean): void;
+  /** Answer the next N inbox polls with 429 (one open long poll per job), Retry-After as given (none: null). */
+  inboxBusy(n: number, retryAfter?: string | null): void;
+  /** When each inbox poll came, and its status. */
+  pollLog: Array<{ at: number; status: number }>;
   drafts: Array<Record<string, unknown>>;
+  /** When each draft hand-in came (as `drafts`). */
+  draftAt: number[];
   refuseDraft: string | null;
   handins: Array<Record<string, unknown>>;
   /** Inside a conversation, `changesets` answers as the draft does. */
@@ -63,6 +69,9 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
   const headOf = (n: number) => createHash("sha1").update(`commit ${n}`).digest("hex");
   let limited = 0;
   let retryAfter = "1";
+  let limitWhen: ((b: Pick<StreamBatch, "events" | "deltas">) => boolean) | undefined;
+  let inboxBusy = 0;
+  let inboxRetryAfter: string | null = "1";
   const f: FakeAlembic = {
     base: "",
     course,
@@ -74,8 +83,11 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
     applied: [],
     ended: false,
     batches: [],
-    rateLimit(n, ra = "1") { limited = n; retryAfter = ra; },
+    rateLimit(n, ra = "1", when) { limited = n; retryAfter = ra; limitWhen = when; },
+    inboxBusy(n, ra = "1") { inboxBusy = n; inboxRetryAfter = ra; },
+    pollLog: [],
     drafts: [],
+    draftAt: [],
     refuseDraft: null,
     handins: [],
     conversation: true,
@@ -97,6 +109,12 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
     try {
       if (req.method === "GET" && p === "/api/agent/inbox") {
         const after = Number(u.searchParams.get("after") ?? "0");
+        if (inboxBusy > 0) {
+          inboxBusy--;
+          f.pollLog.push({ at: Date.now(), status: 429 });
+          return json(res, 429, { error: "a poll is already open" }, inboxRetryAfter === null ? {} : { "retry-after": inboxRetryAfter });
+        }
+        f.pollLog.push({ at: Date.now(), status: 200 });
         f.polls.push(after);
         for (const x of (u.searchParams.get("applied") ?? "").split(",")) if (/^[0-9]+$/.test(x)) f.applied.push(Number(x));
         const until = Date.now() + Math.min(Number(u.searchParams.get("wait") ?? "0"), 25) * 1000;
@@ -115,7 +133,7 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
         const events = b.events ?? [];
         const deltas = b.deltas ?? [];
         let status = 201;
-        if (limited > 0) { limited--; status = 429; }
+        if (limited > 0 && Array.isArray(events) && Array.isArray(deltas) && (!limitWhen || limitWhen({ events, deltas }))) { limited--; status = 429; }
         else if (!Array.isArray(events) || events.length > CONVERSATION_LIMITS.eventsPerBatch || !Array.isArray(deltas) || deltas.length > CONVERSATION_LIMITS.deltasPerBatch || bytes > CONVERSATION_LIMITS.batchBytes) status = 400;
         else if (events.some((e) => Buffer.byteLength(JSON.stringify(e.payload ?? {}), "utf8") > 64 * 1024)) status = 400;
         f.batches.push({ at: Date.now(), status, bytes, events, deltas, raw });
@@ -126,6 +144,7 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
       if (req.method === "POST" && p === "/api/agent/draft") {
         const b = JSON.parse(await body(req)) as Record<string, unknown>;
         f.drafts.push(b);
+        f.draftAt.push(Date.now());
         const r = draftReply(b);
         return json(res, r.status, r.body);
       }

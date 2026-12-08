@@ -43,6 +43,9 @@ export function ConversationPanel(p: {
   const [busy, setBusy] = useState<string | null>(p.initial.busy ? `${p.initial.busy.name} is talking with the assistant on this course. You can start a conversation when they finish; nothing of it is shown to anyone else.` : null);
   const [ended, setEnded] = useState<EndedItem[]>(p.initial.ended);
   const [notice, setNotice] = useState<string | null>(null);
+  // The person's own conversation open on another course (one at a time, phase 4 attack round M2): where it is, to go
+  // there or end it in one click.
+  const [elsewhere, setElsewhere] = useState<{ conversationId: string; packageId: string; title: string; message: string } | null>(null);
   const [archived, setArchived] = useState(p.initial.archived);
   const [said, setSaid] = useState<Said[]>([]);
   const shownId = viewing ?? current;
@@ -76,14 +79,16 @@ export function ConversationPanel(p: {
   };
   const [start] = useState(() => singleFlight(async (continueFrom?: string): Promise<string | null> => {
     setNotice(null);
+    setElsewhere(null);
     try {
       const r = await fetch("/api/assistant/conversations", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify(continueFrom ? { continueFrom } : { packageId, scope: { kind: "course" } }),
       });
-      const j = (await r.json().catch(() => null)) as { ok?: boolean; conversationId?: string; existing?: boolean; message?: string } | null;
+      const j = (await r.json().catch(() => null)) as { ok?: boolean; conversationId?: string; existing?: boolean; message?: string; elsewhere?: { conversationId: string; packageId: string; title: string } } | null;
       if (!r.ok || !j?.conversationId) {
         const m = j?.message ?? "The assistant can't start right now. Please try again.";
+        if (r.status === 409 && j?.elsewhere) { setElsewhere({ ...j.elsewhere, message: m }); return null; }
         // Archived since the panel opened: the same plain line where the composer was, nothing to try again.
         if (r.status === 409 && m === ARCHIVED_LINE) setArchived(true);
         else if (r.status === 409 && /is talking with the assistant/.test(m)) setBusy(m); else setNotice(m);
@@ -181,6 +186,10 @@ export function ConversationPanel(p: {
     const r = await postAction(id, "keep", { draftId });
     if (!r.ok || r.data["status"] === "refused") {
       say("warn", String(r.data["reason"] ?? r.data["message"] ?? "That couldn't be kept. Please try again."));
+    } else if (r.data["status"] === "keeping") {
+      say("muted", "These changes are already being saved.");
+    } else if (r.data["status"] === "proposed" && !files.length) {
+      say("ok", "Sent to the course owner or deputy to approve (Needs you).");
     } else {
       const n = files.length;
       say("ok", `Saved to the course: ${n} ${n === 1 ? "file" : "files"}, one entry in History. Nothing is published until someone publishes.${r.data["status"] === "pending" ? " A page someone is typing in takes it when they pause." : ""}`, files[0]?.path ?? null);
@@ -252,6 +261,19 @@ export function ConversationPanel(p: {
             <p className="flex items-center gap-1.5 font-medium"><Hourglass aria-hidden className="size-4" />The assistant is busy on this course</p>
             <p className="mt-1 text-muted">{busy}</p>
             <p className="mt-1 text-muted">This panel starts yours by itself as soon as it is free.</p>
+          </div>
+        ) : null}
+        {elsewhere ? (
+          <div className="notice text-sm" role="status" data-testid="conversation-elsewhere">
+            <p>{elsewhere.message}</p>
+            <p className="mt-2 flex flex-wrap items-center gap-2">
+              <Link className="btn btn-ghost btn-sm" href={`/workspace/${encodeURIComponent(elsewhere.packageId)}/assistant`}>Open it</Link>
+              <BusyButton className="btn btn-ghost btn-sm" pending="Ending it…" testId="conversation-elsewhere-end" onClick={async () => {
+                const r = await postAction(elsewhere.conversationId, "end");
+                if (!r.ok) { setNotice(String(r.data["message"] ?? "That conversation couldn't be ended. Please try again.")); return; }
+                await start();
+              }}>End it and start here</BusyButton>
+            </p>
           </div>
         ) : null}
         {notice ? (

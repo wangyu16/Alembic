@@ -26,6 +26,42 @@ let A: FakeAlembic;
 let n = 0;
 const running: ChildProcess[] = [];
 
+/**
+ * A harness that writes in a burst (many writing steps in quick succession, the files changed again and again): only
+ * for the draft's pace (§5, finding M1). Every step's result line comes right after the file is written.
+ */
+const BURST = String.raw`
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+const session = randomUUID();
+const course = join(process.cwd(), "course");
+const emit = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const STEPS = Number(process.env.BURST_STEPS || 40), GAP = Number(process.env.BURST_GAP || 75);
+async function turn() {
+  emit({ type: "system", subtype: "init", session_id: session });
+  for (let i = 0; i < STEPS; i++) {
+    const id = "toolu_burst_" + i;
+    const path = join(course, "notes/burst-" + (i % 3) + ".md");
+    emit({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Write", input: { file_path: path, content: "v" + i } }] }, session_id: session });
+    mkdirSync(join(course, "notes"), { recursive: true });
+    writeFileSync(path, "v" + i + "\n");
+    emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, session_id: session });
+    await sleep(GAP);
+  }
+  emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Written. " }] }, session_id: session });
+  emit({ type: "result", subtype: "success", is_error: false, session_id: session });
+}
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d.toString("utf8");
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.includes('"type":"user"')) turn(); }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
 const INITIAL = { "study-guide/gases.md": "# Gases\n\nPV = nRT STUDY-GUIDE-TEXT\n", "study-guide/atoms.md": "# Atoms\n" };
 
 beforeAll(async () => {
@@ -33,6 +69,7 @@ beforeAll(async () => {
   mkdirSync(join(home, "tmp"));
   writeFileSync(join(home, "sync.mjs"), SYNC_SCRIPT);
   writeFileSync(join(home, "relay.mjs"), RELAY_SCRIPT);
+  writeFileSync(join(home, "burst-harness.mjs"), BURST);
   A = await fakeAlembic(INITIAL);
   writeFileSync(join(home, ".alembic-env"), `export ALEMBIC_SANDBOX=sbx-key\nexport ALEMBIC_JOB=aj-abcdefghijkl\nexport ALEMBIC_JOB_SECRET=job-secret-VALUE\nexport ALEMBIC_HOST=${A.base}\n`);
 });
@@ -62,6 +99,9 @@ async function conversation(o: { timing?: Record<string, number>; env?: Record<s
   A.polls.length = 0;
   A.batches.length = 0;
   A.drafts.length = 0;
+  A.draftAt.length = 0;
+  A.pollLog.length = 0;
+  A.inboxBusy(0);
   A.ended = false;
   A.refuseDraft = null;
   A.rateLimit(0);
@@ -353,6 +393,58 @@ describe("the relay: model, revert, restart, rate limits (assistant-sessions-v3 
     for (let i = 1; i < ok.length; i++) expect(ok[i]! - ok[i - 1]!).toBeGreaterThanOrEqual(200);
   });
 
+  it("[AS.27b] [AS.42] an inbox poll answered 429 (one open long poll per job) waits Retry-After and polls again: no doubling, no exit", async () => {
+    const c = await conversation({ timing: { backoffMinMs: 200, backoffMaxMs: 1500 } });
+    await until(() => A.pollLog.length >= 1, 10_000, "the first poll");
+    // Three polls refused with Retry-After: 2: each next poll comes about 2 s later (the general backoff would be
+    // 200, 400, 800 ms here), then the relay reads its inbox as before.
+    A.inboxBusy(3, "2");
+    const from = A.pollLog.length;
+    await until(() => A.pollLog.slice(from).some((p) => p.status === 200), 20_000, "a poll after the refusals");
+    say("at-uuuuuuuuuuu1", "hello");
+    expect((await waitEnd("at-uuuuuuuuuuu1")).kind).toBe("done");
+    const log = A.pollLog.slice(from);
+    expect(log.slice(0, 4).map((p) => p.status)).toEqual([429, 429, 429, 200]);
+    for (let i = 1; i < 4; i++) expect(log[i]!.at - log[i - 1]!.at).toBeGreaterThanOrEqual(1900);
+    expect(c.proc.exitCode).toBeNull();
+    // Without Retry-After: 1 s each time, not doubled (and still no exit).
+    const from2 = A.pollLog.length;
+    A.inboxBusy(3, null);
+    await until(() => A.pollLog.slice(from2).filter((p) => p.status === 200).length >= 1, 15_000, "a poll after the refusals");
+    const log2 = A.pollLog.slice(from2);
+    expect(log2.slice(0, 4).map((p) => p.status)).toEqual([429, 429, 429, 200]);
+    for (let i = 1; i < 4; i++) {
+      expect(log2[i]!.at - log2[i - 1]!.at).toBeGreaterThanOrEqual(900);
+      expect(log2[i]!.at - log2[i - 1]!.at).toBeLessThan(1700);
+    }
+    say("at-uuuuuuuuuuu2", "hello");
+    expect((await waitEnd("at-uuuuuuuuuuu2")).kind).toBe("done");
+    expect(c.proc.exitCode).toBeNull();
+  });
+
+  it("[AS.27c] [AS.42] a 429 on the stream loses nothing: a delta-only batch is sent again as it was, the end line too, after Retry-After", async () => {
+    await conversation();
+    let deltaOnly = 0;
+    A.rateLimit(3, "1", (b) => b.events.some((e) => e.kind === "done") || (b.events.length === 0 && b.deltas.length > 0 && ++deltaOnly <= 2));
+    say("at-vvvvvvvvvvv1", "Write something slow please");
+    await waitEnd("at-vvvvvvvvvvv1", 30_000);
+    const posts = A.batches;
+    const refused = posts.map((b, i) => [b, i] as const).filter(([b]) => b.status === 429);
+    expect(refused).toHaveLength(3);
+    expect(refused.filter(([b]) => b.events.length === 0).length).toBeGreaterThanOrEqual(1);
+    expect(refused.some(([b]) => b.events.some((e) => e.kind === "done"))).toBe(true);
+    for (const [b, i] of refused) {
+      // The next post comes after Retry-After and starts with exactly what was refused (sealed: nothing merged into it).
+      const next = posts[i + 1]!;
+      expect(next.at - b.at).toBeGreaterThanOrEqual(900);
+      expect(next.deltas.slice(0, b.deltas.length)).toEqual(b.deltas);
+      expect(next.events.slice(0, b.events.length)).toEqual(b.events);
+    }
+    // Every delta once, in order; the stored text and the end once.
+    expect(A.deltas().filter((d) => d.turnId === "at-vvvvvvvvvvv1").map((d) => d.text ?? "").join("")).toBe(Array.from({ length: 100 }, (_, i) => `w${i} `).join(""));
+    expect(ofTurn("at-vvvvvvvvvvv1").map((e) => e.kind)).toEqual(["text", "done"]);
+  });
+
   it("[AS.28] malformed lines are skipped (an oversized one whole); the turn goes on", async () => {
     const c = await conversation();
     say("at-mmmmmmmmmmm1", "malformed lines now");
@@ -434,6 +526,40 @@ describe("the relay: a Keep that landed (assistant-sessions-v3 §20)", () => {
     await c.exited;
     c.start();
     await until(() => readFileSync(join(c.dir, "course", ATOMS), "utf8") === INITIAL[ATOMS], 10_000, "the revert after the restart");
+  });
+});
+
+describe("the relay: the draft's pace (assistant-sessions-v3 §5; draft hand-ins are capped per hour)", () => {
+  it("[AS.15b] [AS.42] many writing steps in quick succession: at most one set-aside per draftGapMs mid-turn, and every file's last text in the draft before the end line", async () => {
+    const GAP = 1000;
+    const STEPS = 40;
+    const c = await conversation({ timing: { draftGapMs: GAP } });
+    c.proc.kill("SIGKILL");
+    await c.exited;
+    c.start({ argv: [process.execPath, join(home, "burst-harness.mjs")] }, { BURST_STEPS: String(STEPS), BURST_GAP: "75" });
+    const t0 = Date.now();
+    say("at-wwwwwwwwwww1", "write a lot");
+    const end = await waitEnd("at-wwwwwwwwwww1", 20_000);
+    expect(end.kind).toBe("done");
+    const endAt = A.batches.find((b) => b.status === 201 && b.events.some((e) => e.turnId === "at-wwwwwwwwwww1" && e.kind === "done"))!.at;
+    const duration = endAt - t0;
+    expect(duration).toBeGreaterThan(STEPS * 75 * 0.8);
+    // At most one hand-in a gap, and the turn's end one; at least one mid-turn (the tray fills while it writes).
+    expect(A.drafts.length).toBeLessThanOrEqual(Math.ceil(duration / GAP) + 1);
+    expect(A.drafts.length).toBeGreaterThanOrEqual(2);
+    expect(A.draftAt.every((t) => t <= endAt)).toBe(true);
+    // The last text of every file was handed in before the end line (the tray is whole when the reply ends).
+    for (let k = 0; k < 3; k++) {
+      const path = `notes/burst-${k}.md`;
+      const last = [...A.drafts].reverse().flatMap((d) => (d["files"] as Array<{ path: string; text: string }> | undefined) ?? []).find((f) => f.path === path);
+      const lastStep = STEPS - 1 - ((STEPS - 1 - k) % 3);
+      expect(last?.text, path).toBe(`v${lastStep}\n`);
+    }
+    kindsOf("at-wwwwwwwwwww1");
+    // After the end: no set-aside fires late for the finished turn.
+    const n = A.drafts.length;
+    await sleep(GAP * 1.5);
+    expect(A.drafts.length).toBe(n);
   });
 });
 

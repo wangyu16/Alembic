@@ -17,7 +17,7 @@ claim = "Nobody reads a draft's payload or paths through the API (column grant);
 oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/assistant-conversations.sql.test.ts :: drafts: only the starter sees the draft's row; nobody (the starter included) reads its payload or paths through the API",
-  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; the job row shows only the fixed task (the busy line), never a message",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message",
   "apps/web/src/lib/assistant-conversations.sql.test.ts :: the person's own actions: someone else's conversation reads exactly like none (message, stop, keep, diff, budget, end)",
   "apps/web/src/lib/assistant-conversations.sql.test.ts :: a busy course says who is talking, and nothing more",
 ]
@@ -380,4 +380,65 @@ claim = "Every common alembic command and the course type's check have their own
 oracle = "conformance"
 bound_to = [
   "packages/package-ops/src/agent-drafts.test.ts :: every common alembic command has its words (§19.3 #8), also past `cd <folder> &&` and VAR=value; anything else is Working…",
+]
+
+[[claim]]
+id = "AS.40"
+claim = "Phase 4 attack round H1: a conversation's draft holding Coursewerk records (a log's appends or a whole records file) is listed in the tray as the course type's records, its diff is served, and Keep lands it through the committer, by the hand-in's own rule (agentMayWrite: the person's rights, or records); Undo leaves records alone (append-only)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a records log (append) and a records file (whole) set aside are listed, opened and kept, landing through the committer",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Undo of a kept change leaves the type package's records alone (append-only, §6)",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: a Coursewerk records file in the draft is listed as the course type's records (the old list hid it), and proposed course changes in plain words",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the tray (phase 4 attack round H1, L2): a Coursewerk records file is listed as the course type's records, openable like any file; proposed course changes are listed",
+]
+
+[[claim]]
+id = "AS.41"
+claim = "Phase 4 attack round M2: a person has at most one live conversation (0114's unique index); starting one elsewhere ends their unused pre-warm, or names the open one with its course so they can go there or end it; a pre-warm nobody wrote in never takes the box while other work waits."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation open on another course: an unused one is ended, one written in is named with what's needed to go there or end it; the database allows one",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the box goes to a conversation with a message before an older pre-warm nobody wrote in",
+]
+
+[[claim]]
+id = "AS.42"
+claim = "Phase 4 attack round M1: the server bounds a conversation's stream per conversation (POSTs incl. delta-only ~5/s, 1 MiB of stored lines a minute, 8 MiB per reply, 2 MiB of Broadcast text a minute; 429 with Retry-After), its draft (120 hand-ins an hour, 10 MB) and its inbox (one open long poll; a second answered at once with 429); the relay waits Retry-After without losing anything and sets files aside at most every 30 s mid-reply, always before the reply's end."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: stream posts are counted per conversation, delta-only ones too (each is a Broadcast): past ~5 a second, 429 with Retry-After, nothing sent",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: stored lines: past 1 MiB a minute the batch waits (429, Retry-After to the minute's end); past 8 MiB a reply stores no more lines, its end still is",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the draft: at most 120 hand-ins an hour, and never past 10 MB",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: at most one open long poll of the inbox per conversation: a second is answered at once (429, Retry-After), a look without waiting is not held back",
+  "packages/package-ops/src/agent-relay.test.ts :: an inbox poll answered 429 (one open long poll per job) waits Retry-After and polls again: no doubling, no exit",
+  "packages/package-ops/src/agent-relay.test.ts :: a 429 on the stream loses nothing: a delta-only batch is sent again as it was, the end line too, after Retry-After",
+  "packages/package-ops/src/agent-relay.test.ts :: many writing steps in quick succession: at most one set-aside per draftGapMs mid-turn, and every file's last text in the draft before the end line",
+]
+
+[[claim]]
+id = "AS.43"
+claim = "Phase 4 attack round L2–L5: proposals count against the open-proposal bound at the draft's fold and at Keep, and the tray lists them; a revert names only the draft's files, split into bounded items, never {}; Leave out and Discard answer 409 while a reply is being written; Keep is claimed with a token and only its claimer lands (a stale claim is taken over)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L2: proposals in a draft count against the open-proposal bound when folded and at Keep; the panel lists them",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L3: a revert names only the draft's files, split into items within the relay's bounds, never {} (everything)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L4: Leave out and Discard wait for the reply being written (409, after this reply); Keep with a file left out too",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L5: a Keep on its way holds the draft; another request never lands it too; a claim left by a dead request is taken over",
+]
+
+[[claim]]
+id = "AS.44"
+claim = "Phase 4 attack round L1: a job's end cleanup reads its exit code; on failure it is logged, cleanup_pending stays true and it is retried every pass; it is cleared only after it worked."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the end's cleanup exit code is read: on failure cleanup_pending stays true and it is retried; cleared only after it worked",
+]
+
+[[claim]]
+id = "AS.45"
+claim = "Phase 4 attack round (Info): a conversation's job row (budget and spent credits among its columns) is readable only by its starter (0114's row rule); a request's job row stays every member's."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message",
 ]

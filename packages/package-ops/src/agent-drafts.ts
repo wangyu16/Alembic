@@ -13,8 +13,9 @@ import { createHash } from "node:crypto";
 import type { CourseOp } from "./course-ops";
 import type { RowFile } from "./course-committer";
 import type { SqlClient } from "./sql-queue-store";
-import { normalizePath } from "@alembic/package-contract";
+import { isRecordsPath, normalizePath } from "@alembic/package-contract";
 import { nameOf, newDraftId, ownConversation, settleUnsavedItem } from "./agent-conversations";
+import { HANDIN_LIMITS } from "./agent-api";
 
 const textVersion = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 
@@ -29,8 +30,13 @@ export interface DraftPayload {
   courseOps: CourseOp[];
 }
 
-/** The most a draft holds (a changeset's own limits, the same as a hand-in's together). */
-export const DRAFT_LIMITS = { files: 250, updatesPerHour: 600 } as const;
+/**
+ * The most a draft holds and takes (a changeset's own limits, the same as a hand-in's together). Phase 4 attack round
+ * (M1): at most 120 hand-ins into the draft an hour (the relay sets files aside at most every 30 s during a reply and
+ * once at its end; a refused set-aside is sent again later, never lost) and at most 10 MB of draft (its JSON), well
+ * under the column's 50 MB, so a looping script can't make every fold rewrite tens of megabytes.
+ */
+export const DRAFT_LIMITS = { files: 250, updatesPerHour: 120, bytes: 10 * 1024 * 1024 } as const;
 
 export const emptyDraft = (): DraftPayload => ({ v: 1, files: [], appends: [], courseOps: [] });
 
@@ -97,6 +103,30 @@ const rebasedDraft = (d: DraftPayload, rebases: readonly KeptRebase[]): DraftPay
 /** The paths a draft changes (each once), for the tray, the count and the revert. */
 export const draftPaths = (d: DraftPayload): string[] => [...new Set([...d.files.map((f) => f.path), ...d.appends.map((a) => a.path)])];
 export const draftEmpty = (d: DraftPayload) => d.files.length === 0 && d.appends.length === 0 && d.courseOps.length === 0;
+/** The paths a revert of these draft entries puts back in the working copy: each entry's path, and where a move came from. */
+export const revertPathsOf = (d: DraftPayload): string[] => [...new Set([...d.files.flatMap((f) => (f.movedFrom ? [f.path, f.movedFrom] : [f.path])), ...d.appends.map((a) => a.path)])];
+
+/** One `revert` inbox item holds at most this many paths and bytes (the relay reads 250 a item; the inbox row 64 KiB). */
+export const REVERT_ITEM = { paths: 250, bytes: 60 * 1024 } as const;
+/**
+ * A list of paths to revert as `revert` items' payloads (phase 4 attack round L3): split into as many items as needed,
+ * each within REVERT_ITEM, and never `{}` (the relay reads a revert without paths as "everything changed here", which
+ * would put back files whose Keep is on its way to the course). A path longer than an item can hold is left out.
+ */
+export function revertItems(paths: readonly string[]): Array<{ paths: string[] }> {
+  const out: Array<{ paths: string[] }> = [];
+  let cur: string[] = [];
+  let bytes = 12;
+  for (const p of paths) {
+    const n = Buffer.byteLength(JSON.stringify(p), "utf8") + 1;
+    if (n + 12 > REVERT_ITEM.bytes) continue;
+    if (cur.length && (cur.length >= REVERT_ITEM.paths || bytes + n > REVERT_ITEM.bytes)) { out.push({ paths: cur }); cur = []; bytes = 12; }
+    cur.push(p);
+    bytes += n;
+  }
+  if (cur.length) out.push({ paths: cur });
+  return out;
+}
 
 /**
  * Fold entries into the conversation's draft (creating it when there is none), by compare-and-set on the row's
@@ -105,12 +135,18 @@ export const draftEmpty = (d: DraftPayload) => d.files.length === 0 && d.appends
  * through a JS Date, which drops the microseconds, so the compare never matched on the server (found live on testing).
  * A Keep that landed since (§20) is noted first, and its new bases apply to the draft's entries and to these.
  */
-export async function saveToDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1]): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
+export async function saveToDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1], opts: FoldOpts = {}): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
   await noteKept(sql, c.conversationId);
-  return foldDraft(sql, c, add, await keptRebases(sql, c.conversationId));
+  return foldDraft(sql, c, add, await keptRebases(sql, c.conversationId), opts);
 }
 
-async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1], rebases: readonly KeptRebase[]): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
+/**
+ * `openProposals`: the assistant's proposals (course operations) already waiting for the owner or deputy from this
+ * conversation; with the draft's own they stay within the hand-in's bound (phase 4 attack round L2).
+ */
+export interface FoldOpts { openProposals?: number }
+
+async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1], rebases: readonly KeptRebase[], opts: FoldOpts = {}): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const cur = (await sql.query<{ id: string; payload: unknown; at: string }>(
       `select id, pending_payload as payload, updated_at::text as at from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c.conversationId])).rows[0];
@@ -118,6 +154,13 @@ async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId:
     const next = mergeIntoDraft(was, add, rebases);
     const files = draftPaths(next).length;
     if (next.files.length > DRAFT_LIMITS.files) return { ok: false, reason: `a draft holds at most ${DRAFT_LIMITS.files} files; ask the person to keep or discard first` };
+    if (next.courseOps.length > was.courseOps.length && (opts.openProposals ?? 0) + next.courseOps.length > HANDIN_LIMITS.openProposals) {
+      return { ok: false, reason: "too many proposals are waiting for the owner; wait for them to be decided" };
+    }
+    const json = JSON.stringify(next);
+    if (Buffer.byteLength(json, "utf8") > DRAFT_LIMITS.bytes && Buffer.byteLength(json, "utf8") > Buffer.byteLength(JSON.stringify(was), "utf8")) {
+      return { ok: false, reason: "the draft is too large (over 10 MB); ask the person to keep or discard first" };
+    }
     try {
       if (!cur) {
         // Nothing left to set aside (every entry was the kept text again): no draft.
@@ -126,7 +169,7 @@ async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId:
         const r = await sql.query<{ id: string }>(
           `insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, conversation_id, pending_payload, pending_paths)
            values ($1, $2, $3, $4::uuid, 'draft', $5, $6, $7::text::jsonb, $8) returning id`,
-          [id, c.packageId, c.jobId, c.invokerId, files, c.conversationId, JSON.stringify(next), draftPaths(next)]);
+          [id, c.packageId, c.jobId, c.invokerId, files, c.conversationId, json, draftPaths(next)]);
         return { ok: true, draftId: r.rows[0]!.id, files };
       }
       if (JSON.stringify(next) === JSON.stringify(was)) return { ok: true, draftId: cur.id, files };
@@ -138,7 +181,7 @@ async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId:
               where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id, package_id`
           : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp()
               where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id, package_id`,
-        gone ? [cur.id, cur.at] : [cur.id, cur.at, JSON.stringify(next), draftPaths(next), files]);
+        gone ? [cur.id, cur.at] : [cur.id, cur.at, json, draftPaths(next), files]);
       if (r.rows.length) {
         if (gone) await settleUnsavedItem(sql, r.rows[0]!.package_id, cur.id);
         return { ok: true, draftId: gone ? null : cur.id, files };
@@ -268,6 +311,8 @@ export async function undoEntries(result: KeptResult, read: { text(ref: string, 
   const rows: RowFile[] = [];
   for (const f of result.files ?? []) {
     if (f.outcome !== "landed") continue;
+    // Records are append-only (§6, K1.52): undo never rewrites the type package's records; it is the type package's.
+    if (isRecordsPath(f.path)) continue;
     const before = await read.text(base, f.path);
     const wrote = await read.text(last, f.path);
     if (before === wrote) continue;
@@ -276,25 +321,42 @@ export async function undoEntries(result: KeptResult, read: { text(ref: string, 
   return rows.length ? { ok: true, rows } : { ok: false, reason: "Nothing of this change is left to undo." };
 }
 
+/** Leave out and Discard wait for the reply being written (phase 4 attack round L4): its next set-aside would undo them. */
+export const AFTER_THIS_REPLY = "The assistant is still writing this reply: you can leave files out or discard after it ends.";
+
 /**
  * Discard the draft, or leave some files out of it ("Leave this file out", owner Q3): those entries go, the relay is
  * told to put the files back as they were in its working copy, and the assistant hears of it with the next message.
  * By compare-and-set, so a hand-in arriving meanwhile is never lost (a few tries).
+ *
+ * Phase 4 attack round: not while a reply is being written (L4: 409, "after this reply"; the relay reverts only between
+ * turns, and the reply's next set-aside would put the file back in the draft); only the draft's own files are put back
+ * (L3: a path the draft doesn't hold is never reverted, so a Keep on its way or a file the person didn't see is left
+ * alone), in as many revert items as the list needs, never an empty one (`{}` reads as "everything").
  */
 export async function discardFromDraft(sql: SqlClient, i: { conversationId: string; userId: string; paths?: readonly string[] }): Promise<{ ok: true; left: number; draftId: string | null } | { ok: false; status: number; message: string }> {
   const m = await ownConversation(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   const paths = i.paths ? [...new Set(i.paths.map((p) => { try { return normalizePath(p); } catch { return null; } }))] : null;
   if (paths && paths.some((p) => p === null)) return { ok: false, status: 400, message: "That isn't a file of this course." };
-  // A Keep that landed is read by the relay before this revert (its files are the course's now, not drafts).
-  if (m.conv.state !== "ended") await noteKept(sql, m.conv.id);
+  const live = m.conv.state !== "ended";
+  if (live) {
+    const working = (await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_turns where conversation_id = $1 and status = 'working'`, [m.conv.id])).rows[0]?.n ?? 0;
+    if (working > 0) return { ok: false, status: 409, message: AFTER_THIS_REPLY };
+    // A Keep that landed is read by the relay before this revert (its files are the course's now, not drafts).
+    await noteKept(sql, m.conv.id);
+  }
   for (let attempt = 0; attempt < 4; attempt++) {
     const cur = (await sql.query<{ id: string; payload: unknown; at: string; package_id: string }>(
       `select id, pending_payload as payload, updated_at::text as at, package_id from public.agent_changesets where conversation_id = $1 and status = 'draft' and invoker_id = $2::uuid`,
       [m.conv.id, i.userId])).rows[0];
     if (!cur) return { ok: true, left: 0, draftId: null };
-    const d = rebasedDraft(readDraft(cur.payload), m.conv.state !== "ended" ? await keptRebases(sql, m.conv.id) : []);
+    const d = rebasedDraft(readDraft(cur.payload), live ? await keptRebases(sql, m.conv.id) : []);
     const next = paths ? withoutPaths(d, paths as string[]) : emptyDraft();
+    // What actually leaves the draft (a path it doesn't hold leaves nothing, and nothing is put back for it).
+    const kept = new Set(revertPathsOf(next));
+    const out = revertPathsOf(d).filter((p) => !kept.has(p));
+    if (!out.length && JSON.stringify(next) === JSON.stringify(d)) return { ok: true, left: draftPaths(d).length, draftId: cur.id };
     const gone = draftEmpty(next);
     const r = await sql.query<{ id: string }>(
       gone
@@ -302,14 +364,15 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
         : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`,
       gone ? [cur.id, cur.at] : [cur.id, cur.at, JSON.stringify(next), draftPaths(next), draftPaths(next).length]);
     if (!r.rows.length) continue;
-    const out = paths ?? draftPaths(d);
-    if (m.conv.state !== "ended") {
+    if (live && (out.length || !paths)) {
       // Exactly the files the draft held (never "everything changed here"): a file whose Keep is still on its way to
       // the course is no draft, and must not be put back (§20).
-      const listed = JSON.stringify({ paths: out });
-      await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, Buffer.byteLength(listed, "utf8") <= 60 * 1024 ? listed : JSON.stringify(paths ? { paths } : {})]);
+      for (const item of revertItems(out)) {
+        await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, JSON.stringify(item)]);
+      }
       const who = await nameOf(sql, i.userId);
-      const note = paths ? `${who} left out ${out.join(", ")}: those files are back as they were; don't change them again unless asked` : `${who} discarded your unsaved changes: the files are back as they were`;
+      const named = out.length > 20 ? `${out.slice(0, 20).join(", ")} and ${out.length - 20} more` : out.join(", ");
+      const note = paths ? `${who} left out ${named}: those files are back as they were; don't change them again unless asked` : `${who} discarded your unsaved changes: the files are back as they were`;
       await sql.query(`update public.agent_conversations set pending_note = left(coalesce(pending_note || '; ', '') || $2, 4000) where id = $1`, [m.conv.id, note]);
     }
     if (gone) await settleUnsavedItem(sql, cur.package_id, cur.id);

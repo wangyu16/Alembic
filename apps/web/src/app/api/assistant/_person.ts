@@ -39,5 +39,5 @@ export async function smallBody(req: Request): Promise<Record<string, unknown> |
 }
 
 /** An outcome as the response: ok → 200 with its fields; else its status and plain words. */
-export const reply = (r: { ok: true } | { ok: false; status: number; message: string }) =>
-  r.ok ? json(200, r) : json(r.status, { ok: false, message: r.message });
+export const reply = (r: { ok: true } | { ok: false; status: number; message: string; elsewhere?: unknown }) =>
+  r.ok ? json(200, r) : json(r.status, { ok: false, message: r.message, ...(r.elsewhere ? { elsewhere: r.elsewhere } : {}) });
