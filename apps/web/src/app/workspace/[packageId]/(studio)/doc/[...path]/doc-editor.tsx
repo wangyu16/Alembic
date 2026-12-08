@@ -5,7 +5,7 @@ import { EmbeddedEditor, type EmbeddedEditorHandle } from "@/lib/orz-editor/embe
 import type { OrzKind } from "@/lib/orz-editor/kit";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
-import { sendSync } from "@/lib/device-save/send-sync";
+import { sendSync, waitSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
 import { ASSISTANT_KEPT_EVENT, KEPT_HOLD_MS, keptConcerns, keptNotice, type KeptState } from "@/lib/assistant-live";
@@ -48,16 +48,23 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
     return () => { window.removeEventListener(ASSISTANT_KEPT_EVENT, on); if (keptTimer.current) clearTimeout(keptTimer.current); };
   }, [p.packageId, p.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const take = (row: { version: string; commit_sha: string }) =>
-    readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current).then((text) => {
+  const take = (row: { version: string; commit_sha: string }) => {
+    // This editor's own latest save coming back (nothing of anyone else's came in since it was sent): its text is the
+    // one sent, so it isn't read from the course again (save speed, 2026-12-08); `applyRemote`'s echo rule decides as
+    // before (§22.7). Any other version is read, with its older-commit check.
+    const own = ed.current?.ownEcho(row.version) ?? null;
+    const read = own !== null ? Promise.resolve(own) : readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current);
+    return read.then((text) => {
       if (text === null) return;
       have.current = row.commit_sha;
-      haveFromOthers.current = true;
+      // Only a co-author's commit can be newer than a later save of ours (then that save asks whether it is behind).
+      haveFromOthers.current = own === null;
       ed.current?.applyRemote(text, row.version);
       noteKeptVersion(p.packageId, p.path, text, row.version);
       // A kept change on its way: this is it (or a newer version over it); typing again.
       if (keptRef.current && keptRef.current !== "arrived") releaseKept("arrived");
     });
+  };
 
   // Live updates (A8): a new version of this document (a co-author's sync, an edit on GitHub) comes in while it is open.
   useEffect(() => {
@@ -135,6 +142,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       readCourseText={(path) => readCourseTextAction(p.packageId, path)}
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
       ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
+      waitLanded={(id) => waitSync(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}

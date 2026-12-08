@@ -6,6 +6,25 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-08 — Save speed, low-risk batch: how the worker is woken, and what the editor may skip
+
+Owner-approved batch (write-path-v3 §13, queue-and-jobs-v3 §11, assistant-sessions-v3 §22.8). Decisions: (1) **The
+wake is a trigger on `write_queue`, not a call from the web action or a change to `queue_insert`:** every way into the
+queue (saves, Keep, hand-ins, Door C, course operations, system rows, functions inserting directly) wakes the worker
+alike; NOTIFY goes out at commit, so the worker never hears of a row it can't read; `queue_insert`'s 0037 body stays
+untouched. A notify from the web after its insert would cover saves only and add a statement to the save. (2) **One
+listening connection, checked by a ping, the poll kept:** a LISTEN on a dropped session fails silently, so the worker
+pings its own channel every minute and reopens the connection when unheard; the 3 s poll stays as the floor. (3) **The
+editor's wait is a plain request that polls the database every 250 ms**, not LISTEN: the web's connection may be pooled
+per transaction, and 40 indexed reads per 10 s per waiting editor are cheap; a server action was not used because they
+run one at a time per page. (4) **The own-echo shortcut is limited to the latest save with nothing of anyone else's in
+since it was sent**: only then is the text the editor sent exactly what `readVersionAction` would return (a version
+names its text) and no older-commit check can apply; the §22.7 rule then decides as before. (5) **A Keep ignores only
+its own person's saves**, because their open page is held by the kept event; a job's hand-in still waits for its asker,
+whose editor isn't held. (6) **The trailer scan and the per-row database statements are left for a second batch.**
+
+---
+
 ## 2026-12-06 — One fact, one home (course-map-v3 step 3): how the derived detail and the generated list are kept
 
 Decisions taken while building §4.1/§4.2 (for the owner to confirm): (1) **The description's stored value is the public

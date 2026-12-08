@@ -55,6 +55,16 @@ export async function agentPass(d: { sql: SqlClient; sandbox: SandboxExec; keys:
   return run;
 }
 
+/** The typing wait's promotion alone, under the same one-at-a-time rule as the passes. */
+export async function promoteOnly(sql: SqlClient): Promise<number> {
+  while (passing) await passing.catch(() => {});
+  let n = 0;
+  const run = promotePending(sql).then((x) => { n = x; });
+  passing = run.finally(() => { passing = null; });
+  await run;
+  return n;
+}
+
 async function onePass(d: Parameters<typeof agentPass>[0]): Promise<void> {
   await promotePending(d.sql);
   await orchestratorPass({ sql: d.sql, sandbox: d.sandbox, keys: d.keys, host: d.host, holder: d.holder, models: [...ASSISTANT_MODELS], assistantPins: process.env["ALEMBIC_ASSISTANT_PINS"], fetchLimits: fetchLimitsFromEnv(process.env["ALEMBIC_FETCH_LIMITS"]), log: d.log });
@@ -64,8 +74,12 @@ async function onePass(d: Parameters<typeof agentPass>[0]): Promise<void> {
  * A conversation waiting for a free box starts within seconds, not at the next 15-second pass (assistant-sessions-v3
  * §9 "cold start"): every 2 s, a pass runs only when a conversation waits AND nothing runs in the sandbox (so the
  * sandbox isn't asked about running jobs every 2 s). Everything else stays on the 15-second pass.
+ *
+ * Kept changes and hand-ins that waited for a typist go in within about 2 s of the quiet too (save speed, 2026-12-08;
+ * agent-runtime §4.1): the promotion runs here as well, never alongside another pass (`passing`).
  */
 export async function agentQuickPass(d: Parameters<typeof agentPass>[0]): Promise<void> {
+  if (!passing) await promoteOnly(d.sql);
   const { rows } = await d.sql.query<{ go: boolean }>(
     `select exists (select 1 from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
                      where j.status = 'starting' and j.kind = 'conversation' and (s.sandbox_ref is null or s.sandbox_ref = $1 or not exists (select 1 from public.agent_sandboxes ob where ob.ref = s.sandbox_ref and ob.retired_at is null)) and s.state not like 'paused%')

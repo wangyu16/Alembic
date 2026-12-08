@@ -47,3 +47,24 @@ export async function sendSync(a: SyncSend): Promise<SendResult> {
     return { ok: false, retryable: true, reason: "Couldn't reach Alembic." };
   }
 }
+
+/** Where a save is and, once written, the page's version because of it (`GET …/sync`; own-landing's `waitLanded`). */
+export interface SyncWait {
+  status: "pending" | "done" | "none";
+  /** Undefined: the server couldn't learn it (the editor asks the older way). */
+  own?: { version: string; commit: string | null; behind?: boolean; both?: boolean } | null;
+}
+
+/**
+ * Wait for a save on the server (save speed, 2026-12-08): one request that answers once the save is written into the
+ * course (or after about 10 s, still on its way). Throws when the request fails (the editor then polls as before).
+ * `have`: the editor's newest commit, only when it came from a co-author.
+ */
+export async function waitSync(packageId: string, syncId: string, path: string, have?: string): Promise<SyncWait> {
+  const q = new URLSearchParams({ id: syncId, path, ...(have ? { have } : {}) });
+  const res = await fetch(`/workspace/${encodeURIComponent(packageId)}/sync?${q}`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`wait ${res.status}`);
+  const r = (await res.json()) as Partial<SyncWait>;
+  if (r.status !== "pending" && r.status !== "done" && r.status !== "none") throw new Error("wait: no status");
+  return { status: r.status, ...(r.own !== undefined ? { own: r.own } : {}) };
+}

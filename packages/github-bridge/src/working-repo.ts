@@ -42,9 +42,20 @@ export interface WorkingRepoAdapter {
 }
 
 export function workingRepo(client: GitHubClient, coords: RepoCoords, branch = "main"): WorkingRepoAdapter {
+  // Each commit's tree, as learnt when the head was read or a chain was built (a commit never changes): building on a
+  // commit whose tree is known reads nothing more (save speed, 2026-12-08: the head's tree was read, dropped, and read
+  // again by the build, one more GitHub request per save). A few at a time, the oldest dropped first.
+  const trees = new Map<string, string>();
+  const noteTree = (commit: string, tree: string) => {
+    trees.delete(commit);
+    trees.set(commit, tree);
+    while (trees.size > 32) trees.delete(trees.keys().next().value!);
+  };
   return {
     async head() {
-      return (await client.getBranchHead(coords, branch)).commitSha;
+      const h = await client.getBranchHead(coords, branch);
+      noteTree(h.commitSha, h.treeSha);
+      return h.commitSha;
     },
     readFile(ref, path) {
       return client.getFileAtRef(coords, path, ref);
@@ -73,17 +84,22 @@ export function workingRepo(client: GitHubClient, coords: RepoCoords, branch = "
       return list.map((c) => ({ sha: c.sha, message: c.message }));
     },
     commitChain(input) {
+      const parentTree = trees.get(input.expectedHead);
       return client.commitChain({
         coords,
         branch,
         expectedHead: input.expectedHead,
         steps: input.steps,
+        ...(parentTree ? { parentTree } : {}),
         ...(input.beforeMove ? { beforeMove: input.beforeMove } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       });
     },
-    buildChain(input) {
-      return client.buildChain({ coords, parent: input.parent, ...(input.parentTree ? { parentTree: input.parentTree } : {}), steps: input.steps });
+    async buildChain(input) {
+      const parentTree = input.parentTree ?? trees.get(input.parent);
+      const built = await client.buildChain({ coords, parent: input.parent, ...(parentTree ? { parentTree } : {}), steps: input.steps });
+      noteTree(built.head, built.tree);
+      return built;
     },
     moveRef(input) {
       return client.moveRef({ coords, branch, expectedHead: input.expectedHead, to: input.to, ...(input.signal ? { signal: input.signal } : {}) });

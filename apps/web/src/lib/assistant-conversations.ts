@@ -110,7 +110,7 @@ export async function keepDraft(sql: SqlClient, i: { conversationId: string; use
   await sql.query(`update public.agent_changesets set files = $2, record_bytes = $3 where id = $1`,
     [claimed.id, draftPaths(d).length, d.appends.reduce((n, a) => n + Buffer.byteLength(a.append, "utf8"), 0)]);
   const land = deps.land ?? landFiles;
-  const r = await land(ctx, claimed.id, { files: d.files, appends: d.appends, proposals: d.courseOps.length, dependsOn: null }, putBack);
+  const r = await land(ctx, claimed.id, { files: d.files, appends: d.appends, proposals: d.courseOps.length, dependsOn: null, keptBy: i.userId }, putBack);
   if (r.status >= 400) return no(r.status, String(r.body["reason"] ?? r.body["error"] ?? "That couldn't be kept."));
   await sql.query(`update public.agent_changesets set pending_payload = case when status = 'pending' then pending_payload else null end where id = $1 and status <> 'keeping'`, [claimed.id]);
   await settleUnsavedItem(sql, conv.package_id, claimed.id);

@@ -614,6 +614,31 @@ describe("[AS.4] drafts and Keep (§6)", () => {
     expect(p.payload.summary).toBe("Changes by the assistant"); // the queue's payload, which the typing promotion queues as it is
   });
 
+  it("[AS.54a] [AS.54] save speed (2026-12-08): a Keep is never held by its own person's saves (their open page is held by the kept event); another person's still hold it", async () => {
+    const { someoneTyping } = await import("@alembic/package-ops");
+    // ana's own editor saved the study guide just now (in another tab).
+    await db.query(`insert into public.write_queue (package_id, kind, idem_key, payload, actor_id) values ($1, 'sync', 'sync:own-typing-1', $2::text::jsonb, $3)`, [pkg, JSON.stringify({ files: [{ path: "study-guide/gases.md", baseVersion: null, text: "mine" }] }), ana]);
+    expect(await someoneTyping(sql, pkg, ["study-guide/gases.md"])).toBe(true); // a hand-in still waits for it
+    expect(await someoneTyping(sql, pkg, ["study-guide/gases.md"], { exceptActor: ana })).toBe(false);
+    expect(await someoneTyping(sql, pkg, ["study-guide/gases.md"], { exceptActor: ben })).toBe(true);
+    await handIn(ctx.ctx, { changesetId: "cset-test-own1", files: [{ path: "study-guide/gases.md", baseVersion: sha("Guide\n"), text: "Guide own\n" }] });
+    const r = await keepDraft(sql, { conversationId: c, userId: ana });
+    expect(r).toMatchObject({ ok: true, status: "queued" }); // before: "pending" for 2 minutes after ana's own save
+    expect((await db.query(`select 1 from public.write_queue where idem_key = $1`, [`changeset:${r.ok ? r.changesetId : ""}`])).rows).toHaveLength(1);
+  });
+
+  it("[AS.54b] [AS.54] a Keep held by another person's typing goes in once they pause, even while its own person keeps saving", async () => {
+    const { promotePending } = await import("@alembic/package-ops");
+    // AS.4d's Keep waits for ben's typing in the slides. ben pauses; ana (the Keep's person) saves the slides now.
+    const held = (await db.query<{ id: string }>(`select id from public.agent_changesets where conversation_id = $1 and status = 'pending'`, [c])).rows[0]!.id;
+    await db.query(`update public.write_queue set created_at = now() - interval '5 minutes' where package_id = $1 and idem_key = 'sync:typing-1'`, [pkg]);
+    await db.query(`insert into public.write_queue (package_id, kind, idem_key, payload, actor_id) values ($1, 'sync', 'sync:own-typing-2', $2::text::jsonb, $3)`, [pkg, JSON.stringify({ files: [{ path: "slides/gases.slides.md", baseVersion: null, text: "x" }] }), ana]);
+    await promotePending(sql);
+    expect((await db.query<{ status: string }>(`select status from public.agent_changesets where id = $1`, [held])).rows[0]!.status).toBe("queued");
+    // ana's saves here pause too (the later tests' hand-ins are not hers to wait for).
+    await db.query(`update public.write_queue set created_at = now() - interval '5 minutes' where package_id = $1 and idem_key in ('sync:own-typing-1', 'sync:own-typing-2')`, [pkg]);
+  });
+
   it("[AS.4e] [AS.7] Discard: the draft goes, the relay puts the files back, the assistant is told; Keep then has nothing", async () => {
     await handIn(ctx.ctx, { changesetId: "cset-test-d1", files: [{ path: "study-guide/gases.md", baseVersion: sha("Guide\n"), text: "Guide 3\n" }] });
     const id = (await draftRow())!.id;

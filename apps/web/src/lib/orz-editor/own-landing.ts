@@ -24,6 +24,12 @@ export interface OwnLanded {
 export interface ConfirmDeps {
   /** The request itself (the sync route). */
   send(): Promise<SendResult>;
+  /**
+   * Wait on the server until the sync is written (each call at most ~10 s) and learn, with it, the version the course
+   * holds because of it (save speed, 2026-12-08: `GET …/sync`). `own` undefined: not learnt there (`ownLanded` is asked).
+   * A call that fails falls back to `syncStatus` polling.
+   */
+  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null }>;
   /** Where the sync is: written (done), still on its way (pending), or not there. */
   syncStatus?(syncId: string): Promise<"pending" | "done" | "none">;
   /** The version the course holds of this page because of this sync, when it holds the text sent; else null. */
@@ -44,9 +50,22 @@ export const BOTH_KEPT_ON_TOP = "This page changed elsewhere meanwhile (someone'
 /** Send `d`, wait until the course has written it (a slow worker never holds the person), and learn its version. */
 export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): Promise<SendResult> {
   const r = await x.send();
-  if (!r.ok || !x.syncStatus) return r;
-  let at: "pending" | "done" | "none" = "pending";
+  if (!r.ok) return r;
   const max = x.maxWaitMs ?? 60_000;
+  if (x.waitLanded) {
+    // The server waits for the worker and answers with the version together (one request per ~10 s of waiting).
+    const w = await waitOnServer(syncId, x, max);
+    if (w) {
+      if (w.status === "done") {
+        const landed = w.own !== undefined ? w.own : x.ownLanded ? await x.ownLanded(syncId).catch(() => null) : null;
+        if (landed) x.onOwnVersion?.(landed, d.text);
+      }
+      return r;
+    }
+    // The wait itself failed (an older server, the network): ask as before.
+  }
+  if (!x.syncStatus) return r;
+  let at: "pending" | "done" | "none" = "pending";
   for (let waited = 0; waited < max; waited += 1000) {
     await x.sleep(waited === 0 ? 600 : 1000);
     at = await x.syncStatus(syncId).catch(() => "pending" as const);
@@ -57,6 +76,23 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
     if (landed) x.onOwnVersion?.(landed, d.text);
   }
   return r;
+}
+
+/** The server's wait, repeated until the sync is no longer on its way or `max` has passed; null once a request fails. */
+async function waitOnServer(syncId: string, x: ConfirmDeps, max: number): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null } | null> {
+  // Each request waits ~10 s on the server; one still on its way after that is asked again, a second apart, so a
+  // server that answers at once (never expected) can't make this spin.
+  for (let asked = 0; asked * 10_000 < max; asked++) {
+    let w: { status: "pending" | "done" | "none"; own?: OwnLanded | null };
+    try {
+      w = await x.waitLanded!(syncId);
+    } catch {
+      return null; // polled as before from here
+    }
+    if (w.status !== "pending") return w;
+    await x.sleep(1000);
+  }
+  return { status: "pending" };
 }
 
 /**

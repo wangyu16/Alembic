@@ -7,10 +7,11 @@
  * doc_versions (the merge base for the next change).
  */
 import { createHash } from "node:crypto";
-import { GitHubClient, installationTokenSource, workingRepo } from "@alembic/github-bridge";
+import { defaultFetch, GitHubClient, installationTokenSource, workingRepo, type FetchLike, type TokenSource } from "@alembic/github-bridge";
 import { drainCourse, itemsForLandedChange, recordLandedVersion, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
 import { fileKind, profileFor, siteTypeKeyOf, SITE_TYPES, unitPartForPath, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
 import { adaptiveReads } from "./adaptive-reads";
+import { PhaseClock, timedFetch, timedSql } from "./slow-log";
 
 export interface CommitterConfig {
   sql: SqlClient;
@@ -18,7 +19,30 @@ export interface CommitterConfig {
   privateKey: string;
   holder: string;               // this worker's name (lease holder)
   log?: (m: string) => void;
+  /** GitHub's fetch (tests); the global fetch otherwise. */
+  fetchImpl?: FetchLike;
+  /** The clock for the `[slow]` lines (tests). */
+  now?: () => number;
 }
+
+/**
+ * One installation token source per installation and repository, kept across passes (save speed, 2026-12-08): it
+ * holds its one-hour token and refreshes it ahead of expiry (and after a 401), as the web app's `clientForCourse` does.
+ * Before, every pass minted a new token for each course: one more GitHub request before every save.
+ */
+const tokenSources = new Map<string, TokenSource>();
+export function courseTokens(cfg: Pick<CommitterConfig, "appId" | "privateKey" | "fetchImpl">, installationId: number, repo: string): TokenSource {
+  const key = `${cfg.appId}:${installationId}:${repo}`;
+  let t = tokenSources.get(key);
+  if (!t) {
+    t = installationTokenSource({ appId: cfg.appId, privateKey: cfg.privateKey, installationId, repositories: [repo], ...(cfg.fetchImpl ? { fetchImpl: cfg.fetchImpl } : {}) });
+    if (tokenSources.size >= 500) tokenSources.delete(tokenSources.keys().next().value!);
+    tokenSources.set(key, t);
+  }
+  return t;
+}
+/** Tests: start without kept tokens. */
+export function forgetCourseTokens(): void { tokenSources.clear(); }
 
 const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 
@@ -43,7 +67,10 @@ export function bindAll<T extends object>(o: T): T {
   return out as T;
 }
 
-export async function drainOne(cfg: CommitterConfig, packageId: string): Promise<number> {
+export async function drainOne(cfg0: CommitterConfig, packageId: string): Promise<number> {
+  // Where each row's time goes, logged only for a slow one (save speed, 2026-12-08).
+  const clock = new PhaseClock(cfg0.now);
+  const cfg: CommitterConfig = { ...cfg0, sql: timedSql(cfg0.sql, clock, cfg0.now) };
   const { rows } = await cfg.sql.query<{ installation_id: string; private_repo: { owner: string; name: string } | null }>(
     `select i.installation_id, p.private_repo from public.packages p join public.course_installations i on i.package_id = p.id where p.id = $1`, [packageId]);
   const c = rows[0];
@@ -53,11 +80,13 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
   const working = pr as { owner?: unknown; name?: unknown } | null | undefined;
   if (!working || typeof working.owner !== "string" || typeof working.name !== "string") return 0;
   const coords = { owner: working.owner, repo: working.name };
-  const client = new GitHubClient(installationTokenSource({
-    appId: cfg.appId, privateKey: cfg.privateKey, installationId: Number(c!.installation_id), repositories: [coords.repo],
-  }));
+  const tokens = courseTokens(cfg, Number(c!.installation_id), coords.repo);
+  const client = new GitHubClient(
+    { token: () => clock.time("token", () => tokens.token()), refresh: () => tokens.refresh() },
+    timedFetch(cfg.fetchImpl ?? defaultFetch, clock, cfg0.now),
+  );
   // A change of thousands of files (a course brought back from a computer) reads each commit whole (hand-out-v3 §11).
-  const repo = adaptiveReads(workingRepo(client, coords), client, coords);
+  const repo = readOnceAtCommit(adaptiveReads(workingRepo(client, coords), client, coords));
   const raw = new SqlQueueStore(cfg.sql);
   const payloads = new Map<string, QueueRow>();
   // Every method of the SQL store passes through (blobKnown went missing once: uploads were all refused live);
@@ -75,27 +104,12 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
       return row;
     },
     async finish(i) {
-      await raw.finish(i);
-      // Record what the course now holds for each file this row wrote: at the row's own commit (`at`), since in a
-      // batch `head` is the batch's new head and a later save there may have changed the same file (write-batching-v3).
-      const res = i.result as { head?: string; at?: string } | undefined;
-      const head = res?.at ?? res?.head;
-      const row = payloads.get(i.id);
-      if (i.status !== "done" || !head || !row) return;
-      // A file that landed holds exactly the text sent (version rule: write = incoming), so it needn't be
-      // read back from GitHub; combined or kept versions are read (RC.19: GitHub budget per sync).
-      const outcomeOf = new Map(((i.result as { files?: Array<{ path: string; outcome: string }> } | undefined)?.files ?? []).map((x) => [x.path, x.outcome]));
-      for (const f of row.payload.files) {
-        if (f.text === null) continue;
-        const text = outcomeOf.get(f.path) === "landed" ? f.text : await repo.readFile(head, f.path);
-        if (text === null) continue;
-        // A version the page had before (a restore, an Undo) moves to this commit, so open editors hear of it (§22.6 #1).
-        await recordLandedVersion(cfg.sql, packageId, f.path, sha256(text), head);
+      try {
+        await finishAndRecord(i);
+      } finally {
+        const line = clock.take(`committer row ${i.id} (${i.status})`);
+        if (line) (cfg.log ?? console.log)(line);
       }
-      await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
-      await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
-      await recordHarness(cfg, packageId, row, head, repo).catch((e) => console.error("[committer] recording the release failed", (e as Error).message));
-      await raiseGenerated(cfg, packageId, i.result).catch((e) => console.error("[committer] raising the chapter list item failed", (e as Error).message));
     },
     async baseText(p, path, version) {
       const { rows: v } = await cfg.sql.query<{ commit_sha: string }>(
@@ -105,7 +119,53 @@ export async function drainOne(cfg: CommitterConfig, packageId: string): Promise
       return text !== null && sha256(text) === version ? text : undefined;
     },
   };
+  async function finishAndRecord(i: Parameters<QueueStore["finish"]>[0]): Promise<void> {
+    await raw.finish(i);
+    // Record what the course now holds for each file this row wrote: at the row's own commit (`at`), since in a
+    // batch `head` is the batch's new head and a later save there may have changed the same file (write-batching-v3).
+    const res = i.result as { head?: string; at?: string } | undefined;
+    const head = res?.at ?? res?.head;
+    const row = payloads.get(i.id);
+    if (i.status !== "done" || !head || !row) return;
+    // A file that landed holds exactly the text sent (version rule: write = incoming), so it needn't be
+    // read back from GitHub; combined or kept versions are read (RC.19: GitHub budget per sync).
+    const outcomeOf = new Map(((i.result as { files?: Array<{ path: string; outcome: string }> } | undefined)?.files ?? []).map((x) => [x.path, x.outcome]));
+    for (const f of row.payload.files) {
+      if (f.text === null) continue;
+      const text = outcomeOf.get(f.path) === "landed" ? f.text : await repo.readFile(head, f.path);
+      if (text === null) continue;
+      // A version the page had before (a restore, an Undo) moves to this commit, so open editors hear of it (§22.6 #1).
+      await clock.time("record", () => recordLandedVersion(cfg.sql, packageId, f.path, sha256(text), head));
+    }
+    await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
+    await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));
+    await recordHarness(cfg, packageId, row, head, repo).catch((e) => console.error("[committer] recording the release failed", (e as Error).message));
+    await raiseGenerated(cfg, packageId, i.result).catch((e) => console.error("[committer] raising the chapter list item failed", (e as Error).message));
+  }
   return drainCourse(packageId, cfg.holder, store, repo);
+}
+
+/**
+ * A file at a commit is read from GitHub once per pass (a commit never changes): a save's base text is usually the
+ * page at the head, which the decision reads too (save speed, 2026-12-08: it was read twice, one more request per
+ * save). Only small texts are kept, and only a few: a pass that reads a whole course doesn't hold it in memory.
+ */
+export function readOnceAtCommit<R extends { readFile(ref: string, path: string): Promise<string | null> }>(repo: R, max = 64, maxBytes = 1_000_000): R {
+  const kept = new Map<string, Promise<string | null>>();
+  return {
+    ...repo,
+    readFile(ref: string, path: string) {
+      if (!/^[0-9a-f]{40}$/.test(ref)) return repo.readFile(ref, path);
+      const key = `${ref}\u0000${path}`;
+      const had = kept.get(key);
+      if (had) return had;
+      const p = repo.readFile(ref, path);
+      kept.set(key, p);
+      while (kept.size > max) kept.delete(kept.keys().next().value!);
+      p.then((t) => { if (t !== null && t.length > maxBytes) kept.delete(key); }, () => kept.delete(key));
+      return p;
+    },
+  };
 }
 
 /** One pass over every course with due rows; a course's failure never stops the others. */

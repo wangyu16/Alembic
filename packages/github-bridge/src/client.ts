@@ -582,10 +582,12 @@ export class GitHubClient {
     moveTimeoutMs?: number;
     /** Re-read the head after the move (see `moveRef`); not our commit nor built on it: `MoveOverturnedError`. */
     confirm?: boolean;
+    /** `expectedHead`'s tree, when the caller knows it: saves reading the commit (see `buildChain`). */
+    parentTree?: string;
   }): Promise<{ commitShas: string[]; head: string }> {
     const branch = input.branch ?? "main";
     if (input.steps.length === 0) return { commitShas: [], head: input.expectedHead };
-    const built = await this.buildChain({ coords: input.coords, parent: input.expectedHead, steps: input.steps });
+    const built = await this.buildChain({ coords: input.coords, parent: input.expectedHead, ...(input.parentTree ? { parentTree: input.parentTree } : {}), steps: input.steps });
     if (input.beforeMove) await input.beforeMove(built.commitShas);
     await this.moveRef({
       coords: input.coords,

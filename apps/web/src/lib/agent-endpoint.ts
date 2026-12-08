@@ -320,7 +320,7 @@ async function raiseProposals(ctx: AgentCtx, changesetId: string, courseOps: Han
  * course's copy, the records' size budgets, the change it depends on, the typing wait, then the queue (the committer
  * checks it all again). `refuse` records the refusal and answers it.
  */
-export async function landFiles(ctx: AgentCtx, changesetId: string, input: { files: RowFile[]; appends: HandIn["appends"]; proposals: number; dependsOn: string | null }, refuse: (reason: string) => Promise<Reply>): Promise<Reply> {
+export async function landFiles(ctx: AgentCtx, changesetId: string, input: { files: RowFile[]; appends: HandIn["appends"]; proposals: number; dependsOn: string | null; keptBy?: string }, refuse: (reason: string) => Promise<Reply>): Promise<Reply> {
   const { sql, claims } = ctx;
   const files = [...input.files];
   const h = { changesetId, appends: input.appends, dependsOn: input.dependsOn, courseOps: { length: input.proposals } };
@@ -377,10 +377,11 @@ export async function landFiles(ctx: AgentCtx, changesetId: string, input: { fil
   // lands, the course records that release (D5/D6). From the server's pin and the job's own request, never what the job says.
   const harness = await upgradeHarness(sql, claims.job_id);
   const payload = { files, ...(ctx.rightsCap ? { rightsCap: ctx.rightsCap } : {}), ...(harness ? { harness } : {}), summary: "Changes by the assistant" };
-  // A person typing in one of its files: the hand-in waits (§4.1); records-only hand-ins never do (§14.5).
+  // A person typing in one of its files: the hand-in waits (§4.1); records-only hand-ins never do (§14.5). A Keep is
+  // never held by its own person's saves: their open page is held by the kept event instead (save speed, 2026-12-08).
   const contentPaths = files.filter((f) => !isRecordsPath(f.path)).flatMap((f) => (f.movedFrom ? [f.path, f.movedFrom] : [f.path]));
   const afterPending = h.dependsOn !== null && dependsOnRow === null && (await sql.query<{ s: string }>(`select status as s from public.agent_changesets where id = $1`, [h.dependsOn])).rows[0]?.s === "pending";
-  if (afterPending || (await someoneTyping(sql, claims.package_id, contentPaths))) {
+  if (afterPending || (await someoneTyping(sql, claims.package_id, contentPaths, { exceptActor: input.keptBy ?? null }))) {
     await sql.query(`update public.agent_changesets set status = 'pending', depends_on = $2, pending_payload = $3::text::jsonb, pending_paths = $4, updated_at = now() where id = $1`,
       [h.changesetId, h.dependsOn, JSON.stringify(payload), contentPaths]);
     return { status: 202, body: { changesetId: h.changesetId, status: "pending", reason: "someone is typing in one of these pages; it goes in once they pause" } };

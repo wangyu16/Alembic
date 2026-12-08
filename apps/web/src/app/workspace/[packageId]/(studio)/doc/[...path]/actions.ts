@@ -1,7 +1,8 @@
 "use server";
 
 import { newDocId, normalizePath } from "@alembic/package-contract";
-import { enqueueSync, ownLandedVersion, syncQueueKey, SyncRefused } from "@alembic/package-ops";
+import { enqueueSync, syncQueueKey, SyncRefused } from "@alembic/package-ops";
+import { ownLandedOf, ownSyncRow } from "@/lib/own-landed";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
@@ -68,40 +69,17 @@ export async function readVersionAction(packageId: string, path: string, commitS
  * The version of this page the course holds because of this person's sync with this id, when it holds exactly the text
  * they sent (landed, or kept on top when both changed), and the commit that holds it; else null. The open editor edits
  * on from it at once, so a Save now right after a save landed never goes from the version before it (2026-11-12).
+ * Since the save-speed work (2026-12-08) the editor learns this with the wait itself (`GET …/sync`); this stays as its
+ * fallback.
  */
 export async function ownLandedVersionAction(packageId: string, syncId: string, path: string, haveCommit?: string): Promise<OwnLandedVersion | null> {
-  const { supabase, user } = await signedIn();
+  const { user } = await signedIn();
   if (!user || !/^[0-9a-f-]{36}$/i.test(syncId)) return null;
-  // Still a member of this course (audit 1): a person removed meanwhile learns nothing more about it.
-  const { data: role } = await supabase.rpc("course_role", { p: packageId });
-  if (!role) return null;
-  let p: string;
-  try { p = normalizePath(path); } catch { return null; }
   const sql = directDb();
   if (!sql) return null;
-  // The row's text and outcome are not readable by members (migration 0060): read on the server, for this person's
-  // own sync only (the signed-in user, never a request field), and only its version leaves.
   try {
-    const { rows } = await sql.query<{ status: string; payload: { files?: Array<{ path: string; text: string | null }> } | null; result: { head?: string; at?: string; files?: Array<{ path: string; outcome: string }> } | null }>(
-      `select status, payload, result from public.write_queue where package_id = $1 and kind = 'sync' and idem_key = $2 and actor_id = $3 limit 1`,
-      [packageId, syncQueueKey(syncId), user.id]);
-    const row = rows[0];
-    if (!row) return null;
-    const c = await courseRepo(packageId).catch(() => null);
-    const own = await ownLandedVersion(row, p, async (version, commit) => {
-      const { rows: v } = await sql.query(`select 1 from public.doc_versions where package_id = $1 and path = $2 and version = $3 and commit_sha = $4`, [packageId, p, version, commit]);
-      if (v.length > 0) return true;
-      // A text the page already had at an earlier commit is recorded there, not at this one (audit 1 LOW-4b): read
-      // what this commit holds (rare: only after both changed).
-      const text = c ? await c.repo.readFile(commit, p).catch(() => null) : null;
-      return text !== null && textVersion(text) === version;
-    });
-    if (!own) return null;
-    // Whether the editor's newest known commit is already past this one (a co-author's version it brought in after):
-    // then it keeps that one (audit 1 LOW-4a).
-    const behind = !!(own.commit && haveCommit && /^[0-9a-f]{40}$/.test(haveCommit) && haveCommit !== own.commit && c
-      && !(await c.client.isAncestor({ owner: c.owner, repo: c.name }, haveCommit, own.commit).catch(() => true)));
-    return behind ? { ...own, behind: true } : own;
+    const row = await ownSyncRow(sql, { packageId, userId: user.id, syncId });
+    return row ? await ownLandedOf(sql, packageId, row, path, haveCommit) : null;
   } catch {
     return null;
   }

@@ -368,3 +368,38 @@ bound to a claim, failing before the fix.
 | L2 `fork-remint` read inline code spans over blank-line paragraphs of its own: a backtick in a `$$` math block, on a `:::` line, in an HTML comment or in another table cell opened a span, and a link after it was left pointing at the source's id | inline code spans are read only inside the inline ranges (paragraphs, headings) of the orz-markdown block parse that already finds code blocks, and per table cell (cells split as the parser splits them); the line-class regexes are gone. The parse now runs for any text with a backtick, reusing the parser's own line offsets | `fork.r5.test.ts` [A5.6][R2-L2] ×2 |
 | L3 `definedBlockIds` deduped ids with `out.includes` (quadratic: 10 000 ids took about 9 s) | a Set | `fork.r5.test.ts` [A5.6][R2-L3] |
 | `fork.r4.test.ts` [P5.B.1.ab] ran at 0.9–1.1 s against its 1 s bound: the first fork pays orz-markdown's parser set-up and the first compilation of the scans | the test forks once on a text of the same shape (not the same text: a text's section split is cached) before the timed call; the 1 s bound holds for the timed call (about 0.5–0.8 s) | `fork.r4.test.ts` [P5.B.1.ab] |
+
+## 13. Save speed, low-risk batch (2026-12-08; owner-approved; code + tests, not deployed; migration 0115)
+
+Measured on testing: a save took 13–19 s from the click to "Saved to the course": ~1–1.5 s to the action, 0–3 s for the
+worker's poll, ~6.5 s in the committer (about 12 sequential GitHub requests, among them a new installation token per
+pass and a second read of the head's commit, and ~20 sequential database statements), 3–5 s for the editor to learn it
+(a fixed 600 ms, then 1 s polls of a server action, then another action for the version, and its own live update read
+back from GitHub). Nothing below changes what is decided or recorded; only the waiting.
+
+- **Woken at once** (queue-and-jobs-v3 §11): an insert into `write_queue` notifies the worker, which runs a pass at once;
+  the 3 s poll stays as the fallback. Passes never overlap.
+- **GitHub per save** (§3.2 steps 1–4): the committer keeps one installation token source per installation and
+  repository across passes (`courseTokens`, as the web's `clientForCourse`), refreshed ahead of expiry and after a 401.
+  The head's tree, read with the head, is remembered by the working-repo adapter (`workingRepo`) and given to
+  `buildChain`/`commitChain`, so the build doesn't read the head commit again. A pass reads a file at a commit once
+  (`readOnceAtCommit`; small texts only): a save's base text is usually the page at the head. A row's text decisions ask
+  for their reads together (`prefetchTexts`: each file's current text, its base text, the course's settings), and the
+  tree with the settings; the decisions use them in the same order as before. The trailer scan (§3.2 step 5) is
+  unchanged (second batch). A one-file save: 9 requests once the token is kept (was ~13 with the token), 8 of them one after another (was 13).
+- **The editor's confirmation** (§2: "Synced" when the row's result arrives): one plain request,
+  `GET /workspace/[packageId]/sync?id=&path=&have=`, waits on the server (every 250 ms, at most 10 s; asked again while
+  still on its way, up to the editor's 60 s) and answers the row's status with the page's version because of it
+  (`lib/own-landed.ts`, the person's own sync only, members only). GitHub is asked only when the database can't say: a
+  Both-changed outcome whose version isn't recorded at that commit, or whether a co-author's newer commit is already
+  past this one. The older polls (`syncStatusAction`) and `ownLandedVersionAction` stay as the fallback when the request
+  fails. The editor takes its own latest save's live update without reading it back (`ownEcho`: its version is that
+  save's and nothing of anyone else's came in since it was sent; the text is the one sent, so `applyRemote`'s echo rule,
+  assistant-sessions-v3 §22.7, decides exactly as before). "Saved to the course" still waits for the course (RC.13).
+- **Where the time goes:** a committer row over 2 s logs one `[slow]` line (token, each GitHub request by kind, the
+  database statements and their total, the version record, in ms); the save route logs one over 2 s too.
+
+Expected: a save ≈ 4–7 s instead of 13–19 s (wake 0–3 s, GitHub ~1.5–2.5 s, confirmation ~2–3 s saved). Claims SP.2–SP.5
+(`docs/claims/save-speed.toml`). Second batch, not started: the trailer scan per row and the number of database
+statements per row.
+

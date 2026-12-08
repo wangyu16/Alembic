@@ -40,3 +40,14 @@ describe("instabox while it cools down", () => {
     expect(paths).toEqual(["wake", "exec"]);
   });
 });
+
+describe("the quick pass lets in what waited for a typist (save speed, 2026-12-08)", () => {
+  it("[AS.54] promotes waiting hand-ins and Keeps every 2 s, even when no conversation waits for the box", async () => {
+    const { agentQuickPass } = await import("./agent-loop");
+    const asked: string[] = [];
+    const sql = { async query(text: string) { asked.push(text.replace(/\s+/g, " ").trim()); return { rows: text.includes("as go") ? [{ go: false }] : [] }; } };
+    await agentQuickPass({ sql: sql as never, sandbox: { ref: "instabox:m_1", exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }) }, keys: [], host: "h", holder: "w", log: () => {} });
+    expect(asked[0]).toMatch(/from public\.agent_changesets c left join public\.agent_changesets d .* where c\.status = 'pending'/);
+    expect(asked.some((q) => q.includes("as go"))).toBe(true);
+  });
+});

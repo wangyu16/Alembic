@@ -341,3 +341,21 @@ a failed call is tried again with half the rows), and logs rows and MB before/af
 already-used space back to the plan needs one `vacuum full public.write_queue` (owner, runbook §Database size).
 
 Claims QR.1–QR.4 (`docs/claims/v3-foundations.toml`).
+
+## 11. Waking the consumer (2026-12-08, migration 0115)
+
+- **Notify.** An AFTER INSERT trigger on `write_queue` (`write_queue_wake`) sends `pg_notify('alembic_write_queue',
+  package_id)`. A trigger, not a change to `queue_insert`: every way in is covered (`queue_insert`, `enqueue_write`, any
+  later function inserting directly). NOTIFY is delivered at commit (never a row the worker can't read yet; a rolled-back
+  insert sends nothing; identical ones in one transaction are sent once). The payload is the course id only. Additive:
+  nothing else reads the channel.
+- **Listen.** The background worker keeps ONE listening connection of its own (`apps/worker/src/queue-wake.ts`) and runs
+  a committer pass when a notification arrives. LISTEN needs a session: production reaches Postgres through Supabase's
+  session pooler (5432), which holds it for the connection's life (the transaction pooler, 6543, can't). Every 60 s the
+  worker notifies its own channel through its main pool (`ping:…`, ignored as a wake) and expects to hear it within 15 s;
+  unheard, or a listen that fails, the connection is thrown away and opened again (1 s, doubling to 60 s while it
+  fails). On every (re)connect one pass runs (changes queued meanwhile).
+- **The poll stays** every 3 s as the fallback. **One pass at a time** (`oneAtATime`): the poll and the wakes share it; a
+  wake during a pass runs one more pass right after it (the new row may belong to a course the running pass passed).
+  The per-course lease (§3) is unchanged, so several workers stay safe.
+

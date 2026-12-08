@@ -244,15 +244,57 @@ export function kindForPath(path: string, def?: SiteType): FileKind {
   return def ? editsFor(def, path) : editsForPath(path);
 }
 
-/** The course's settings at a version, read once per decision: its own type key and (when valid) the parsed manifest. */
-function settingsReader(repo: WorkingRepo, head: string): () => Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> {
+/**
+ * The course's settings at a version, read once per decision: its own type key and (when valid) the parsed manifest.
+ * `text()` is the same one read of alembic.json, as text (a failed read throws there, as a read of its own would).
+ */
+type SettingsReader = (() => Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }>) & { text(): Promise<string | null> };
+function settingsReader(repo: WorkingRepo, head: string): SettingsReader {
+  let read: Promise<string | null> | null = null;
+  const text = () => (read ??= quiet(repo.readFile(head, "alembic.json")));
   let p: Promise<{ typeKey: string; manifest: WorkingManifestV3 | null }> | null = null;
-  return () => (p ??= (async () => {
+  const get = () => (p ??= (async () => {
     let raw: unknown = null;
-    try { raw = JSON.parse((await repo.readFile(head, "alembic.json")) ?? "null"); } catch { raw = null; }
+    try { raw = JSON.parse((await text()) ?? "null"); } catch { raw = null; }
     const parsed = WorkingManifestV3Schema.safeParse(raw);
     return { typeKey: siteTypeKeyOf(raw as { type?: unknown } | null), manifest: parsed.success ? parsed.data : null };
   })());
+  return Object.assign(get, { text });
+}
+
+/** A promise started ahead of its use: a failure is not "unhandled" meanwhile, and still throws where it is awaited. */
+function quiet<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {});
+  return p;
+}
+
+/** Is this file decided by the text version rule (not on the tree: a figure, a move, a delete of a kept-by-blob file)? */
+function textDecided(row: QueueRow, file: RowFile): boolean {
+  if (file.blob || file.movedFrom) return false;
+  if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || ((isPrivateFilesPath(file.path) || isTermFilePath(file.path)) && file.baseBlob))) return false;
+  return true;
+}
+
+/**
+ * The reads a row's text decisions need, asked of GitHub together (save speed, 2026-12-08): each text file's current
+ * text at the head and its base text, and the course's settings. Independent of each other; the decisions use them in
+ * the same order as before, so only the waiting changes. Reads a decision won't make are not asked for: no base text
+ * for a restore or a system write that doesn't use one, no settings for rows that don't read them.
+ */
+function prefetchTexts(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, settings: SettingsReader) {
+  const current = new Map<string, Promise<string | null>>();
+  const base = new Map<string, Promise<string | null | undefined>>();
+  const forced = row.kind === "system" && row.payload.force === true;
+  let needSettings = false;
+  for (const file of row.payload.files) {
+    if (!textDecided(row, file)) continue;
+    current.set(file.path, quiet(repo.readFile(head, file.path)));
+    if (forced || row.kind === "restore" || (row.kind === "system" && file.path === "alembic.json")) continue;
+    needSettings = true;
+    if (file.baseVersion !== null) base.set(file.path, quiet(Promise.resolve().then(() => store.baseText(row.packageId, file.path, file.baseVersion!))));
+  }
+  if (needSettings) void quiet(settings());
+  return { current, base };
 }
 
 function trailers(row: QueueRow, extra: Record<string, string> = {}): string {
@@ -538,13 +580,15 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
       // The course's own type decides how its text files combine (read once, only when a text file is decided).
       const settings = settingsReader(repo, head);
+      // The text decisions' reads, asked together (current and base texts, the settings), alongside the tree's.
+      const pre = prefetchTexts(row, store, repo, head, settings);
       // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
-      const special = await decideFilesOnTree(row, store, repo, head);
+      const special = await decideFilesOnTree(row, store, repo, head, settings);
       if ("refused" in special) return { status: "refused", reason: special.refused };
       for (const file of row.payload.files) {
-        if (file.blob || file.movedFrom) continue; // decided above
-        if (file.text === null && row.kind !== "system" && row.kind !== "outside" && ((fileKind(file.path) && fileKind(file.path) !== "text") || ((isPrivateFilesPath(file.path) || isTermFilePath(file.path)) && file.baseBlob))) continue; // a picture's (or a private file's) removal: decided above
-        const currentText = await repo.readFile(head, file.path);
+        // Figures, moves, and a picture's (or a private file's) removal: decided above.
+        if (!textDecided(row, file)) continue;
+        const currentText = await (pre.current.get(file.path) ?? repo.readFile(head, file.path));
         // A Door C undo restores exactly the last accepted state; no version rule (system rows only).
         if (row.kind === "system" && row.payload.force === true) {
           decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
@@ -578,7 +622,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         if (row.kind === "changeset" && isRecordsPath(file.path) && /\.jsonl$/i.test(file.path) && currentText !== null && file.text !== null && !file.text.startsWith(currentText)) {
           return { status: "refused", reason: `${file.path}: a log only grows; add lines at its end (an earlier line was changed or removed)` };
         }
-        const baseText = file.baseVersion === null ? null : await store.baseText(row.packageId, file.path, file.baseVersion);
+        const baseText = file.baseVersion === null ? null : await (pre.base.get(file.path) ?? store.baseText(row.packageId, file.path, file.baseVersion));
         const typeKey = (await settings()).typeKey;
         const def = SITE_TYPES.get(typeKey)?.definition;
         if (!def) return { status: "refused", reason: new UnknownCourseType(typeKey).plain };
@@ -624,7 +668,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       }
       // A status follows its file in the same commit (SITE-TYPE-CONTRACT §7): moves carry it, deletes drop it,
       // a restored file gets back the status it had.
-      const statusWrite = await followStatus(row, repo, head, top, store);
+      const statusWrite = await followStatus(row, repo, head, top, store, settings);
       if (statusWrite) top.push(statusWrite);
       const files: FileOutcome[] = [...special.outcomes, ...decisions.map(({ file, d }) => ({
         path: file.path,
@@ -721,7 +765,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
  * - text written to an SVG path must pass the SVG check, and text can't be
  *   written to a picture's path.
  */
-async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string): Promise<
+async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: WorkingRepo, head: string, settingsOf: SettingsReader = settingsReader(repo, head)): Promise<
   { refused: string } | { kept: ChainEntry[]; top: ChainEntry[]; outcomes: FileOutcome[] }
 > {
   const out = { kept: [] as ChainEntry[], top: [] as ChainEntry[], outcomes: [] as FileOutcome[] };
@@ -743,9 +787,9 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
   const touchesTree = row.payload.files.some((f) => f.blob || f.movedFrom || (byPeople && f.text === null));
   if (!touchesTree) return out;
   if (!repo.treeAt) return { refused: "this repository can't list its files" };
-  const tree = await repo.treeAt(head);
-  // The course's own type (extension-seams-v3 §6): its parts and licence files; one this Alembic lacks is refused.
-  const settings = await settingsReader(repo, head)();
+  // The tree and the course's own type (extension-seams-v3 §6: its parts and licence files; one this Alembic lacks is
+  // refused), read together.
+  const [tree, settings] = await Promise.all([repo.treeAt(head), settingsOf()]);
   if (!SITE_TYPES.has(settings.typeKey)) return { refused: new UnknownCourseType(settings.typeKey).plain };
   const profile = profileFor({ type: settings.typeKey });
   const licenceFiles = licenceFileNames(settings.typeKey);
@@ -855,7 +899,7 @@ async function termPublishedOf(store: QueueStore, packageId: string): Promise<st
   try { return (await store.publishedPaths(packageId)).filter((p) => p.startsWith("current/")); } catch { return null; }
 }
 
-async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[], store: QueueStore): Promise<ChainEntry | null> {
+async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top: readonly ChainEntry[], store: QueueStore, settings?: SettingsReader): Promise<ChainEntry | null> {
   if (top.some((e) => e.path === "alembic.json")) return null; // a settings write of its own decides the statuses
   const moves = row.payload.files.filter((f) => f.movedFrom).map((f) => ({ from: normalizePath(f.movedFrom!), to: f.path }));
   const moved = new Set(moves.map((m) => m.from));
@@ -866,7 +910,8 @@ async function followStatus(row: QueueRow, repo: WorkingRepo, head: string, top:
   const edited = (row.kind === "sync" || row.kind === "changeset" || row.kind === "restore") && !moves.length
     ? top.filter((e) => "content" in e && e.content !== null && !moves.some((m) => m.to === e.path)).map((e) => e.path) : [];
   if (!moves.length && !deletes.length && !restoring.length && !edited.length) return null;
-  const text = await repo.readFile(head, "alembic.json");
+  // The decision's own read of the settings when it made one (the same commit), else a read of its own.
+  const text = settings ? await settings.text() : await repo.readFile(head, "alembic.json");
   if (text === null) return null;
   let manifest: Record<string, unknown>;
   try { manifest = JSON.parse(text) as Record<string, unknown>; } catch { return null; }

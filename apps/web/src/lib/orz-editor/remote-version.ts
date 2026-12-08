@@ -27,6 +27,8 @@ export interface VersionState {
   lastSent: string | null;
   /** How many versions of others this editor has brought in (a save sent before one can't mark its echo after it). */
   taken: number;
+  /** The text this editor sent last, its version, and `taken` when it was sent (`ownEchoText`); null before any. */
+  sending?: { text: string; version: string; taken: number } | null;
 }
 
 export type RemoteOutcome =
@@ -42,7 +44,24 @@ export type RemoteOutcome =
   | { kind: "show"; text: string };
 
 export function versionState(base: string | null, text: string): VersionState {
-  return { base, baseText: text, lastSent: null, taken: 0 };
+  return { base, baseText: text, lastSent: null, taken: 0, sending: null };
+}
+
+/** A save is being sent: its text and version (sha256 of the text), as of the versions of others brought in so far. */
+export function noteSending(s: VersionState, text: string, version: string): void {
+  s.sending = { text, version, taken: s.taken };
+}
+
+/**
+ * The text of a live update that is our latest save coming back (save speed, 2026-12-08): its version is that save's,
+ * and no one else's version came in since it was sent. Then the text is the one we sent (a version names its text), so
+ * the editor needn't read it from the course: it takes `{ text, version }` through `takeRemote` exactly as if read
+ * (the echo rule, §22.7, decides as before). Anything else (another version, or ours after someone else's came in): null,
+ * and the editor reads it.
+ */
+export function ownEchoText(s: VersionState, version: string): string | null {
+  const x = s.sending;
+  return x && x.version === version && x.taken === s.taken ? x.text : null;
 }
 
 /** A version that came in live: what the editor shows, and where its base moves (in `s`). */

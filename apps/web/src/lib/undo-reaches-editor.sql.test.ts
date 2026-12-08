@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { drainCourse, ownLandedVersion, recordLandedVersion, SqlQueueStore, type QueueStore, type WorkingRepo } from "@alembic/package-ops";
 import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
-import { adoptOwn, noteSent, takeRemote, versionState, type VersionState } from "./orz-editor/remote-version";
+import { adoptOwn, noteSending, noteSent, ownEchoText, takeRemote, versionState, type VersionState } from "./orz-editor/remote-version";
 
 const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const PATH = "study-guide/gases.md";
@@ -210,7 +210,11 @@ class OpenEditor {
   screen: string;
   have: string;
   heard = 0;
-  constructor(private pkg: string, private repo: ReturnType<typeof fakeRepo>, private rule: Rule, text: string, commit: string) {
+  /** Versions read from the course (the doc-editor's readVersionAction). */
+  reads = 0;
+  /** Live updates taken as our own latest save without a read (doc-editor's `ownEcho`, save speed 2026-12-08). */
+  echoesUnread = 0;
+  constructor(private pkg: string, private repo: ReturnType<typeof fakeRepo>, private rule: Rule, text: string, commit: string, private shortcut = false, private echoFirst = false) {
     this.vs = versionState(h(text), text);
     this.screen = text;
     this.have = commit;
@@ -220,9 +224,18 @@ class OpenEditor {
     const ev = await events(this.pkg);
     for (const e of ev.slice(this.heard)) {
       if (e.commit_sha === this.have) continue;
-      if (await this.repo.isAncestor!(e.commit_sha, this.have)) continue; // an older commit than the screen's
-      const text = await this.repo.readFile(e.commit_sha, PATH);
-      if (text === null || h(text) !== e.version) continue;
+      const own = this.shortcut ? ownEchoText(this.vs, e.version) : null;
+      let text: string;
+      if (own === null) {
+        if (await this.repo.isAncestor!(e.commit_sha, this.have)) continue; // an older commit than the screen's
+        const read = await this.repo.readFile(e.commit_sha, PATH);
+        this.reads++;
+        if (read === null || h(read) !== e.version) continue;
+        text = read;
+      } else {
+        text = own;
+        this.echoesUnread++;
+      }
       this.have = e.commit_sha;
       const r = this.rule.take(this.vs, { text, version: e.version }, this.screen);
       if (r.kind === "show") this.screen = r.text;
@@ -234,8 +247,11 @@ class OpenEditor {
     this.screen = typed;
     const sentFrom = this.vs.base;
     const takenAt = this.vs.taken;
+    if (this.shortcut) noteSending(this.vs, typed, h(typed));
     const id = await q.insert({ packageId: this.pkg, kind: "sync", idem, actorId: owner, payload: { files: [{ path: PATH, baseVersion: sentFrom, text: typed }], fromOpenEditor: true } });
     await drainCourse(this.pkg, "w1", store, this.repo);
+    // The live update of this save can arrive before the editor's wait answers (as measured on testing).
+    if (this.echoFirst) await this.hear();
     const row = (await db.query<{ status: string; payload: { files: Array<{ path: string; text: string }> }; result: { head?: string; at?: string; files: Array<{ path: string; outcome: string }> } }>(`select status, payload, result from public.write_queue where id = $1`, [id])).rows[0]!;
     const own = await ownLandedVersion(row, PATH, async () => true);
     if (own && this.rule.adopt(this.vs, own, typed, sentFrom, takenAt) && own.commit) this.have = own.commit;
@@ -244,14 +260,14 @@ class OpenEditor {
   }
 }
 
-async function liveSequence(rule: Rule) {
+async function liveSequence(rule: Rule, shortcut = false, echoFirst = false) {
   const pkg = await seedPackage(db, { owner });
   const repo = fakeRepo({ [PATH]: V0 });
   const c0 = repo.headId();
   await recordLandedVersion(sql, pkg, PATH, h(V0), c0);
   const store = workerStore(repo);
   const q = new SqlQueueStore(sql);
-  const a = new OpenEditor(pkg, repo, rule, V0, c0);
+  const a = new OpenEditor(pkg, repo, rule, V0, c0, shortcut, echoFirst);
   await a.hear();
   // 1225: A types the first sentence and saves.
   await a.save(q, store, V1, "a-1");
@@ -280,7 +296,7 @@ async function liveSequence(rule: Rule) {
   const baseSent = a.vs.base;
   // 1230: A types one word and saves now.
   await a.save(q, store, a.screen.replace("Start writing here.", "Start writing here now."), "a-2");
-  return { afterUndo, afterB, afterRestore, baseSent, course: repo.file(PATH)!, history: repo.history(PATH) };
+  return { afterUndo, afterB, afterRestore, baseSent, course: repo.file(PATH)!, history: repo.history(PATH), reads: a.reads, echoesUnread: a.echoesUnread };
 }
 
 describe("[AS.53] §22.7: an Undo or a restore that brings back a text this editor saved reaches it, and its next save keeps them", () => {
@@ -304,6 +320,30 @@ describe("[AS.53] §22.7: an Undo or a restore that brings back a text this edit
     expect(r.baseSent).toBe(h(V1));                // base names the restored text, the screen holds another
     expect(r.course).toContain("kinetic molecular"); // the undone paragraph back
     expect(r.course).toContain("Boyle");             // and the text the Restore removed
+  });
+
+  it("[AS.53d] [AS.53] save speed (2026-12-08): with its own latest save's live update taken without a read, the live sequence ends exactly as AS.53a; only that echo goes unread", async () => {
+    const plain = await liveSequence(NEW_RULE, false, true);
+    const fast = await liveSequence(NEW_RULE, true, true);
+    expect({ ...fast, reads: 0, echoesUnread: 0 }).toEqual({ ...plain, reads: 0, echoesUnread: 0 });
+    expect(fast.afterUndo).toBe(V1);   // the Undo that brought back A's own text is read and shown, never taken as its echo
+    expect(fast.afterB).toBe(V3);
+    expect(fast.afterRestore).toBe(V1);
+    expect(fast.course).not.toContain("kinetic molecular");
+    expect(fast.echoesUnread).toBeGreaterThanOrEqual(1);
+    expect(fast.reads).toBe(plain.reads - fast.echoesUnread);
+  });
+
+  it("[AS.53e] [AS.53] the own-echo shortcut: only our latest save's version, and only while nothing of anyone else's came in since it was sent", () => {
+    const s = versionState(h(V1), V1);
+    noteSending(s, V3, h(V3));
+    expect(ownEchoText(s, h(V3))).toBe(V3);
+    expect(ownEchoText(s, h(V2))).toBeNull();          // someone else's version: read
+    expect(takeRemote(s, { text: V2, version: h(V2) }, V3).kind).toBe("show");
+    expect(ownEchoText(s, h(V3))).toBeNull();          // our text coming back after another came in: read (an Undo)
+    noteSending(s, V0, h(V0));
+    expect(ownEchoText(s, h(V3))).toBeNull();          // an earlier save of ours: read (with its older-commit check)
+    expect(ownEchoText(s, h(V0))).toBe(V0);
   });
 
   it("[AS.53c] [AS.53] the rule: our own echo still moves only the base; once another version came in, our earlier text coming back is shown", () => {

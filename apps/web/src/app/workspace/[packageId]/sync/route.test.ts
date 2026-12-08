@@ -8,7 +8,12 @@ vi.mock("@alembic/package-ops", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: "u1" } } }) } }) }));
 vi.mock("@/lib/db", () => ({ directDb: () => ({}) }));
-const { POST } = await import("./route");
+const waits: Array<{ userId: string; syncId: string; path: string; haveCommit?: string }> = [];
+vi.mock("@/lib/own-landed", () => ({
+  WAIT_MAX_MS: 10_000,
+  waitForOwnSync: async (_sql: unknown, i: { userId: string; syncId: string; path: string; haveCommit?: string }) => { waits.push(i); return { status: "done", own: { version: "v".repeat(64), commit: "c".repeat(40) } }; },
+}));
+const { POST, GET } = await import("./route");
 
 const call = (extra: Record<string, unknown>) => POST(new Request("https://a.example/workspace/gc/sync", {
   method: "POST", headers: { "content-type": "application/json" },
@@ -36,5 +41,24 @@ describe("sync route: changes typed now vs kept changes sent later", () => {
     expect(queued).toEqual([]);
     expect((await call({ ownerId: "u1" })).status).toBe(200);
     expect(queued).toEqual([{ fromOpenEditor: true, actorId: "u1" }]);
+  });
+});
+
+describe("the editor's wait for its save (save speed, 2026-12-08)", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const get = (q: string, headers: Record<string, string> = {}) => GET(new Request(`https://a.example/workspace/gc/sync?${q}`, { headers }), { params: Promise.resolve({ packageId: "gc" }) });
+  it("[SP.4] one request answers where the save is and its version, for the signed-in person's own save only", async () => {
+    waits.length = 0;
+    const r = await get(`id=${id}&path=study-guide%2Fa.md&have=${"d".repeat(40)}`);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ status: "done", own: { version: "v".repeat(64), commit: "c".repeat(40) } });
+    expect(waits).toEqual([{ packageId: "gc", userId: "u1", syncId: id, path: "study-guide/a.md", haveCommit: "d".repeat(40) }]);
+  });
+  it("[SP.4] another site, a bad id or no path is refused before anything is read", async () => {
+    waits.length = 0;
+    expect((await get(`id=${id}&path=a.md`, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await get(`id=nope&path=a.md`)).status).toBe(400);
+    expect((await get(`id=${id}`)).status).toBe(400);
+    expect(waits).toEqual([]);
   });
 });

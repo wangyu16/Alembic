@@ -73,7 +73,9 @@ and queue specs.
 4. Refuse when the course is read-only, the job is cancelled, or the
    session is `paused:owner` or `paused:handout` (A-2).
 5. Decide:
-   - any file being edited → `pending`;
+   - any file being edited → `pending`; (amended 2026-12-08, assistant-sessions-v3 §22.8: for a Keep, the keeper's
+     own saves don't count as editing: their open page is held by the kept event; a job's hand-in still waits for
+     anyone's, its asker's included);
    - `dependsOn` points at a changeset that is not yet queued → `pending`;
    - else `queue_insert(kind 'changeset', idem = changesetId, invoker =
      token.invoker_id, depends_on = <the dependency's queue row id>)` →
@@ -125,7 +127,8 @@ and returns a signed link valid for 60 s.
 ## 5. Deferral and pending changes (R-7, A-1)
 
 - **Periodic job:** every 30 s, the orchestrator re-offers pending
-  changesets in creation order. One becomes `queued` when none of its files
+  changesets in creation order. (As built: on the agent pass every 15 s and, since 2026-12-08, on the quick pass
+  every 2 s, never alongside another pass.) One becomes `queued` when none of its files
   is being edited **and** its `dependsOn` (if any) is queued.
 - **30-minute bound:** counted from when the changeset became eligible, so
   a dependent's clock starts only once its dependency is queued. The
@@ -484,7 +487,8 @@ its change landed (`d5494cd`), 28 credits, hold released, no live key left.
   agent's rights capped by its asker's; only then is the change queued. The helper adds `alembic figure`. K1.45.
 - **The typing wait** (§4.1): a hand-in touching a page a person's editor saved in the last 2 minutes is `pending`; the
   worker queues it after 2 quiet minutes or 30 at most, never ahead of what it depends on; records-only hand-ins never
-  wait (§14.5). K1.46.
+  wait (§14.5). K1.46. (Amended 2026-12-08: a Keep is not held by its own person's saves, and the worker's check runs
+  every 2 s; assistant-sessions-v3 §22.8, AS.54.)
 - **§17.4 amended: the counted bound.** The gateway bounds a request over 16 KB by Anthropic's own count of its input
   (count_tokens, free), never above the byte bound, any failure keeping the byte bound. Live: a figure job that ran out of
   headroom at 52 of 120 credits under the byte bound finished at 35 credits with the counted bound.

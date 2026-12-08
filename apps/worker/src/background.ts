@@ -14,6 +14,7 @@ import { queueCompactSchedule } from "./queue-compact-job";
 import { providerFromEnv } from "@alembic/ai-assist";
 import { TRIAGE_EVERY_MS, dailyCapFromEnv, runContactTriage } from "./contact-triage-job";
 import { committerPass } from "./committer-loop";
+import { oneAtATime, startQueueWake, WAKE_CHANNEL } from "./queue-wake";
 import { releaseAgentLeases } from "@alembic/package-ops";
 import { doorCPass, doorCSweep } from "./door-c-loop";
 import { publishPass } from "./publish-loop";
@@ -105,9 +106,17 @@ if (databaseUrl && appId && appKey) {
   } } : null;
   const agentKeys = agentKeysFromEnv(process.env["ALEMBIC_AGENT_KEYS"]);
   const agentHost = process.env["ALEMBIC_AGENT_HOST"]?.trim();
+  // One committer pass at a time, whether the poll or a queued change's notification started it (save speed,
+  // 2026-12-08): a change queued during a pass gets one more pass right after it.
+  const committer = oneAtATime(async () => {
+    const n = await committerPass({ sql, appId, privateKey: appKey, holder, log });
+    if (n > 0) log(`committer: ${n}`);
+    return n;
+  });
   startSchedules(async () => null, {
     schedules: [
-      { name: "committer", everyMs: 3000, run: () => committerPass({ sql, appId, privateKey: appKey, holder, log }) },
+      // The fallback: every 3 s, as before; normally a queued change wakes the committer at once (below).
+      { name: "committer", everyMs: 3000, run: async () => { await committer.run(); } },
       { name: "door-c", everyMs: 5000, run: () => doorCPass({ sql, appId, privateKey: appKey, log }) },
       // Pushes no webhook reported: a few courses a minute, each every 15 minutes (door-c-v3 §4).
       { name: "door-c-sweep", everyMs: 60_000, run: () => doorCSweep({ sql, appId, privateKey: appKey, log }) },
@@ -128,11 +137,25 @@ if (databaseUrl && appId && appKey) {
     log,
   });
   log(`committer, door C${templateOwner && publicTemplate ? " and publish" : ""}${agentSandbox && agentKeys.length && agentHost ? ", agent" : ""} on (${holder})`);
+  // A queued change wakes the committer at once (migration 0115's notification), on one listening connection of its
+  // own: LISTEN needs a session, which production's session pooler (5432) gives; the 3 s poll stays the fallback.
+  const wake = startQueueWake({
+    connect: () => {
+      const pgListen = postgres(databaseUrl, { ssl: "require", max: 1, connect_timeout: 15, prepare: false, onnotice: () => {} });
+      return { listen: (channel, onNotify, onListen) => pgListen.listen(channel, onNotify, onListen), end: () => pgListen.end({ timeout: 0 }) };
+    },
+    notify: async (payload) => { await sql.query(`select pg_notify($1, $2)`, [WAKE_CHANNEL, payload]); },
+    wake: () => {
+      void committer.run().catch((e) => log(`committer failed: ${(e as Error).message}`));
+    },
+    log,
+  });
   // An orderly stop (a deploy): give the sandbox lease back so the next worker starts jobs at once, then exit.
   let stopping = false;
   const stop = (signal: string) => {
     if (stopping) return;
     stopping = true;
+    void wake.stop().catch(() => {});
     void releaseAgentLeases(sql, holder)
       .then((n) => log(`${signal}: stopping${n ? `, sandbox lease given back` : ""}`))
       .catch((e) => log(`${signal}: stopping (lease not given back: ${e instanceof Error ? e.message : String(e)})`))

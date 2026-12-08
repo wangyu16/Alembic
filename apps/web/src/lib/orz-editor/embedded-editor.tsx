@@ -25,11 +25,11 @@ import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
-import { adoptOwn, noteSent, takeRemote, versionState, type VersionState } from "./remote-version";
+import { adoptOwn, noteSending, noteSent, ownEchoText, takeRemote, versionState, type VersionState } from "./remote-version";
 import { BOTH_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
-import { activeProfile, MAX_UPLOAD_BYTES } from "@alembic/package-contract";
+import { activeProfile, MAX_UPLOAD_BYTES, sha256Hex } from "@alembic/package-contract";
 import { relativePath } from "@/lib/relative-path";
 
 /** Above this a Present post would be refused by the host before reaching Alembic. */
@@ -86,6 +86,11 @@ export interface EmbeddedEditorProps {
   syncStatus?(syncId: string): Promise<"pending" | "done" | "none">;
   /** The version the course holds of this page because of this sync, when it holds exactly the text sent; else null. */
   ownLanded?(syncId: string): Promise<OwnLanded | null>;
+  /**
+   * Wait on the server until the sync is written and learn its version with it (save speed, 2026-12-08: one request
+   * instead of polling `syncStatus` and then asking `ownLanded`, which stay as its fallback).
+   */
+  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null }>;
   mintUid(): Promise<string>;
   /**
    * Send the text to the course (the sync entry); idempotent per syncId. `ownerId`: whose text (the course refuses it
@@ -98,6 +103,11 @@ export interface EmbeddedEditorProps {
 export interface EmbeddedEditorHandle {
   /** Another person's synced text and its version. */
   applyRemote(text: string, version: string): void;
+  /**
+   * The text of a live update that is this editor's latest save coming back (nothing of anyone else's came in since
+   * it was sent): the caller passes it to `applyRemote` without reading it from the course. Else null.
+   */
+  ownEcho(version: string): string | null;
   syncNow(): Promise<void>;
   /**
    * Take no typing while a change the person kept elsewhere (the assistant's Keep, §22.5) is on its way into this page,
@@ -333,6 +343,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       }
       quiet.current = false;
     },
+    ownEcho: (version: string) => ownEchoText(vs.current, version),
     syncNow: () => scheduler.current?.syncNow() ?? Promise.resolve(),
     hold(on: boolean) {
       keptHold.current = on;
@@ -368,7 +379,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         if (!(await stillMine())) return { ok: false, retryable: false, reason: STRANGER };
         // Typed now only once the person has typed in this session, and never on the offline page (audit round 2 M3).
         const sentFrom = d.baseVersion;
+        // Its version, so its own live update needs no read from the course (`ownEcho`, save speed 2026-12-08); noted
+        // with the same count of others' versions as `takenAtSend` (nothing awaited between the two).
+        const sentVersion = await sha256Hex(d.text);
         takenAtSend.set(d, vs.current.taken);
+        noteSending(vs.current, d.text, sentVersion);
         let adopted: OwnLanded | undefined;
         // Accepted is not yet saved: the worker puts it into the course a few seconds later. "Saved to the course"
         // (and letting the device copy go) waits until it is there, so a reload never shows the text before it
@@ -381,6 +396,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           },
           ...(props.current.syncStatus ? { syncStatus: props.current.syncStatus } : {}),
           ...(props.current.ownLanded ? { ownLanded: props.current.ownLanded } : {}),
+          ...(props.current.waitLanded ? { waitLanded: props.current.waitLanded } : {}),
           sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
           // The course holds this very text: typing since is based on it from now on, also a Save now right after
           // (2026-11-12: it went from the version before, and the course kept both). Only while nothing newer came in

@@ -1,0 +1,55 @@
+# Save speed, low-risk batch (owner-approved 2026-12-08). Measured on testing before: Save 13–19 s
+# (click → action ~1–1.5 s, the worker's 3 s poll, ~6.5 s in the committer, 3–5 s for the editor to confirm),
+# Keep in another tab ~32 s. Spec notes: write-path-v3 §13, queue-and-jobs-v3 §11, agent-runtime-v3 §4.1,
+# assistant-sessions-v3 §22.8.
+
+[[claim]]
+id = "SP.2"
+claim = "A one-file save costs the committer at most 9 GitHub requests once the installation token is kept (it was ~13): the token source is kept across passes, the head's tree is learnt with the head (the build doesn't read the head commit again), a file at a commit is read once per pass, and a row's current texts, base texts and settings are asked together. The trailer scan is unchanged."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-speed.sql.test.ts :: at most 9 GitHub requests per save once the token is kept: the token is minted once across passes, the head's commit is read once, the texts are read together",
+]
+
+[[claim]]
+id = "SP.3"
+claim = "A queued change wakes the committer at once: every insert into the write queue notifies alembic_write_queue with its course at commit (migration 0115, a trigger); the worker listens on one connection of its own, opened again when its ping goes unheard or its listen fails (growing pause), with the 3 s poll as the fallback; committer passes never overlap, and a wake during a pass runs one more after it."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-speed.sql.test.ts :: every insert into the write queue notifies alembic_write_queue with its course, at commit; nothing else",
+  "apps/worker/src/queue-wake.test.ts :: never runs two passes together; a wake during a pass runs exactly one more after it",
+  "apps/worker/src/queue-wake.test.ts :: a notification for a course wakes it; a ping does not; connecting wakes once (changes queued meanwhile)",
+  "apps/worker/src/queue-wake.test.ts :: a connection that stops answering the ping is opened again; the poll is the fallback meanwhile",
+  "apps/worker/src/queue-wake.test.ts :: a listen that fails is tried again with a growing pause, and works once the database is back",
+]
+note = "Not verified live: LISTEN through production's session pooler (5432); testing's direct connection."
+
+[[claim]]
+id = "SP.4"
+claim = "The open editor learns that its save is in the course, and the version it holds because of it, from one request that waits on the server (at most ~10 s, every 250 ms), for the signed-in person's own save only; GitHub is asked only for a Both-changed check the database can't answer or past a co-author's commit; a failed wait falls back to the older polls and ownLandedVersionAction. Its own latest save's live update is taken without reading it again, only while no one else's version came in since it was sent, so the §22.7 echo rule (AS.53) decides as before. 'Saved to the course' still comes only once the course has the text (RC.13)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/own-landed.sql.test.ts :: waits while the save is on its way, then answers done with its version in the same answer; GitHub is not asked",
+  "apps/web/src/lib/own-landed.sql.test.ts :: a save still on its way after the wait says pending; someone else's save, or one never sent, says none",
+  "apps/web/src/lib/own-landed.sql.test.ts :: a person removed from the course learns nothing more (audit 1)",
+  "apps/web/src/lib/own-landed.sql.test.ts :: combined: done without a version of its own (the editor then reads the live update); GitHub is asked only past a co-author's commit (LOW-4a)",
+  "apps/web/src/lib/own-landed.sql.test.ts :: both changed with this text on top: the version recorded at that commit says so without GitHub (LOW-4b's database path)",
+  "apps/web/src/app/workspace/[packageId]/sync/route.test.ts :: one request answers where the save is and its version, for the signed-in person's own save only",
+  "apps/web/src/app/workspace/[packageId]/sync/route.test.ts :: another site, a bad id or no path is refused before anything is read",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: ${name}: \"Saved\" only once the course has it, no Two versions item, the newest text",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: one request: done with its version, no polling, no separate ask, no fixed wait first",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: still on its way after one wait: asked again; done without a version of its own (combined): nothing adopted",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: the version not learnt by the wait: asked the older way (ownLandedVersionAction stays the fallback)",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: the wait fails (an older server, the network): polled as before",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: a save that never lands stops waiting after the bound and counts as sent (a slow worker never holds the person)",
+]
+
+[[claim]]
+id = "SP.5"
+claim = "A committer row that takes longer than 2 s logs one [slow] line with the token, each GitHub request (by kind, never a file's name), the database statements and their total, and the version record, in ms; quicker rows log nothing. The save route logs a [slow] line over 2 s too."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/slow-log.test.ts :: names a GitHub request by its kind only: no repository, file path, commit id or query",
+  "apps/worker/src/slow-log.test.ts :: a row over 2 s is one line with each phase in ms; a quick one logs nothing; the clock starts again per row",
+  "apps/web/src/lib/committer-speed.sql.test.ts :: a row slower than 2 s logs one [slow] line with the token, each GitHub request, the database and the version record",
+]

@@ -530,4 +530,16 @@ bound_to = [
   "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the live sequence (save, Keep, Undo, B saves, Restore, A types a word): A follows each, the course keeps the Undo and the Restore",
   "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: control: the rule at f7601965 reproduces the live loss (the Undo taken as A's own echo, the stale tab's save landed whole)",
   "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the rule: our own echo still moves only the base; once another version came in, our earlier text coming back is shown",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: save speed (2026-12-08): with its own latest save's live update taken without a read, the live sequence ends exactly as AS.53a; only that echo goes unread",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the own-echo shortcut: only our latest save's version, and only while nothing of anyone else's came in since it was sent",
+]
+
+[[claim]]
+id = "AS.54"
+claim = "Save speed 2026-12-08: a Keep is never held by its own person's saves (their open page is held by the kept event, §22.5 #5); another person's typing still holds it, and hand-ins still wait for anyone's typing; once that person pauses, the quick 2 s pass lets it in (the promotion runs there too)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: save speed (2026-12-08): a Keep is never held by its own person's saves (their open page is held by the kept event); another person's still hold it",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a Keep held by another person's typing goes in once they pause, even while its own person keeps saving",
+  "apps/worker/src/agent-loop.rest.test.ts :: promotes waiting hand-ins and Keeps every 2 s, even when no conversation waits for the box",
 ]
