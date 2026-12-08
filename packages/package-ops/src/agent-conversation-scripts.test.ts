@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { agentAllowedTools, agentCommandsFor, AGENT_COMMANDS } from "./agent-commands";
-import { launchScript, prepareScript } from "./agent-orchestrator";
+import { launchScript, packedFile, prepareScript, SANDBOX_CMD_BYTES } from "./agent-orchestrator";
 import { RELAY_SCRIPT } from "./agent-relay";
+import { SYNC_SCRIPT } from "./agent-sync";
 import {
   CONVERSATION_GUIDE,
   COURSE_CACHE_ROOT,
@@ -437,12 +439,36 @@ sudo() {
 describe("phase 2: the relay installed, the pinned harness installed, the working copy and the course's cache", () => {
   it("[AS.31] prepare installs relay.mjs beside sync.mjs (755, root's) and the pinned harness, before it says ok", () => {
     const p = prepareScript(USER, "https://alembic.example");
-    expect(heredoc(p, "RELAY_SCRIPT_EOF")).toBe(RELAY_SCRIPT);
-    expect(p).toContain("sudo tee /usr/local/lib/alembic/relay.mjs >/dev/null <<'RELAY_SCRIPT_EOF'");
+    const unpack = (tag: string) => {
+      const m = new RegExp(`<<'${tag}' [^\\n]*\\n([A-Za-z0-9+/=\\n]*?)\\n${tag}\\n`).exec(p);
+      if (!m) throw new Error(`no ${tag} block`);
+      return gunzipSync(Buffer.from(m[1]!, "base64")).toString("utf8");
+    };
+    expect(unpack("RELAY_SCRIPT_EOF")).toBe(RELAY_SCRIPT);
+    expect(unpack("SYNC_EOF")).toBe(SYNC_SCRIPT);
+    expect(p).toContain("base64 -d <<'RELAY_SCRIPT_EOF' | gunzip | sudo tee /usr/local/lib/alembic/relay.mjs >/dev/null");
+    expect(p).toContain("base64 -d <<'SYNC_EOF' | gunzip | sudo tee /usr/local/lib/alembic/sync.mjs >/dev/null");
     expect(p).toContain("sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs /usr/local/lib/alembic/relay.mjs");
     expect(p).toContain(harnessInstallScript());
     expect(p.indexOf(harnessInstallScript())).toBeLessThan(p.lastIndexOf("echo ok"));
     expect(bashOk(p).status, bashOk(p).stderr).toBe(0);
+  });
+
+  it("[AS.31b] every script sent to the sandbox fits its exec (instabox: at most 64 KiB of command; live 2026-12-07: prepare was 75 KB and no job started)", () => {
+    const p = prepareScript(USER, "https://alembic.example");
+    expect(Buffer.byteLength(p, "utf8")).toBeLessThan(SANDBOX_CMD_BYTES * 0.75);
+    // The packed files really unpack with the box's tools, through the same pipeline.
+    const dir = mkdtempSync(join(tmpdir(), "alembic-packed-"));
+    const out = join(dir, "relay.mjs");
+    const r = spawnSync("bash", ["-c", `set -euo pipefail\nsudo() { "$@"; }\n${packedFile(out, RELAY_SCRIPT, "X_EOF")}`], { encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(RELAY_SCRIPT);
+    const bad = spawnSync("bash", ["-c", `set -euo pipefail\nsudo() { "$@"; }\nbase64 -d <<'X_EOF' | gunzip | sudo tee ${join(dir, "bad")} >/dev/null\nnot-gzip\nX_EOF\necho after`], { encoding: "utf8" });
+    expect(bad.status).not.toBe(0);
+    expect(bad.stdout).not.toContain("after");
+    rmSync(dir, { recursive: true, force: true });
+    const launch = conversationLaunchScript(USER, JOB, { model: ASSISTANT_MODEL, release: null, warmMinutes: 120 });
+    expect(Buffer.byteLength(launch, "utf8")).toBeLessThan(SANDBOX_CMD_BYTES);
   });
 
   /** The install script against fakes: claude's version, npm's outcome; what sudo was asked is logged. */

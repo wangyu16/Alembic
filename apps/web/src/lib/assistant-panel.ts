@@ -258,7 +258,7 @@ export interface KeptChange { id: string; undo: UndoState }
  * was undone. History is everyone's (§7.1: kept changes show for all), so this names no conversation and no person
  * beyond what History says.
  *
- * Undone, from the data: Undo queues one `restore` row per file with the idem key `undo:<change id>:<path>:<uuid>`
+ * Undone, from the data: Undo queues one `restore` row per file with the idem key `undo:<change id>:<path>:<uuid>`, stored by queue_insert as `restore:undo:…`
  * (undoAssistantChange). A row of that change that landed (`done`) makes it "undone"; one still on its way (queued,
  * processing, retry) makes it "undoing"; either way History doesn't offer Undo again. Rows that didn't land (refused,
  * bounced, failed) don't count: Undo is offered again.
@@ -269,9 +269,9 @@ export async function keptChangesBySha(sql: SqlClient, packageId: string, shas: 
   const { rows } = await sql.query<{ id: string; sha: string; done: boolean; pending: boolean }>(
     `select c.id, x.sha,
             exists (select 1 from public.write_queue u where u.package_id = c.package_id and u.kind = 'restore'
-                       and left(u.idem_key, length('undo:' || c.id || ':')) = 'undo:' || c.id || ':' and u.status = 'done') as done,
+                       and left(u.idem_key, length('restore:undo:' || c.id || ':')) = 'restore:undo:' || c.id || ':' and u.status = 'done') as done,
             exists (select 1 from public.write_queue u where u.package_id = c.package_id and u.kind = 'restore'
-                       and left(u.idem_key, length('undo:' || c.id || ':')) = 'undo:' || c.id || ':' and u.status in ('queued', 'processing', 'retry')) as pending
+                       and left(u.idem_key, length('restore:undo:' || c.id || ':')) = 'restore:undo:' || c.id || ':' and u.status in ('queued', 'processing', 'retry')) as pending
        from public.agent_changesets c join public.write_queue q on q.id = c.queue_row_id
        cross join lateral jsonb_array_elements_text(case when jsonb_typeof(q.result->'commits') = 'array' then q.result->'commits' else '[]'::jsonb end) as x(sha)
       where c.package_id = $1 and c.conversation_id is not null and q.kind = 'changeset' and q.status = 'done' and x.sha = any($2::text[])`,
@@ -284,6 +284,6 @@ export async function undoStateOf(sql: SqlClient, packageId: string, changesetId
   const r = (await sql.query<{ done: boolean; pending: boolean }>(
     `select coalesce(bool_or(u.status = 'done'), false) as done, coalesce(bool_or(u.status in ('queued', 'processing', 'retry')), false) as pending
        from public.write_queue u
-      where u.package_id = $1 and u.kind = 'restore' and left(u.idem_key, length($2)) = $2`, [packageId, `undo:${changesetId}:`])).rows[0];
+      where u.package_id = $1 and u.kind = 'restore' and left(u.idem_key, length($2)) = $2`, [packageId, `restore:undo:${changesetId}:`])).rows[0];
   return r?.done ? "undone" : r?.pending ? "undoing" : "none";
 }

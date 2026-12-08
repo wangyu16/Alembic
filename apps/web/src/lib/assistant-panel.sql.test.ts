@@ -240,9 +240,13 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     const d = (await db.query<{ id: string }>(`select id from public.agent_changesets where conversation_id = $1 and status = 'done'`, [c])).rows[0]!;
     const kept = "a".repeat(40);
     const undoOf = async () => (await keptChangesBySha(sql, pkg, [kept])).get(kept)?.undo;
-    const restore = async (idem: string, status: string, packageId = pkg) => (await db.query<{ id: string }>(
-      `insert into public.write_queue (package_id, kind, idem_key, payload, actor_id, status) values ($1, 'restore', $2, '{"files":[]}', $3, $4) returning id::text`,
-      [packageId, idem, ana, status])).rows[0]!.id;
+    // Through queue_insert, as Undo queues them: it stores the key as `<kind>:<idem>` (live 2026-12-07: a match on the
+    // bare `undo:` key never saw a landed Undo, so History kept offering it).
+    const restore = async (idem: string, status: string, packageId = pkg) => {
+      const id = (await db.query<{ id: string }>(`select public.queue_insert($1, 'restore', $2, '{"files":[]}'::jsonb, $3::uuid)::text as id`, [packageId, idem, ana])).rows[0]!.id;
+      await db.query(`update public.write_queue set status = $2 where id = $1::uuid`, [id, status]);
+      return id;
+    };
     expect(await undoOf()).toBe("none");
     // Not this change's: a change whose id starts the same, the same key on another course, a plain restore.
     await restore(`undo:${d.id}0:slides/gases.slides.md:u1`, "done");

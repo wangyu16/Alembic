@@ -1082,3 +1082,52 @@ the box takes them. Then re-run on testing: Keep → Undo → edit → Keep (the
 edit after a Keep; a Keep during a turn; a relay restart with a Keep pending; the latency rows of §9; a first reply's
 cost.
 
+
+### 20.7 Live re-check on testing (2026-12-07 night)
+
+Alembic `7e798e6f` on alembic-test.orz.how (0113 applied, `ALEMBIC_ASSISTANT_CONVERSATIONS=1`), testing's own box, the
+throwaway course `pkg-assistant-live-test-2026-12-07-w8uxm11g`, driven in headless Chrome as the owner's testing account,
+with the database, the box (`relay.log`, `.relay-state.json`, `pull.json`, the harness transcript) and the logs watched.
+Production and its box untouched. Conversation `ac-1afed3744f04` (12 turns, 31 calls): **48.6 credits** (≈ $0.49); two
+pre-warmed conversations 0.
+
+**Found first: no job could start (fixed, deployed to testing's worker).** `prepareScript` had grown to **75,798 bytes**
+(`sync.mjs` 34 KB + `relay.mjs` 36 KB as heredocs) and instabox's exec refuses a command over 64 KiB (`400 cmd is longer
+than 65536 bytes`): every agent job, background jobs included, failed with "couldn't get ready". Fix (uncommitted):
+both scripts go in packed (`packedFile`: gzip + base64 through `base64 -d | gunzip | sudo tee`, failing under
+`pipefail`): prepare is now **33,783 bytes**. Tests: `AS.31` unpacks both blocks and compares them with the scripts;
+`AS.31b` bounds prepare at ¾ of 64 KiB, runs a packed file through bash and checks a corrupt block stops the script,
+and bounds the conversation launch. Deployed to testing's worker only (the old bundle kept as `worker.mjs.bak-7e798e6f`).
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | Keep → Undo in History → another edit of the same page → Keep | **PASS** | A1 kept (commit `22131674`), the `kept` item applied (`pull.json` kept `draft-4eaf9ec3fbc6:0`); Undo landed (10:31 PM); the next edit's draft had B1 only (tray +2 −0, no A1; the assistant: "The page no longer had the Marker A1 sentence"); Keep → the course has B1, no A1 |
+| 2 | Keep, a co-author-style save of the kept file in the editor, the assistant edits another file, Keep | **PASS** | H1 typed in the doc editor, "Save now" → a `sync` row landed (`79baa1c4`); the next turn's `sync` took it (the assistant saw H1); the tray held only thermochemistry; after Keep gases.md = B1 + H1 |
+| 3 | Keep while a turn runs | **PASS** | The panel's Keep is disabled ("Waits for this reply to end"). Keep through the endpoint mid-turn (turn 6): queued 04:39:31.6, landed 38.3, `kept` item 51.0 (mid-turn), turn ended 59.9, applied after it; the next draft had only the new sentence (F1) over the kept version, E1 not drafted again |
+| 4 | A relay restart with a Keep pending | **PASS** | Turn 7 running, Keep landed, the relay's state held `kept:["draft-dd36c990515a:0"]`; the relay was SIGKILLed (its `run.sh` SIGSTOPped so no `exit.code`) and a copy of `run.sh` started as the course user: "harness started (resumed)", the old harness group killed, the turn in flight ended as an error ("The assistant stopped before it finished this reply. You can ask again."), the item applied once (`pull.json` lists the key once; inbox `applied: true`; state empty); turn 8 then worked normally |
+| 5 | Leave out a file / Discard | **PASS** | Two-file draft: Leave out → tray 1 file in 2.4 s, a `revert` item, the working copy's file back (no G2), the assistant told; Discard → tray empty in 3.8 s, gases.md back to the course (B1 + H1, no G1), only the draft's path reverted |
+| 6 | Latency (§9 rows) | measured | below |
+| 7 | A first reply's cost; `"permissionMode":"default"` | **PASS** | First reply (Read + 2 Bash + Read + Edit): **10.7 credits** over 5 calls, the largest uncached input 2,880 tokens (§19: 21.9, of which 12.19 the classifier). In 31 calls: one model (`claude-sonnet-5-5`), no ≈ 48.6k call, no `claude-sonnet-5` 400 in the logs. `relay.json` argv: `--permission-mode default --permission-prompts none` (the init line itself isn't logged by the relay). A `printf >> file` Bash step was denied at once; the model switched to Edit; `tail`/`cat`/`od` ran |
+| 8 | Step words; Ready only after the last text; History Undone | **PASS after a fix** | `alembic changes` → "Looking at what changed in the course", `status` → "Checking on a change", `sync` → "Bringing its copy up to date", `read` → "Reading" (plain `tail`/`cat` stay "Working…" by design). Ready came 1.9–2.4 s after the last delta in every turn, no text drawn after it. **History kept offering "Undo this assistant change" beside undone changes (FAIL on `7e798e6f`):** `queue_insert` stores the key as `<kind>:<idem>` = `restore:undo:<id>:…`, the check matched `undo:<id>:`; AS.P7c inserted rows directly, without the prefix. Fixed (`restore:undo:` in `keptChangesBySha`/`undoStateOf`; AS.P7c now through `queue_insert`, fails on the old code), deployed to testing's web: both undone changes read "Undone", the one not undone still offers Undo |
+
+**Measurements** (compare §9/§19): keypress → `turn-start` stored **1.5–2.1 s** (1.9–2.4; the POST 1.36–1.61 s);
+first text, no tool: delta **5.7–6.2 s**, drawn **6.5–7.0 s** (7.1 s); after tools drawn **10.9–14.0 s** (14–16 s);
+first step stored 7.7–10.3 s after the keypress (`turn-start` → first step 6.2–8.5 s, the model's first call), drawn
+0.7–2.5 s after its insert: ≈ 9–12 s (7.8–11.5 s; unchanged); row insert → browser frame median **0.26 s** (p10 0.03,
+p90 0.41); the panel's events read still **1.5–2.1 s** (median 1.78 s; not changed in §20.3), so rows still show
+0.7–2.5 s after insert; text chunks every **0.74–0.75 s** median (0.65 min; ≈ 150–300 characters) instead of 1.25–1.37 s;
+Stop: click → POST back **1.09 s** → `stopped` stored **2.94 s** → Ready **4.72 s** (1.4 / 3.4 / 4.3 s), the model went
+on ≈ 2.4 s (664 → 1,426 characters), 1.20 credits estimated; Keep: click → tray cleared 4.8–5.0 s, queue → landed
+6.6–9.0 s; open → Ready 16.5 s on an awake box, 24.6 s after a web restart.
+
+**Notes (not fixed):** (a) a Keep that lands is noticed at the start of the relay's next inbox poll (≤ 25 s) or
+before the next message is handed out, never pushed: harmless (applied between turns either way). (b) The turn a
+relay restart ends shows "about 0.0 credits" until the next turn settles it (6.8, the stopped call's estimate
+captured 70 ms after the error's cost line); the conversation total was right at once. (c) The end's cleanup
+(`killScript` + wipe) ignores its exit code: in the restart test the SIGSTOPped `run.sh` also stopped its root `sudo`
+parent, the killed shell stayed a zombie, `killScript` failed ("still running") and the home (with the ended job's
+revoked secret) stayed until the next launch wiped it; a test artefact, but a failed cleanup is not logged. (d)
+Coursewerk's `assistant/CLAUDE.md` calls the course folder `work/`; a conversation's is `course/` (the model coped).
+
+**Owner decision (2026-12-07):** background jobs keep the harness's `auto` permission mode for now (their launch is
+unchanged, with the classifier's cost and wider grant, §20.4); conversations use `default`.

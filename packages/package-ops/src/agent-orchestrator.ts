@@ -9,6 +9,7 @@
  * stopped. The harness is a type package's command (§16); the first one is Claude Code headless.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { assistantReleaseFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, type FetchLimits } from "@alembic/package-contract";
 import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentCommandsFor, agentGuide, agentHelper, type AgentCommand } from "./agent-commands";
@@ -88,6 +89,15 @@ export interface OrchestratorConfig {
 export const courseUser = (packageId: string) => `c${createHash("sha256").update(packageId).digest("hex").slice(0, 12)}`;
 const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
+/** The sandbox's exec refuses a command longer than this (instabox: "cmd is longer than 65536 bytes"). */
+export const SANDBOX_CMD_BYTES = 65_536;
+
+/** A file written by root from a gzip + base64 heredoc (a pipeline: under `pipefail` a bad block fails the script). */
+export function packedFile(path: string, content: string, tag: string): string {
+  const b64 = gzipSync(Buffer.from(content, "utf8"), { level: 9 }).toString("base64").replace(/(.{76})/g, "$1\n").replace(/\n$/, "");
+  return `base64 -d <<'${tag}' | gunzip | sudo tee ${path} >/dev/null\n${b64}\n${tag}`;
+}
+
 /** Root setup of a course user (idempotent): the user, its home, its egress rule (DNS + the host's addresses on 443). */
 export function prepareScript(user: string, host: string): string {
   const name = new URL(host).hostname;
@@ -124,13 +134,10 @@ ${agentHelper()}
 EOF
 sudo chmod 755 /usr/local/bin/alembic
 sudo mkdir -p /usr/local/lib/alembic
-sudo tee /usr/local/lib/alembic/sync.mjs >/dev/null <<'SYNC_EOF'
-${SYNC_SCRIPT}
-SYNC_EOF
+# Packed (gzip + base64): the sandbox's exec takes at most 64 KiB of command, and the two scripts alone are more.
+${packedFile("/usr/local/lib/alembic/sync.mjs", SYNC_SCRIPT, "SYNC_EOF")}
 # A conversation's relay (assistant-sessions-v3 §4, §5; agent-relay.ts), beside sync.mjs.
-sudo tee ${RELAY_PATH} >/dev/null <<'RELAY_SCRIPT_EOF'
-${RELAY_SCRIPT}
-RELAY_SCRIPT_EOF
+${packedFile(RELAY_PATH, RELAY_SCRIPT, "RELAY_SCRIPT_EOF")}
 sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs ${RELAY_PATH}
 # The pinned harness (G-3): installed when missing or another version; never fails prepare (the check after it refuses a conversation).
 ${harnessInstallScript()}
