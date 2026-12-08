@@ -1,0 +1,74 @@
+/**
+ * The conversation panel as rendered (assistant-sessions-v3 phase 3): a co-author's view of a busy course (a name,
+ * nothing of the conversation, nothing to send), the thread's controls and the tray's, each a button that says what it
+ * is (UI-2), the ones that wait showing their busy words (UI-1: BusyButton), and the assistant's text as plain text.
+ */
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
+import { ConversationPanel } from "./conversation-panel";
+import { Thread } from "./thread";
+import { ChangesTray } from "./tray";
+
+const at = (s: number) => new Date(Date.parse("2026-12-07T10:00:00Z") + s * 1000).toISOString();
+const turn = (id: string, n: number, status: ViewTurn["status"], o: Partial<ViewTurn> = {}): ViewTurn => ({
+  id, seq: n, message: `message ${n}`, status, model: "default", credits: 0, estimated: false, final: false, endReason: null, startedAt: at(0), endedAt: null, ...o,
+});
+const noop = async () => {};
+/** Every <button …> tag says its type (UI-2); a submit is disabled while busy (the composer's own form). */
+const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
+
+describe("[AS.P8] the panel as rendered", () => {
+  it("[AS.P8a] [AS.P8] a co-author on a busy course: who is talking, nothing of the conversation, the box closed", () => {
+    const html = renderToStaticMarkup(
+      <ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: { name: "Ana" }, ended: [] }} openId={null} noCredit={null} />,
+    );
+    expect(html).toContain("Ana is talking with the assistant on this course");
+    expect(html).toContain("nothing of it is shown to anyone else");
+    expect(html).not.toMatch(/conversation-turn|conversation-tray|ac-[a-z0-9]{12}/);
+    expect(html).toMatch(/<textarea[^>]*disabled=""/);
+    expect(html).toMatch(/<button type="submit" disabled=""[^>]*data-testid="conversation-send"/);
+  });
+
+  it("[AS.P8b] [AS.P8] the thread (UI-1, UI-2): Raise and End on a budget stop, choices of an open question, each a page button with busy words; the reply is plain text", () => {
+    const t1 = turn("at-000000000001", 1, "failed", { endReason: "budget" });
+    const t2 = turn("at-000000000002", 2, "done");
+    let seq = 0;
+    const ev = (turnId: string, kind: string, payload: Record<string, unknown>): ViewEvent => ({ seq: ++seq, turnId, kind, payload, at: at(seq) });
+    const events = [
+      ev(t1.id, "text", { text: "<script>alert(1)</script> & done" }),
+      ev(t1.id, "error", { reason: "budget", text: "Reached this conversation's budget.", raiseTo: 400 }),
+      ev(t2.id, "question", { questions: [{ id: "q", text: "Keep slide 8?", choices: ["Yes", "No"] }] }),
+      ev(t2.id, "done", {}),
+    ];
+    const html = renderToStaticMarkup(
+      <Thread turns={buildThread([t1, t2], events)} conv={{ credits: 199, budget: 200, state: "ready" }} balance={742} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />,
+    );
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; done");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("Reached this conversation&#x27;s budget.");
+    expect(html).toMatch(/data-testid="conversation-raise"[^>]*>Raise to 400</);
+    expect(html).toMatch(/>Yes</);
+    const bs = buttons(html);
+    expect(bs.length).toBeGreaterThanOrEqual(4); // Raise, End, Yes, No
+    expect(bs.every((b) => /type="button"/.test(b))).toBe(true);
+    expect(bs.every((b) => /aria-busy="false"/.test(b))).toBe(true); // BusyButton: shows busy words while it runs
+  });
+
+  it("[AS.P8c] [AS.P8] the tray (UI-1, UI-2): files with their marks, Keep and Discard waiting for the reply while it works", () => {
+    const tray = { id: "draft-1", keeping: false, reason: null, files: [
+      { path: "slides/gases.slides.md", label: "Gases · Slides", private: false, added: 12, removed: 15 },
+      { path: "private/notes.md", label: "Notes", private: true, added: null, removed: null },
+    ] };
+    const idle = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={tray} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    expect(idle).toContain("2 files changed");
+    expect(idle).toContain("Instructors only");
+    expect(idle).toMatch(/\+12.*−15/);
+    expect(idle).toMatch(/<button type="button" class="btn btn-primary btn-sm" aria-busy="false" data-testid="conversation-keep"/);
+    expect(buttons(idle).every((b) => /type="button"/.test(b))).toBe(true);
+    const working = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={tray} working ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    expect(working).toContain("still working");
+    expect(working).toMatch(/<button type="button"[^>]*disabled=""[^>]*data-testid="conversation-keep"/);
+    expect(working).toMatch(/<button type="button"[^>]*disabled=""[^>]*data-testid="conversation-discard"/);
+  });
+});

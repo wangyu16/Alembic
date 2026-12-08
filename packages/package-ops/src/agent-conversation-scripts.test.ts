@@ -5,8 +5,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODEL, ASSISTANT_MODELS, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { agentAllowedTools, agentCommandsFor, AGENT_COMMANDS } from "./agent-commands";
-import { launchScript } from "./agent-orchestrator";
+import { launchScript, prepareScript } from "./agent-orchestrator";
+import { RELAY_SCRIPT } from "./agent-relay";
 import {
+  CONVERSATION_GUIDE,
+  COURSE_CACHE_ROOT,
+  harnessInstallScript,
+  parseCacheLine,
+  parseHarnessInstall,
+  SYNC_PATH,
+  workingCopyScript,
   conversationLaunchScript,
   CONVERSATION_TIMEOUT_MARGIN_MINUTES,
   harnessArgv,
@@ -266,7 +274,8 @@ describe("the conversation's launch", () => {
     for (const line of commands.split("\n")) {
       if (!line.includes(`/home/${USER}`)) continue;
       if (line.startsWith(u) || line.includes(`| ${u} `)) continue;
-      expect(line, line).toMatch(/^(sudo find \/home\/\S+ -mindepth 1 -delete|sudo chown \S+ \/home\/\S+ && sudo chmod 700 \/home\/\S+|sudo rm -f -- .*|for f in .*sudo test -e .*)$/);
+      // (H=…: the working copy's commit, read by the user.)
+      expect(line, line).toMatch(/^(sudo find \/home\/\S+ -mindepth 1 -delete|sudo chown \S+ \/home\/\S+ && sudo chmod 700 \/home\/\S+|sudo rm -f -- .*|for f in .*sudo test -e .*|H=\$\(sudo -u \S+ -H jq -r \.head \/home\/\S+\/\.alembic\/pull\.json\))$/);
     }
   });
 
@@ -418,5 +427,93 @@ sudo() {
     expect(r.stdout.trim()).toBe("KILLED ALL");
     expect(r.log).toContain('kill -9 -- "-$1" _ 300');
     expect(r.log).toContain("kill -9 -1");
+  });
+});
+
+describe("phase 2: the relay installed, the pinned harness installed, the working copy and the course's cache", () => {
+  it("[AS.31] prepare installs relay.mjs beside sync.mjs (755, root's) and the pinned harness, before it says ok", () => {
+    const p = prepareScript(USER, "https://alembic.example");
+    expect(heredoc(p, "RELAY_SCRIPT_EOF")).toBe(RELAY_SCRIPT);
+    expect(p).toContain("sudo tee /usr/local/lib/alembic/relay.mjs >/dev/null <<'RELAY_SCRIPT_EOF'");
+    expect(p).toContain("sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs /usr/local/lib/alembic/relay.mjs");
+    expect(p).toContain(harnessInstallScript());
+    expect(p.indexOf(harnessInstallScript())).toBeLessThan(p.lastIndexOf("echo ok"));
+    expect(bashOk(p).status, bashOk(p).stderr).toBe(0);
+  });
+
+  /** The install script against fakes: claude's version, npm's outcome; what sudo was asked is logged. */
+  const install = (o: { claude?: string; npm?: number | null }) => {
+    const dir = mkdtempSync(join(tmpdir(), "alembic-install-"));
+    const fake = `LOG=${dir}/log; : > "$LOG"
+timeout() { shift; "$@"; }
+${o.claude ? `claude() { echo "${o.claude}"; }` : ""}
+${o.npm === null || o.npm === undefined ? "" : "npm() { :; }"}
+sudo() { echo "$*" >> "$LOG"; case "$*" in *"npm install"*) return ${o.npm ?? 0} ;; esac; return 0; }
+`;
+    const r = spawnSync("bash", ["-c", `set -euo pipefail\n${fake}${harnessInstallScript()}\necho after`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    const log = readFileSync(join(dir, "log"), "utf8");
+    rmSync(dir, { recursive: true, force: true });
+    return { ...r, log };
+  };
+
+  it("[AS.32] G-3: installs exactly <package>@<pin> when the box has another version or none; never when it has the pin; never fails prepare", () => {
+    const pinned = install({ claude: `${ASSISTANT_HARNESS_VERSION} (Claude Code)`, npm: 0 });
+    expect(pinned.status, pinned.stderr).toBe(0);
+    expect(pinned.stdout).toBe("HARNESS-INSTALL skipped pinned\nafter\n");
+    expect(pinned.log).toBe("");
+    const other = install({ claude: "2.1.330 (Claude Code)", npm: 0 });
+    expect(other.stdout).toBe("HARNESS-INSTALL ok\nafter\n");
+    expect(other.log).toContain(`env DISABLE_AUTOUPDATER=1 timeout 300 npm install -g --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code@${ASSISTANT_HARNESS_VERSION}`);
+    expect(install({ npm: 0 }).stdout).toBe("HARNESS-INSTALL ok\nafter\n");
+    const failed = install({ claude: "2.1.330 (Claude Code)", npm: 1 });
+    expect(failed.status).toBe(0);
+    expect(failed.stdout).toBe("HARNESS-INSTALL failed npm\nafter\n");
+    expect(failed.log).toContain(`touch /opt/alembic/.harness-install-failed-${ASSISTANT_HARNESS_VERSION}`);
+    expect(install({ claude: "2.1.330 (Claude Code)", npm: null }).stdout).toBe("HARNESS-INSTALL failed no-npm\nafter\n");
+    expect(parseHarnessInstall("ok\nHARNESS-INSTALL failed npm\n")).toBe("failed");
+    expect(parseHarnessInstall("ok\n")).toBeNull();
+    expect(() => harnessInstallScript("2.1.288; reboot")).toThrow();
+    expect(() => harnessInstallScript("2.1.288", "x y")).toThrow();
+  });
+
+  it("[AS.33] the working copy: from the course's cache when it has the recorded commit (copied by the user, synced, a pull if that fails), else one pull; then CACHE <commit>", () => {
+    const C = "a".repeat(40);
+    const u = `sudo -u ${USER} -H`;
+    const w = `/home/${USER}/conv/${JOB}/course`;
+    const none = workingCopyScript(USER, JOB, null);
+    expect(none).toContain(`${u} env TMPDIR=/home/${USER}/tmp NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt node ${SYNC_PATH} pull ${w} --base >/dev/null`);
+    expect(none).not.toContain("cp -R");
+    const cached = workingCopyScript(USER, JOB, C);
+    expect(cached).toContain(`if sudo test -f "$CC/${C}/.complete" -a ! -L "$CC/${C}"; then`);
+    expect(cached).toContain(`${u} cp -R "$CC/${C}/." ${w}/ && ${u} chmod -R u+w ${w} && ${u} rm -f ${w}/.complete`);
+    expect(cached).toContain(`node ${SYNC_PATH} sync ${w} --base >/dev/null || { ${u} find ${w} -mindepth 1 -delete;`);
+    expect(cached).toContain(`CC=${COURSE_CACHE_ROOT}/${USER}`);
+    for (const s of [none, cached]) {
+      expect(bashOk(s).status, bashOk(s).stderr).toBe(0);
+      expect(s).toMatch(/\necho "CACHE \$H"$/);
+      // The cache: root's, readable by this course user only, read-only, regular files only, the base copies left out.
+      expect(s).toContain(`sudo chown root:${USER} "$CC" && sudo chmod 750 "$CC"`);
+      expect(s).toContain(`sudo chown -R root:${USER} "$T" && sudo chmod -R u=rwX,g=rX,o= "$T" && sudo touch "$T/.complete" && sudo chmod -R a-w "$T"`);
+      expect(s).toContain(`${u} sh -c 'cd ${w} && find . -type f ! -path "./.alembic/base/*" ! -path "./.alembic/sent.json" -print0 | tar --null -T - -cf -' | sudo tar -xf - -C "$T" --no-same-owner --no-same-permissions`);
+      expect(s).toContain(`echo "$H" | grep -qE '^[0-9a-f]{40}$' || { echo "the working copy has no commit" >&2; exit 7; }`);
+    }
+    expect(() => workingCopyScript(USER, JOB, "HEAD; reboot")).toThrow(/commit/);
+    expect(() => launch({ cache: "../x" })).toThrow(/commit/);
+    expect(parseCacheLine(`started\nCACHE ${C}\n`)).toBe(C);
+    expect(parseCacheLine("CACHE HEAD\n")).toBeNull();
+  });
+
+  it("[AS.33] the launch makes the working copy after the job's settings and before the relay starts; relay.json names it; the guide says how drafts work", () => {
+    const C = "b".repeat(40);
+    const s = launch({ cache: C });
+    expect(s).toContain(workingCopyScript(USER, JOB, C));
+    expect(s.indexOf("CACHE $H")).toBeGreaterThan(s.indexOf(".alembic-curl"));
+    expect(s.indexOf("CACHE $H")).toBeLessThan(s.indexOf("setsid nohup bash"));
+    expect(launch()).toContain(workingCopyScript(USER, JOB, null));
+    const cfg = JSON.parse(heredoc(s, "RELAY_EOF"));
+    expect(cfg).toMatchObject({ course: `/home/${USER}/conv/${JOB}/course`, sync: SYNC_PATH, sweepUser: true });
+    expect(heredoc(s, "GUIDE_EOF")).toContain(CONVERSATION_GUIDE.trim());
+    expect(CONVERSATION_GUIDE).toContain("`course/`");
+    expect(CONVERSATION_GUIDE).not.toMatch(/commit|branch|changeset/i);
   });
 });

@@ -44,9 +44,11 @@ export const AGENT_COMMANDS: readonly AgentCommand[] = [
   },
   {
     id: "pull",
-    usage: "pull <folder>",
+    usage: "pull <folder> | sync <folder>",
+    // `sync` (assistant-sessions-v3 §3, phase 2): the folder brought up to the course's head, unsaved changes kept.
     helper: `  # Node trusts its own certificate list, not the system's (where the sandbox's outbound proxy adds its own).
-  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;`,
+  pull)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs pull "$2" ;;
+  sync)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs sync "$2" ;;`,
     guide: "- `alembic pull <folder>` puts the whole course in a folder; edit the files there (or run tools on them), then `alembic push <folder>` hands in what changed and pulls again. `alembic push <folder> --dry-run` shows what it would hand in. Pull again before more work if the course may have changed.",
   },
   {

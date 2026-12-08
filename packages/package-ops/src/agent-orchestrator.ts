@@ -20,7 +20,8 @@ import type { AgentKey } from "./agent-token";
 import type { SqlClient } from "./sql-queue-store";
 import { jobCeiling, jobMinutes } from "./job-credit";
 import { CONVERSATION_LIMITS, closeConversation, conversationDue, conversationLimitsUnder, modelFor, overdueTurns, purgeUnkeptDrafts, someoneWaiting, type EndReason } from "./agent-conversations";
-import { conversationLaunchScript, harnessVersionOk, harnessVersionScript, parseHarnessVersion } from "./agent-conversation-scripts";
+import { conversationLaunchScript, harnessInstallScript, harnessVersionOk, harnessVersionScript, parseCacheLine, parseHarnessInstall, parseHarnessVersion, RELAY_PATH } from "./agent-conversation-scripts";
+import { RELAY_SCRIPT } from "./agent-relay";
 
 /**
  * The sandbox can't take commands yet but says when it can (its provider cooling it down: instabox's 409
@@ -126,7 +127,13 @@ sudo mkdir -p /usr/local/lib/alembic
 sudo tee /usr/local/lib/alembic/sync.mjs >/dev/null <<'SYNC_EOF'
 ${SYNC_SCRIPT}
 SYNC_EOF
-sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs
+# A conversation's relay (assistant-sessions-v3 §4, §5; agent-relay.ts), beside sync.mjs.
+sudo tee ${RELAY_PATH} >/dev/null <<'RELAY_SCRIPT_EOF'
+${RELAY_SCRIPT}
+RELAY_SCRIPT_EOF
+sudo chmod 755 /usr/local/lib/alembic /usr/local/lib/alembic/sync.mjs ${RELAY_PATH}
+# The pinned harness (G-3): installed when missing or another version; never fails prepare (the check after it refuses a conversation).
+${harnessInstallScript()}
 echo ok`;
 }
 
@@ -441,8 +448,10 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
     if (!SITE_TYPES.has(typeKey)) { const u = new UnknownCourseType(typeKey); throw Object.assign(new Error(u.message), { plain: u.plain }); }
     // The sandbox first (its course user and rules; idempotent): a resting sandbox is found before any credit is held.
     const user0 = courseUser(j.package_id);
-    const prep = await sandbox.exec({ cmd: prepareScript(user0, c.host), timeoutSeconds: 300 });
+    const prep = await sandbox.exec({ cmd: prepareScript(user0, c.host), timeoutSeconds: 480 });
     if (prep.exitCode !== 0) throw new Error(`prepare: ${prep.stderr.slice(-300)}`);
+    const installed = parseHarnessInstall(prep.stdout);
+    if (installed === "ok" || installed === "failed") c.log?.(`sandbox ${sandbox.ref}: installing the pinned harness ${ASSISTANT_HARNESS_VERSION}: ${installed}`);
     // The harness's version, pinned in packages/ai-assist (G-3): recorded for every job; a conversation (the stream-json
     // protocol phase 0 verified) refuses a version that isn't the pin, and the operators hear of it.
     const hv = parseHarnessVersion((await sandbox.exec({ cmd: harnessVersionScript(), timeoutSeconds: 60 })).stdout);
@@ -495,12 +504,19 @@ async function startOne(c: OrchestratorConfig): Promise<string | null> {
       const careful = (await sql.query<{ careful: boolean }>(`select careful from public.agent_conversations where id = $1`, [conversation])).rows[0]?.careful === true;
       const L = conversationLimitsUnder(minutes);
       const deadline = await jobDeadline(sql, j.id, L.warmMinutes + L.turnMinutes);
-      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: L.warmMinutes + L.turnMinutes, deadline });
+      // The course's cache on this box (§3.1): the commit last recorded for this course user, if any (the box checks it's there).
+      const cached = (await sql.query<{ c: string | null }>(`select cache_commits->>$2 as c from public.agent_sandboxes where ref = $1`, [sandbox.ref, user])).rows[0]?.c ?? null;
+      script = conversationLaunchScript(user, j.id, { model: modelFor(careful ? "strong" : "default"), release, cmds, warmMinutes: L.warmMinutes + L.turnMinutes, deadline, cache: cached && /^[0-9a-f]{40}$/.test(cached) ? cached : null });
     } else {
       script = launchScript(user, j.id, minutes, release, cmds, await jobDeadline(sql, j.id, minutes));
     }
-    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: conversation ? `${secret}\n` : `${secret}\n${j.task}`, timeoutSeconds: release ? 420 : 120 });
+    // A conversation's launch also makes its working copy (a full pull when the cache can't serve: minutes for a large course).
+    const run = await sandbox.exec({ cmd: `export ALEMBIC_HOST_URL=${q(c.host)}\n${script}`, stdin: conversation ? `${secret}\n` : `${secret}\n${j.task}`, timeoutSeconds: conversation ? 900 : release ? 420 : 120 });
     if (run.exitCode !== 0 || !run.stdout.includes("started")) throw new Error(`launch: ${run.stderr.slice(-300)}`);
+    if (conversation) {
+      const cacheNow = parseCacheLine(run.stdout);
+      if (cacheNow) await sql.query(`update public.agent_sandboxes set cache_commits = cache_commits || jsonb_build_object($2::text, $3::text) where ref = $1`, [sandbox.ref, user, cacheNow]);
+    }
     await sql.query(`insert into public.agent_session_events (session_id, job_id, kind, payload) values ($1, $2, 'progress', '{"text":"The assistant started."}'::jsonb)`, [j.session_id, j.id]);
     c.log?.(`agent job ${j.id} started for ${j.package_id}`);
     return j.id;
@@ -580,7 +596,7 @@ async function checkRunning(c: OrchestratorConfig): Promise<number> {
     const dir = j.kind === "conversation" ? `/home/${j.course_user}/conv/${j.id}` : `/home/${j.course_user}/jobs/${j.id}`;
     // Only regular files, read with a time limit, as the user (never through a link, a pipe or a device).
     const read = (f: string, how: string) => `timeout 10 sudo -u ${j.course_user} sh -c '[ -f ${dir}/${f} ] && [ ! -L ${dir}/${f} ] && ${how} ${dir}/${f} < /dev/null' 2>/dev/null`;
-    const look = await sandbox.exec({ cmd: `echo BEGIN; ${read("exit.code", "head -c 16")} || echo running; echo ---; ${read("result.json", "head -c 200000")}; echo; echo ---; ${read("harness.err", "tail -c 2000")}; echo; echo END`, timeoutSeconds: 60 });
+    const look = await sandbox.exec({ cmd: `echo BEGIN; ${read("exit.code", "head -c 16")} || echo running; echo ---; ${read("result.json", "head -c 200000")}; echo; echo ---; ${read(j.kind === "conversation" ? "relay.log" : "harness.err", "tail -c 2000")}; echo; echo END`, timeoutSeconds: 60 });
     // A check that didn't come back whole tells nothing (attack round L8): look again next pass.
     if (look.exitCode !== 0 || !look.stdout.startsWith("BEGIN\n") || !look.stdout.trimEnd().endsWith("END")) continue;
     const [code, result, err] = look.stdout.slice(6).split("\n---\n");

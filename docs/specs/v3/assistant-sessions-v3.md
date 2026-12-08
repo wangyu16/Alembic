@@ -1,6 +1,6 @@
 # Assistant sessions (conversations with the course assistant): design note
 
-**Status:** draft 3, 2026-11-29: **phase 1 built** (durable logic, local tests; §16 records what was built and where
+**Status:** 2026-12-07: **phase 3 (the panel) built**, local, behind `ALEMBIC_ASSISTANT_CONVERSATIONS` (§18). 2026-12-07: **phase 2 code built** (the sandbox side: relay, `alembic sync`, drafts, the course cache, the harness install; local tests, no box; §17 says what still needs the box). Draft 3, 2026-11-29: **phase 1 built** (durable logic, local tests; §16 records what was built and where
 it differs from the sections above). Draft 2: Draft 1 (same day, `bf4a9ceb`) went to the owner; the owner approved the direction,
 the mock-up and all ten recommended answers (§13), and asked for phase 0. Draft 2 records the answers, adds the
 phase 0 spike's results (§14, run locally on a Mac against a stub, see there for what that covers and what it does
@@ -728,5 +728,146 @@ OR with 0058's presence policies, person endpoints) found sound.
 - Phase 3: the panel (Realtime `postgres_changes` on `agent_session_events`/`agent_conversations`, the Broadcast
   channel, steps, the tray with diffs, Keep/Leave out/Discard, per-reply credits, busy and waiting, the ended list and
   Continue with a recap), the Needs-you card for `unsaved-changes` and the content-free question item, History's
-  "Undo this assistant change" button.
+  "Undo this assistant change" button. **Built 2026-12-07: §18.**
 
+
+## 17. Phase 2 as built (code; 2026-12-07, local, no box)
+
+Built and tested locally only: no instabox box, no testing or production database or VM, no real API call, nothing
+deployed or committed. Claims `AS.14`–`AS.33` in `docs/claims/assistant-sessions.toml`. No change to `apps/web` (the
+agent endpoints of phase 1 take the relay as it is), no migration.
+
+### 17.1 What was built
+
+| Piece | Where |
+|---|---|
+| **The relay** (`/usr/local/lib/alembic/relay.mjs`): plain Node, no dependencies, shipped as a string like `sync.mjs` (`RELAY_SCRIPT`, limits spliced in from `RELAY_LIMITS`/`RELAY_TIMING`). Starts the harness at once (pre-warm) with `detached` (its own session and process group); inbox long poll by cursor; one message in flight (a message arriving while one runs is held, a Stop for a held one drops it); Stop = the interrupt control line, and a Stop not answered in 10 s kills the harness's group, ends the turn as stopped and resumes; `set_model` between turns (deferred to the turn's end); revert between turns; stream-json → the closed event list, batched (≤ 40 events, ≤ 200 deltas, ≤ 400 KiB, ≥ 250 ms apart, ≤ 500 stored events a minute, 429 waited out as told, a 400 drops the batch but retries its end lines once); crash → the group killed, the turn an error, `--resume` with the same session (5 restarts in 10 minutes, then it exits 3 and the orchestrator ends the conversation); SIGTERM/end → the group killed, exit. State (`.relay-state.json`: cursor, session id, turn in flight, model, the harness's pgid; nothing secret) survives a relay restart: the old group is killed, the in-flight turn ends as an error, the session resumes. | `packages/package-ops/src/agent-relay.ts` |
+| **`alembic sync`** and the relay's **draft** and **revert** (subcommands of `sync.mjs`); `pull --base` keeps each text file as pulled in `.alembic/base/` (line counts, offline revert); `push` inside a conversation (hand-in answered `draft`) doesn't wait or pull again | `packages/package-ops/src/agent-sync.ts` (`SYNC_SCRIPT`, `SYNC_MERGE_RULE`) |
+| `alembic sync <folder>` in the helper (the `pull` row's second arm) | `packages/package-ops/src/agent-commands.ts` |
+| The working copy and the **course cache** at warm-up (`workingCopyScript`, part of `conversationLaunchScript`): `course/` inside the conversation's folder, copied by the user from `/opt/alembic/courses/<course user>/<commit>/` when the box has the commit `agent_sandboxes.cache_commits` recorded, then `sync --base`; else one `pull --base`. Root refreshes the cache when the head moved (regular files only, the user's tar unpacked by root into a fresh root-owned folder, `root:<course user>` 750, read-only, one commit per course user) and prints `CACHE <commit>`, which the orchestrator records | `agent-conversation-scripts.ts`, `agent-orchestrator.ts` `startOne` |
+| The conversation's guide (`CONVERSATION_GUIDE`, appended to CLAUDE.md): the copy in `course/`, every change set aside for the teacher, Alembic's bracketed notes | `agent-conversation-scripts.ts` |
+| **G-3 install**: prepare installs `@anthropic-ai/claude-code@<ASSISTANT_HARNESS_VERSION>` globally with npm when `claude --version` isn't the pin (`harnessInstallScript`); never fails prepare; a failed install is retried at most once an hour (marker in `/opt/alembic`); the version check after it still refuses a conversation on a mismatch | `agent-conversation-scripts.ts`, `prepareScript` |
+| Prepare installs `relay.mjs` beside `sync.mjs`; `relay.json` gains `course`, `sync`, `sweepUser` (on the box the relay also ends any process of the course user outside its own session after a group kill: a tool that left the group); the worker reads `relay.log` (not `harness.err`) when a conversation's relay ends; launch exec limit 900 s (a full pull), prepare 480 s (an install) | `agent-orchestrator.ts`, `agent-conversation-scripts.ts` |
+| Tests: the relay as a process against `agent-relay.fake-harness.mjs` (phase 0's stream-json line shapes and the stub's keywords "summar", "slowtool", "slow", plus crash, malformed, secret, huge, thinking, check, fail) and a stand-in for the agent endpoints with the real bounds (`agent-sandbox.test-support.ts`); `alembic sync`/draft/revert/push; the scripts. **Opt-in** (`ALEMBIC_RELAY_REAL_HARNESS=1`): the relay with the real `claude` against the phase 0 stub Messages API (`assistant-sessions-spike/stub-messages-api.ts`): the laptop check for a harness upgrade | `agent-relay.test.ts`, `agent-sync.conversation.test.ts`, `agent-conversation-scripts.test.ts`, `agent-relay.real-harness.test.ts` |
+
+### 17.2 The merge rule of `alembic sync` (§3.3 made exact)
+
+Per path, with the pull's record (`.alembic/pull.json`) as the base: **unchanged here** → the course's version now
+(written, or removed when the course removed it), and that becomes the base; **changed here** (the assistant's unsaved
+draft) **and changed in the course** → the draft stays untouched and its base stays the version the assistant read, so
+Keep combines the two by the version rule (or keeps both), and the harness is told in the next message ("the course's
+copy of X changed since you read it; your unsaved changes there are kept"); **changed here to exactly what the course
+has now** (the person kept it) → adopted, no longer a draft; **removed here** → stays removed; removed in both →
+forgotten; **new here** → kept. A link, or a folder where a file was, is never written or read through; hidden files
+are never part of the course. One `changes` call since the base commit, then each changed file read (`file`; a
+teacher's file by `private-file`; a picture from the archive, once); a base commit that is no longer an ancestor, or
+too much changed, merges the whole archive by the same rule.
+
+### 17.3 Where phase 2 differs from the sections above
+
+1. **The relay never reads a course file.** Sync, the draft and revert are `sync.mjs` subcommands the relay spawns; the
+   relay reads only `relay.json` (once: a later change does nothing) and its own state file; the job's headers come
+   from its environment (`run.sh` sources `.alembic-env`). Its events carry paths and counts, never text.
+2. **A step's input is reduced in the sandbox, not only on the server.** The relay sends `{tool, input, id}` where
+   `input` is at most `{file_path: "/course/<course path>"}` (a file inside the working copy, no hidden part) or
+   `{command: <one of RELAY_KNOWN_COMMANDS>}` ("alembic read", "node assistant/", …); everything else is `{}`. The
+   server's `stepLine` maps that unchanged, so no endpoint changed. A failed step reads "This step didn't work.", except
+   a course type's check (`node assistant/…`), whose first line (≤ 200 characters) is shown as its own words (§5).
+3. **Files are set aside by the relay after each step that may write** (Edit, Write, MultiEdit, NotebookEdit, Bash, or
+   a result of an unknown tool) **and once more before the turn's end line**, so the tray is whole when the reply ends.
+   The relay's draft hand-ins are ordinary `POST /api/agent/draft` hand-ins (ids `rd-…`), split within the hand-in
+   limits; a file is sent again only when it changed again (`.alembic/sent.json`); a file back as pulled is sent with
+   its pulled text. A refusal becomes a `progress` line for the person and a bracketed note in the next message for the
+   harness (the "step-done error the assistant sees" of §6, in a form a direct Edit can get).
+4. **Revert** = the base copy when it is still the version pulled, else the course's copy now; a file the assistant
+   created goes. Leave-out and Discard both arrive as `revert` (paths, or all) and run between turns.
+5. **Line counts on a `file` line** are counted against the base copy (lines added and removed as multisets, not a
+   diff); the tray's real diff stays the server's (`GET …/:id/diff`).
+6. **The course cache is keyed by the course user only**: today every editor reads the same files (`readable` in
+   `agent-endpoint.ts` doesn't depend on the role). If reads ever become role-filtered, the cache must be keyed by the
+   role class too.
+7. **Installing the pin moves background jobs to it too**: they run the same global `claude`. On deploy, the box's
+   hand-installed version (whatever it is) is replaced by 2.1.288 at the first prepare (owner: say if background jobs
+   should stay on what the box has; then the install would be for conversations only).
+8. **A crashed harness's turn is not retried**: it ends as an error ("You can ask again"), the next message resumes the
+   session. A relay restart does the same for the turn it had in flight.
+
+### 17.4 Verified locally
+
+- All of the relay's protocol against the stand-in harness: streaming deltas and stored text, tool steps, a follow-up
+  while a reply runs (held, one in flight), Stop mid-tool and mid-text (the tool's command ends, no restart), an
+  unanswered Stop, harness crash → `--resume` (the crashed group's tool killed), a harness that keeps crashing, SIGTERM
+  (group gone, exit 143), the end, revert, `set_model` (between turns, deferred, per message), inbox cursor resume after
+  a relay restart (old group killed, session resumed), 429 backoff, malformed and oversized (17 MB) lines, and the
+  adversarial set (no tool input or output, secret, file text, or path outside the copy in any event or draft; links
+  never followed; every batch, list and text within bounds; the script's only reads). Two real bugs found and fixed by
+  these tests: a text delta appended to a batch already being posted was lost (in-flight items are now sealed); and
+  when the relay gave up after repeated crashes, the last turn's end line could be lost (the end now waits for it).
+- **With the real harness** (Claude Code **2.1.337** on the Mac, not the pin) against the phase 0 stub: streaming, a
+  Read + Write turn set aside in the draft, Stop mid-tool → stopped, a kill mid-tool → `--resume` with the same session.
+  `--permission-prompts none` (phase 1's argv) is accepted by 2.1.337 although `--help` doesn't list it.
+
+### 17.5 What still needs the box (testing, with the owner's go-ahead)
+
+- **Measurements phase 0 couldn't make:** the relay through the tunnel (inbox long poll, stream POSTs), Realtime and
+  Broadcast to the panel, `/wake` and prepare (now with the npm install check), the warm-up's pull or cache copy plus
+  `sync` on General Chemistry (63 MB with private files), a held box and its cooldowns.
+- **The scripts running for real:** the launch with the working copy (the cache created and refreshed as root, `cp -R`
+  from the read-only cache, GNU `tar --null -T`, `jq` on the box), `npm install -g` of the pin (npm present, registry
+  reachable for the login user, where `claude` lands versus the hand-installed one on `PATH`), the relay's sweep
+  (`ps -u … -o pid=,sid=` with `hidepid=2`), `timeout`'s SIGTERM reaching the relay, `exit.code` and `relay.log` read by
+  the worker.
+- **A live conversation end to end** on testing with the real model through the gateway: a first message, a follow-up,
+  Stop through the tunnel and the gateway (G-1), More careful, Leave out, Keep, a co-author's save between turns
+  (`sync` keeping a draft), a relay restart.
+- **The pinned 2.1.288 with the relay**: run `agent-relay.real-harness.test.ts` on a laptop with 2.1.288 installed
+  before the box (the local run used 2.1.337).
+
+## 18. Phase 3 (the panel): built (2026-12-07, local; not deployed)
+
+(§17 is left for phase 2's record, built in parallel.) Code and tests only, on `phase5/workspace-v3`: no deploy, no
+migration (phase 3 needs none beyond 0107/0108), no box, no testing or production database. Claims `AS.P1`–`AS.P8`
+in `docs/claims/assistant-panel.toml` (kept apart from `AS.<n>` so phase 2's claims can grow).
+
+### 18.1 What was built
+
+| Piece | Where |
+|---|---|
+| **Switch.** `ALEMBIC_ASSISTANT_CONVERSATIONS=1` (web, with v3 courses on; `assistantConversationsEnabled()` next to `v3Enabled()`). Off: the Assistant page is the one-shot request form exactly as before, and every person endpoint answers 503 "The assistant isn't available here." (they were open in phase 1), so production is unchanged until the relay runs. | `apps/web/src/lib/db.ts`, `apps/web/src/app/api/assistant/_person.ts`, `.env.example` |
+| **The panel** in the studio's existing side panel (`@panel/(.)assistant`: slide-over, pinned beside the page, the phone's Assistant tab full height) and on the Assistant page: state line and running credits, More careful (switch), End conversation; the thread; the changed-files tray; the composer (scope chip, Send → Stop while working, "Send after this reply" for a follow-up, the lifecycle line). Opening it pre-warms (Q9); the ready-made tasks, a background request ("A long task in the background instead") and the Earlier list sit in its introduction. | `(studio)/assistant/conversation/{conversation-panel,thread,tray,use-conversation}.tsx`, `(studio)/assistant/view.tsx` |
+| **The view model** (pure): events → transcript (steps by the fixed verbs with the page's name and seconds, text, questions, end lines, credits), live text from deltas, the tray, the words; the cursor catch-up; single-flight presses. | `apps/web/src/lib/assistant-thread.ts` |
+| **Reads for the panel** (server, the starter only): the opening snapshot (own live conversation, someone else's name only, own ended conversations), one conversation by cursor (`GET …/:id/events?after=`: state, turns, events after the cursor ≤ 300 a read with `more`, the draft's file names with their page names and the private mark, the box: another course holds it / resting until / someone waits, balance, ceiling), Continue's recap, the content-free question item, History's kept versions. | `apps/web/src/lib/assistant-panel.ts`; routes `GET /api/assistant/conversations?packageId=`, `GET …/:id/events` |
+| **Live updates.** Realtime `postgres_changes` (INSERT on `agent_session_events`, UPDATE on `agent_conversations`, filtered by the conversation) is only a signal to read by cursor; every (re)subscribe reads by cursor too, so anything missed while disconnected is caught up. Text deltas from the private Broadcast channel `assistant:<id>`, shown until the stored block covers them (order-free). Realtime down or not configured: the 2 s poll; up: a 15 s safety read. `seen` every minute while the panel is in front. | `use-conversation.ts` |
+| **Needs you.** `unsaved-changes`: "N files the assistant changed … aren't saved yet. They wait here until <date>", Keep changes / Look at them (opens the ended conversation's tray) / Discard (asks once). A question asked while the panel is closed: one `question` item `{from: "conversation", conversationId}`, addressed to the starter, shown as "The assistant has a question for you" + Open the assistant (never its text); raised by the stream route when the batch carries a question and the panel's last sign is older than 90 s; made obsolete by `seen` and by a new message. | `(studio)/needs-you/{conversation-items,view}.tsx`; `raiseQuestionIfAway`/`settleQuestionItem` |
+| **History.** "Undo this assistant change" beside a version a conversation's Keep made (`keptChangesBySha`: the changesets with a `conversation_id` whose done queue row's `result.commits` holds the version), a SubmitButton "Undoing…"; History follows the restore row of the page shown (`w=`), as for Restore. | `(studio)/history/{actions.ts,[...path]/page.tsx}` |
+| **Continue** with a recap (Q2): `POST /api/assistant/conversations {continueFrom}` starts a new conversation whose first message carries the recap as its note: each message and the last text of its reply (newest first when it doesn't fit), what was kept / discarded / still unsaved; never a file's text, never the page-context line. | `continueConversation`, `buildRecap` |
+
+### 18.2 Where phase 3 differs from the sections above
+
+1. **Small endpoint changes:** the person endpoints are behind the switch (above); `GET …/:id/events` and
+   `GET /api/assistant/conversations` added; `POST /api/assistant/conversations` accepts `continueFrom`; `seen` and
+   `messages` settle the question item; `POST /api/agent/stream` raises it; `undoAssistantChange` also returns each
+   file's restore row (`byPath`).
+2. **The recap is at most 3,600 characters** (the note column holds 4,000), not "about 8k tokens" (§2.1): enough for
+   the gist of a long conversation; older turns are left out first and the recap says how many.
+3. **A question is answered in the conversation** (a choice is sent as the next message, one click), not through
+   `answers[]` (§6): inside a conversation the assistant reads the answer as the person's next message.
+4. **The page context** is the one-shot request's own line ("Context: the teacher has <page> (<path>) open[ and
+   selected this passage …]."), put before the message when the scope chip says This page (owner 2026-12-05: context,
+   never a fence); the bubble shows the message and an "about <page>" mark.
+5. **Pinning** keeps the studio panel's existing rule (from 1024 px, `lg`), not 1280 (§2.2): one panel, one rule.
+6. **The Earlier list** shows a conversation as "Your conversation with the assistant" (with its credits) to its
+   starter and "A conversation with the assistant" to anyone else, nothing more (§7.1); a conversation's job is never
+   shown as a request (its Stop would have ended someone else's conversation).
+7. **Not built:** "Tell me when it starts" (web push when a waiting conversation starts: the orchestrator sends no
+   such push yet); the page preview's "Changed · not saved" outlines (§2.2; needs the in-file editors to show a draft);
+   the layout audit at 390/1024/1440 and a run against a live relay (phase 4, on testing, once phase 2's relay runs).
+
+### 18.3 Tests
+
+`assistant-thread.test.ts` (AS.P1–P4: transcript, steps, tray, credits, words, the cursor catch-up after a reconnect,
+a double Keep sends once), `assistant-panel.sql.test.ts` (AS.P5–P7 on PGlite with every migration: a co-author's view,
+events by cursor in order and paged, the question item, Continue's recap, History's kept versions; a real bug found
+and fixed: `order by seq` bound to the text alias, so pages came in text order), `conversation/panel.test.tsx` (AS.P8:
+a co-author's rendered panel, the controls' types and busy states, escaped text); `ui-response.test.ts` covers the new
+files.

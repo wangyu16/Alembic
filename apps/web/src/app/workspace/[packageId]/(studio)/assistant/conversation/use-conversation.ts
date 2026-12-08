@@ -1,0 +1,129 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { browserSupabase } from "@/lib/supabase/browser";
+import {
+  applyDeltas, CursorSync, mergeEvents,
+  type ConversationView, type Delta, type LiveTurn, type ViewEvent,
+} from "@/lib/assistant-thread";
+
+/** How the panel hears of changes: Realtime (rows and Broadcast), or the 2 s poll while Realtime is down (§5). */
+export type Link = "connecting" | "live" | "polling";
+
+export const POLL_MS = 2000;
+/** With Realtime up, a slow re-read anyway (turn rows aren't published; a missed signal is caught here). */
+export const SAFETY_MS = 15_000;
+/** "The panel is open" (§2.1 "stays ready while open", §16.2 #10), while the page is in front. */
+export const SEEN_MS = 60_000;
+
+export async function postAction(conversationId: string, action: string, body: Record<string, unknown> = {}): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  try {
+    const r = await fetch(`/api/assistant/conversations/${encodeURIComponent(conversationId)}/${action}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = ((await r.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    return { ok: r.ok && data["ok"] !== false, status: r.status, data };
+  } catch {
+    return { ok: false, status: 0, data: { message: "Alembic can't be reached right now. Please try again." } };
+  }
+}
+
+/**
+ * One conversation, kept current (assistant-sessions-v3 §5): its rows by cursor from the server (the starter only),
+ * re-read on every Realtime signal (a new event row, the conversation's row changing) and on every (re)connect, so
+ * anything missed while the connection was down is read again; text deltas from the private Broadcast channel, shown
+ * until the stored block replaces them; the 2 s poll while Realtime is down. The open panel says so every minute.
+ */
+export function useConversation(id: string | null) {
+  const [view, setView] = useState<ConversationView | null>(null);
+  const [events, setEvents] = useState<ViewEvent[]>([]);
+  const [live, setLive] = useState<Map<string, LiveTurn>>(new Map());
+  const [link, setLink] = useState<Link>("connecting");
+  const [gone, setGone] = useState<string | null>(null);
+  const syncRef = useRef<CursorSync<ConversationView> | null>(null);
+
+  useEffect(() => {
+    setView(null); setEvents([]); setLive(new Map()); setGone(null); setLink("connecting");
+    if (!id) return;
+    let stopped = false;
+    const sync = new CursorSync<ConversationView>(async (after) => {
+      try {
+        const r = await fetch(`/api/assistant/conversations/${encodeURIComponent(id)}/events?after=${after}`, { cache: "no-store" });
+        const j = (await r.json().catch(() => null)) as { ok?: boolean; view?: ConversationView; message?: string } | null;
+        if (r.status === 404 || r.status === 403) { if (!stopped) setGone(j?.message ?? "This conversation can't be opened."); return null; }
+        return r.ok && j?.view ? j.view : null;
+      } catch { return null; }
+    }, (v) => {
+      if (stopped) return;
+      setView(v);
+      setEvents((prev) => mergeEvents(prev, v.events));
+      // A turn that has ended streams nothing more (its stored blocks say it all).
+      setLive((prev) => {
+        if (!v.turns.some((t) => t.status !== "working" && prev.has(t.id))) return prev;
+        const next = new Map(prev);
+        for (const t of v.turns) if (t.status !== "working") next.delete(t.id);
+        return next;
+      });
+    });
+    syncRef.current = sync;
+    void sync.sync();
+
+    let sb: ReturnType<typeof browserSupabase> | null = null;
+    const channels: Array<ReturnType<ReturnType<typeof browserSupabase>["channel"]>> = [];
+    void (async () => {
+      try {
+        sb = browserSupabase();
+        const { data } = await sb.auth.getSession();
+        if (stopped || !data.session) { setLink("polling"); return; }
+        await sb.realtime.setAuth(data.session.access_token);
+        // Rows (RLS: the starter only, §7.1): each is only a signal to read by cursor.
+        const rows = sb.channel(`assistant-rows:${id}`)
+          .on("postgres_changes", { event: "INSERT", schema: "public", table: "agent_session_events", filter: `conversation_id=eq.${id}` }, () => { void sync.sync(); })
+          .on("postgres_changes", { event: "UPDATE", schema: "public", table: "agent_conversations", filter: `id=eq.${id}` }, () => { void sync.sync(); })
+          .subscribe((state: string) => {
+            if (stopped) return;
+            if (state === "SUBSCRIBED") { setLink("live"); void sync.sync(); } // (re)connected: catch up by cursor
+            else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT" || state === "CLOSED") setLink("polling");
+          });
+        channels.push(rows);
+        // Text deltas (never stored), on the conversation's private channel: only its starter may join (0107).
+        const deltas = sb.channel(`assistant:${id}`, { config: { private: true } })
+          .on("broadcast", { event: "delta" }, (msg: { payload?: { deltas?: Delta[] } }) => {
+            const ds = Array.isArray(msg.payload?.deltas) ? msg.payload!.deltas! : [];
+            if (ds.length && !stopped) setLive((prev) => applyDeltas(prev, ds));
+          })
+          .subscribe();
+        channels.push(deltas);
+      } catch {
+        if (!stopped) setLink("polling"); // Realtime not configured here: the poll carries everything
+      }
+    })();
+    return () => {
+      stopped = true;
+      syncRef.current = null;
+      if (sb) for (const ch of channels) void sb.removeChannel(ch);
+    };
+  }, [id]);
+
+  // The poll: every 2 s while Realtime is down, every 15 s as a safety net while it is up.
+  useEffect(() => {
+    if (!id) return;
+    const every = link === "live" ? SAFETY_MS : POLL_MS;
+    const t = setInterval(() => { if (document.visibilityState === "visible") void syncRef.current?.sync(); }, every);
+    return () => clearInterval(t);
+  }, [id, link]);
+
+  // "The panel is open" while the page is in front and the conversation goes on.
+  const ended = view?.conversation.state === "ended";
+  useEffect(() => {
+    if (!id || ended) return;
+    const tell = () => { if (document.visibilityState === "visible") void postAction(id, "seen"); };
+    tell();
+    const t = setInterval(tell, SEEN_MS);
+    document.addEventListener("visibilitychange", tell);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tell); };
+  }, [id, ended]);
+
+  const refresh = useCallback(() => syncRef.current?.sync() ?? Promise.resolve(), []);
+  return { view, events, live, link, gone, refresh };
+}

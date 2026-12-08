@@ -1,0 +1,221 @@
+/**
+ * The conversation panel's view model (assistant-sessions-v3 phase 3): the event stream becomes the transcript, its
+ * steps, the tray and the credits; Realtime's missed events are read again by cursor; streamed text and stored blocks
+ * meet without doubling; a double click on Keep sends once.
+ */
+import { describe, expect, it, vi } from "vitest";
+import {
+  applyDeltas, buildThread, costLine, CursorSync, isWorking, lifeLine, liveRemainder, mergeEvents, queuedTurns, singleFlight, stateLine, stripContext, trayOf, withContext,
+  type ConversationView, type ViewEvent, type ViewTurn,
+} from "./assistant-thread";
+
+const T0 = Date.parse("2026-12-07T10:00:00Z");
+const at = (s: number) => new Date(T0 + s * 1000).toISOString();
+let seq = 100;
+const ev = (turnId: string, kind: string, payload: Record<string, unknown>, s: number): ViewEvent => ({ seq: ++seq, turnId, kind, payload, at: at(s) });
+const turn = (id: string, n: number, status: ViewTurn["status"], o: Partial<ViewTurn> = {}): ViewTurn => ({
+  id, seq: n, message: `message ${n}`, status, model: "default", credits: 0, estimated: false, final: false, endReason: null, startedAt: at(0), endedAt: null, ...o,
+});
+
+describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
+  it("[AS.P1a] [AS.P1] steps with their page names and seconds, the text, the end line and the credits of a finished reply; Bash never shows", () => {
+    const t1 = turn("at-000000000001", 1, "done", { endedAt: at(30), credits: 4.6 });
+    const events = [
+      ev(t1.id, "turn-start", { seq: 1 }, 0),
+      ev(t1.id, "step", { verb: "Reading", path: "study-guide/gases.md", label: "Gases — study guide", id: "s1" }, 1),
+      ev(t1.id, "step-done", { id: "s1", ok: true }, 2),
+      ev(t1.id, "text", { text: "I compared the formulas." }, 4),
+      ev(t1.id, "step", { verb: "Editing", path: "slides/gases.slides.md", label: "Gases — slides", id: "s2" }, 5),
+      ev(t1.id, "step", { verb: "Running the course type's check", id: "s3" }, 9), // s2 never reported done: done when s3 starts
+      ev(t1.id, "step-done", { id: "s3", ok: false, error: "The check found nothing to read." }, 12),
+      ev(t1.id, "file", { path: "slides/gases.slides.md", added: 12, removed: 15 }, 12),
+      ev(t1.id, "text", { text: "Done. Nothing is saved yet." }, 14),
+      ev(t1.id, "done", { reason: "done" }, 15),
+      ev(t1.id, "cost", { credits: 4.6, about: true, conversation: 4.6, budget: 200 }, 15),
+    ];
+    const [v] = buildThread([t1], events);
+    expect(v!.message).toBe("message 1");
+    expect(v!.blocks.map((b) => b.kind)).toEqual(["steps", "text", "steps", "text"]);
+    const steps = v!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(steps.map((s) => [s.verb, s.label ?? null, s.state, s.seconds])).toEqual([
+      ["Reading", "Gases — study guide", "done", 1],
+      ["Editing", "Gases — slides", "done", 4],
+      ["Running the course type's check", null, "error", 3],
+    ]);
+    expect(steps[2]!.error).toBe("The check found nothing to read.");
+    expect(v!.end).toMatchObject({ kind: "done", text: null });
+    expect(v!.cost).toEqual({ credits: 4.6, about: true, conversation: 4.6, budget: 200 });
+    expect(costLine(v!.cost!, { credits: 4.6, budget: 200 }, 742)).toBe("This reply about 4.6 credits · conversation 4.6 of 200 · your balance 742");
+    expect(JSON.stringify(v)).not.toMatch(/command|input/);
+  });
+
+  it("[AS.P1b] [AS.P1] a working reply: the running step counts its seconds, deltas show as live text, Thinking… before any text", () => {
+    const t1 = turn("at-000000000002", 1, "working");
+    const events = [ev(t1.id, "turn-start", {}, 0), ev(t1.id, "step", { verb: "Reading", id: "a" }, 2)];
+    const thinking = applyDeltas(new Map(), [{ turnId: t1.id, kind: "thinking", text: "" }]);
+    let [v] = buildThread([t1], events, thinking, T0 + 9000);
+    expect(v!.thinking).toBe(true);
+    const step = v!.blocks[0]!.kind === "steps" ? v!.blocks[0]!.steps[0]! : null;
+    expect(step).toMatchObject({ state: "live", seconds: 7 });
+    const live = applyDeltas(thinking, [{ turnId: t1.id, kind: "text", text: "Four slides " }, { turnId: t1.id, kind: "text", text: "differ." }]);
+    [v] = buildThread([t1], events, live, T0 + 9000);
+    expect(v!.thinking).toBe(false);
+    expect(v!.blocks.at(-1)).toEqual({ kind: "text", text: "Four slides differ.", live: true });
+    expect(isWorking([t1])).toBe(true);
+  });
+
+  it("[AS.P1c] [AS.P1] a stored text block replaces the streamed text it covers, whichever arrives first (never shown twice)", () => {
+    const t1 = turn("at-000000000003", 1, "working");
+    const stored = ev(t1.id, "text", { text: "First block." }, 3);
+    // Deltas: the first block, then the start of the second.
+    const all = applyDeltas(new Map(), [{ turnId: t1.id, kind: "text", text: "First " }, { turnId: t1.id, kind: "text", text: "block." }, { turnId: t1.id, kind: "text", text: "Second" }]);
+    const [v] = buildThread([t1], [stored], all);
+    expect(v!.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? [b.text, b.live] : null))).toEqual([["First block.", false], ["Second", true]]);
+    // The stored block before its last deltas: nothing of it streams again.
+    const early = applyDeltas(new Map(), [{ turnId: t1.id, kind: "text", text: "First bl" }]);
+    expect(buildThread([t1], [stored], early)[0]!.blocks.filter((b) => b.kind === "text")).toHaveLength(1);
+    expect(liveRemainder("First block.Second", ["First block."])).toBe("Second");
+    expect(liveRemainder("First bl", ["First block."])).toBe("");
+    expect(liveRemainder("A.\n\nB. C", ["A.", "B."])).toBe("C");
+  });
+
+  it("[AS.P1d] [AS.P1] Stop, a limit, the budget: the end line in plain words, Raise offered only above the budget; an ended turn's steps stop being live", () => {
+    const t1 = turn("at-000000000004", 1, "stopped", { endReason: "stopped", startedAt: at(0), endedAt: at(12) });
+    const t2 = turn("at-000000000005", 2, "failed", { endReason: "budget" });
+    const t3 = turn("at-000000000006", 3, "stopped", { endReason: "ended" });
+    const events = [
+      ev(t1.id, "turn-start", {}, 0), ev(t1.id, "step", { verb: "Editing", id: "x" }, 3), ev(t1.id, "stopped", { reason: "stopped", text: "Stopped." }, 12),
+      ev(t2.id, "turn-start", {}, 20), ev(t2.id, "error", { reason: "budget", text: "Reached this conversation's budget.", raiseTo: 400 }, 25),
+    ];
+    const [a, b, c] = buildThread([t1, t2, t3], events);
+    expect(a!.end).toMatchObject({ kind: "stopped", reason: "stopped", seconds: 12 });
+    expect(a!.blocks[0]!.kind === "steps" && a!.blocks[0]!.steps[0]!.state).toBe("done");
+    expect(b!.end).toMatchObject({ kind: "error", reason: "budget", raiseTo: 400 });
+    // No end event (the conversation ended): read from the turn's own row.
+    expect(c!.end).toMatchObject({ kind: "stopped", text: "The conversation ended before this reply finished." });
+  });
+
+  it("[AS.P1e] [AS.P1] a question: its choices are offered on the newest reply only; queued follow-ups wait; the page context is a mark, not the bubble", () => {
+    const t1 = turn("at-000000000007", 1, "done", { message: withContext("Tighten these slides", { label: "Gases · Slides", path: "slides/gases.slides.md" }, "PV = nRT") });
+    const t2 = turn("at-000000000008", 2, "queued");
+    const q = { questions: [{ id: "q1", text: "Keep the tire example?", choices: ["Yes", "No"], recommended: "Yes" }, { text: "" }] };
+    const events = [ev(t1.id, "turn-start", {}, 0), ev(t1.id, "question", q, 3), ev(t1.id, "done", {}, 4)];
+    const [a, b] = buildThread([t1, t2], events);
+    expect(a!.message).toBe("Tighten these slides");
+    expect(a!.context).toBe("Gases · Slides");
+    const qb = a!.blocks.find((x) => x.kind === "question");
+    expect(qb).toMatchObject({ kind: "question", open: false, questions: [{ id: "q1", choices: ["Yes", "No"], recommended: "Yes" }] });
+    expect(b!.status).toBe("queued");
+    expect(queuedTurns([t1, t2]).map((t) => t.id)).toEqual([t2.id]);
+    // Without a later message, the question is open.
+    expect(buildThread([t1], events)[0]!.blocks.find((x) => x.kind === "question")).toMatchObject({ open: true });
+    expect(stripContext("Context: the teacher has X (a/b.md) open.\n\nHi")).toEqual({ text: "Hi", context: "X" });
+    expect(stripContext("Context: plain words of mine")).toEqual({ text: "Context: plain words of mine", context: null });
+  });
+
+  it("[AS.P1f] [AS.P1] a turn's credits: final from its row (a stopped call counts a moment later), about until then", () => {
+    const t1 = turn("at-000000000009", 1, "done", { credits: 5.2, final: true, estimated: true });
+    const events = [ev(t1.id, "done", {}, 4), ev(t1.id, "cost", { credits: 4.6, about: true, conversation: 4.6, budget: 200 }, 4)];
+    expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 4.6, budget: 200 });
+    expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, null, true)).toBe("This reply 5.2 credits (until stopped) · conversation 9.1 of 200");
+  });
+});
+
+describe("[AS.P2] the tray and the panel's words (§2.1, §6)", () => {
+  const view = (o: Partial<ConversationView["conversation"]> = {}, box: Partial<ConversationView["box"]> = {}) => ({
+    conversation: { id: "ac-000000000001", state: "ready" as const, budget: 200, careful: false, credits: 0, estimated: false, endReason: null, startedAt: at(0), endedAt: null, ...o },
+    box: { otherCourse: false, restingUntil: null, someoneWaiting: false, ...box },
+  });
+  it("[AS.P2a] [AS.P2] the tray lists the draft's files with the latest counts the relay reported; none without a draft", () => {
+    const events = [ev("t", "file", { path: "slides/gases.slides.md", added: 3, removed: 1 }, 1), ev("t", "file", { path: "slides/gases.slides.md", added: 12, removed: 15 }, 2)];
+    const tray = trayOf({ id: "draft-1", status: "draft", reason: null, files: [{ path: "slides/gases.slides.md", label: "Gases — slides", private: false }, { path: "private/coursewerk/checks.jsonl", label: "checks", private: true }] }, events);
+    expect(tray).toEqual({ id: "draft-1", keeping: false, reason: null, files: [
+      { path: "slides/gases.slides.md", label: "Gases — slides", private: false, added: 12, removed: 15 },
+      { path: "private/coursewerk/checks.jsonl", label: "checks", private: true, added: null, removed: null },
+    ] });
+    expect(trayOf(null, events)).toBeNull();
+    expect(trayOf({ id: "d", status: "keeping", reason: null, files: [{ path: "a.md", label: "a", private: false }] }, [])?.keeping).toBe(true);
+  });
+  it("[AS.P2b] [AS.P2] state and lifecycle lines: ready, working, waiting its turn, resting, someone waiting, ended", () => {
+    expect(stateLine(view())).toEqual({ dot: "ok", text: "Ready" });
+    expect(stateLine(view({ state: "working" })).text).toBe("Working");
+    expect(stateLine(view({ state: "waiting" }, { otherCourse: true }))).toEqual({ dot: "wait", text: "Waiting its turn" });
+    expect(stateLine(view({ state: "waiting" })).text).toBe("Getting ready…");
+    expect(lifeLine(view())).toBe("Stays ready while open, and 10 minutes after your last message.");
+    expect(lifeLine(view({}, { someoneWaiting: true }))).toMatch(/ends after 2 quiet minutes/);
+    expect(lifeLine(view({ state: "waiting" }))).toBe("Nothing is charged while you wait.");
+    expect(lifeLine(view({ state: "ended" }))).toMatch(/start a new one/);
+  });
+});
+
+describe("[AS.P3] Realtime reconnect and catch-up by cursor (§5 fallback)", () => {
+  /** A stand-in events endpoint over a growing list, 3 events a page. */
+  function server() {
+    const all: ViewEvent[] = [];
+    const reads: number[] = [];
+    const read = vi.fn(async (after: number) => {
+      reads.push(after);
+      const rest = all.filter((e) => e.seq > after);
+      const page = rest.slice(0, 3);
+      return { events: page, cursor: page.length ? page[page.length - 1]!.seq : after, more: rest.length > 3 };
+    });
+    return { all, reads, read, add: (n: number) => { for (let k = 0; k < n; k++) all.push({ seq: all.length + 1, turnId: "t", kind: "text", payload: { text: `e${all.length + 1}` }, at: at(k) }); } };
+  }
+  it("[AS.P3a] [AS.P3] events missed while the connection was down are read on the reconnect, page by page, none twice", async () => {
+    const s = server();
+    let have: ViewEvent[] = [];
+    const sync = new CursorSync(s.read, (r) => { have = mergeEvents(have, r.events); });
+    s.add(2);
+    await sync.sync();
+    expect(have.map((e) => e.seq)).toEqual([1, 2]);
+    // Down: 7 events happen, no signal reaches the panel. The reconnect (SUBSCRIBED) syncs.
+    s.add(7);
+    await sync.sync();
+    expect(have.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(s.reads).toEqual([0, 2, 5, 8]);
+    expect(sync.cursor).toBe(9);
+  });
+  it("[AS.P3b] [AS.P3] signals during a read fold into one more read; a failed read keeps the cursor (the next signal reads them)", async () => {
+    const s = server();
+    let applied = 0;
+    let fail = false;
+    const sync = new CursorSync(async (after: number) => (fail ? null : s.read(after)), (r) => { applied += r.events.length; });
+    s.add(1);
+    const first = sync.sync();
+    s.add(1);
+    void sync.sync(); void sync.sync(); // two Realtime rows while the first read runs
+    await first;
+    expect(applied).toBe(2);
+    expect(s.read).toHaveBeenCalledTimes(2);
+    fail = true;
+    s.add(1);
+    await sync.sync();
+    expect(sync.cursor).toBe(2);
+    fail = false;
+    await sync.sync();
+    expect(applied).toBe(3);
+  });
+  it("[AS.P3c] [AS.P3] a Realtime row and the re-read bring the same event once", () => {
+    const e = { seq: 5, turnId: "t", kind: "text", payload: { text: "x" }, at: at(0) };
+    expect(mergeEvents(mergeEvents([], [e]), [e, { ...e, seq: 4 }]).map((x) => x.seq)).toEqual([4, 5]);
+  });
+});
+
+describe("[AS.P4] Keep pressed twice keeps once (UI-1, §6)", () => {
+  it("[AS.P4a] [AS.P4] a second press while the first Keep is on its way sends nothing more and gets the same answer", async () => {
+    let calls = 0;
+    let release: (v: string) => void = () => {};
+    const keep = singleFlight(async (id: string) => { calls++; return new Promise<string>((r) => { release = (v) => r(`${id}:${v}`); }); });
+    const a = keep("draft-1");
+    const b = keep("draft-1");
+    release("queued");
+    expect(await a).toBe("draft-1:queued");
+    expect(await b).toBe("draft-1:queued");
+    expect(calls).toBe(1);
+    // Afterwards a new press sends again (the server answers "again" for a draft already kept: AS.4c).
+    const c = keep("draft-1");
+    release("again");
+    expect(await c).toBe("draft-1:again");
+    expect(calls).toBe(2);
+  });
+});

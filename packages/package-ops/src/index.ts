@@ -72,6 +72,7 @@ export * from "./private-file-limit";
 export * from "./agent-drafts";
 export * from "./agent-conversation-scripts";
 export * from "./agent-sync";
+export * from "./agent-relay";
 export { writeTarGz } from "./tar-write";
 export * from "./course-update";
 export * from "./upstream-v3";

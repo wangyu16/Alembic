@@ -158,7 +158,7 @@ export async function draftDiff(sql: SqlClient, i: { conversationId: string; use
  * was before it, as one restore row per file through the queue (never combined); a later edit by someone is kept
  * beside it, as any restore. Any editor who may restore those pages may undo (History is everyone's).
  */
-export async function undoAssistantChange(sql: SqlClient, i: { packageId: string; changesetId: string; userId: string }, reader?: { text(ref: string, path: string): Promise<string | null> }): Promise<Result<{ queued: string[] }>> {
+export async function undoAssistantChange(sql: SqlClient, i: { packageId: string; changesetId: string; userId: string }, reader?: { text(ref: string, path: string): Promise<string | null> }): Promise<Result<{ queued: string[]; byPath: Record<string, string> }>> {
   const role = ((await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2::uuid) as r`, [i.packageId, i.userId])).rows[0]?.r ?? "none") as Role;
   if (!can(role, "history.restore-doc")) return no(403, "You can't change this course's pages.");
   const row = (await sql.query<{ result: KeptResult | null; status: string; conversation_id: string | null }>(
@@ -177,10 +177,14 @@ export async function undoAssistantChange(sql: SqlClient, i: { packageId: string
   if (refused) return no(403, `You can't change ${refused.path}.`);
   const store = new SqlQueueStore(sql);
   const queued: string[] = [];
+  // Each file's restore row, so History can follow the one for the page it shows (phase 3's button).
+  const byPath: Record<string, string> = {};
   for (const f of plan.rows) {
-    queued.push(await store.insert({ packageId: i.packageId, kind: "restore", idem: `undo:${i.changesetId}:${f.path}:${randomUUID()}`, actorId: i.userId, payload: { files: [f], summary: `Undid the assistant's change to ${pageName(f.path)}` } }));
+    const id = await store.insert({ packageId: i.packageId, kind: "restore", idem: `undo:${i.changesetId}:${f.path}:${randomUUID()}`, actorId: i.userId, payload: { files: [f], summary: `Undid the assistant's change to ${pageName(f.path)}` } });
+    queued.push(id);
+    byPath[f.path] = id;
   }
-  return { ok: true, queued };
+  return { ok: true, queued, byPath };
 }
 
 /**

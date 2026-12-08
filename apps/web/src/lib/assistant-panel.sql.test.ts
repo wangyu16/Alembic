@@ -1,0 +1,218 @@
+/**
+ * What the conversation panel reads (assistant-sessions-v3 phase 3), on real Postgres (PGlite, every migration): a
+ * co-author's view of a busy course (a name, nothing of the conversation), the starter's conversation by cursor (the
+ * catch-up after a reconnect), the draft's file names, the content-free question item while the panel is closed,
+ * Continue with a recap (never a file's text), and History's versions that a Keep made (Undo).
+ */
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import {
+  endByPerson, inboxPoll, orchestratorPass, sendMessage, signAgentToken, startConversation, streamBatch,
+  type SandboxExec, type SqlClient,
+} from "@alembic/package-ops";
+import { ASSISTANT_HARNESS_VERSION } from "@alembic/ai-assist";
+import { grantedAgentTools } from "@alembic/package-contract";
+import { freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
+
+vi.mock("server-only", () => ({}));
+let db: PGlite;
+vi.mock("@/lib/db", () => ({
+  directDb: () => ({ query: async (text: string, params?: unknown[]) => ({ rows: (await db.query(text, params ?? [])).rows }) }),
+}));
+vi.mock("@/lib/course-v3", async () => {
+  const { createHash: h } = await import("node:crypto");
+  return {
+    textVersion: (t: string) => h("sha256").update(t, "utf8").digest("hex"),
+    courseRepo: async () => ({ owner: "o", name: "r", repo: { head: async () => "f".repeat(40), readFile: async () => null }, client: { listTreeEntries: async () => ({ truncated: false, entries: [] }) } }),
+  };
+});
+const KEY = { kid: "t1", secret: new Uint8Array(32).fill(5) };
+process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
+const { agentAuth, handIn } = await import("./agent-endpoint");
+const { keepDraft } = await import("./assistant-conversations");
+const { conversationView, continueConversation, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey } = await import("./assistant-panel");
+
+const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+const TOOLS = grantedAgentTools(undefined);
+let sql: SqlClient;
+let owner: string, ana: string, ben: string, other: string, pkg: string, pkg2: string;
+const sandbox: SandboxExec = {
+  ref: "instabox:m_panel",
+  async exec({ cmd }) {
+    if (cmd.includes("claude --version")) return { exitCode: 0, stdout: `HARNESS ${ASSISTANT_HARNESS_VERSION}\n`, stderr: "" };
+    if (/\/(?:jobs|conv)\/(aj-[a-z0-9]{12})\/exit\.code/.test(cmd)) return { exitCode: 0, stdout: "BEGIN\nrunning\n---\n\n---\n\nEND\n", stderr: "" };
+    return { exitCode: 0, stdout: cmd.includes("echo started") ? "started\n" : "ok\n", stderr: "" };
+  },
+};
+const pass = () => orchestratorPass({ sql, sandbox, keys: [KEY], host: "https://alembic-test.orz.how", models: ["claude-haiku-5-5", "claude-sonnet-5-5"], maxMinutes: 30, holder: "w1" });
+const agentOf = async (id: string) => {
+  const j = (await db.query<Record<string, unknown>>(`select j.* from public.agent_jobs j join public.agent_conversations c on c.job_id = j.id where c.id = $1`, [id])).rows[0]!;
+  return { jobId: String(j["id"]), sessionId: String(j["session_id"]), packageId: String(j["package_id"]), invokerId: String(j["invoker_id"]) };
+};
+async function warm(packageId: string, userId: string): Promise<string> {
+  const s = await startConversation(sql, { packageId, userId, tools: TOOLS });
+  if (!s.ok) throw new Error(s.message);
+  await pass();
+  await inboxPoll(sql, await agentOf(s.conversationId), 0);
+  return s.conversationId;
+}
+const turnsOf = async (id: string) => (await db.query<{ id: string; status: string }>(`select id, status from public.agent_turns where conversation_id = $1 order by seq`, [id])).rows;
+
+let c: string;
+let turnId: string;
+beforeAll(async () => {
+  db = await freshDatabase();
+  sql = { query: async (text: string, params?: unknown[]) => ({ rows: (await db.query(text, params ?? [])).rows as never[] }) };
+  owner = await seedUser(db, "owner");
+  ana = await seedUser(db, "ana");
+  ben = await seedUser(db, "ben");
+  other = await seedUser(db, "other");
+  pkg = await seedPackage(db, { owner });
+  pkg2 = await seedPackage(db, { owner });
+  await db.query(`update public.profiles set is_admin = true where id = $1`, [owner]);
+  await db.query(`insert into public.course_members (package_id, user_id, role) values ($1, $2, 'co-author'), ($1, $3, 'co-author'), ($4, $5, 'co-author')`, [pkg, ana, ben, pkg2, other]);
+  for (const u of [ana, ben, other]) await db.query(`select public.ledger_grant($1, $2, 900, null, 'test')`, [owner, u]);
+  await db.query(`insert into public.agent_sandboxes (ref, key_hash, max_jobs) values ('instabox:m_panel', repeat('d', 64), 1)`);
+  // Ana's conversation: one reply with a step, its text and a drafted file (a page and a private record).
+  c = await warm(pkg, ana);
+  expect((await sendMessage(sql, { conversationId: c, userId: ana, text: "Context: the teacher has Gases · Slides (slides/gases.slides.md) open.\n\nTighten the Gases slides" })).ok).toBe(true);
+  const a = await agentOf(c);
+  await inboxPoll(sql, a, 0);
+  turnId = (await turnsOf(c))[0]!.id;
+  expect((await streamBatch(sql, a, { events: [
+    { kind: "step", turnId, payload: { tool: "Read", input: { file_path: "/home/cX/conv/aj-x/course/study-guide/gases.md" }, id: "s1" } },
+    { kind: "step-done", turnId, payload: { id: "s1", ok: true } },
+    { kind: "text", turnId, payload: { text: "Four slides write the gas constant differently." } },
+    { kind: "file", turnId, payload: { path: "slides/gases.slides.md", added: 2, removed: 1 } },
+  ] })).status).toBe(201);
+  const ctx = await agentAuth(new Request("https://x/api/agent/draft", { headers: { authorization: `Bearer ${signAgentToken({ package_id: pkg, session_id: a.sessionId, job_id: a.jobId, invoker_id: ana }, KEY)}` } }));
+  if (!ctx.ok) throw new Error(JSON.stringify(ctx.reply));
+  const r = await handIn(ctx.ctx, { changesetId: "cset-panel-1", files: [{ path: "slides/gases.slides.md", baseVersion: sha("# Gases\n"), text: "# Gases\n\nA SECRET DRAFT LINE.\n" }] });
+  expect(r.body["status"]).toBe("draft");
+}, 400_000);
+afterAll(async () => { await db?.close(); });
+
+describe("[AS.P5] a co-author's view: busy, and nothing of the conversation (owner Q6, §7.1)", () => {
+  it("[AS.P5a] [AS.P5] the panel's snapshot: the starter gets their conversation; a co-author gets only who is talking; another course nothing", async () => {
+    expect(await panelSnapshot(sql, { packageId: pkg, userId: ana })).toEqual({ mine: { id: c, state: expect.any(String) }, busy: null, ended: [] });
+    const b = await panelSnapshot(sql, { packageId: pkg, userId: ben });
+    expect(b).toEqual({ mine: null, busy: { name: "ana" }, ended: [] });
+    expect(JSON.stringify(b)).not.toMatch(/Gases|SECRET|ac-/);
+    expect(await panelSnapshot(sql, { packageId: pkg2, userId: other })).toEqual({ mine: null, busy: null, ended: [] });
+  });
+
+  it("[AS.P5b] [AS.P5] the conversation by cursor: its starter reads it all; a co-author, the owner and another course's member read it as one that doesn't exist", async () => {
+    const v = await conversationView(sql, { conversationId: c, userId: ana, after: 0 });
+    if (!v.ok) throw new Error(v.message);
+    expect(v.view.turns.map((t) => [t.message, t.status])).toEqual([["Context: the teacher has Gases · Slides (slides/gases.slides.md) open.\n\nTighten the Gases slides", "working"]]);
+    // (The orchestrator's warm-up line first, then the turn's.)
+    expect(v.view.events.map((e) => e.kind)).toEqual(["progress", "turn-start", "step", "step-done", "text", "file"]);
+    expect(v.view.events.map((e) => e.seq)).toEqual([...v.view.events.map((e) => e.seq)].sort((x, y) => x - y));
+    // The step as the panel shows it: a verb, the course path and its page's name; never the sandbox's layout.
+    expect(v.view.events[2]!.payload).toMatchObject({ verb: "Reading", path: "study-guide/gases.md", label: expect.any(String), private: false });
+    expect(JSON.stringify(v.view.events)).not.toContain("/home/");
+    expect(v.view.draft).toMatchObject({ status: "draft", files: [{ path: "slides/gases.slides.md", private: false }] });
+    expect(JSON.stringify(v.view)).not.toContain("SECRET"); // file text only through the diff endpoint
+    expect(v.view.conversation).toMatchObject({ id: c, budget: 200 });
+    for (const who of [ben, owner, other]) expect(await conversationView(sql, { conversationId: c, userId: who, after: 0 }), who).toMatchObject({ ok: false, status: 404 });
+    expect(await conversationView(sql, { conversationId: "ac-000000000000", userId: ana, after: 0 })).toMatchObject({ ok: false, status: 404 });
+    expect(await conversationView(sql, { conversationId: c, userId: ana, after: -1 })).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("[AS.P5c] [AS.P5] catch-up after a reconnect: only the events after the cursor, page by page (none lost, none twice)", async () => {
+    const first = await conversationView(sql, { conversationId: c, userId: ana, after: 0 });
+    if (!first.ok) throw new Error(first.message);
+    const cursor = first.view.cursor;
+    expect(first.view.more).toBe(false);
+    // While the panel was away: more events than one read carries.
+    const a = await agentOf(c);
+    await db.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
+                    select $1, $2, $3, $4, 'progress', jsonb_build_object('text', 'line ' || g) from generate_series(1, $5::int) g`,
+      [a.sessionId, a.jobId, c, turnId, EVENTS_PER_READ + 20]);
+    const seen: number[] = [];
+    let after = cursor, more = true, reads = 0;
+    while (more && reads < 5) {
+      const r = await conversationView(sql, { conversationId: c, userId: ana, after });
+      if (!r.ok) throw new Error(r.message);
+      seen.push(...r.view.events.map((e) => e.seq));
+      ({ cursor: after, more } = r.view);
+      reads++;
+    }
+    expect(reads).toBe(2);
+    expect(seen).toHaveLength(EVENTS_PER_READ + 20);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.every((s) => s > cursor)).toBe(true);
+    const again = await conversationView(sql, { conversationId: c, userId: ana, after });
+    expect(again.ok && again.view.events).toEqual([]);
+    await db.query(`delete from public.agent_session_events where conversation_id = $1 and kind = 'progress'`, [c]);
+  });
+});
+
+describe("[AS.P6] a question while the panel is closed (§5 Q8, §16.2 #3)", () => {
+  it("[AS.P6a] [AS.P6] one Needs-you item for the starter alone, naming nothing of the question; none while the panel is open; it goes when the panel opens", async () => {
+    const a = await agentOf(c);
+    await db.query(`update public.agent_conversations set panel_seen_at = now() where id = $1`, [c]);
+    await streamBatch(sql, a, { events: [{ kind: "question", turnId, payload: { questions: [{ id: "q1", text: "Keep the SECRET tire example?", choices: ["Yes", "No"] }] } }] });
+    expect(await raiseQuestionIfAway(sql, c)).toBe(false); // the panel is open: the question is inline
+    await db.query(`update public.agent_conversations set panel_seen_at = now() - interval '5 minutes' where id = $1`, [c]);
+    expect(await raiseQuestionIfAway(sql, c)).toBe(true);
+    expect(await raiseQuestionIfAway(sql, c)).toBe(false); // one item, not one per batch
+    const item = (await db.query<{ kind: string; addressed_to: string[]; payload: Record<string, unknown>; state: string }>(
+      `select kind, addressed_to::text[] as addressed_to, payload, state from public.needs_you where dedupe_key = $1`, [questionKey(c)])).rows;
+    expect(item).toHaveLength(1);
+    expect(item[0]).toMatchObject({ kind: "question", addressed_to: [ana], payload: { from: "conversation", conversationId: c } });
+    expect(JSON.stringify(item[0]!.payload)).not.toMatch(/SECRET|tire|Gases|choices|questions/);
+    await settleQuestionItem(sql, c);
+    expect((await db.query<{ state: string }>(`select state from public.needs_you where dedupe_key = $1`, [questionKey(c)])).rows[0]!.state).toBe("obsolete");
+    // No question asked lately: nothing raised.
+    await db.query(`update public.agent_session_events set at = now() - interval '10 minutes' where conversation_id = $1 and kind = 'question'`, [c]);
+    expect(await raiseQuestionIfAway(sql, c)).toBe(false);
+  });
+});
+
+describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => {
+  it("[AS.P7a] [AS.P7] Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter", async () => {
+    const a = await agentOf(c);
+    await streamBatch(sql, a, { events: [{ kind: "text", turnId, payload: { text: "Done: the slides now use R = 0.08206." } }, { kind: "done", turnId, payload: {} }] });
+    expect(await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS })).toMatchObject({ ok: false, status: 409 }); // still going on
+    expect((await endByPerson(sql, { conversationId: c, userId: ana })).ok).toBe(true);
+    await pass();
+    // The ended conversation in Ana's list (its unsaved file counted), nobody else's.
+    const snap = await panelSnapshot(sql, { packageId: pkg, userId: ana });
+    expect(snap.mine).toBeNull();
+    expect(snap.ended).toEqual([expect.objectContaining({ id: c, title: "Tighten the Gases slides", turns: 1, unsaved: 1 })]);
+    expect((await panelSnapshot(sql, { packageId: pkg, userId: ben })).ended).toEqual([]);
+    expect(await continueConversation(sql, { fromId: c, userId: ben, tools: TOOLS })).toMatchObject({ ok: false, status: 404 });
+    const r = await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.existing).toBe(false);
+    const note = String((await db.query<{ pending_note: string }>(`select pending_note from public.agent_conversations where id = $1`, [r.conversationId])).rows[0]!.pending_note);
+    expect(note).toMatch(/They asked: Tighten the Gases slides/);
+    expect(note).toMatch(/You answered: Done: the slides now use R = 0\.08206\./);
+    expect(note).toMatch(/1 changed file is still unsaved/);
+    expect(note).not.toMatch(/SECRET|Context:/);
+    expect(note.length).toBeLessThanOrEqual(3600);
+    await endByPerson(sql, { conversationId: r.conversationId, userId: ana });
+  });
+
+  it("[AS.P7b] [AS.P7] History: a version a conversation's Keep made is offered for Undo; a request's own hand-in and other versions are not", async () => {
+    const d = (await db.query<{ id: string }>(`select id from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c])).rows[0]!;
+    const [k, k2] = await Promise.all([keepDraft(sql, { conversationId: c, userId: ana, draftId: d.id }), keepDraft(sql, { conversationId: c, userId: ana, draftId: d.id })]);
+    expect([k.ok, k2.ok]).toEqual([true, true]);
+    expect((await db.query(`select 1 from public.write_queue where idem_key = $1`, [`changeset:${d.id}`])).rows).toHaveLength(1);
+    // A Keep pressed again answers with what happened (the panel's second press sends nothing; the server is idempotent too).
+    expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: d.id })).toMatchObject({ ok: true, again: true });
+    const kept = "a".repeat(40), mine = "b".repeat(40), job = "c".repeat(40);
+    const q = (await db.query<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result) values ($1, 'changeset', 'changeset:panel-kept', '{"files":[]}', $2, 'done', $3::text::jsonb) returning id::text`,
+      [pkg, ana, JSON.stringify({ base: "f".repeat(40), commits: [kept] })])).rows[0]!.id;
+    await db.query(`update public.agent_changesets set queue_row_id = $2::uuid, status = 'done' where id = $1`, [d.id, q]);
+    const qj = (await db.query<{ id: string }>(`insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result) values ($1, 'changeset', 'changeset:panel-job', '{"files":[]}', $2, 'done', $3::text::jsonb) returning id::text`,
+      [pkg, ben, JSON.stringify({ base: "f".repeat(40), commits: [job] })])).rows[0]!.id;
+    const a = await agentOf(c);
+    await db.query(`insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id) values ('cset-panel-job', $1, $2, $3, 'done', 1, $4::uuid)`, [pkg, a.jobId, ben, qj]);
+    const m = await keptChangesBySha(sql, pkg, [kept, mine, job, "not-a-sha"]);
+    expect([...m]).toEqual([[kept, d.id]]);
+    expect((await keptChangesBySha(sql, pkg2, [kept])).size).toBe(0);
+  });
+});

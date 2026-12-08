@@ -19,3 +19,10 @@ export function directDb(): SqlClient | null {
 
 /** v3 courses are switched on per deployment (the testing VM sets it). */
 export const v3Enabled = (): boolean => process.env["ALEMBIC_V3_COURSES"] === "1" && directDb() !== null;
+
+/**
+ * Conversations with the assistant (assistant-sessions-v3 phase 3, the panel) are switched on per deployment, like v3
+ * courses: off, the assistant is the one-shot request form as before and the conversation endpoints refuse, so a
+ * deployment without the sandbox's relay (phase 2) is unchanged. The testing VM sets ALEMBIC_ASSISTANT_CONVERSATIONS=1.
+ */
+export const assistantConversationsEnabled = (): boolean => process.env["ALEMBIC_ASSISTANT_CONVERSATIONS"] === "1" && v3Enabled();

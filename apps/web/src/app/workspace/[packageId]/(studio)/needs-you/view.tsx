@@ -17,6 +17,7 @@ import { answerItemAction, markBroughtInReadyAction, restoreChapterFromItemActio
 import { restoreVersionAction } from "../history/actions";
 import { parseCourseOp } from "@alembic/package-ops";
 import { DigestItem, ProposalItem } from "./assistant-items";
+import { ConversationQuestionItem, UnsavedChangesItem } from "./conversation-items";
 import { AnswerForm } from "./answer-form";
 import { SubmitButton } from "../../../submit-button";
 import { startAssistantAction, startTaskAction } from "../assistant/actions";
@@ -29,7 +30,7 @@ const listOf = (names: string[]) => { const n = [...new Set(names)]; return n.le
 /** Kinds this page answers itself; the rest open where they are decided. */
 const HERE = new Set(["question", "to-confirm", "update", "suggestion", "both-changed", "edited-elsewhere"]);
 
-interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; digest?: boolean; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Array<{ id: string; text: string; detail?: string; ref?: string }>; more: number } }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
+interface Item { id: string; kind: string; chapter: string | null; target_path?: string | null; payload: { v?: number; choices?: unknown; title?: string; detail?: string; action?: { op?: string }; path?: string; keptCommit?: string | null; topVersion?: string | null; from?: string; paths?: string[]; task?: string; digest?: boolean; conversationId?: string; changesetId?: string; files?: number; days?: number; questions?: Array<{ id: string; text: string; choices?: string[]; recommended?: string; detail?: string; refs?: string[]; words?: "required" | "optional"; wordsSuggested?: string; group?: { v: 1; places: Array<{ id: string; text: string; detail?: string; ref?: string }>; more: number } }> } | null; answer?: unknown; created_at: string; addressed_to: string[] }
 
 /** Needs you, as a page or inside the studio's side panel (`panel`): the same items and answers. */
 export async function NeedsYouView({ packageId, panel = false, message }: { packageId: string; panel?: boolean; message?: string }) {
@@ -128,6 +129,8 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
         : i.kind === "update" && title ? <p><span className="font-medium">{i.payload?.from === "course-type" ? "Course checks can be brought up to date" : title}</span></p>
         // A two-version item's title says it all ("Two versions of “…”"), never prefixed again (blind round 4 LOW).
         : i.kind === "both-changed" && title ? <p><span className="font-medium">{title}</span></p>
+        // A question asked in a conversation while its panel was closed: content-free (assistant-sessions-v3 §5 Q8).
+        : i.kind === "question" && i.payload?.from === "conversation" ? <p><span className="font-medium">The assistant has a question for you</span></p>
         : <p><span className="font-medium">{label}</span>{title ? `: ${title}` : ""}</p>}
       {!generic && i.kind === "update" && i.payload?.from === "course-type"
         ? <div className="mt-1 space-y-1 text-muted">
@@ -154,6 +157,12 @@ export async function NeedsYouView({ packageId, panel = false, message }: { pack
             ))}
           </AnswerForm>
         )
+      ) : i.kind === "unsaved-changes" && i.payload?.conversationId && i.payload.changesetId ? (
+        // A conversation ended with changes nobody kept (§6 Q7): its starter keeps or discards them here.
+        <UnsavedChangesItem packageId={packageId} conversationId={i.payload.conversationId} changesetId={i.payload.changesetId} files={Number(i.payload.files ?? 0)}
+          until={Number.isFinite(Date.parse(i.created_at)) ? new Date(Date.parse(i.created_at) + Number(i.payload.days ?? 7) * 86_400_000).toISOString() : null} />
+      ) : i.kind === "question" && i.payload?.from === "conversation" ? (
+        <ConversationQuestionItem packageId={packageId} />
       ) : i.kind === "question" && i.payload?.digest && i.payload.questions ? (
         <DigestItem packageId={packageId} id={i.id} questions={i.payload.questions} answered={(i.answer as { answers?: Record<string, { answer?: string; exceptions?: Record<string, string> } | string> } | null)?.answers ?? {}} />
       ) : i.kind === "approve" && i.payload?.from === "assistant" && parseCourseOp(i.payload.action) ? (

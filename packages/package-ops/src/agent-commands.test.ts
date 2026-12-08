@@ -55,11 +55,14 @@ describe("the assistant's commands are one table (extension-seams-v3 §5)", () =
     expect(launchScript("cx", "aj-abcdefghijkl", 30, { sha256: "a".repeat(64), bytes: 3 })).toContain(`--allowedTools "${TODAY_TOOLS.replace(",Write", ",Bash(node:*),Write")}"`);
   });
 
-  it("[ES-11f] with no grant the helper is byte-identical to the one before the table, its case arms and usage line in their old order (audit L5), with only `progress` appended (2026-12-01)", () => {
+  it("[ES-11f] with no grant the helper is byte-identical to the one before the table, its case arms and usage line in their old order (audit L5), with only `progress` appended (2026-12-01) and `sync` after `pull` (assistant sessions, phase 2)", () => {
     const progressArm = `  # One short progress line the person sees in a growing list (owner 2026-12-01): plain text, bounded, rate-limited.
   progress) jq -nc --arg t "$2" '{text:$t}' | curl "\${A[@]}" -H "content-type: application/json" --data-binary @- "$ALEMBIC_HOST/api/agent/progress" ;;`;
+    const syncArm = `  sync)    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt exec node /usr/local/lib/alembic/sync.mjs sync "$2" ;;`;
     const now = HELPER_BEFORE
       .replace(`"$ALEMBIC_HOST/api/agent/events" ;;\n`, `"$ALEMBIC_HOST/api/agent/events" ;;\n${progressArm}\n`)
+      .replace(`sync.mjs pull "$2" ;;\n`, `sync.mjs pull "$2" ;;\n${syncArm}\n`)
+      .replace("| pull <folder> |", "| pull <folder> | sync <folder> |")
       .replace("<progress|message|handover-note> <text>\"", "<progress|message|handover-note> <text> | progress <text>\"");
     expect(now).not.toBe(HELPER_BEFORE);
     expect(agentHelper()).toBe(now);

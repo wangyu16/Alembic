@@ -1,6 +1,7 @@
 import { streamBatch } from "@alembic/package-ops";
 import { agentAuth } from "@/lib/agent-endpoint";
 import { broadcastDeltas } from "@/lib/assistant-conversations";
+import { raiseQuestionIfAway } from "@/lib/assistant-panel";
 import { jsonBody, send } from "../_shared";
 
 export const dynamic = "force-dynamic";
@@ -19,5 +20,8 @@ export async function POST(req: Request) {
   const c = auth.ctx.claims;
   const r = await streamBatch(auth.ctx.sql, { jobId: c.job_id, sessionId: c.session_id, packageId: c.package_id, invokerId: c.invoker_id }, body);
   if (r.conversationId && r.deltas.length) await broadcastDeltas(r.conversationId, r.deltas);
+  // A question while the starter's panel is closed: one content-free Needs-you item for them (phase 3; §5 Q8).
+  const asked = Array.isArray((body as { events?: unknown } | null)?.events) && ((body as { events: unknown[] }).events).some((e) => (e as { kind?: unknown } | null)?.kind === "question");
+  if (r.conversationId && r.status < 300 && asked) await raiseQuestionIfAway(auth.ctx.sql, r.conversationId).catch((e) => console.error("question item:", (e as Error).message));
   return send({ status: r.status, body: r.body });
 }

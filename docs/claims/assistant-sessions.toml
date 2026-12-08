@@ -147,3 +147,177 @@ oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/assistant-conversations.sql.test.ts :: the next job or conversation of a course last on a retired (or unknown) box starts on the current box and says so; work left running there ends in plain words",
 ]
+
+# Phase 2: the sandbox side (relay.mjs, alembic sync, drafts, the course cache, the harness install). Local only:
+# the relay against a stand-in harness speaking phase 0's line shapes and a stand-in for the agent endpoints.
+
+[[claim]]
+id = "AS.14"
+claim = "The relay starts the harness at once (pre-warm), which prints nothing until the first message; a reply streams as text deltas (never stored) and one stored text line per block, then its end; every request carries the job's three headers; a thinking block is a content-free \"thinking\" delta."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: starts the harness at once and silently (pre-warm), then streams deltas, the stored text and the end",
+]
+
+[[claim]]
+id = "AS.15"
+claim = "A tool's step names only the tool and the course-relative path of its file; its step-done says ok or a fixed failure line; every file the turn changed is set aside in the conversation's draft (a file line with two counts) before the turn's end line."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: tool steps: a step per tool with its course path only, step-done, the changed file set aside (file event, draft) before the end",
+]
+
+[[claim]]
+id = "AS.16"
+claim = "One message in flight: a follow-up is written to the harness only after the running turn's result; a Stop for a message not yet written drops it and ends it as stopped."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: one message in flight: a follow-up that arrives while a reply runs is written only after its result",
+]
+
+[[claim]]
+id = "AS.17"
+claim = "Stop is the interrupt control line, never a signal: a running tool's command ends, the turn ends as stopped, the harness and its session stay; a Stop the harness doesn't answer kills its group, ends the turn as stopped and resumes the session."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: Stop mid-tool is the interrupt control line: the tool's command ends, the turn is stopped, the harness and session stay",
+  "packages/package-ops/src/agent-relay.test.ts :: a Stop the harness doesn't answer: its group goes, the turn ends stopped, the harness resumes the session",
+]
+
+[[claim]]
+id = "AS.18"
+claim = "When the harness ends on its own, its whole process group is killed, the turn in progress ends as an error, and the harness restarts with --resume (the same session); after a bounded number of restarts the relay gives up and exits."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: a harness crash: the turn ends as an error, its whole group is killed, the harness restarts with --resume (same session)",
+  "packages/package-ops/src/agent-relay.test.ts :: a harness that keeps crashing: the relay gives up after a bounded number of restarts",
+]
+
+[[claim]]
+id = "AS.19"
+claim = "SIGTERM (timeout at the warm limit) and the conversation's end kill the harness's whole group and end the relay."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: SIGTERM (timeout at the warm limit) kills the harness's whole group and ends the relay",
+  "packages/package-ops/src/agent-relay.test.ts :: the end from the inbox: the relay ends, the harness with it",
+]
+
+[[claim]]
+id = "AS.20"
+claim = "alembic sync brings the working copy up to the course's head and keeps the assistant's unsaved changes (their base unchanged), adopts equal ones, removes and adds; with no usable commit it merges the whole archive by the same rule."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: pull --base keeps each text file as pulled; sync with nothing new changes nothing",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: brings unchanged files up to the head, keeps the assistant's unsaved changes, adopts equal ones, removes and adds",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a removal here stays a removal; a removal in both is forgotten",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: with no usable commit (history rewritten), the whole archive, merged by the same rule",
+]
+
+[[claim]]
+id = "AS.21"
+claim = "alembic sync and the draft never write through or read through a link the assistant planted; nothing outside the working copy is read or sent."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: never writes through a link the assistant planted, and never reads outside the folder",
+]
+
+[[claim]]
+id = "AS.22"
+claim = "The relay's draft sets each changed file aside once (hand-in shape, based on the version read) and again only when it changed again; it prints paths and line counts, never text; a refusal is a line with the reason."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: sets each changed file aside once, with line counts and never its text on stdout; again only when it changed again",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a refusal is a line with the reason, and the file is tried again next time",
+]
+
+[[claim]]
+id = "AS.23"
+claim = "Revert puts the files the person left out (or all, for Discard) back as they were, between turns; a path outside the working copy is ignored."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: revert: the files the person left out go back as they were, between turns; a path outside the copy is ignored",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: revert puts files back: a changed one to its pulled text, a new one removed, a figure from the course; --all every one",
+]
+
+[[claim]]
+id = "AS.24"
+claim = "Inside a conversation alembic push sets changes aside in the draft without waiting or pulling again, and the folder keeps them; outside one it hands in and pulls again as before."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: push inside a conversation sets the change aside: no wait, no pull again, the folder keeps it",
+]
+
+[[claim]]
+id = "AS.25"
+claim = "set_model is a control line between turns; one that arrives during a turn waits for the turn's end; a message's own model is applied before it is written; a malformed model is ignored."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: set_model between turns is a control line; during a turn it waits for the turn's end; a message's model is applied before it",
+]
+
+[[claim]]
+id = "AS.26"
+claim = "A restarted relay resumes the inbox at its saved cursor, kills the group its predecessor's harness left, ends the turn that was in flight, and resumes the harness's session."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: after a relay restart: the inbox resumes at its cursor, the old harness's group is killed, the session resumes",
+]
+
+[[claim]]
+id = "AS.27"
+claim = "A 429 from the stream endpoint is waited out as told; every event is still sent once, in order, at most about four batches a second."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: 429 from the stream endpoint: waits as told and sends everything once, in order",
+]
+
+[[claim]]
+id = "AS.28"
+claim = "Malformed or oversized harness lines are skipped and the turn goes on; an error result ends the turn as an error."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: malformed lines are skipped (an oversized one whole); the turn goes on",
+]
+
+[[claim]]
+id = "AS.29"
+claim = "The relay never sends a tool's input or output, a secret, a file's text, or a path outside the working copy; a step names a command only from a fixed list; a course type's check's failure shows only its own first line."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: never sends a tool's input or output, a secret, a file's text or a path outside the working copy",
+  "packages/package-ops/src/agent-relay.test.ts :: a course type's check: its own first line on a failed step, bounded, nothing else of its output",
+]
+
+[[claim]]
+id = "AS.30"
+claim = "Every batch, event list, delta, text line and payload the relay sends is within the endpoint's bounds and the closed kinds; the relay's script reads only its configuration and its own state file."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: bounds every list and text it sends: batches, events per batch, deltas, text events, payload sizes, the closed kinds",
+  "packages/package-ops/src/agent-relay.test.ts :: the script reads only its configuration and its own state file; it has no way to read a course file",
+]
+
+[[claim]]
+id = "AS.31"
+claim = "Prepare installs relay.mjs beside sync.mjs and the pinned harness before it reports ready."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: prepare installs relay.mjs beside sync.mjs (755, root's) and the pinned harness, before it says ok",
+]
+
+[[claim]]
+id = "AS.32"
+claim = "G-3: prepare installs exactly the pinned harness package and version when the box has another or none, never when it has the pin, and never fails prepare (a failed install is retried at most hourly)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: G-3: installs exactly <package>@<pin> when the box has another version or none; never when it has the pin; never fails prepare",
+]
+
+[[claim]]
+id = "AS.33"
+claim = "A conversation's working copy comes from the course's root-owned, course-private, read-only cache when it holds the recorded commit (then synced), else from one pull; the cache is refreshed from regular files only, and its commit is reported; relay.json and the guide name the working copy."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: the working copy: from the course's cache when it has the recorded commit (copied by the user, synced, a pull if that fails), else one pull; then CACHE <commit>",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: the launch makes the working copy after the job's settings and before the relay starts; relay.json names it; the guide says how drafts work",
+]

@@ -1,7 +1,7 @@
 import "server-only";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requestOrigin } from "@/lib/request-origin";
-import { directDb, v3Enabled } from "@/lib/db";
+import { assistantConversationsEnabled, directDb } from "@/lib/db";
 import type { SqlClient } from "@alembic/package-ops";
 
 export const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -23,7 +23,8 @@ export async function person(req: Request, changes: boolean): Promise<{ ok: true
   const { data: active, error } = await supabase.rpc("is_active_user");
   if (error || active !== true) return { ok: false, res: json(error ? 503 : 403, { ok: false, message: error ? "Alembic can't check your account right now. Try again in a minute." : "Not allowed." }) };
   const sql = directDb();
-  if (!sql || !v3Enabled()) return { ok: false, res: json(503, { ok: false, message: "The assistant isn't available here." }) };
+  // Behind the deployment's switch (phase 3): off, nothing here answers, so production is unchanged until the relay runs.
+  if (!sql || !assistantConversationsEnabled()) return { ok: false, res: json(503, { ok: false, message: "The assistant isn't available here." }) };
   return { ok: true, userId: user.id, sql };
 }
 

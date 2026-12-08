@@ -1,0 +1,79 @@
+# Assistant sessions, phase 3: the panel (docs/specs/v3/assistant-sessions-v3.md §18). One falsifiable sentence per
+# requirement, bound to its tests. (AS.P*: kept apart from AS.<n> so phase 2's claims can grow without colliding.)
+
+[[claim]]
+id = "AS.P1"
+claim = "The panel's thread is built from the conversation's stored events and the streamed deltas alone: the person's message (its page context a mark, not the bubble), each reply's steps by a fixed verb with the page's name and seconds (a running step counts up; an ended turn's steps stop running), its text as plain text, shown once whichever of a stored block and its deltas arrives first, questions with one-click choices on the newest reply only, the end line in plain words, and the reply's credits (about until final)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: steps with their page names and seconds, the text, the end line and the credits of a finished reply; Bash never shows",
+  "apps/web/src/lib/assistant-thread.test.ts :: a working reply: the running step counts its seconds, deltas show as live text, Thinking… before any text",
+  "apps/web/src/lib/assistant-thread.test.ts :: a stored text block replaces the streamed text it covers, whichever arrives first (never shown twice)",
+  "apps/web/src/lib/assistant-thread.test.ts :: Stop, a limit, the budget: the end line in plain words, Raise offered only above the budget; an ended turn's steps stop being live",
+  "apps/web/src/lib/assistant-thread.test.ts :: a question: its choices are offered on the newest reply only; queued follow-ups wait; the page context is a mark, not the bubble",
+  "apps/web/src/lib/assistant-thread.test.ts :: a turn's credits: final from its row (a stopped call counts a moment later), about until then",
+]
+
+[[claim]]
+id = "AS.P2"
+claim = "The tray lists the draft's files (names, the private mark) with the latest +/- the relay reported; the state and lifecycle lines say Ready / Working / Waiting its turn / Resting / Ended, that nothing is charged while waiting, and when someone else waits for the box."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: the tray lists the draft's files with the latest counts the relay reported; none without a draft",
+  "apps/web/src/lib/assistant-thread.test.ts :: state and lifecycle lines: ready, working, waiting its turn, resting, someone waiting, ended",
+]
+
+[[claim]]
+id = "AS.P3"
+claim = "Realtime is only a signal: the panel reads events by cursor from the server, so events missed while the connection was down are read on the next signal or reconnect, page by page, none lost and none twice; signals during a read fold into one more read; a failed read keeps the cursor."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: events missed while the connection was down are read on the reconnect, page by page, none twice",
+  "apps/web/src/lib/assistant-thread.test.ts :: signals during a read fold into one more read; a failed read keeps the cursor (the next signal reads them)",
+  "apps/web/src/lib/assistant-thread.test.ts :: a Realtime row and the re-read bring the same event once",
+]
+
+[[claim]]
+id = "AS.P4"
+claim = "Keep pressed twice before the screen updates sends one request (single flight, UI-1), and the server keeps a draft once (AS.4c)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: a second press while the first Keep is on its way sends nothing more and gets the same answer",
+]
+
+[[claim]]
+id = "AS.P5"
+claim = "Only the starter reads their conversation through the panel's endpoints: a co-author learns only who is talking (the snapshot), the conversation reads as non-existent to a co-author, the owner and another course's member; the view never carries a file's text or the sandbox's paths; events come by cursor in order, paged."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: the panel's snapshot: the starter gets their conversation; a co-author gets only who is talking; another course nothing",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: the conversation by cursor: its starter reads it all; a co-author, the owner and another course's member read it as one that doesn't exist",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: catch-up after a reconnect: only the events after the cursor, page by page (none lost, none twice)",
+]
+
+[[claim]]
+id = "AS.P6"
+claim = "A question asked while the starter's panel is closed raises one Needs-you item for them alone that names nothing of the question; none while the panel is open; it goes when the panel opens or the person writes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: one Needs-you item for the starter alone, naming nothing of the question; none while the panel is open; it goes when the panel opens",
+]
+
+[[claim]]
+id = "AS.P7"
+claim = "Continue starts a new conversation (the starter's only, once the old one ended) whose first message carries a recap of what was said and what became of its changes, never a file's text, within the note's limit; History offers Undo only beside versions a conversation's Keep made."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: History: a version a conversation's Keep made is offered for Undo; a request's own hand-in and other versions are not",
+]
+
+[[claim]]
+id = "AS.P8"
+claim = "Rendered, a co-author's panel on a busy course shows who is talking and nothing else, with the composer closed; every control in the thread and the tray is type=button or a disabled-while-busy submit, the waiting ones BusyButtons; Keep and Discard wait while a reply works; the assistant's text is escaped."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a co-author on a busy course: who is talking, nothing of the conversation, the box closed",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the thread (UI-1, UI-2): Raise and End on a budget stop, choices of an open question, each a page button with busy words; the reply is plain text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the tray (UI-1, UI-2): files with their marks, Keep and Discard waiting for the reply while it works",
+]

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { assistantReleaseFor, can, jobTaskTitle, siteTypeKeyOf, SITE_TYPES, taskScopeOf, tasksFor, type Role, type SiteType } from "@alembic/package-contract";
 import { chapterOfPage } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { directDb, v3Enabled } from "@/lib/db";
+import { assistantConversationsEnabled, directDb, v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
 import { settingsHref } from "@/lib/course-sections";
 import { SubmitButton } from "../../../submit-button";
@@ -21,8 +21,10 @@ import { jobCreditsText, liveProgress, progressLines } from "@/lib/assistant-pro
 import { meteredCredits } from "@/lib/job-meter";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { jobCreditFor } from "@/lib/job-credit";
+import { panelSnapshot } from "@/lib/assistant-panel";
+import { ConversationPanel } from "./conversation/conversation-panel";
 
-type Job = { id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null; max_minutes?: number | null };
+type Job = { kind?: string; invoker_id?: string | null; id: string; task: string; task_id?: string | null; task_source?: string | null; status: string; summary: string | null; spent_credits: number; budget_credits: number; started_at: string; ended_at: string | null; settled_at: string | null; max_minutes?: number | null };
 const STATUS: Record<string, string> = {
   starting: "Getting ready…", running: "Working…", done: "Finished", failed: "Didn't finish", cancelled: "Stopped", paused: "Paused",
 };
@@ -31,7 +33,7 @@ const STATUS: Record<string, string> = {
  * The course assistant (C4 step 4): ask, see the cost first, watch it work, see what it did. As a page, or inside the
  * studio's side panel (`panel`), where it also knows the page it was called from (`from`) for its scope.
  */
-export async function AssistantView({ packageId, message, panel = false, from = null }: { packageId: string; message?: string | undefined; panel?: boolean; from?: string | null }) {
+export async function AssistantView({ packageId, message, panel = false, from = null, open = null }: { packageId: string; message?: string | undefined; panel?: boolean; from?: string | null; open?: string | null }) {
   const sw = stopwatch("assistant panel");
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
@@ -41,13 +43,19 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   sw.mark("role");
   if (!role) redirect("/workspace");
   const mayAsk = can(role as Role, "agent.talk");
+  // Conversations with the assistant (assistant-sessions-v3 phase 3), where the deployment switches them on.
+  const convOn = assistantConversationsEnabled();
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
     supabase.from("packages").select("title, type:manifest->>type").eq("id", packageId).maybeSingle(),
-    supabase.from("agent_jobs").select("id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at, max_minutes").eq("package_id", packageId).order("started_at", { ascending: false }).limit(10),
+    supabase.from("agent_jobs").select(`id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at, max_minutes${convOn ? ", kind, invoker_id" : ""}`).eq("package_id", packageId).order("started_at", { ascending: false }).limit(convOn ? 20 : 10),
     supabase.from("ledger_accounts").select("id, debt").eq("kind", "user").eq("user_id", user.id).maybeSingle(),
   ]);
   sw.mark("jobs");
-  const jobs = (jobRows ?? []) as Job[];
+  // Requests and ready-made tasks (jobs) as before; a conversation's job is shown as a conversation, never as a request
+  // (its Stop is the conversation's own, its content its starter's alone, §7.1).
+  const allJobs = (jobRows ?? []) as unknown as Job[];
+  const jobs = allJobs.filter((j) => j.kind !== "conversation").slice(0, 10);
+  const convJobs = allJobs.filter((j) => j.kind === "conversation" && !["starting", "running"].includes(j.status));
   // The course on its owner's computer (design §7.5 b): nothing can be asked; a request would be refused, never queued.
   const out = await openHandout(packageId).catch(() => null);
   sw.mark("handout");
@@ -66,7 +74,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     : { data: [] as Array<{ seq: number; kind: string; payload: unknown }> };
   const lines = progressLines(lineRows ?? []);
   // What each job has used, from the meter (owner 2026-12-01: the shown figure is the metered one, however it ended).
-  const metered = await meteredCredits(packageId, jobs.map((j) => j.id)).catch(() => new Map<string, number>());
+  const metered = await meteredCredits(packageId, [...jobs, ...convJobs].map((j) => j.id)).catch(() => new Map<string, number>());
   sw.mark("metered");
   const creditsOf = (j: Job) => jobCreditsText(j, metered.get(j.id));
   let balance = 0;
@@ -123,15 +131,9 @@ export async function AssistantView({ packageId, message, panel = false, from = 
     if (sql) waiting = Number((await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_jobs where status = 'running' and package_id <> $1`, [packageId])).rows[0]?.n ?? 0) > 0;
   }
 
-  sw.done();
-  return (
-    <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
-      <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
-      {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
-      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone’s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
-      <RefreshWhile active={Boolean(live) || anyWaiting} everyMs={4000} />
-      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
-
+  // The request that finished in the last 15 minutes, with its report.
+  const recentSection = (
+    <>
       {recent ? (
         <section className="panel mt-4 border-accent/40 p-4" data-testid="assistant-finished" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -144,6 +146,84 @@ export async function AssistantView({ packageId, message, panel = false, from = 
           <AfterReport line={afterReportLine(changesOf(recent.id), recent.summary)} />
         </section>
       ) : null}
+    </>
+  );
+  // Earlier requests and ready-made tasks, and conversations (a conversation's job: its starter sees it as theirs, with
+  // its credits; anyone else only that there was one, §7.1).
+  const earlierJobs = [...jobs.filter((j) => j !== live && j !== recent), ...convJobs].sort((x, y) => y.started_at.localeCompare(x.started_at));
+  const earlier = earlierJobs.length ? (
+    <section className="mt-8" data-testid="assistant-history">
+      <h2 className="font-medium">Earlier</h2>
+      <ul className="panel mt-3 divide-y divide-edge-soft">
+        {earlierJobs.map((j) => j.kind === "conversation" ? (
+          <li key={j.id} className="p-4 text-sm" data-testid="assistant-history-conversation">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-muted">{j.invoker_id === user!.id ? "Your conversation with the assistant" : "A conversation with the assistant"}</span>
+              <span className="text-xs text-muted"><LocalTime at={j.started_at} />{j.invoker_id === user!.id ? ` · ${creditsOf(j)}` : ""}</span>
+            </div>
+            <p className="mt-1 text-xs text-muted">{j.invoker_id === user!.id ? "Read it again or continue it under Your earlier conversations." : "Only the person who had it sees what was said; what they kept is in History."}</p>
+          </li>
+        ) : (
+          <li key={j.id} className="p-4 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
+              <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {creditsOf(j)}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-muted">{shownTask(j, def)}</p>
+            {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
+            <AfterReport line={afterReportLine(changesOf(j.id), j.summary)} />
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">See exactly what changed in <Link href={`/workspace/${packageId}/history`}>History</Link>.</p>
+    </section>
+  ) : null;
+
+  // A conversation (phase 3): an editor, no request on its way (one live job per course), the course not handed out.
+  const sqlc = convOn && mayAsk && !live && !out ? directDb() : null;
+  if (sqlc) {
+    const snapshot = await panelSnapshot(sqlc, { packageId, userId: user!.id });
+    const openId = open && /^ac-[a-z0-9]{12}$/.test(open) ? open : null;
+    sw.done();
+    return (
+      <main className={panel ? "flex h-full min-h-0 flex-col" : "mx-auto flex h-[calc(100dvh-7.5rem)] min-h-[28rem] max-w-3xl flex-col px-4 pt-4 sm:px-6"} data-testid="assistant-conversations">
+        <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+        {panel ? null : <h1 className="page-title mb-2 mt-2">Assistant</h1>}
+        {message ? <p className={`notice text-sm ${panel ? "mx-4 mt-3" : "mb-2"}`} role="status">{message}</p> : null}
+        <div className={`min-h-0 flex-1 ${panel ? "" : "panel overflow-hidden"}`}>
+          <ConversationPanel
+            packageId={packageId} from={from} fromLabel={from ? pageName(from) : null} initial={snapshot} openId={openId}
+            noCredit={credit.limit === null ? credit.line : null}
+            extras={(
+              <>
+                <RefreshWhile active={anyWaiting} everyMs={4000} />
+                {recentSection}
+                <TaskShortcuts packageId={packageId} from={from} panel={panel} tasks={shortcuts} credit={credit} chapters={chapters} here={here} unit={(def?.names.unit ?? "chapter").toLowerCase()} />
+                {/* Long work in the background (§11: "check every unit tonight"): a request, as before; its changes land directly. */}
+                <details className="mt-4" data-testid="assistant-background">
+                  <summary className="cursor-pointer text-sm text-muted">A long task in the background instead</summary>
+                  <p className="mt-2 text-xs text-muted">It works on its own and saves as it goes (no Keep): you see what it did here and in each page’s History.</p>
+                  <div className="mt-2"><AskForm packageId={packageId} from={from} panel={panel} fromLabel={from ? pageName(from) : null} credit={credit} /></div>
+                </details>
+                {earlier}
+              </>
+            )}
+          />
+        </div>
+      </main>
+    );
+  }
+
+  sw.done();
+  return (
+    <main className={panel ? "px-4 py-4" : "mx-auto max-w-3xl px-4 py-6 sm:px-6"}>
+      <p className="studio-hide text-sm text-muted"><Link prefetch={false} href={`/workspace/${packageId}/course`}>← {(course?.title as string | undefined) ?? "Course"}</Link></p>
+      {panel ? null : <h1 className="page-title mt-2">Assistant</h1>}
+      <p className={`text-sm text-muted ${panel ? "" : "mt-1"}`}>Ask for work on this course. Everything it changes is saved like anyone’s edit: you see it in each page's History (the Page menu), and nothing is published until someone publishes.</p>
+      <RefreshWhile active={Boolean(live) || anyWaiting} everyMs={4000} />
+      {message ? <p className="notice mt-4" role="status">{message}</p> : null}
+
+      {recentSection}
       {live ? (
         <section className="panel mt-6 p-4" data-testid="assistant-live" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -190,25 +270,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
         <p className="notice mt-6">Only the course’s editors can ask the assistant.</p>
       )}
 
-      {jobs.filter((j) => j !== live && j !== recent).length ? (
-        <section className="mt-8" data-testid="assistant-history">
-          <h2 className="font-medium">Earlier</h2>
-          <ul className="panel mt-3 divide-y divide-edge-soft">
-            {jobs.filter((j) => j !== live && j !== recent).map((j) => (
-              <li key={j.id} className="p-4 text-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className={j.status === "done" ? "text-ok" : "text-muted"}>{STATUS[j.status] ?? j.status}</span>
-                  <span className="text-xs text-muted"><LocalTime at={j.started_at} /> · {creditsOf(j)}{landed(j.id) ? ` · ${landed(j.id)} change${landed(j.id) === 1 ? "" : "s"} saved` : ""}</span>
-                </div>
-                <p className="mt-1 line-clamp-2 text-muted">{shownTask(j, def)}</p>
-                {j.summary ? <ReportText className="mt-2" text={j.summary} /> : null}
-                <AfterReport line={afterReportLine(changesOf(j.id), j.summary)} />
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-muted">See exactly what changed in <Link href={`/workspace/${packageId}/history`}>History</Link>.</p>
-        </section>
-      ) : null}
+      {earlier}
     </main>
   );
 }

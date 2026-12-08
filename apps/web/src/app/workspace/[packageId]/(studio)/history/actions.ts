@@ -11,6 +11,7 @@ import { courseRepo, textVersion } from "@/lib/course-v3";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { restoredLine } from "@/lib/restored-line";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
+import { undoAssistantChange } from "@/lib/assistant-conversations";
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`;
 const back = (to: string, msg: string, waiting?: string): never => {
@@ -155,4 +156,23 @@ export async function createSnapshotAction(packageId: string, form: FormData): P
     back(to, `Saved the course as it is now as “${name}”.`);
   }
   back(to, "That name is used too often; choose another.");
+}
+
+/**
+ * "Undo this assistant change" (assistant-sessions-v3 §6, phase 3): every file one Keep of a conversation landed comes
+ * back as it was before it, one restore row per file through the queue (never combined); a later edit by someone is
+ * kept beside it, as any restore. History follows the row of the page it shows until it lands.
+ */
+export async function undoAssistantChangeAction(packageId: string, rawPath: string, changesetId: string): Promise<void> {
+  let path: string;
+  try { path = normalizePath(rawPath); } catch { return back(`/workspace/${packageId}/course`, "That document can't be found."); }
+  const to = docHref(packageId, path);
+  const { user, role } = await member(packageId);
+  if (!can(role, "history.restore-doc")) back(to, "You can't change this course's pages.");
+  const sql = directDb();
+  if (!sql) back(to, "This course can't be reached right now.");
+  const r = await undoAssistantChange(sql!, { packageId, changesetId, userId: user.id });
+  if (!r.ok) back(to, r.message);
+  const n = r.ok ? r.queued.length : 0;
+  back(to, n === 1 ? "Undoing the assistant's change… The page comes back as it was before it." : `Undoing the assistant's change to ${n} pages… Each comes back as it was before it; a later edit by someone stays beside it.`, r.ok ? r.byPath[path] ?? r.queued[0] : undefined);
 }

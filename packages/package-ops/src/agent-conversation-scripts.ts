@@ -1,9 +1,11 @@
 /**
  * The sandbox side of a conversation with the course assistant (assistant-sessions-v3 §4, §7, §14.2, §14.3): pure
- * string builders and parsers, no IO. Running them on a box is phase 2; the relay itself
- * (`/usr/local/lib/alembic/relay.mjs`) is phase 2 too.
+ * string builders and parsers, no IO. The relay itself (`/usr/local/lib/alembic/relay.mjs`) is agent-relay.ts; the
+ * working copy's sync, draft and revert are agent-sync.ts (phase 2).
  *
- * - the harness version check at prepare (G-3) against the pin in `@alembic/ai-assist`;
+ * - the harness version check at prepare (G-3) against the pin in `@alembic/ai-assist`, and its install when missing
+ *   or another version (phase 2);
+ * - the conversation's working copy from the course's cache (`workingCopyScript`) and the guide's conversation part;
  * - the long-running harness's argv and quiet environment;
  * - the stream-json control lines the relay writes on the harness's stdin (a message, Stop, a model change);
  * - the conversation's launch (fresh home, no rc file, `relay.json` + `run.sh` written as the course user);
@@ -13,7 +15,7 @@
  * course user controls, everything in the home is written as the user, secrets arrive on stdin and live only in
  * mode-600 files (never a command line, never `relay.json`), and the home is fresh. Stop is never a signal.
  */
-import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODELS } from "@alembic/ai-assist";
+import { ASSISTANT_FAST_MODEL, ASSISTANT_HARNESS_PACKAGE, ASSISTANT_HARNESS_VERSION, ASSISTANT_MODELS } from "@alembic/ai-assist";
 import { AGENT_COMMANDS, agentAllowedTools, agentGuide, type AgentCommand } from "./agent-commands";
 import { deadlineEnvLine, killScript, RELEASE_GUIDE, releaseScript } from "./agent-orchestrator";
 
@@ -72,6 +74,36 @@ export function parseHarnessVersion(stdout: string): string | null {
 /** The box's harness is the pinned one (exactly; no version found is never ok). */
 export function harnessVersionOk(found: string | null, pin: string = ASSISTANT_HARNESS_VERSION): boolean {
   return found !== null && found === pin;
+}
+
+const NPM_PACKAGE = /^(@[a-z0-9-]{1,64}\/)?[a-z0-9][a-z0-9._-]{0,127}$/;
+const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/;
+
+/**
+ * Install the pinned harness when the box has none or another version (G-3, phase 2), run at prepare by the box's
+ * login user (sudo) before `harnessVersionScript`. Exactly `<package>@<pin>` from the npm registry, globally (so
+ * `claude` is in /usr/local/bin, on every course user's PATH), with no scripts of other packages' choosing beyond
+ * npm's own, at most 5 minutes. Never fails prepare (background jobs go on with what they have): it prints
+ * `HARNESS-INSTALL ok|failed|skipped <reason>`, and the version check after it is what refuses a conversation.
+ */
+export function harnessInstallScript(pin: string = ASSISTANT_HARNESS_VERSION, pkg: string = ASSISTANT_HARNESS_PACKAGE): string {
+  if (!VERSION.test(pin)) throw new Error("not a harness version");
+  if (!NPM_PACKAGE.test(pkg)) throw new Error("not an npm package name");
+  // A failed install is tried again at most once an hour (prepare runs for every job; a hung registry mustn't hold each).
+  const mark = `/opt/alembic/.harness-install-failed-${pin}`;
+  return `ALEMBIC_HV=$( (command -v claude >/dev/null 2>&1 && DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 timeout 20 claude --version </dev/null 2>/dev/null) | head -n 1 | grep -oE '^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}' || true)
+if [ "\${ALEMBIC_HV:-}" = ${q(pin)} ]; then echo "HARNESS-INSTALL skipped pinned"
+elif [ -f ${mark} ] && [ $(( $(date +%s) - $(stat -c %Y ${mark} 2>/dev/null || echo 0) )) -lt 3600 ]; then echo "HARNESS-INSTALL skipped failed-recently"
+elif ! command -v npm >/dev/null 2>&1; then echo "HARNESS-INSTALL failed no-npm"; sudo mkdir -p /opt/alembic; sudo touch ${mark}
+elif sudo env DISABLE_AUTOUPDATER=1 timeout 300 npm install -g --no-fund --no-audit --loglevel=error ${q(`${pkg}@${pin}`)} >/dev/null 2>&1; then echo "HARNESS-INSTALL ok"; sudo rm -f ${mark}
+else echo "HARNESS-INSTALL failed npm"; sudo mkdir -p /opt/alembic; sudo touch ${mark}; fi
+unset ALEMBIC_HV`;
+}
+
+/** `harnessInstallScript`'s outcome line, if prepare printed one. */
+export function parseHarnessInstall(stdout: string): "ok" | "failed" | "skipped" | null {
+  const m = /^HARNESS-INSTALL (ok|failed|skipped)\b/m.exec(typeof stdout === "string" ? stdout.slice(0, 65_536) : "");
+  return m ? (m[1] as "ok" | "failed" | "skipped") : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -195,6 +227,12 @@ export interface RelayConfig {
   env: Record<string, string>;
   /** Removed from the harness's environment. */
   unsetEnv: string[];
+  /** The working copy (inside `cwd`): what the relay syncs, drafts and reverts (assistant-sessions §3). */
+  course: string;
+  /** The sync script (`alembic pull/push/sync`, the relay's draft and revert). */
+  sync: string;
+  /** On the box: the relay may end every process of the course user outside its own session (a tool that left the harness's group). */
+  sweepUser: boolean;
 }
 
 /** The folder of a conversation in the course user's home. */
@@ -210,8 +248,27 @@ export function relayConfig(user: string, job: string, o: { model: string; allow
     argv: harnessArgv({ model: o.model, allowedTools: o.allowedTools }),
     env: harnessEnv(o.model),
     unsetEnv: [...HARNESS_ENV_UNSET],
+    course: `${conversationDir(user, job)}/course`,
+    sync: SYNC_PATH,
+    sweepUser: true,
   };
 }
+
+/** The sync script, installed at prepare (`prepareScript`). */
+export const SYNC_PATH = "/usr/local/lib/alembic/sync.mjs";
+
+/** The per-course working-copy cache (assistant-sessions §3.1): root's, one commit per course user, readable by that user only. */
+export const COURSE_CACHE_ROOT = "/opt/alembic/courses";
+const COMMIT = /^[0-9a-f]{40}$/;
+
+/**
+ * What a conversation's harness is told besides the commands (its CLAUDE.md): the working copy, drafts, the reply.
+ * Mechanism only: where the files are and what happens to a change; nothing about what a course should say.
+ */
+export const CONVERSATION_GUIDE = `
+This is a conversation with the teacher: they write, you answer, and they may write again. The course is in the folder \`course/\` here, a copy brought up to date before each of their messages. Read and change its files there with your own tools (Read, Edit, Write) or the course type's scripts. Every file you change is set aside for the teacher, who sees it and decides to keep it or not; nothing reaches the course until they keep it, so you never need to hand changes in yourself (\`alembic push course\` and \`alembic handin\` set changes aside the same way). A note from Alembic in brackets at the start of a message tells you what happened meanwhile (files the teacher left out, files changed by someone else since you read them): follow it.
+Answer in plain words for the teacher, as in a chat: what you did or found, and ask when something is unclear.
+`;
 
 
 /**
@@ -228,7 +285,7 @@ export function relayConfig(user: string, job: string, o: { model: string; allow
 export function conversationLaunchScript(
   user: string,
   job: string,
-  opts: { model: string; release: { sha256: string; bytes: number } | null; cmds?: readonly AgentCommand[]; warmMinutes: number; deadline?: string | null },
+  opts: { model: string; release: { sha256: string; bytes: number } | null; cmds?: readonly AgentCommand[]; warmMinutes: number; deadline?: string | null; cache?: string | null },
 ): string {
   checkUser(user);
   checkJob(job);
@@ -241,6 +298,7 @@ export function conversationLaunchScript(
   }
   const cmds = opts.cmds ?? AGENT_COMMANDS;
   const release = opts.release;
+  if (opts.cache !== undefined && opts.cache !== null && !COMMIT.test(opts.cache)) throw new Error("not a commit");
   const home = `/home/${user}`;
   const dir = conversationDir(user, job);
   const asUser = `sudo -u ${user} -H`;
@@ -265,8 +323,9 @@ printf 'export ALEMBIC_SANDBOX=%s\\nexport ALEMBIC_JOB=%s\\nexport ALEMBIC_JOB_S
 printf 'header = "x-alembic-sandbox: %s"\\nheader = "x-alembic-job: %s"\\nheader = "x-alembic-job-secret: %s"\\n' "$ALEMBIC_SANDBOX_KEY" ${q(job)} "$ALEMBIC_JOB_SECRET_VALUE" | ${asUser} sh -c 'umask 077; cat > ${home}/.alembic-curl'
 ${release ? releaseScript(release, job, dir, asUser) /* the course type's release as `assistant/` (agent-runtime §20), the job's own block */ : ""}
 unset ALEMBIC_JOB_SECRET_VALUE
+${workingCopyScript(user, job, opts.cache ?? null)}
 ${asUser} sh -c 'cat > ${dir}/CLAUDE.md' <<'GUIDE_EOF'
-${agentGuide(cmds)}${release ? RELEASE_GUIDE : ""}GUIDE_EOF
+${agentGuide(cmds)}${release ? RELEASE_GUIDE : ""}${CONVERSATION_GUIDE}GUIDE_EOF
 # The harness's command and its non-secret environment, for the relay (no key, no secret: those stay in the 600 files).
 ${asUser} sh -c 'umask 077; cat > ${dir}/relay.json' <<'RELAY_EOF'
 ${JSON.stringify(relay)}
@@ -294,6 +353,59 @@ RUN_EOF
 ${asUser} chmod 700 ${dir}/run.sh
 ${asUser} env -u BASH_ENV -u ENV setsid nohup bash ${dir}/run.sh >/dev/null 2>&1 < /dev/null &
 echo started`;
+}
+
+/**
+ * The conversation's working copy and the course's cache (assistant-sessions §3.1–3.2), part of the launch.
+ *
+ * From the cache when it holds `cache` (the commit `agent_sandboxes.cache_commits` recorded for this course user, and
+ * marked complete on disk): copied by the user into `course/` (the cache is root's, mode 750, group the course user, so
+ * no other course can read it and no conversation can change it), then brought up to the head by \`sync --base\`; if
+ * that fails, or there is no cache, one full \`pull --base\`. Everything in the home is written by the user.
+ *
+ * Then, when the head moved past the cache, root refreshes the cache from the fresh copy (nothing of the user runs:
+ * the launch killed it all; regular files only, streamed by the user's tar, unpacked by root into a new root-owned
+ * folder, made read-only, then put in place; older commits of this course user go). Prints `CACHE <commit>`, which the
+ * orchestrator records. Today every editor reads the same files (`readable` doesn't depend on the role), so one cache
+ * per course serves every editor; if reads become role-filtered, the cache must be keyed by that too.
+ */
+export function workingCopyScript(user: string, job: string, cache: string | null): string {
+  checkUser(user);
+  checkJob(job);
+  if (cache !== null && !COMMIT.test(cache)) throw new Error("not a commit");
+  const home = `/home/${user}`;
+  const w = `${conversationDir(user, job)}/course`;
+  const asUser = `sudo -u ${user} -H`;
+  const cc = `${COURSE_CACHE_ROOT}/${user}`;
+  const node = `${asUser} env TMPDIR=${home}/tmp NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt node ${SYNC_PATH}`;
+  const pull = `${node} pull ${w} --base >/dev/null`;
+  return `# The working copy (assistant-sessions §3): from the course's cache, brought up to the head; else one full pull.
+CC=${cc}
+${asUser} mkdir -m 700 ${w}
+${cache ? `if sudo test -f "$CC/${cache}/.complete" -a ! -L "$CC/${cache}"; then
+${asUser} cp -R "$CC/${cache}/." ${w}/ && ${asUser} chmod -R u+w ${w} && ${asUser} rm -f ${w}/.complete
+${node} sync ${w} --base >/dev/null || { ${asUser} find ${w} -mindepth 1 -delete; ${pull}; }
+else
+${pull}
+fi` : pull}
+H=$(${asUser} jq -r .head ${w}/.alembic/pull.json)
+echo "$H" | grep -qE '^[0-9a-f]{40}$' || { echo "the working copy has no commit" >&2; exit 7; }
+if ! sudo test -f "$CC/$H/.complete"; then
+sudo mkdir -p ${COURSE_CACHE_ROOT} && sudo chmod 755 /opt/alembic ${COURSE_CACHE_ROOT}
+sudo mkdir -p "$CC" && sudo chown root:${user} "$CC" && sudo chmod 750 "$CC"
+T=$(sudo mktemp -d ${COURSE_CACHE_ROOT}/.dl.XXXXXX)
+${asUser} sh -c 'cd ${w} && find . -type f ! -path "./.alembic/base/*" ! -path "./.alembic/sent.json" -print0 | tar --null -T - -cf -' | sudo tar -xf - -C "$T" --no-same-owner --no-same-permissions
+sudo chown -R root:${user} "$T" && sudo chmod -R u=rwX,g=rX,o= "$T" && sudo touch "$T/.complete" && sudo chmod -R a-w "$T"
+sudo rm -rf "$CC/$H" && sudo mv -T "$T" "$CC/$H"
+for d in $(sudo ls -A "$CC"); do [ "$d" = "$H" ] || sudo rm -rf "$CC/$d"; done
+fi
+echo "CACHE $H"`;
+}
+
+/** The commit `workingCopyScript` reports for the cache (`CACHE <commit>`), or null. */
+export function parseCacheLine(stdout: string): string | null {
+  const m = /^CACHE ([0-9a-f]{40})$/m.exec(typeof stdout === "string" ? stdout.slice(0, 65_536) : "");
+  return m ? m[1]! : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
