@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUp, Check, ChevronRight, Clock, Coins, History, Hourglass, LoaderCircle, Square, Undo2 } from "lucide-react";
+import { Archive, ArrowUp, Check, ChevronRight, Clock, Coins, History, Hourglass, LoaderCircle, Square, Undo2 } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
 import {
-  buildThread, credits, endedWhy, isWorking, lifeLine, singleFlight, stateLine, trayOf, withContext,
+  ARCHIVED_LINE, buildThread, credits, endedWhy, lifeLine, settled, singleFlight, stateLine, trayOf, withContext,
   type ConversationView, type EndedItem, type PanelSnapshot,
 } from "@/lib/assistant-thread";
 import { postAction, useConversation } from "./use-conversation";
@@ -20,7 +20,8 @@ type Said = { id: number; tone: "ok" | "warn" | "muted"; text: string; history?:
  * running credits, the thread, the changed-files tray with Keep / Discard, and the composer (the scope chip, Send that
  * becomes Stop while it works, the lifecycle line). Opening it warms the assistant's computer (owner Q9), at no cost
  * until the first message. Only the person who started a conversation ever sees it (owner Q6): a co-author sees only
- * that the course is busy, and by whom.
+ * that the course is busy, and by whom. On an archived (read-only) course no conversation starts: the panel says so
+ * where the composer would be, and the person's ended conversations can still be read (§19.3 #5).
  *
  * `extras` is the rest of the assistant page (ready-made tasks, a request in the background, earlier requests), shown
  * with the conversation's introduction.
@@ -42,6 +43,7 @@ export function ConversationPanel(p: {
   const [busy, setBusy] = useState<string | null>(p.initial.busy ? `${p.initial.busy.name} is talking with the assistant on this course. You can start a conversation when they finish; nothing of it is shown to anyone else.` : null);
   const [ended, setEnded] = useState<EndedItem[]>(p.initial.ended);
   const [notice, setNotice] = useState<string | null>(null);
+  const [archived, setArchived] = useState(p.initial.archived);
   const [said, setSaid] = useState<Said[]>([]);
   const shownId = viewing ?? current;
   const { view, events, live, gone, refresh } = useConversation(shownId);
@@ -68,6 +70,7 @@ export function ConversationPanel(p: {
       const j = (await r.json().catch(() => null)) as ({ ok?: boolean } & PanelSnapshot) | null;
       if (!r.ok || !j) return null;
       setEnded(j.ended);
+      if (typeof j.archived === "boolean") setArchived(j.archived);
       return j;
     } catch { return null; }
   };
@@ -81,7 +84,9 @@ export function ConversationPanel(p: {
       const j = (await r.json().catch(() => null)) as { ok?: boolean; conversationId?: string; existing?: boolean; message?: string } | null;
       if (!r.ok || !j?.conversationId) {
         const m = j?.message ?? "The assistant can't start right now. Please try again.";
-        if (r.status === 409 && /is talking with the assistant/.test(m)) setBusy(m); else setNotice(m);
+        // Archived since the panel opened: the same plain line where the composer was, nothing to try again.
+        if (r.status === 409 && m === ARCHIVED_LINE) setArchived(true);
+        else if (r.status === 409 && /is talking with the assistant/.test(m)) setBusy(m); else setNotice(m);
         return null;
       }
       setBusy(null);
@@ -97,17 +102,17 @@ export function ConversationPanel(p: {
   // Pre-warm (owner Q9): opening the panel gets the assistant's computer ready while the person writes.
   const warmed = useRef(false);
   useEffect(() => {
-    if (warmed.current || current || busy || p.openId || p.noCredit) return;
+    if (warmed.current || current || busy || archived || p.openId || p.noCredit) return;
     warmed.current = true;
     void start();
-  }, [current, busy, p.openId, p.noCredit, start]);
+  }, [current, busy, archived, p.openId, p.noCredit, start]);
   // Someone else's conversation holds the course: look again now and then, and start as soon as it is free.
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       const s = await refreshList();
-      if (s && !s.busy) { setBusy(null); if (s.mine) setCurrent(s.mine.id); else void start(); }
+      if (s && !s.busy) { setBusy(null); if (s.mine) setCurrent(s.mine.id); else if (!s.archived) void start(); }
     }, 15_000);
     return () => clearInterval(t);
   }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -118,7 +123,10 @@ export function ConversationPanel(p: {
 
   const turns = useMemo(() => (view ? buildThread(view.turns, events, live) : []), [view, events, live]);
   const tray = useMemo(() => (view ? trayOf(view.draft, events) : null), [view, events]);
-  const working = view ? isWorking(view.turns) : false;
+  // Working until the last reply has both ended and drawn all its text from the stored rows (§19.3 #8): the state line
+  // and Send / Stop follow it. `live` changes when the drain bound passes (use-conversation), so this is read again.
+  const isSettled = useMemo(() => (view ? settled(view.turns, events, live) : true), [view, events, live]);
+  const working = view ? !isSettled : false;
   const isEnded = state === "ended";
   const readOnly = Boolean(viewing) || isEnded;
 
@@ -204,7 +212,7 @@ export function ConversationPanel(p: {
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [turns, said]);
 
-  const line = view ? stateLine(view) : null;
+  const line = view ? stateLine(view, isSettled) : null;
   const introOpen = !view || view.turns.length === 0;
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="conversation-panel">
@@ -225,11 +233,11 @@ export function ConversationPanel(p: {
         <span className="flex-1" />
         {view && !readOnly ? (
           <>
-            <button type="button" role="switch" aria-checked={carefulOn} disabled={carefulBusy} onClick={() => void toggleCareful()}
+            {archived ? null : <button type="button" role="switch" aria-checked={carefulOn} disabled={carefulBusy} onClick={() => void toggleCareful()}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${carefulOn ? "border-accent text-ink" : "border-edge"}`}
               title="Uses the stronger model from the next reply on: slower, and it costs more." data-testid="conversation-careful">
               {carefulBusy ? "Switching…" : <>{carefulOn ? <Check aria-hidden className="size-3" /> : null}More careful</>}
-            </button>
+            </button>}
             <BusyButton className="link-action text-xs" pending="Ending…" onClick={end} testId="conversation-end">End conversation</BusyButton>
           </>
         ) : null}
@@ -250,10 +258,10 @@ export function ConversationPanel(p: {
           <div className="notice text-sm" role="status" data-testid="conversation-notice">
             <p>{notice}</p>
             {p.noCredit || /credit/i.test(notice) ? <p className="mt-1"><a className="underline" href="/workspace/credit">Add credit</a></p> : null}
-            {!current && !busy ? <BusyButton className="btn btn-ghost btn-sm mt-2" pending="Starting…" onClick={() => start()}>Try again</BusyButton> : null}
+            {!current && !busy && !archived ? <BusyButton className="btn btn-ghost btn-sm mt-2" pending="Starting…" onClick={() => start()}>Try again</BusyButton> : null}
           </div>
         ) : null}
-        {!current && !busy && p.noCredit && !viewing ? <p className="notice text-sm" role="status">{p.noCredit} <a className="underline" href="/workspace/credit">Add credit</a></p> : null}
+        {!current && !busy && !archived && p.noCredit && !viewing ? <p className="notice text-sm" role="status">{p.noCredit} <a className="underline" href="/workspace/credit">Add credit</a></p> : null}
         {gone ? <p className="notice text-sm" role="status">{gone}</p> : null}
 
         {view ? <Waiting view={view} /> : null}
@@ -262,10 +270,10 @@ export function ConversationPanel(p: {
         {!viewing ? (
           <details className="group text-sm" open={introOpen} data-testid="conversation-intro">
             <summary className={introOpen ? "sr-only" : "cursor-pointer text-xs text-muted"}>Ready-made tasks and earlier work</summary>
-            {view && view.turns.length === 0 && !isEnded ? (
+            {view && view.turns.length === 0 && !isEnded && !archived ? (
               <p className="text-muted">{p.from ? "Ask about this page, or anything in the course." : "Ask for work anywhere in this course."} You’ll see each step as it works, and nothing is saved until you choose <b className="text-ink">Keep changes</b>.</p>
             ) : null}
-            <EndedList items={ended.filter((e) => e.id !== current)} onOpen={(id) => setViewing(id)} onContinue={(id) => start(id)} canContinue={!current || isEnded || view?.turns.length === 0} />
+            <EndedList items={ended.filter((e) => e.id !== current)} onOpen={(id) => setViewing(id)} onContinue={(id) => start(id)} canContinue={!archived && (!current || isEnded || view?.turns.length === 0)} />
             {p.extras ? <div className="mt-4">{p.extras}</div> : null}
           </details>
         ) : null}
@@ -296,8 +304,12 @@ export function ConversationPanel(p: {
           onKeep={() => keep(shownId, tray.id, tray.files)} onDiscard={discard} onLeaveOut={leaveOut} />
       ) : null}
 
-      {/* The composer: scope, Send / Stop, the lifecycle line. */}
-      {viewing && isEnded ? null : isEnded ? (
+      {/* The composer: scope, Send / Stop, the lifecycle line. On an archived course: why nothing can be asked. */}
+      {viewing && isEnded ? null : archived ? (
+        <div className="shrink-0 border-t border-edge-soft px-3 py-3 text-sm text-muted" role="status" data-testid="conversation-archived">
+          <p className="flex items-center gap-2"><Archive aria-hidden className="size-4 shrink-0" />{ARCHIVED_LINE}</p>
+        </div>
+      ) : isEnded ? (
         <div className="shrink-0 border-t border-edge-soft px-3 py-3 text-xs text-faint">
           <p className="flex flex-wrap items-center gap-2"><History aria-hidden className="size-3.5" />{lifeLine(view!)}
             <BusyButton className="btn btn-primary btn-sm" pending="Starting…" onClick={() => start()} testId="conversation-new">New conversation</BusyButton>

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
+import { ARCHIVED_LINE, buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
 import { ConversationPanel } from "./conversation-panel";
 import { Thread } from "./thread";
 import { ChangesTray } from "./tray";
@@ -21,13 +21,28 @@ const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m)
 describe("[AS.P8] the panel as rendered", () => {
   it("[AS.P8a] [AS.P8] a co-author on a busy course: who is talking, nothing of the conversation, the box closed", () => {
     const html = renderToStaticMarkup(
-      <ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: { name: "Ana" }, ended: [] }} openId={null} noCredit={null} />,
+      <ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: { name: "Ana" }, ended: [], archived: false }} openId={null} noCredit={null} />,
     );
     expect(html).toContain("Ana is talking with the assistant on this course");
     expect(html).toContain("nothing of it is shown to anyone else");
     expect(html).not.toMatch(/conversation-turn|conversation-tray|ac-[a-z0-9]{12}/);
     expect(html).toMatch(/<textarea[^>]*disabled=""/);
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*data-testid="conversation-send"/);
+  });
+
+  it("[AS.P8d] [AS.P8] an archived course (§19.3 #5): the plain line where the composer was; no Send, no New conversation, no Continue; earlier conversations still readable", () => {
+    const ended = [{ id: "ac-000000000009", title: "Tighten the Gases slides", startedAt: "2026-12-01T10:00:00Z", endedAt: "2026-12-01T10:20:00Z", endReason: "person", turns: 2, credits: 4.2, unsaved: 0 }];
+    const html = renderToStaticMarkup(
+      <ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: null, ended, archived: true }} openId={null} noCredit={null} />,
+    );
+    expect(ARCHIVED_LINE).toBe("This course is archived: the assistant can't change it.");
+    expect(html).toMatch(/data-testid="conversation-archived"[^>]*>[\s\S]*This course is archived: the assistant can(&#x27;|')t change it\./);
+    expect(html).not.toMatch(/conversation-composer|conversation-send|conversation-input|conversation-new/);
+    expect(html).not.toMatch(/>Continue</);
+    expect(html).not.toMatch(/>Try again</);
+    expect(html).toContain("Tighten the Gases slides");
+    expect(html).toMatch(/<button type="button"[^>]*>Read</);
+    expect(buttons(html).every((b) => /type="button"/.test(b))).toBe(true);
   });
 
   it("[AS.P8b] [AS.P8] the thread (UI-1, UI-2): Raise and End on a budget stop, choices of an open question, each a page button with busy words; the reply is plain text", () => {

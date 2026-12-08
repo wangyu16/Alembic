@@ -9,11 +9,14 @@
  * The draft's payload is readable by nobody through the API (0107: no column grant); diffs are served by the server
  * after re-checking the person. Nothing here reads or judges content (FD-09/FD-10).
  */
+import { createHash } from "node:crypto";
 import type { CourseOp } from "./course-ops";
 import type { RowFile } from "./course-committer";
 import type { SqlClient } from "./sql-queue-store";
 import { normalizePath } from "@alembic/package-contract";
 import { nameOf, newDraftId, ownConversation, settleUnsavedItem } from "./agent-conversations";
+
+const textVersion = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 
 export interface DraftAppend { path: string; baseVersion: string; append: string }
 export interface DraftPayload {
@@ -37,16 +40,39 @@ export function readDraft(raw: unknown): DraftPayload {
 }
 
 /**
+ * A kept change's new base for one file (assistant-sessions-v3 §6, §20): the file's text landed exactly as kept, so
+ * whatever the working copy writes over it next is made from `to` (the kept version; null: the Keep removed the file),
+ * not from `from` (the version the assistant first read). Applied to draft entries until the relay says its working
+ * copy took the kept version (the `kept` item's `applied`), in the order the Keeps landed.
+ */
+export interface KeptRebase { path: string; from: string | null; to: string | null }
+
+/** An entry made over `from` is made over `to` now; only text entries (a figure's or a move's base is its blob). */
+export function rebased(f: RowFile, rebases: readonly KeptRebase[]): RowFile {
+  if (f.blob || f.movedFrom || !rebases.length) return f;
+  let base = f.baseVersion;
+  for (const r of rebases) if (r.path === f.path && r.from === base) base = r.to;
+  return base === f.baseVersion ? f : { ...f, baseVersion: base };
+}
+
+/** An entry that changes nothing: its text is its base's (e.g. the kept text again, or a file put back as it was). */
+const noChange = (f: RowFile) => !f.blob && !f.movedFrom && f.text !== null && f.baseVersion !== null && textVersion(f.text) === f.baseVersion;
+
+/**
  * Fold a hand-in into the draft: a path's newest content wins, over the base it FIRST had in this draft (the version the
  * person compares against, and the committer's merge base at Keep). Appends to the same log made from the same
  * version join; from a newer version, the newer replaces them. Course operations add up (deduplicated).
+ * `rebases` (a Keep landed meanwhile, §20): entries, old and new, made over a kept file's earlier version are made over
+ * the kept version; an entry that then changes nothing leaves the draft (the kept file is no longer a draft).
  */
-export function mergeIntoDraft(d: DraftPayload, add: { files: readonly RowFile[]; appends: readonly DraftAppend[]; courseOps: readonly CourseOp[] }): DraftPayload {
-  const files = new Map(d.files.map((f) => [f.path, f]));
-  for (const f of add.files) {
+export function mergeIntoDraft(d: DraftPayload, add: { files: readonly RowFile[]; appends: readonly DraftAppend[]; courseOps: readonly CourseOp[] }, rebases: readonly KeptRebase[] = []): DraftPayload {
+  const files = new Map(d.files.map((f) => [f.path, rebased(f, rebases)]));
+  for (const raw of add.files) {
+    const f = rebased(raw, rebases);
     const was = files.get(f.path);
     files.set(f.path, was ? { ...f, baseVersion: was.baseVersion, ...(was.baseBlob !== undefined ? { baseBlob: was.baseBlob } : {}) } : f);
   }
+  for (const [path, f] of files) if (noChange(f)) files.delete(path);
   const appends = [...d.appends];
   for (const a of add.appends) {
     const i = appends.findIndex((x) => x.path === a.path);
@@ -65,6 +91,9 @@ export function withoutPaths(d: DraftPayload, paths: readonly string[]): DraftPa
   return { v: 1, files: d.files.filter((f) => !out.has(f.path) && !(f.movedFrom && out.has(f.movedFrom))), appends: d.appends.filter((a) => !out.has(a.path)), courseOps: d.courseOps };
 }
 
+/** The draft with a landed Keep's new bases (no entry is dropped: what the person is shown stays as it is). */
+const rebasedDraft = (d: DraftPayload, rebases: readonly KeptRebase[]): DraftPayload => (rebases.length ? { ...d, files: d.files.map((f) => rebased(f, rebases)) } : d);
+
 /** The paths a draft changes (each once), for the tray, the count and the revert. */
 export const draftPaths = (d: DraftPayload): string[] => [...new Set([...d.files.map((f) => f.path), ...d.appends.map((a) => a.path)])];
 export const draftEmpty = (d: DraftPayload) => d.files.length === 0 && d.appends.length === 0 && d.courseOps.length === 0;
@@ -74,16 +103,25 @@ export const draftEmpty = (d: DraftPayload) => d.files.length === 0 && d.appends
  * `updated_at` so a Keep or Discard meanwhile is never overwritten (a few tries, then the caller says "try again").
  * The stamp goes back as text (`$n::text::timestamptz`): a parameter typed timestamptz is serialised by postgres.js
  * through a JS Date, which drops the microseconds, so the compare never matched on the server (found live on testing).
+ * A Keep that landed since (§20) is noted first, and its new bases apply to the draft's entries and to these.
  */
-export async function saveToDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1]): Promise<{ ok: true; draftId: string; files: number } | { ok: false; reason: string }> {
+export async function saveToDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1]): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
+  await noteKept(sql, c.conversationId);
+  return foldDraft(sql, c, add, await keptRebases(sql, c.conversationId));
+}
+
+async function foldDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1], rebases: readonly KeptRebase[]): Promise<{ ok: true; draftId: string | null; files: number } | { ok: false; reason: string }> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const cur = (await sql.query<{ id: string; payload: unknown; at: string }>(
       `select id, pending_payload as payload, updated_at::text as at from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c.conversationId])).rows[0];
-    const next = mergeIntoDraft(readDraft(cur?.payload), add);
+    const was = readDraft(cur?.payload);
+    const next = mergeIntoDraft(was, add, rebases);
     const files = draftPaths(next).length;
     if (next.files.length > DRAFT_LIMITS.files) return { ok: false, reason: `a draft holds at most ${DRAFT_LIMITS.files} files; ask the person to keep or discard first` };
     try {
       if (!cur) {
+        // Nothing left to set aside (every entry was the kept text again): no draft.
+        if (draftEmpty(next)) return { ok: true, draftId: null, files: 0 };
         const id = newDraftId();
         const r = await sql.query<{ id: string }>(
           `insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, conversation_id, pending_payload, pending_paths)
@@ -91,11 +129,20 @@ export async function saveToDraft(sql: SqlClient, c: { conversationId: string; p
           [id, c.packageId, c.jobId, c.invokerId, files, c.conversationId, JSON.stringify(next), draftPaths(next)]);
         return { ok: true, draftId: r.rows[0]!.id, files };
       }
-      const r = await sql.query<{ id: string }>(
-        `update public.agent_changesets set pending_payload = $2::text::jsonb, pending_paths = $3, files = $4, updated_at = clock_timestamp()
-          where id = $1 and status = 'draft' and updated_at = $5::text::timestamptz returning id`,
-        [cur.id, JSON.stringify(next), draftPaths(next), files, cur.at]);
-      if (r.rows.length) return { ok: true, draftId: cur.id, files };
+      if (JSON.stringify(next) === JSON.stringify(was)) return { ok: true, draftId: cur.id, files };
+      // A Keep took every file of it (the kept text again): the draft goes, as after a Discard.
+      const gone = draftEmpty(next);
+      const r = await sql.query<{ id: string; package_id: string }>(
+        gone
+          ? `update public.agent_changesets set status = 'discarded', reason = 'kept meanwhile', pending_payload = null, pending_paths = null, files = 0, updated_at = clock_timestamp()
+              where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id, package_id`
+          : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp()
+              where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id, package_id`,
+        gone ? [cur.id, cur.at] : [cur.id, cur.at, JSON.stringify(next), draftPaths(next), files]);
+      if (r.rows.length) {
+        if (gone) await settleUnsavedItem(sql, r.rows[0]!.package_id, cur.id);
+        return { ok: true, draftId: gone ? null : cur.id, files };
+      }
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (code === "23514") return { ok: false, reason: "the draft is too large; ask the person to keep or discard first" };
@@ -103,6 +150,108 @@ export async function saveToDraft(sql: SqlClient, c: { conversationId: string; p
     }
   }
   return { ok: false, reason: "the draft changed meanwhile; hand it in again" };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A Keep landing (§20; found live on testing, §19.3 #4): the working copy's base moves to the kept versions.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** One file of a `kept` item for the relay: its path, what became of it, and the version kept (hashes, never text). */
+export interface KeptFile {
+  path: string;
+  /** The committer's outcome (`landed`, `combined`, `both-changed`, …); `refused` for every file of a refused Keep. */
+  outcome: string;
+  /** text: the kept text's version; blob: a picture's blob id; deleted: the Keep removed it. */
+  kind: "text" | "blob" | "deleted" | "other";
+  /** The version the draft was made over (the assistant's first read); null: a file it created. */
+  from: string | null;
+  version?: string;
+  blob?: string;
+}
+/** The `kept` inbox item's payload (in parts of at most `KEPT_PART_BYTES`). */
+export interface KeptItem { changesetId: string; key: string; part: number; status: "done" | "refused"; commit: string | null; files: KeptFile[] }
+export const KEPT_PART_BYTES = 48 * 1024;
+
+/**
+ * Notice the conversation's Keeps whose changeset the committer has finished (done, or refused/failed) and tell the
+ * relay: one `kept` inbox item each (in parts; once, by its unique key), then the current draft's entries made over a
+ * kept file's earlier version move to the kept version. Called by every inbox poll, before a message is handed out,
+ * before a hand-in is folded and before Keep or Discard, so the relay always reads a Keep before anything after it.
+ * Returns the number of items added.
+ */
+export async function noteKept(sql: SqlClient, conversationId: string): Promise<number> {
+  const { rows } = await sql.query<{ id: string; q_status: string; result: { commits?: string[]; head?: string; files?: Array<{ path: string; outcome: string }> } | null; files: Array<{ path: string; from: string | null; version: string | null; deleted: boolean; blob: string | null; moved: boolean }> | null }>(
+    `select ch.id, q.status as q_status, q.result,
+            (select coalesce(jsonb_agg(jsonb_build_object(
+                'path', f ->> 'path', 'from', f ->> 'baseVersion',
+                'version', case when jsonb_typeof(f -> 'text') = 'string' then encode(sha256(convert_to(f ->> 'text', 'UTF8')), 'hex') end,
+                'deleted', coalesce(jsonb_typeof(f -> 'text'), 'null') = 'null' and f -> 'blob' is null and f -> 'movedFrom' is null,
+                'blob', f -> 'blob' ->> 'sha', 'moved', f -> 'movedFrom' is not null)), '[]'::jsonb)
+               from jsonb_array_elements(case when jsonb_typeof(q.payload -> 'files') = 'array' then q.payload -> 'files' else '[]'::jsonb end) f) as files
+       from public.agent_changesets ch join public.write_queue q on q.id = ch.queue_row_id
+      where ch.conversation_id = $1 and q.kind = 'changeset' and q.status in ('done', 'refused', 'failed', 'bounced')
+        and not exists (select 1 from public.agent_conversation_inbox x where x.conversation_id = $1 and x.kind = 'kept' and x.payload ->> 'changesetId' = ch.id)
+      order by q.finished_at nulls last, ch.id limit 10`, [conversationId]);
+  if (!rows.length) return 0;
+  let added = 0;
+  for (const r of rows) {
+    const done = r.q_status === "done";
+    const outcome = new Map((r.result?.files ?? []).map((f) => [f.path, f.outcome]));
+    const files: KeptFile[] = (r.files ?? []).map((f) => {
+      const kind: KeptFile["kind"] = f.moved ? "other" : f.blob ? "blob" : f.deleted ? "deleted" : f.version ? "text" : "other";
+      return {
+        path: f.path, outcome: done ? (outcome.get(f.path) ?? "unknown") : "refused", kind, from: f.from ?? null,
+        ...(kind === "text" && f.version ? { version: f.version } : {}), ...(kind === "blob" && f.blob ? { blob: f.blob } : {}),
+      };
+    });
+    const commit = (done ? (r.result?.commits?.at(-1) ?? r.result?.head) : null) ?? null;
+    // Parts within the inbox's 64 KiB a row.
+    const parts: KeptFile[][] = [[]];
+    let bytes = 0;
+    for (const f of files) {
+      const n = Buffer.byteLength(JSON.stringify(f), "utf8") + 1;
+      if (bytes + n > KEPT_PART_BYTES && parts.at(-1)!.length) { parts.push([]); bytes = 0; }
+      parts.at(-1)!.push(f);
+      bytes += n;
+    }
+    for (const [k, part] of parts.entries()) {
+      const item: KeptItem = { changesetId: r.id, key: `${r.id}:${k}`, part: k, status: done ? "done" : "refused", commit, files: part };
+      const ins = await sql.query<{ id: string }>(
+        `insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'kept', $2::text::jsonb)
+         on conflict do nothing returning id::text`, [conversationId, JSON.stringify(item)]);
+      added += ins.rows.length;
+    }
+  }
+  // The draft's entries made over a kept file's earlier version are made over the kept version now.
+  if (added) {
+    const owner = (await sql.query<{ package_id: string; job_id: string; invoker_id: string }>(
+      `select package_id, job_id, invoker_id::text as invoker_id from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [conversationId])).rows[0];
+    if (owner) await foldDraft(sql, { conversationId, packageId: owner.package_id, jobId: owner.job_id, invokerId: owner.invoker_id }, { files: [], appends: [], courseOps: [] }, await keptRebases(sql, conversationId));
+  }
+  return added;
+}
+
+/** The new bases of the Keeps the relay hasn't applied yet, in the order they landed (text files kept exactly). */
+export async function keptRebases(sql: SqlClient, conversationId: string): Promise<KeptRebase[]> {
+  const { rows } = await sql.query<{ payload: KeptItem }>(
+    `select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'kept' and not (payload ? 'applied') order by id`, [conversationId]);
+  const out: KeptRebase[] = [];
+  for (const r of rows) {
+    if (r.payload.status !== "done" || !Array.isArray(r.payload.files)) continue;
+    for (const f of r.payload.files) {
+      if (f.outcome !== "landed") continue;
+      if (f.kind === "text" && f.version) out.push({ path: f.path, from: f.from, to: f.version });
+      else if (f.kind === "deleted") out.push({ path: f.path, from: f.from, to: null });
+    }
+  }
+  return out;
+}
+
+/** The relay applied these `kept` items (its working copy took the kept versions): their new bases are its own now. */
+export async function keptApplied(sql: SqlClient, conversationId: string, ids: readonly number[]): Promise<void> {
+  if (!ids.length) return;
+  await sql.query(`update public.agent_conversation_inbox set payload = payload || '{"applied": true}'::jsonb
+                    where conversation_id = $1 and kind = 'kept' and id = any($2::bigint[]) and not (payload ? 'applied')`, [conversationId, ids.slice(0, 50)]);
 }
 
 /**
@@ -137,12 +286,14 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
   if (!m.ok) return m;
   const paths = i.paths ? [...new Set(i.paths.map((p) => { try { return normalizePath(p); } catch { return null; } }))] : null;
   if (paths && paths.some((p) => p === null)) return { ok: false, status: 400, message: "That isn't a file of this course." };
+  // A Keep that landed is read by the relay before this revert (its files are the course's now, not drafts).
+  if (m.conv.state !== "ended") await noteKept(sql, m.conv.id);
   for (let attempt = 0; attempt < 4; attempt++) {
     const cur = (await sql.query<{ id: string; payload: unknown; at: string; package_id: string }>(
       `select id, pending_payload as payload, updated_at::text as at, package_id from public.agent_changesets where conversation_id = $1 and status = 'draft' and invoker_id = $2::uuid`,
       [m.conv.id, i.userId])).rows[0];
     if (!cur) return { ok: true, left: 0, draftId: null };
-    const d = readDraft(cur.payload);
+    const d = rebasedDraft(readDraft(cur.payload), m.conv.state !== "ended" ? await keptRebases(sql, m.conv.id) : []);
     const next = paths ? withoutPaths(d, paths as string[]) : emptyDraft();
     const gone = draftEmpty(next);
     const r = await sql.query<{ id: string }>(
@@ -153,7 +304,10 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
     if (!r.rows.length) continue;
     const out = paths ?? draftPaths(d);
     if (m.conv.state !== "ended") {
-      await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, JSON.stringify(paths ? { paths } : {})]);
+      // Exactly the files the draft held (never "everything changed here"): a file whose Keep is still on its way to
+      // the course is no draft, and must not be put back (§20).
+      const listed = JSON.stringify({ paths: out });
+      await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, Buffer.byteLength(listed, "utf8") <= 60 * 1024 ? listed : JSON.stringify(paths ? { paths } : {})]);
       const who = await nameOf(sql, i.userId);
       const note = paths ? `${who} left out ${out.join(", ")}: those files are back as they were; don't change them again unless asked` : `${who} discarded your unsaved changes: the files are back as they were`;
       await sql.query(`update public.agent_conversations set pending_note = left(coalesce(pending_note || '; ', '') || $2, 4000) where id = $1`, [m.conv.id, note]);

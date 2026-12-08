@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import {
-  CONVERSATION_TASK, courseUser, SandboxResting, discardFromDraft, endByPerson, inboxPoll, saveToDraft, orchestratorPass, raiseBudget, sendMessage, setCareful, signAgentToken, startConversation, stopTurn, streamBatch,
+  ARCHIVED_WORDS, CONVERSATION_TASK, courseUser, SandboxResting, discardFromDraft, endByPerson, inboxPoll, keptRebases, noteKept, saveToDraft, orchestratorPass, raiseBudget, sandboxKeyHash, sendMessage, setCareful, signAgentToken, startConversation, stopTurn, streamBatch,
   type SandboxExec, type SqlClient,
 } from "@alembic/package-ops";
 import { ASSISTANT_HARNESS_VERSION, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
@@ -36,7 +36,7 @@ vi.mock("@/lib/course-v3", async () => {
 });
 const KEY = { kid: "t1", secret: new Uint8Array(32).fill(3) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
-const { agentAuth, handIn } = await import("./agent-endpoint");
+const { agentAuth, agentAuthWith, handIn } = await import("./agent-endpoint");
 const { keepDraft, discardDraft, draftDiff, undoAssistantChange, broadcastDeltas } = await import("./assistant-conversations");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
@@ -608,7 +608,8 @@ describe("[AS.4] drafts and Keep (§6)", () => {
     const id = (await draftRow())!.id;
     expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
     expect((await db.query<{ status: string; pending_payload: unknown }>(`select status, pending_payload from public.agent_changesets where id = $1`, [id])).rows[0]).toEqual({ status: "discarded", pending_payload: null });
-    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert'`, [c])).rows.at(-1)!.payload).toEqual({});
+    // Exactly the draft's files (never "everything changed here": a Keep on its way is no draft, §20).
+    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id`, [c])).rows.at(-1)!.payload).toEqual({ paths: ["study-guide/gases.md"] });
     expect(await keepDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: false, status: 404 });
     expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: id })).toMatchObject({ ok: false, status: 409 });
   });
@@ -727,5 +728,145 @@ describe("[AS.6] Broadcast of text deltas", () => {
     expect(await broadcastDeltas("not-a-conversation", [{ turnId: "at-x", kind: "text", text: "Hi" }], f)).toBe(false);
     delete process.env["NEXT_PUBLIC_SUPABASE_URL"];
     delete process.env["SUPABASE_SECRET_KEY"];
+  });
+});
+
+describe("[AS.7k] a Keep landing reaches the relay (§20; found live on testing, §19.3 #4)", () => {
+  let c: string;
+  let a: Awaited<ReturnType<typeof agentOf>>;
+  let ctx: Awaited<ReturnType<typeof agentAuth>> & { ok: true };
+  const G = "study-guide/gases.md";
+  const B = "# Gases\n\nOld.\n";
+  const K = "# Gases\n\nOld.\nSentence A.\n";
+  beforeAll(async () => {
+    await clearBox();
+    c = await warm(pkg, ana);
+    a = await agentOf(c);
+    const r = await agentAuth(new Request("https://x/api/agent/draft", { headers: { authorization: `Bearer ${signAgentToken({ package_id: pkg, session_id: a.sessionId, job_id: a.jobId, invoker_id: ana }, KEY)}` } }));
+    if (!r.ok) throw new Error(JSON.stringify(r.reply));
+    ctx = r;
+    files.set(G, B);
+  });
+  const draftRow = async () => (await db.query<{ id: string; status: string; payload: { files: Array<{ path: string; baseVersion: string | null; text: string | null }> } }>(`select id, status, pending_payload as payload from public.agent_changesets where conversation_id = $1 and status = 'draft'`, [c])).rows[0];
+  const keptItems = async () => (await db.query<{ id: string; payload: Record<string, unknown> }>(`select id::text, payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'kept' order by id`, [c])).rows;
+  /** Keep the draft, then the committer finishes its queue row (done with these outcomes, or refused). */
+  async function keepAndLand(outcome: "landed" | "refused" = "landed"): Promise<string> {
+    const r = await keepDraft(sql, { conversationId: c, userId: ana });
+    if (!r.ok) throw new Error(r.message);
+    const q = (await db.query<{ id: string; payload: { files: Array<{ path: string }> } }>(`select id::text, payload from public.write_queue where idem_key = $1`, [`changeset:${r.changesetId}`])).rows[0]!;
+    await db.query(`update public.write_queue set status = $2, finished_at = now(), result = $3::text::jsonb where id = $1::uuid`, [q.id, outcome === "landed" ? "done" : "refused",
+      JSON.stringify(outcome === "landed" ? { head: "c9", base: "c0", commits: ["c9"], files: q.payload.files.map((f) => ({ path: f.path, outcome: "landed" })) } : { reason: "refused" })]);
+    return r.changesetId;
+  }
+
+  it("[AS.7k1] [AS.36] a landing is one kept item (paths and hashes only), read before the next message; a hand-in made over the old version meanwhile is moved onto the kept one", async () => {
+    await handIn(ctx.ctx, { changesetId: "cset-kept-a1", files: [{ path: G, baseVersion: sha(B), text: K }] });
+    const id = await keepAndLand();
+    // The turn goes on before the relay hears of it: its next set-aside is made over the version the assistant read.
+    await handIn(ctx.ctx, { changesetId: "cset-kept-a2", files: [{ path: G, baseVersion: sha(B), text: `${K}Sentence E.\n` }] });
+    expect((await draftRow())!.payload.files).toEqual([{ path: G, baseVersion: sha(K), text: `${K}Sentence E.\n` }]);
+    const items = await keptItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.payload).toEqual({ changesetId: id, key: `${id}:0`, part: 0, status: "done", commit: "c9", files: [{ path: G, outcome: "landed", kind: "text", from: sha(B), version: sha(K) }] });
+    expect(JSON.stringify(items[0]!.payload)).not.toContain("Sentence");
+    // Noticed again (another poll, another server): still one.
+    expect(await noteKept(sql, c)).toBe(0);
+    // The relay's next poll: the kept item comes before the next message.
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Go on" });
+    const r = await inboxPoll(sql, a, 0);
+    const got = (r.body["items"] as Array<{ id: number; type: string; key?: string }>).filter((x) => x.type === "kept" || x.type === "message");
+    expect(got.map((x) => x.type)).toEqual(["kept", "message"]);
+    expect(got[0]).toMatchObject({ type: "kept", key: `${id}:0`, status: "done" });
+  });
+
+  it("[AS.7k2] [AS.36] once the relay says it applied it, a hand-in is taken as it is (its working copy's base is the kept version)", async () => {
+    const kept = await keptItems();
+    expect(await keptRebases(sql, c)).toEqual([{ path: G, from: sha(B), to: sha(K) }]);
+    await inboxPoll(sql, a, 1_000_000_000, { applied: kept.map((k) => Number(k.id)) });
+    expect(await keptRebases(sql, c)).toEqual([]);
+    expect((await keptItems())[0]!.payload["applied"]).toBe(true);
+  });
+
+  it("[AS.7k3] [AS.36] Keep → Undo → Keep: the second Keep is made over the kept version, so it never lands over the Undo silently", async () => {
+    // The draft holds G over the kept version (moved in AS.7k1). The person keeps it after an Undo in History.
+    const id = await keepDraft(sql, { conversationId: c, userId: ana });
+    expect(id.ok).toBe(true);
+    const q = (await db.query<{ payload: { files: Array<{ path: string; baseVersion: string }> } }>(`select payload from public.write_queue where idem_key = $1`, [`changeset:${id.ok ? id.changesetId : ""}`])).rows[0]!;
+    expect(q.payload.files).toEqual([expect.objectContaining({ path: G, baseVersion: sha(K) })]); // the course after an Undo is B: not this base
+    await db.query(`update public.write_queue set status = 'done', finished_at = now(), result = '{"head":"c10","commits":["c10"],"files":[]}'::jsonb where idem_key = $1`, [`changeset:${id.ok ? id.changesetId : ""}`]);
+  });
+
+  it("[AS.7k4] [AS.36] a refused Keep is a kept item with no new base; a draft that only held the kept text goes; Discard reverts exactly the draft's files", async () => {
+    await handIn(ctx.ctx, { changesetId: "cset-kept-b1", files: [{ path: "study-guide/atoms.md", baseVersion: null, text: "Atoms\n" }] });
+    const refused = await keepAndLand("refused");
+    expect(await noteKept(sql, c)).toBe(1); // the relay's next poll (or the next hand-in) notices it
+    expect((await keptItems()).find((k) => k.payload["changesetId"] === refused)!.payload).toMatchObject({ status: "refused", commit: null, files: [{ path: "study-guide/atoms.md", outcome: "refused" }] });
+    expect((await keptRebases(sql, c)).filter((r) => r.path === "study-guide/atoms.md")).toEqual([]);
+    // A draft whose only entry is the text a Keep landed: the Keep took it, the draft goes.
+    const K2 = "# Thermo\n";
+    await handIn(ctx.ctx, { changesetId: "cset-kept-c1", files: [{ path: "study-guide/thermo.md", baseVersion: null, text: K2 }] });
+    await keepAndLand();
+    await handIn(ctx.ctx, { changesetId: "cset-kept-c2", files: [{ path: "study-guide/thermo.md", baseVersion: null, text: K2 }] });
+    expect(await draftRow()).toBeUndefined();
+    // Discard: exactly the files the draft held (a Keep on its way is never put back).
+    await handIn(ctx.ctx, { changesetId: "cset-kept-d1", files: [{ path: "study-guide/one.md", baseVersion: null, text: "1\n" }, { path: "study-guide/two.md", baseVersion: null, text: "2\n" }] });
+    expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
+    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id desc limit 1`, [c])).rows[0]!.payload).toEqual({ paths: ["study-guide/one.md", "study-guide/two.md"] });
+  });
+});
+
+describe("[AS.7m] an archived course, and the round trips of the relay's routes (§19.3 #5, #6)", () => {
+  it("[AS.7m1] [AS.37] a conversation doesn't start on an archived (read-only) course, in plain words", async () => {
+    await clearBox();
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [pkg3]);
+    expect(await startConversation(sql, { packageId: pkg3, userId: ana, tools: TOOLS })).toEqual({ ok: false, status: 409, message: ARCHIVED_WORDS });
+    expect(ARCHIVED_WORDS).toBe("This course is archived: the assistant can't change it.");
+    expect((await db.query(`select 1 from public.agent_conversations where package_id = $1 and state <> 'ended'`, [pkg3])).rows).toHaveLength(0);
+    await db.query(`update public.packages set archived_at = null where id = $1`, [pkg3]);
+  });
+
+  it("[AS.7m2] [AS.38] agent auth is one query; a stream batch with text is one read and one insert, its deltas sent before the insert; a quiet inbox look is one query", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const a = await agentOf(c);
+    const log: string[] = [];
+    const counting: SqlClient = { query: (text, params) => { log.push(text.replace(/\s+/g, " ").trim().slice(0, 60)); return sql.query(text, params); } };
+    // Auth: from a sandbox (its key and the job's secret) and from an agent token, each one round trip.
+    await db.query(`update public.agent_sandboxes set key_hash = $1 where ref = 'instabox:m_conv'`, [sandboxKeyHash("s".repeat(40))]);
+    await db.query(`update public.agent_jobs set job_secret_hash = $2 where id = $1`, [a.jobId, sandboxKeyHash("j".repeat(40))]);
+    const viaBox = await agentAuthWith(new Request("https://x/api/agent/stream", { headers: { "x-alembic-sandbox": "s".repeat(40), "x-alembic-job": a.jobId, "x-alembic-job-secret": "j".repeat(40) } }), counting, [KEY]);
+    expect(viaBox.ok && viaBox.ctx.conversationId).toBe(c);
+    expect(log).toHaveLength(1);
+    log.length = 0;
+    const viaToken = await agentAuthWith(new Request("https://x/api/agent/stream", { headers: { authorization: `Bearer ${signAgentToken({ package_id: pkg, session_id: a.sessionId, job_id: a.jobId, invoker_id: ana }, KEY)}` } }), counting, [KEY]);
+    expect(viaToken.ok && viaToken.ctx.invoker).toBe("co-author");
+    expect(log).toHaveLength(1);
+    // The stream: one read, the Broadcast, one insert for the whole batch, in order.
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Hi" });
+    await inboxPoll(sql, a, 0);
+    const t = (await turns(c)).find((x) => x.status === "working")!;
+    log.length = 0;
+    const r = await streamBatch(counting, a, {
+      events: [{ kind: "text", turnId: t.id, payload: { text: "one" } }, { kind: "step", turnId: t.id, payload: { tool: "Read", id: "tu_9" } }, { kind: "text", turnId: t.id, payload: { text: "two" } }],
+      deltas: [{ turnId: t.id, kind: "text", text: "tw" }],
+    }, () => { log.push("BROADCAST"); });
+    expect(r.status).toBe(201);
+    expect(log.map((l) => (l === "BROADCAST" ? l : l.split(" ")[0]))).toEqual(["select", "BROADCAST", "insert"]);
+    const stored = (await db.query<{ kind: string; payload: { text?: string } }>(`select kind, payload from public.agent_session_events where turn_id = $1 and kind in ('text', 'step') order by seq`, [t.id])).rows;
+    expect(stored.map((x) => x.payload.text ?? x.kind)).toEqual(["one", "step", "two"]);
+    // The turn's end: bounded, whatever the batch held before it.
+    log.length = 0;
+    await streamBatch(counting, a, { events: [{ kind: "done", turnId: t.id }] });
+    expect(log.length).toBeLessThanOrEqual(8);
+    // A quiet inbox: the first look (with the relay's mark and the Keep check), then one query a look.
+    log.length = 0;
+    await inboxPoll(counting, a, 1_000_000_000, { waitMs: 0 });
+    const first = log.length;
+    expect(first).toBeLessThanOrEqual(3);
+    log.length = 0;
+    await inboxPoll(counting, a, 1_000_000_000, { waitMs: 500, pollMs: 100 });
+    const looks = log.filter((l) => l.startsWith("select c.id, c.session_id")).length;
+    expect(looks).toBeGreaterThanOrEqual(3);
+    expect(log.length - looks).toBeLessThanOrEqual(first - 1);
   });
 });

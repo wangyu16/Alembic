@@ -40,14 +40,15 @@ export function agentKeys(): AgentKey[] {
  * agent holds only a placeholder) and the job it names, which must be running in that sandbox. Returns the job's
  * claims and its sealed gateway key, or null.
  */
-export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims: AgentClaims; sealed: string | null; fetchSealed: string | null; tools: string[] } | null> {
+export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims: AgentClaims; sealed: string | null; fetchSealed: string | null; tools: string[]; job: JobRow } | null> {
   const key = req.headers.get("x-alembic-sandbox") ?? "";
   const job = req.headers.get("x-alembic-job") ?? "";
   // The job's own secret (only its course user can read it), so knowing a job id is never enough (attack round H1).
   const secret = req.headers.get("x-alembic-job-secret") ?? "";
   if (!/^[A-Za-z0-9_-]{32,200}$/.test(key) || !/^aj-[a-z0-9]{12}$/.test(job) || !/^[A-Za-z0-9_-]{32,100}$/.test(secret)) return null;
-  const { rows } = await sql.query<{ package_id: string; session_id: string; invoker_id: string | null; sealed: string | null; fetch_sealed: string | null; tools: string[] | null }>(
-    `select j.package_id, j.session_id, j.invoker_id::text as invoker_id, j.gateway_key_sealed as sealed, j.fetch_key_sealed as fetch_sealed, j.tools
+  const { rows } = await sql.query<{ package_id: string; session_id: string; invoker_id: string | null; sealed: string | null; fetch_sealed: string | null; tools: string[] | null } & JobRow>(
+    `select j.package_id, j.session_id, j.invoker_id::text as invoker_id, j.gateway_key_sealed as sealed, j.fetch_key_sealed as fetch_sealed, j.tools,
+            ${JOB_COLS}
        from public.agent_jobs j
        join public.agent_sessions s on s.id = j.session_id and s.package_id = j.package_id
        join public.agent_sandboxes b on b.ref = s.sandbox_ref and b.retired_at is null
@@ -61,8 +62,15 @@ export async function sandboxJob(req: Request, sql: SqlClient): Promise<{ claims
   );
   const r = rows[0];
   if (!r || !r.invoker_id) return null;
-  return { claims: { package_id: r.package_id, session_id: r.session_id, job_id: job, invoker_id: r.invoker_id }, sealed: r.sealed, fetchSealed: r.fetch_sealed, tools: r.tools ?? [] };
+  return { claims: { package_id: r.package_id, session_id: r.session_id, job_id: job, invoker_id: r.invoker_id }, sealed: r.sealed, fetchSealed: r.fetch_sealed, tools: r.tools ?? [], job: r };
 }
+
+/**
+ * What agentAuth needs of the job, read in the same query as the job itself (assistant-sessions-v3 §19.3 #6: each
+ * agent request was three round trips to the database before its own work; testing's VM is ≈ 70 ms from it).
+ */
+type JobRow = { status: string; rights_cap: string | null; invoker_id: string | null; state: string; kind: string; conversation_id: string | null; role: string | null };
+const JOB_COLS = `j.status, j.rights_cap, j.invoker_id::text as invoker_id, s.state, j.kind, j.conversation_id, public.course_role_of(j.package_id, j.invoker_id) as role`;
 
 /**
  * The job's context, or a refusal: from a sandbox (its key and a running job of its own, §18), or from an agent
@@ -72,27 +80,33 @@ export async function agentAuth(req: Request): Promise<{ ok: true; ctx: AgentCtx
   const sql = directDb();
   const keys = agentKeys();
   if (!sql || !keys.length) return { ok: false, reply: fail(503, "the assistant isn't available here") };
+  return agentAuthWith(req, sql, keys);
+}
+
+/** agentAuth on a given database: one round trip (the sandbox's job with its session and the asker's role, or the token's). */
+export async function agentAuthWith(req: Request, sql: SqlClient, keys: AgentKey[]): Promise<{ ok: true; ctx: AgentCtx } | { ok: false; reply: Reply }> {
   let c: AgentClaims;
+  let j: JobRow | undefined;
   if (req.headers.get("x-alembic-sandbox")) {
     const sb = await sandboxJob(req, sql);
     if (!sb) return { ok: false, reply: fail(401, "this sandbox has no such running job") };
     c = sb.claims;
+    j = sb.job;
   } else {
     const m = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.get("authorization") ?? "");
     if (!m) return { ok: false, reply: fail(401, "no agent token") };
     const v = verifyAgentToken(m[1]!, keys);
     if (!v.ok) return { ok: false, reply: fail(401, `agent token: ${v.reason}`) };
     c = v.claims;
+    j = (await sql.query<JobRow>(
+      `select ${JOB_COLS}
+         from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
+        where j.id = $1 and j.session_id = $2 and j.package_id = $3 and s.package_id = $3`,
+      [c.job_id, c.session_id, c.package_id],
+    )).rows[0];
   }
-  const { rows } = await sql.query<{ status: string; rights_cap: string | null; invoker_id: string | null; state: string; kind: string; conversation_id: string | null }>(
-    `select j.status, j.rights_cap, j.invoker_id::text as invoker_id, s.state, j.kind, j.conversation_id
-       from public.agent_jobs j join public.agent_sessions s on s.id = j.session_id
-      where j.id = $1 and j.session_id = $2 and j.package_id = $3 and s.package_id = $3`,
-    [c.job_id, c.session_id, c.package_id],
-  );
-  const j = rows[0];
   if (!j || j.status !== "running" || j.invoker_id !== c.invoker_id) return { ok: false, reply: fail(403, "this job isn't running") };
-  let invoker: Role = await new SqlQueueStore(sql).roleOf(c.package_id, c.invoker_id);
+  let invoker: Role = j.role === "owner" || j.role === "deputy" || j.role === "co-author" ? j.role : "none";
   if (j.rights_cap === "co-author" && (RANK[invoker] ?? 0) > RANK["co-author"]!) invoker = "co-author";
   if (!(invoker in RANK)) return { ok: false, reply: fail(403, "the person who asked can't edit this course any more") };
   return { ok: true, ctx: { claims: c, invoker, rightsCap: j.rights_cap === "co-author" ? "co-author" : null, sessionState: j.state, sql, conversationId: j.kind === "conversation" ? j.conversation_id : null } };

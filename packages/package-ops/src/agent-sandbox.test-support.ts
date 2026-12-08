@@ -26,6 +26,8 @@ export interface FakeAlembic {
   inbox: InboxItem[];
   push(item: Omit<InboxItem, "id">): number;
   polls: number[];
+  /** The `kept` items the relay said it applied (`applied=` on a poll), in order. */
+  applied: number[];
   ended: boolean;
   batches: StreamBatch[];
   /** Answer the next N stream posts with 429 (Retry-After as given). */
@@ -69,6 +71,7 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
     inbox: [],
     push(item) { const id = (f.inbox.at(-1)?.id ?? 0) + 1; f.inbox.push({ ...item, id } as InboxItem); return id; },
     polls: [],
+    applied: [],
     ended: false,
     batches: [],
     rateLimit(n, ra = "1") { limited = n; retryAfter = ra; },
@@ -95,6 +98,7 @@ export async function fakeAlembic(initial: Record<string, File>): Promise<FakeAl
       if (req.method === "GET" && p === "/api/agent/inbox") {
         const after = Number(u.searchParams.get("after") ?? "0");
         f.polls.push(after);
+        for (const x of (u.searchParams.get("applied") ?? "").split(",")) if (/^[0-9]+$/.test(x)) f.applied.push(Number(x));
         const until = Date.now() + Math.min(Number(u.searchParams.get("wait") ?? "0"), 25) * 1000;
         for (;;) {
           if (f.ended) return json(res, 200, { cursor: after, end: true, items: [{ id: after, type: "end" }] });

@@ -12,6 +12,7 @@ import { chapterTitles } from "@/lib/chapter-titles";
 import { restoredLine } from "@/lib/restored-line";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
 import { undoAssistantChange } from "@/lib/assistant-conversations";
+import { undoStateOf } from "@/lib/assistant-panel";
 
 const docHref = (packageId: string, path: string) => `/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`;
 const back = (to: string, msg: string, waiting?: string): never => {
@@ -171,6 +172,10 @@ export async function undoAssistantChangeAction(packageId: string, rawPath: stri
   if (!can(role, "history.restore-doc")) back(to, "You can't change this course's pages.");
   const sql = directDb();
   if (!sql) back(to, "This course can't be reached right now.");
+  // Undone already, or its undo on its way (a page that wasn't refreshed, a second tab): nothing is queued twice.
+  const was = await undoStateOf(sql!, packageId, changesetId);
+  if (was === "undone") back(to, "This assistant change was already undone.");
+  if (was === "undoing") back(to, "This assistant change is already being undone.");
   const r = await undoAssistantChange(sql!, { packageId, changesetId, userId: user.id });
   if (!r.ok) back(to, r.message);
   const n = r.ok ? r.queued.length : 0;

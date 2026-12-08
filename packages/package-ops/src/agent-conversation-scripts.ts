@@ -113,6 +113,12 @@ export function parseHarnessInstall(stdout: string): "ok" | "failed" | "skipped"
  * The long-running harness of a conversation (§4): stream-json both ways, partial messages (text deltas), no
  * permission prompts (nothing waits on the host), and always an explicit `--model` (without it the harness picks its
  * own default, which the gateway refuses: §14.2). `resume`: the restart after a crash or a rest, same session.
+ *
+ * `--permission-mode default` is required, not cosmetic (§19.3 #7): without it Claude Code 2.1.288 starts in `auto`
+ * mode, where a step outside `--allowedTools` goes to its safety classifier, a side call of ≈35k tokens of its own
+ * prompt plus the transcript (refused through the gateway for its 1M-context beta and model, then retried on the
+ * conversation's model: a ≈48.6k-token cache write, ≈12 credits, ≈10 output tokens), and the classifier may even let
+ * the step run, past the grant. With `default` and no prompts, such a step is simply denied and the turn goes on.
  */
 export function harnessArgv(o: { model: string; allowedTools: string; resume?: string }): string[] {
   checkModel(o.model);
@@ -128,6 +134,7 @@ export function harnessArgv(o: { model: string; allowedTools: string; resume?: s
     "--verbose",
     "--include-partial-messages",
     "--allowedTools", tools,
+    "--permission-mode", "default",
     "--permission-prompts", "none",
     "--model", o.model,
     ...(o.resume !== undefined ? ["--resume", o.resume] : []),

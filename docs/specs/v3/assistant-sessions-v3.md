@@ -1,6 +1,6 @@
 # Assistant sessions (conversations with the course assistant): design note
 
-**Status:** 2026-12-07: **phase 3 (the panel) built**, local, behind `ALEMBIC_ASSISTANT_CONVERSATIONS` (§18). 2026-12-07: **phase 2 code built** (the sandbox side: relay, `alembic sync`, drafts, the course cache, the harness install; local tests, no box; §17 says what still needs the box). Draft 3, 2026-11-29: **phase 1 built** (durable logic, local tests; §16 records what was built and where
+**Status:** 2026-12-07 (evening): **the open problems of the first live run fixed in code** (§20: a kept change no longer comes back after an Undo, archived courses, fewer round trips, the ≈ 48.6k-token call, small UI), local, not deployed, migration 0113 not applied. 2026-12-07: **first live run on testing** (§19). 2026-12-07: **phase 3 (the panel) built**, local, behind `ALEMBIC_ASSISTANT_CONVERSATIONS` (§18). 2026-12-07: **phase 2 code built** (the sandbox side: relay, `alembic sync`, drafts, the course cache, the harness install; local tests, no box; §17 says what still needs the box). Draft 3, 2026-11-29: **phase 1 built** (durable logic, local tests; §16 records what was built and where
 it differs from the sections above). Draft 2: Draft 1 (same day, `bf4a9ceb`) went to the owner; the owner approved the direction,
 the mock-up and all ten recommended answers (§13), and asked for phase 0. Draft 2 records the answers, adds the
 phase 0 spike's results (§14, run locally on a Mac against a stub, see there for what that covers and what it does
@@ -196,7 +196,7 @@ web ──insert agent_session_events (durable kinds)──▶ Supabase Realtime
 web ──Realtime Broadcast (text deltas only, private channel)──────────────────────────────────▶ panel
 ```
 
-- **Inbound (messages, Stop, Keep's "revert", End).** The relay keeps one long poll open
+- **Inbound (messages, Stop, Keep's "revert", a Keep that landed (`kept`, §20.1), End).** The relay keeps one long poll open
   (`GET /api/agent/inbox`), authenticated exactly like every agent route today (`sandboxJob`). It returns within
   about 100 ms of a new row (Postgres `LISTEN`/`NOTIFY`, or a 250 ms poll of the turn table), else after 25 s, well
   under Cloudflare's 100 s. The WAF skip rule for `/api/agent/` already exists (§17.1).
@@ -279,7 +279,7 @@ mid-turn. Owner decision.
     its base lands by the version rule, and only a real conflict raises the usual "both versions kept" item.
   - Course operations remain **proposals** (§11.2). `courseOps` raise Approve items for the owner or deputy, never
     applied by Keep.
-  - The working copy's base moves to the kept versions.
+  - The working copy's base moves to the kept versions (built after the first live run: the `kept` inbox item, §20.1).
 - **Undo.** History already restores a page (history-v3 §5). Because a Keep is one commit, History can offer **"Undo
   this assistant change"**: restore rows for each file of that commit, through the queue, never combined. This is
   additive to History; the build would add it with sessions. Records are append-only (§21, K1.52), so undo never
@@ -946,20 +946,22 @@ Keep → commit 8.7 s.** The per-call first call of a conversation is the expens
    the assistant's unsaved draft; Keep of that draft would silently undo the Undo. The same holds for a co-author's
    edit on top of a kept file. Needs a design change: e.g. on Keep, the kept files' base moves to the kept version
    (an inbox item the relay applies, or `sync` asking which sent files were kept) before the next merge.
+   **→ Fixed in code (§20.1).**
 5. **A conversation starts on an archived (read-only) course** and the assistant edits its copy; each set-aside is
    refused ("A change couldn't be set aside for you: the course is read-only") only after the work is done. Should say
-   so at the start (questions only), or not start.
+   so at the start (questions only), or not start. **→ Fixed: it doesn't start (§20.2).**
 6. **Latency is dominated by Alembic's own hops, not the harness**: every web request costs 1.3–2.1 s (testing's VM is
    ≈ 70 ms from the database and the routes run their queries in series), so text arrives in ≈ 1.3 s chunks (the relay
    posts one batch at a time) and rows show 1–2.5 s after they are stored. Cuts: §9's "send Broadcast from the relay's
    batch directly" (or broadcast before the batch's inserts), fewer queries in `agentAuth`/`streamBatch`, and (with
-   fix 2) no more back-to-back event reads.
+   fix 2) no more back-to-back event reads. **→ Done in code, not measured live (§20.3).**
 7. **Cost: one ≈ 48.6k-token uncached call per harness process** (12.2 credits, ≈ 10 output tokens, no cache read)
    with the first Bash step of a process, again after a failed step in a later turn; 55–80 % of a first reply's cost.
    Not attributed yet (likely a harness side request with its own prompt); worth a look with the gateway's request log.
+   **→ Found: Claude Code's auto-mode safety classifier; fixed with `--permission-mode default` (§20.4).**
 8. **Small UX notes**: common `alembic` commands show as "Working…" (only read/handin/push/figure/sync/pull/changes have
    verbs); the state reads "Ready" up to ~2 s before the last text chunk is drawn; History still offers "Undo this
-   assistant change" beside a change already undone.
+   assistant change" beside a change already undone. **→ All three fixed (§20.5).**
 
 ### 19.4 Not covered
 
@@ -967,3 +969,116 @@ A co-author's save between turns (`sync` keeping a draft), a relay restart, the 
 (instabox suspends it then: a held conversation meets it at its own 120-minute warm limit), the layout audit at
 390/1024/1440, the fixes of §19.3 #1–3 on the box (they need a deploy). Total spent: **72.7 credits** of the owner's
 testing balance (≈ $0.73 at the list rate).
+
+## 20. Fixes after the first live run (2026-12-07 evening; code + tests, local, not deployed)
+
+On `phase5/workspace-v3` after `3b2daf5d`: code and tests only; nothing deployed, nothing run on testing or production,
+migration **0113 not applied**. Claims `AS.34`–`AS.39` (`docs/claims/assistant-sessions.toml`) and `AS.P9`
+(`docs/claims/assistant-panel.toml`).
+
+### 20.1 A kept change reaches the working copy (§19.3 #4; data safety, design change)
+
+§6's "the working copy's base moves to the kept versions" was never built: a kept file stayed "changed here" against
+the version the assistant first read, so after an Undo (or a co-author's edit on top) `sync` kept it as a draft and the
+next Keep reversed the Undo. Now:
+
+1. **Server: a `kept` inbox item** (migration 0113: kind `kept`, one per landing by a unique `payload.key`; an index on
+   `agent_changesets.conversation_id`). `noteKept` notices a conversation's changeset whose queue row the committer
+   finished (`done`, or `refused`/`failed`/`bounced`) and adds `{changesetId, key, status, commit, files: [{path,
+   outcome, kind (text|blob|deleted|other), from, version|blob}]}`: paths and hashes from the queue row's payload and
+   the committer's per-file outcomes, never text; in parts of ≤ 48 KiB. It runs at the start of every inbox poll,
+   **before a message is handed out** (so the relay always reads a Keep before the next message), before a hand-in is
+   folded into the draft, and before Keep and Discard.
+2. **Server: the draft follows** until the relay says it applied the item (`?applied=<ids>` on a poll → `payload.applied`):
+   draft entries (old and arriving) made over a kept file's earlier version move onto the kept version (`KeptRebase`,
+   text files landed exactly as kept; in landing order), so a set-aside that arrives between the landing and the relay's
+   next turn boundary is never made over a version an Undo can bring back. An entry whose text then equals its base
+   (the kept text again, or a file put back) leaves the draft; a draft left empty goes (`discarded`, "kept meanwhile").
+3. **Relay + `sync.mjs kept`** (stdin: the items): per file — *landed*: the kept version is the base; a file still as
+   kept is clean (its base copy = the kept text), one changed again is a draft over the kept version (sent again; its
+   base copy fetched when the course still has it); a removal or a picture likewise; *combined* (kept with someone's
+   edit): a file still as kept takes the course's copy now, one changed again stays as it is (its base can't be a
+   version the course never had); *both-changed* and anything else: no new base; *refused*: no new base, its files go
+   back to the draft. Each kept file is looked at by the next `sync` even when the changes since the pull's commit
+   don't list it (Keep then Undo cancel out in a tree diff: found by the test). Applied once per item (`pull.json`
+   `kept`), item by item.
+4. **When:** between turns only (never under the harness), **before a revert** (a file kept and then changed again is
+   put back to its kept text, never to the first read). A Keep read during a turn waits for its end. The relay's
+   `.relay-state.json` now keeps the unapplied kept items, the ids to acknowledge and the pending revert, so a relay
+   restart applies them once at its start (before this, a Leave out read during a turn was lost by a restart).
+5. **Discard reverts exactly the draft's files** (`{paths}`), never "everything changed here": a file whose Keep is
+   still on its way to the course is no draft and must not be put back.
+6. Tests: `AS.34a`–`g` (`sync.mjs` against the stand-in, with the real draft fold and a strict version rule for Keep:
+   Keep → Undo → the next edit never brings the kept text back, with a control run showing the old behaviour; Keep →
+   co-author → another file → Keep leaves the co-author's edit; a landing during the turn; idempotent replay, also after
+   a sync took the Undo; refused; combined/both-changed; removal/picture/paths outside), `AS.35` (the relay: applied
+   after the turn, acknowledged, a restart before it applies it once; a revert survives a restart), `AS.36` (PGlite:
+   the item, its order before the message, the draft's rebase and its end after the acknowledgement, Keep → Undo →
+   Keep made over the kept version, refused, Discard's paths), `AS.7f` (the fold).
+
+Residual: a *combined* file the assistant changed again after the Keep keeps its old base (rare: a co-author edited
+the same file between the draft and the Keep, and the assistant edited it again before the relay's next turn
+boundary); its next Keep is combined or kept as both by the committer, never silent. A Keep made from Needs you after
+the conversation ended has no working copy to update (nothing to do).
+
+### 20.2 Archived courses (§19.3 #5)
+
+`startConversation` refuses an archived course (`packages.archived_at`) with 409 "This course is archived: the
+assistant can't change it." (`ARCHIVED_WORDS`), so the person endpoint and Continue refuse too. The panel's snapshot
+carries `archived`; the panel then shows that line where the composer was (no pre-warm, no Send, no New conversation,
+no Continue); ended conversations stay readable. Tests `AS.37`, `AS.P5d`, `AS.P8d`.
+
+### 20.3 Latency: fewer round trips (§19.3 #6; not measured live)
+
+- `POST /api/agent/stream`: one read (the conversation, its turns as one JSON object, the minute's event count), then
+  the **Broadcast of the deltas, started before any write** (side by side with the inserts), one insert for the whole
+  batch (`jsonb_array_elements … with ordinality`, in order), and a turn's end with its independent queries side by side
+  (end and cost lines in one insert). Was: three reads, one insert per event, the Broadcast after everything.
+- `agentAuth` (every agent route): **one query** (the sandbox's job with its session, kind, conversation and the asker's
+  role; the token path likewise). Was three.
+- `GET /api/agent/inbox`: **one query per 250 ms look** (the conversation, whether a queued turn may start, the items
+  after the cursor); the relay's mark, the acknowledgement and the Keep check side by side on the first look; handing
+  out a turn is one statement (turn, notes, inbox row, `turn-start`), the earlier turns' credits settled beside the next
+  look. Was three to four per look and seven to hand out a turn.
+- Bound as a test (`AS.38`): auth 1 query; a three-event batch with deltas = select → Broadcast → insert; a turn's end
+  ≤ 8 queries; a quiet look 1 query. Still open: the panel's own read by cursor (`conversationView`, 1.6–1.9 s a read
+  on testing) was not changed.
+
+### 20.4 The ≈ 48.6k-token call (§19.3 #7)
+
+Claude Code 2.1.288 started with `-p` and no `--permission-mode` runs in **`auto`** mode (its init line says
+`"permissionMode":"auto"`): a Bash step outside `--allowedTools` goes to its **auto-mode safety classifier**, a side call
+with a ≈ 139k-character system prompt (≈ 35k tokens, marked for the 5-minute cache) plus the transcript, `max_tokens`
+64 and a stop sequence (≈ 10 output tokens). Through the gateway its first try (model `claude-sonnet-5`, beta
+`context-1m-2025-08-07`) is refused, and the harness retries on the conversation's model without the beta: a ≈ 48.6k
+cache write (≈ 12 credits), again whenever a later step outside the grant comes after the cache lapsed. Auto mode also
+**widened the grant**: locally the classifier let `python3` run, and edits mode allowed `touch`/`rm -rf` in the folder.
+Found by running the real 2.1.288 binary against a logging stub that refuses what the gateway refuses (bundle:
+`querySource:"auto_mode"`, `max_tokens:64`, `stop_sequences`). **Fix:** `harnessArgv` passes `--permission-mode default`
+(with `--permission-prompts none`): no classifier calls; a step outside the grant is denied at once and the turn goes on
+(the harness tells the model what was blocked). The gateway forwards `cache_control` and the allowed betas correctly;
+it is unchanged. **Background jobs** (`agent-orchestrator.ts` launch: `claude -p --allowedTools … --output-format json`)
+run in the same auto mode, with the same cost and wider grant: not changed here (they are production's), proposed for
+the owner. To verify live: the per-reply cost drops by ≈ 12 credits on a first reply with a Bash step; the init line
+reads `"permissionMode":"default"`; no `claude-sonnet-5` 400 in the gateway log.
+
+### 20.5 Small UI (§19.3 #8)
+
+- **Step words:** every `alembic` command has its words (read, handin/push, figure, sync/pull, changes, status, fetch,
+  event/progress) and the course type's check; the command is recognised past `cd <folder> &&`, `;`, pipes and
+  `VAR=value` (the harness often writes `cd ~/course && alembic push .`); the relay and the server share one list
+  (`KNOWN_COMMANDS`) and the same parser; still only the known name leaves the sandbox. Test `AS.39`.
+- **"Ready" only when drawn:** `settled(turns, events, live)`: no turn working, and every ended turn that streamed has
+  its end event and stored text covering what streamed; a stopped reply whose last words are never stored settles
+  5 s (`DRAIN_MS`) after the panel saw it end, its words kept on screen. Send/Stop follow the same rule. Test `AS.P9`.
+- **History's Undo once:** a change with a `restore` row from its Undo (`undo:<changeset id>:` idempotency key) reads
+  "Undoing…" or "Undone" instead of the button; the action re-checks before queueing. Tests `AS.P7c`.
+
+### 20.6 Deploy notes
+
+Apply **0113** after 0112 before the web build that writes `kept` items (an old relay ignores the unknown item; the
+new relay without 0113 is never sent one). The relay and `sync.mjs` are installed at prepare, so the next prepare on
+the box takes them. Then re-run on testing: Keep → Undo → edit → Keep (the kept text must not return); a co-author's
+edit after a Keep; a Keep during a turn; a relay restart with a Keep pending; the latency rows of §9; a first reply's
+cost.
+

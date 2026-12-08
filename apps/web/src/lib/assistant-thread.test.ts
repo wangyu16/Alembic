@@ -5,8 +5,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  applyDeltas, buildThread, costLine, CursorSync, isWorking, lifeLine, liveRemainder, mergeEvents, queuedTurns, singleFlight, stateLine, stripContext, trayOf, withContext,
-  type ConversationView, type ViewEvent, type ViewTurn,
+  applyDeltas, buildThread, costLine, CursorSync, DRAIN_MS, isWorking, lifeLine, liveRemainder, mergeEvents, nextDrainAt, queuedTurns, settled, settleLive, singleFlight, stateLine, stripContext, trayOf, withContext,
+  type ConversationView, type LiveTurn, type ViewEvent, type ViewTurn,
 } from "./assistant-thread";
 
 const T0 = Date.parse("2026-12-07T10:00:00Z");
@@ -217,5 +217,64 @@ describe("[AS.P4] Keep pressed twice keeps once (UI-1, §6)", () => {
     release("again");
     expect(await c).toBe("draft-1:again");
     expect(calls).toBe(2);
+  });
+});
+
+describe("[AS.P9] Ready only once the reply has ended and its text is drawn (§19.3 #8)", () => {
+  const view = { conversation: { id: "ac-000000000001", state: "ready" as const, budget: 200, careful: false, credits: 0, estimated: false, endReason: null, startedAt: at(0), endedAt: null }, box: { otherCourse: false, restingUntil: null, someoneWaiting: false } };
+  const id = "at-000000000020";
+  const streamed = applyDeltas(new Map(), [{ turnId: id, kind: "text", text: "The slides now agree. " }, { turnId: id, kind: "text", text: "Nothing is saved yet." }]);
+  const first = ev(id, "text", { text: "The slides now agree." }, 3);
+  const last = ev(id, "text", { text: "Nothing is saved yet." }, 6);
+  const end = ev(id, "done", {}, 5);
+
+  it("[AS.P9a] [AS.P9] the end event before the last text row: still Working, the streamed words stay on screen; both arrived: Ready", () => {
+    const done = turn(id, 1, "done");
+    const now = T0 + 10_000;
+    // The turn's row says done and its end event is in, but its last text row isn't stored yet.
+    let live = settleLive(streamed, [done], [first, end], now);
+    expect(live.get(id)).toMatchObject({ endSeen: now });
+    expect(live.get(id)?.drained).toBeUndefined();
+    expect(settled([done], [first, end], live, now)).toBe(false);
+    expect(stateLine(view, settled([done], [first, end], live, now))).toEqual({ dot: "work", text: "Working" });
+    // Nothing blinks out: the uncovered words are still drawn after the end.
+    expect(buildThread([done], [first, end], live).at(0)!.blocks.filter((b) => b.kind === "text").map((b) => b.kind === "text" && b.text)).toEqual(["The slides now agree.", "Nothing is saved yet."]);
+    // The last text row lands: drained, Ready; the words shown once.
+    live = settleLive(live, [done], [first, end, last], now + 500);
+    expect(live.get(id)).toMatchObject({ drained: true });
+    expect(settled([done], [first, end, last], live, now + 500)).toBe(true);
+    expect(stateLine(view, true)).toEqual({ dot: "ok", text: "Ready" });
+    expect(buildThread([done], [first, end, last], live)[0]!.blocks.filter((b) => b.kind === "text")).toHaveLength(2);
+    // A late delta after it settled adds nothing.
+    expect(applyDeltas(live, [{ turnId: id, kind: "text", text: " again" }]).get(id)).toBe(live.get(id));
+  });
+
+  it("[AS.P9b] [AS.P9] all text stored but no end event yet: Working; a working turn: Working; nothing streamed: settled by the turn's row", () => {
+    const done = turn(id, 1, "done");
+    const now = T0 + 10_000;
+    const live = settleLive(streamed, [done], [first, last], now);
+    expect(settled([done], [first, last], live, now)).toBe(false);
+    expect(settled([turn(id, 1, "working")], [first, end, last], streamed, now)).toBe(false);
+    expect(settled([done], [first, end, last], new Map(), now)).toBe(true);
+    expect(settled([], [], new Map(), now)).toBe(true);
+    // A queued follow-up doesn't hold Ready by itself (it is shown as waiting to be sent).
+    expect(settled([done, turn("at-000000000021", 2, "queued")], [first, end, last], new Map(), now)).toBe(true);
+  });
+
+  it("[AS.P9c] [AS.P9] a stopped reply whose last words are never stored: settled DRAIN_MS after the panel saw it end, its words kept", () => {
+    const stopped = turn(id, 1, "stopped", { endReason: "stopped" });
+    const stop = ev(id, "stopped", { reason: "stopped" }, 5);
+    const now = T0 + 10_000;
+    let live: ReadonlyMap<string, LiveTurn> = settleLive(streamed, [stopped], [first, stop], now);
+    expect(nextDrainAt(live)).toBe(now + DRAIN_MS);
+    expect(settled([stopped], [first, stop], live, now + DRAIN_MS - 1)).toBe(false);
+    expect(settled([stopped], [first, stop], live, now + DRAIN_MS)).toBe(true);
+    // The panel looks again at the bound (use-conversation's timer): drained, the words never stored still shown, not live.
+    live = settleLive(live, [stopped], [first, stop], now + DRAIN_MS);
+    expect(live.get(id)).toMatchObject({ drained: true });
+    expect(nextDrainAt(live)).toBeNull();
+    expect(buildThread([stopped], [first, stop], live)[0]!.blocks.filter((b) => b.kind === "text").at(-1)).toEqual({ kind: "text", text: "Nothing is saved yet.", live: false });
+    // A re-read with nothing new changes nothing (no re-render).
+    expect(settleLive(live, [stopped], [first, stop], now + 9_000)).toBe(live);
   });
 });

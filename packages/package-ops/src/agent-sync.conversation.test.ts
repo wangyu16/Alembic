@@ -9,6 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SYNC_MERGE_RULE, SYNC_SCRIPT } from "./agent-sync";
+import { emptyDraft, mergeIntoDraft, type DraftPayload, type KeptFile, type KeptItem, type KeptRebase } from "./agent-drafts";
+import type { RowFile } from "./course-committer";
 import { blobSha, fakeAlembic, PNG, sha256, type FakeAlembic } from "./agent-sandbox.test-support";
 
 let home: string;
@@ -226,5 +228,191 @@ describe("the relay's draft and revert (assistant-sessions-v3 §6)", () => {
     expect(q.code, q.err).toBe(0);
     expect(q.out).toContain("Handed in 1 of 1");
     expect(A.pulls).toBe(pulls + 1);
+  });
+});
+
+/**
+ * A Keep landing (assistant-sessions-v3 §20; found live on testing, §19.3 #4): the working copy takes the kept versions
+ * as its base (`sync.mjs kept`), so an Undo or a co-author's edit on top of a kept file reaches it through sync and the
+ * kept text never comes back as a draft. The server's side is modelled here with the real draft fold (mergeIntoDraft
+ * with the kept rebases) and a strict version rule for Keep (an entry lands only over the course's current version,
+ * else both are kept): the real committer combines more, but never lands an entry over a base the course has left.
+ */
+// Each test runs sync.mjs a dozen times (a process each): more than the default 5 s on a busy machine.
+describe("a Keep landing reaches the working copy (assistant-sessions-v3 §20)", { timeout: 30_000 }, () => {
+  const G = "study-guide/gases.md";
+  const B0 = INITIAL[G];
+  let draft: DraftPayload;
+  let seen: number;
+  let rebases: KeptRebase[];
+  let n = 0;
+  beforeEach(() => { draft = emptyDraft(); seen = A.drafts.length; rebases = []; });
+
+  const runIn = (args: string[], input: string) => new Promise<{ code: number; out: string; err: string }>((resolve) => {
+    const p = execFile(process.execPath, [join(home, "sync.mjs"), ...args], { env: { HOME: home, TMPDIR: join(home, "tmp"), PATH: process.env.PATH ?? "" }, timeout: 60_000 }, (e, out, err) => {
+      resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, out: String(out), err: String(err) });
+    });
+    p.stdin!.end(input);
+  });
+  /** The relay's draft step, then the server's fold of what it sent (with the Keeps not yet applied). */
+  const drafted = async () => {
+    const r = await run(["draft", dir]);
+    expect(r.code, r.err).toBe(0);
+    for (const b of A.drafts.slice(seen)) draft = mergeIntoDraft(draft, { files: (b["files"] as RowFile[]) ?? [], appends: [], courseOps: [] }, rebases);
+    seen = A.drafts.length;
+    return draft;
+  };
+  /** Keep: each entry lands over the course's current version (else both kept), one commit; the item the relay gets. */
+  const keep = (): KeptItem => {
+    const files: KeptFile[] = [];
+    A.commit((c) => {
+      for (const f of draft.files) {
+        const cur = c.get(f.path);
+        const curV = typeof cur === "string" ? sha256(cur) : null;
+        if (curV !== f.baseVersion) { files.push({ path: f.path, outcome: "both-changed", kind: "text", from: f.baseVersion, ...(f.text !== null ? { version: sha256(f.text) } : {}) }); continue; }
+        if (f.text === null) { c.delete(f.path); files.push({ path: f.path, outcome: "landed", kind: "deleted", from: f.baseVersion }); }
+        else { c.set(f.path, f.text); files.push({ path: f.path, outcome: "landed", kind: "text", from: f.baseVersion, version: sha256(f.text) }); }
+      }
+    });
+    draft = emptyDraft();
+    const id = `draft-keep${String(++n).padStart(8, "0")}`;
+    const item: KeptItem = { changesetId: id, key: `${id}:0`, part: 0, status: "done", commit: A.head(), files };
+    // Until the relay applies it, the server moves draft entries made over a kept file's old version.
+    for (const f of files) if (f.outcome === "landed") rebases.push({ path: f.path, from: f.from, to: f.kind === "text" ? f.version! : null });
+    return item;
+  };
+  const applied = async (items: KeptItem[]) => {
+    const r = await runIn(["kept", dir], JSON.stringify(items.map((x, i) => ({ ...x, id: i + 1 }))));
+    expect(r.code, r.err).toBe(0);
+    rebases = []; // the relay said so: its own base now
+    return jsonLines(r.out);
+  };
+  const sync = async () => { const r = await run(["sync", dir, "--json"]); expect(r.code, r.err).toBe(0); return jsonLines(r.out); };
+
+  it("[AS.34a] [AS.34] Keep → Undo → the next edit never brings the kept text back (and without the kept step it would)", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    await drafted();
+    const item = keep();
+    expect(A.course.get(G)).toBe(`${B0}Sentence A.\n`);
+    expect(await applied([item])).toEqual([{ applied: item.key }]);
+    expect(meta().files[G].version).toBe(sha256(`${B0}Sentence A.\n`));
+    expect((await drafted()).files).toEqual([]); // the kept file is no longer a draft
+    A.commit((c) => c.set(G, B0)); // History: Undo this assistant change
+    await sync();
+    expect(read(G)).toBe(B0); // the Undo reached the working copy
+    writeFileSync(join(dir, G), `${read(G)}Sentence B.\n`);
+    const d = await drafted();
+    expect(d.files).toEqual([{ path: G, baseVersion: sha256(B0), text: `${B0}Sentence B.\n` }]);
+    keep();
+    expect(A.course.get(G)).toBe(`${B0}Sentence B.\n`);
+    expect(String(A.course.get(G))).not.toContain("Sentence A");
+
+    // The control (the bug as found live): the same steps without the working copy taking the Keep.
+    const ctl = join(home, `conv-ctl-${n}`, "course");
+    A.commit((c) => c.set(G, B0));
+    expect((await run(["pull", ctl, "--base"])).code).toBe(0);
+    writeFileSync(join(ctl, G), `${B0}Sentence A.\n`);
+    A.commit((c) => c.set(G, `${B0}Sentence A.\n`)); // kept
+    A.commit((c) => c.set(G, B0)); // undone
+    expect((await run(["sync", ctl, "--json"])).code).toBe(0);
+    expect(readFileSync(join(ctl, G), "utf8")).toContain("Sentence A"); // kept as the assistant's "unsaved" change
+  });
+
+  it("[AS.34b] [AS.34] Keep → a co-author's edit → the assistant edits another file → Keep leaves the co-author's edit alone", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    await drafted();
+    await applied([keep()]);
+    const theirs = `${B0}Sentence A.\nAna's line.\n`;
+    A.commit((c) => c.set(G, theirs));
+    await sync();
+    expect(read(G)).toBe(theirs); // the assistant now reads the co-author's edit
+    writeFileSync(join(dir, "study-guide/atoms.md"), "# Atoms\n\nmore\n");
+    const d = await drafted();
+    expect(d.files.map((f) => f.path)).toEqual(["study-guide/atoms.md"]);
+    keep();
+    expect(A.course.get(G)).toBe(theirs);
+    // An edit to the kept file now is made over the co-author's version.
+    writeFileSync(join(dir, G), `${theirs}Sentence C.\n`);
+    expect((await drafted()).files).toEqual([{ path: G, baseVersion: sha256(theirs), text: `${theirs}Sentence C.\n` }]);
+  });
+
+  it("[AS.34c] [AS.34] a Keep landing while the turn changes the file again: the draft is made over the kept version (server and working copy), and a later Undo isn't reversed", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    await drafted();
+    const item = keep();
+    // The turn goes on (the relay applies the Keep after it): the file changes again, set aside over the old base.
+    writeFileSync(join(dir, G), `${B0}Sentence A.\nSentence E.\n`);
+    let d = await drafted();
+    expect(d.files).toEqual([{ path: G, baseVersion: sha256(`${B0}Sentence A.\n`), text: `${B0}Sentence A.\nSentence E.\n` }]); // moved by the server
+    await applied([item]);
+    expect(readFileSync(join(dir, ".alembic/base", G), "utf8")).toBe(`${B0}Sentence A.\n`);
+    d = await drafted(); // sent again over its new base: the same entry
+    expect(d.files).toEqual([{ path: G, baseVersion: sha256(`${B0}Sentence A.\n`), text: `${B0}Sentence A.\nSentence E.\n` }]);
+    // Undo, then Keep: the entry is over the kept version, which the course left: never landed silently.
+    A.commit((c) => c.set(G, B0));
+    await sync();
+    keep();
+    expect(A.course.get(G)).toBe(B0);
+  });
+
+  it("[AS.34d] [AS.34] applying the same Keep again (a relay restart, a replay) changes nothing, also after a sync took an Undo", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    await drafted();
+    const item = keep();
+    expect(await applied([item])).toEqual([{ applied: item.key }]);
+    expect(await applied([item])).toEqual([{ applied: item.key, again: true }]);
+    A.commit((c) => c.set(G, B0));
+    await sync();
+    const before = JSON.stringify(meta());
+    expect(await applied([item, item])).toEqual([{ applied: item.key, again: true }, { applied: item.key, again: true }]);
+    expect(JSON.stringify(meta())).toBe(before);
+    expect(read(G)).toBe(B0);
+    expect((await drafted()).files).toEqual([]);
+  });
+
+  it("[AS.34e] [AS.34] a refused Keep moves no base: its files go back to the draft as they are", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    await drafted();
+    const id = "draft-refused0001";
+    draft = emptyDraft(); // taken by the Keep, which the committer refused
+    expect(await applied([{ changesetId: id, key: `${id}:0`, part: 0, status: "refused", commit: null, files: [{ path: G, outcome: "refused", kind: "text", from: sha256(B0) }] }])).toEqual([{ applied: `${id}:0` }]);
+    expect(meta().files[G].version).toBe(sha256(B0));
+    expect((await drafted()).files).toEqual([{ path: G, baseVersion: sha256(B0), text: `${B0}Sentence A.\n` }]);
+  });
+
+  it("[AS.34f] [AS.34] kept together with someone's edit (combined): a file still as kept takes the course's copy; both-changed is left as it is", async () => {
+    writeFileSync(join(dir, G), `${B0}Sentence A.\n`);
+    writeFileSync(join(dir, "slides/gases.slides.md"), "# Slides by the assistant\n");
+    await drafted();
+    const merged = `Ana's top.\n${B0}Sentence A.\n`;
+    A.commit((c) => { c.set(G, merged); c.set("slides/gases.slides.md", "# Slides by Ana\n"); });
+    const id = "draft-combined001";
+    await applied([{ changesetId: id, key: `${id}:0`, part: 0, status: "done", commit: A.head(), files: [
+      { path: G, outcome: "combined", kind: "text", from: sha256(B0), version: sha256(`${B0}Sentence A.\n`) },
+      { path: "slides/gases.slides.md", outcome: "both-changed", kind: "text", from: sha256(INITIAL["slides/gases.slides.md"]), version: sha256("# Slides by the assistant\n") },
+    ] }]);
+    expect(read(G)).toBe(merged);
+    expect(meta().files[G].version).toBe(sha256(merged));
+    expect(read("slides/gases.slides.md")).toBe("# Slides by the assistant\n");
+    expect(meta().files["slides/gases.slides.md"].version).toBe(sha256(INITIAL["slides/gases.slides.md"]));
+  });
+
+  it("[AS.34g] [AS.34] a kept removal and a kept picture: the base follows; a path outside the copy is never touched", async () => {
+    rmSync(join(dir, "study-guide/atoms.md"));
+    const pic = Buffer.from([...PNG, 9]);
+    writeFileSync(join(dir, "assets/gases/fig.png"), pic);
+    const id = "draft-removal0001";
+    A.commit((c) => { c.delete("study-guide/atoms.md"); c.set("assets/gases/fig.png", new Uint8Array(pic)); });
+    await applied([{ changesetId: id, key: `${id}:0`, part: 0, status: "done", commit: A.head(), files: [
+      { path: "study-guide/atoms.md", outcome: "landed", kind: "deleted", from: sha256(INITIAL["study-guide/atoms.md"]) },
+      { path: "assets/gases/fig.png", outcome: "landed", kind: "blob", from: null, blob: blobSha(pic) },
+      { path: "../../.alembic-env", outcome: "landed", kind: "deleted", from: null },
+      { path: ".alembic/pull.json", outcome: "landed", kind: "deleted", from: null },
+    ] }]);
+    expect(meta().files["study-guide/atoms.md"]).toBeUndefined();
+    expect(meta().files["assets/gases/fig.png"]).toEqual({ kind: "blob", blob: blobSha(pic) });
+    expect(existsSync(join(home, ".alembic-env"))).toBe(true);
+    expect((await drafted()).files).toEqual([]);
+    expect(jsonLines((await run(["draft", dir])).out)).toEqual([]);
   });
 });

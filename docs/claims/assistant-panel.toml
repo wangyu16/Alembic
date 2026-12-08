@@ -77,3 +77,13 @@ bound_to = [
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the thread (UI-1, UI-2): Raise and End on a budget stop, choices of an open question, each a page button with busy words; the reply is plain text",
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the tray (UI-1, UI-2): files with their marks, Keep and Discard waiting for the reply while it works",
 ]
+
+[[claim]]
+id = "AS.P9"
+claim = "The panel reads Ready only when the turn's end event has arrived and the stored text covers what streamed (§19.3 #8); a stopped reply whose last words are never stored settles a bounded time after the panel saw it end, its words kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: the end event before the last text row: still Working, the streamed words stay on screen; both arrived: Ready",
+  "apps/web/src/lib/assistant-thread.test.ts :: all text stored but no end event yet: Working; a working turn: Working; nothing streamed: settled by the turn's row",
+  "apps/web/src/lib/assistant-thread.test.ts :: a stopped reply whose last words are never stored: settled DRAIN_MS after the panel saw it end, its words kept",
+]

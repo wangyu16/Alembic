@@ -9,7 +9,9 @@
  * - asks Alembic what to do next by a long poll of `GET /api/agent/inbox?after=<cursor>` (the cursor survives a relay
  *   restart in `.relay-state.json`), and does it in order: a message (one in flight: the next is written only after the
  *   current turn's `result`), Stop (the `interrupt` control line, never a signal), a model change (`set_model`, between
- *   turns), a revert (files the person left out or discarded, between turns), the end;
+ *   turns), a revert (files the person left out or discarded, between turns), a Keep that landed (`kept`: the working
+ *   copy takes the kept versions as its base, between turns and before a revert, §20), the end; what waits for the
+ *   turn's end survives a relay restart (`.relay-state.json`);
  * - before each message, brings the working copy up to the course's head (`sync.mjs sync`, keeping the assistant's
  *   own unsaved changes); after each step that may have written, and at the turn's end, sets the changed files aside
  *   in the conversation's draft (`sync.mjs draft`): the relay itself never reads a course file;
@@ -28,6 +30,8 @@
  * Plain Node (≥ 20), no dependencies. Kept as a string without backticks or "${" so it can be written into the sandbox
  * as it is; the limits are spliced in from `RELAY_LIMITS` so the tests and the script share one copy.
  */
+
+import { KNOWN_COMMANDS } from "./agent-conversations";
 
 /** The relay's bounds (the endpoint's own are in agent-conversations.ts `CONVERSATION_LIMITS`; these stay under them). */
 export const RELAY_LIMITS = Object.freeze({
@@ -58,6 +62,9 @@ export const RELAY_LIMITS = Object.freeze({
   inboxItems: 50,
   /** Paths in one revert. */
   revertPaths: 250,
+  /** Kept items waiting for the turn's end, and files in one (a Keep holds at most 250 files; parts of ≤ 48 KiB). */
+  keptItems: 50,
+  keptFiles: 500,
   /** Harness restarts in the window before the relay gives up (the orchestrator then ends the conversation). */
   restartsPerWindow: 5,
   /** Alembic's own notes put before the next message (refusals, kept drafts). */
@@ -82,8 +89,11 @@ export const RELAY_TIMING = Object.freeze({
   shutdownFlushMs: 3000,
 });
 
-/** The command lines a step may name (as `stepLine` on the server knows them); any other command is named by nothing. */
-export const RELAY_KNOWN_COMMANDS = Object.freeze(["alembic read", "alembic handin", "alembic push", "alembic figure", "alembic sync", "alembic pull", "alembic changes", "node assistant/"]);
+/**
+ * The command lines a step may name (as `stepLine` on the server knows them: `KNOWN_COMMANDS`, one list); any other
+ * command is named by nothing.
+ */
+export const RELAY_KNOWN_COMMANDS = KNOWN_COMMANDS;
 
 const HEAD = String.raw`#!/usr/bin/env node
 // The relay of a conversation with the course assistant (Alembic, assistant-sessions-v3 §4, §5). See agent-relay.ts.
@@ -107,6 +117,33 @@ function log(msg) { try { process.stderr.write(new Date().toISOString() + " rela
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const oneLine = (s, max) => (typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max) : "");
 const count = (v) => (Number.isSafeInteger(v) && v >= 0 && v < 1e9 ? v : 0);
+const safeRel = (p) => typeof p === "string" && p.length > 0 && p.length <= LIMITS.pathChars && !p.startsWith("/") && !/[\u0000-\u001f\\]/.test(p) && !p.split("/").some((x) => x === ".." || x === "." || x === "" || x.startsWith("."));
+function revertPaths(a) { return a.filter(safeRel).slice(0, LIMITS.revertPaths); }
+/** A kept item as the relay keeps it (Alembic's own words, bounded): its key, inbox id, status and files (paths, hashes). */
+function keptItem(it) {
+  if (!it || typeof it !== "object" || typeof it.key !== "string" || !/^[A-Za-z0-9_-]{1,100}:[0-9]{1,4}$/.test(it.key) || !Number.isSafeInteger(it.id) || it.id <= 0) return null;
+  const files = (Array.isArray(it.files) ? it.files : []).slice(0, LIMITS.keptFiles).filter((f) => f && typeof f === "object" && safeRel(f.path)).map((f) => {
+    const o = { path: f.path, outcome: typeof f.outcome === "string" ? f.outcome.slice(0, 30) : "unknown", kind: ["text", "blob", "deleted"].includes(f.kind) ? f.kind : "other" };
+    if (typeof f.version === "string" && /^[0-9a-f]{64}$/.test(f.version)) o.version = f.version;
+    if (typeof f.blob === "string" && /^[0-9a-f]{40}$/.test(f.blob)) o.blob = f.blob;
+    return o;
+  });
+  return { id: it.id, key: it.key, status: it.status === "done" ? "done" : "refused", files };
+}
+/** Which known command a command line runs (as the server's knownCommand): past "cd <folder> &&" and VAR=value. */
+function knownCommand(raw) {
+  const line = String(raw).split("\n").find((l) => l.trim()) || "";
+  for (const part of line.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+    if (!words.length || words[0] === "cd") continue;
+    const head = words[0].replace(/^.*\//, "");
+    if (head === "alembic" && words[1]) { const k = "alembic " + words[1]; return KNOWN.includes(k) ? k : null; }
+    if (head === "node" && words[1] && /^(\.\/)?assistant\//.test(words[1])) return "node assistant/";
+    return null;
+  }
+  return null;
+}
 
 // ---- The configuration (read once: a later change to relay.json changes nothing) -----------------------------------
 
@@ -142,7 +179,10 @@ if (!HOST || !HEADERS["x-alembic-job"] || !HEADERS["x-alembic-job-secret"]) { lo
 // ---- State that survives a relay restart (no secret, no text) ------------------------------------------------------
 
 const mi = cfg.argv.indexOf("--model");
-const state = { cursor: 0, sessionId: "", inFlight: null, model: mi > 0 ? cfg.argv[mi + 1] : "", harnessPgid: 0 };
+// kept: Keeps that landed, not yet applied to the working copy (paths and hashes); acked: their inbox ids, applied, not
+// yet told to Alembic; revert: files to put back between turns (null: none; "all"; or paths). All three survive a
+// relay restart, so a Keep, a Leave out or a Discard read during a turn is never lost.
+const state = { cursor: 0, sessionId: "", inFlight: null, model: mi > 0 ? cfg.argv[mi + 1] : "", harnessPgid: 0, kept: [], acked: [], revert: null };
 try {
   const s = JSON.parse(readFileSync(STATE_FILE, "utf8"));
   if (Number.isSafeInteger(s.cursor) && s.cursor >= 0) state.cursor = s.cursor;
@@ -150,6 +190,10 @@ try {
   if (typeof s.inFlight === "string" && TURN_ID.test(s.inFlight)) state.inFlight = s.inFlight;
   if (typeof s.model === "string" && MODEL.test(s.model)) state.model = s.model;
   if (Number.isSafeInteger(s.harnessPgid) && s.harnessPgid > 1) state.harnessPgid = s.harnessPgid;
+  if (Array.isArray(s.kept)) state.kept = s.kept.map(keptItem).filter(Boolean).slice(0, LIMITS.keptItems);
+  if (Array.isArray(s.acked)) state.acked = s.acked.filter((x) => Number.isSafeInteger(x) && x > 0).slice(0, LIMITS.keptItems);
+  if (s.revert === "all") state.revert = "all";
+  else if (Array.isArray(s.revert)) state.revert = revertPaths(s.revert);
 } catch {}
 function saveState() {
   try { writeFileSync(STATE_FILE + ".tmp", JSON.stringify(state)); renameSync(STATE_FILE + ".tmp", STATE_FILE); } catch (e) { log("state not saved"); }
@@ -421,8 +465,8 @@ function stepInput(name, input) {
     return p ? { file_path: "/course/" + p } : {};
   }
   if (name === "Bash" && typeof o.command === "string") {
-    const cmd = o.command.trim().split("\n")[0];
-    for (const k of KNOWN) if (cmd === k.trim() || cmd.startsWith(k.endsWith("/") ? k : k + " ")) return { command: k };
+    const k = knownCommand(o.command);
+    if (k) return { command: k };
   }
   return {};
 }
@@ -431,7 +475,6 @@ let turn = null;
 const held = [];
 const notes = [];
 let pendingModel = null;
-let pendingRevert;
 
 function note(s) { if (notes.length < LIMITS.notes) notes.push(oneLine(s, LIMITS.noteChars)); }
 
@@ -510,11 +553,12 @@ function firstLine(content) {
 
 // ---- The working copy: sync before a turn, drafts after steps, reverts between turns --------------------------------
 
-function runSync(args, ms) {
+function runSync(args, ms, input) {
   return new Promise((res) => {
     let outTxt = "";
     let p;
-    try { p = spawn(process.execPath, [SYNC].concat(args), { cwd: DIR, env: process.env, stdio: ["ignore", "pipe", "pipe"] }); } catch { res({ code: -1, lines: [] }); return; }
+    try { p = spawn(process.execPath, [SYNC].concat(args), { cwd: DIR, env: process.env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] }); } catch { res({ code: -1, lines: [] }); return; }
+    if (input !== undefined) { p.stdin.on("error", () => {}); p.stdin.end(input); }
     const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, ms);
     p.stdout.on("data", (d) => { if (outTxt.length < 1024 * 1024) outTxt += d.toString("utf8"); });
     p.stderr.on("data", (d) => log("sync.mjs " + args[0] + ": " + oneLine(d.toString("utf8"), 300)));
@@ -525,13 +569,15 @@ function runSync(args, ms) {
 
 let drafting = null;
 let draftAgain = null;
+/** One draft run at a time; asked again while one runs: once more after it. turnId "" (between turns): no lines. */
 function scheduleDraft(turnId) {
   if (drafting) { draftAgain = turnId; return drafting; }
   drafting = (async () => {
     let id = turnId;
-    while (id) {
+    for (;;) {
       draftAgain = null;
       await draftOnce(id);
+      if (draftAgain === null) break;
       id = draftAgain;
     }
     drafting = null;
@@ -555,13 +601,51 @@ async function draftOnce(turnId) {
 }
 
 async function revertNow(paths) {
-  const r = await runSync(paths === null ? ["revert", COURSE, "--all"] : ["revert", COURSE, "--"].concat(paths), T.syncMs);
+  const r = await runSync(paths === "all" ? ["revert", COURSE, "--all"] : ["revert", COURSE, "--"].concat(paths), T.syncMs);
   if (r.code !== 0) log("revert ended " + r.code);
+  return r.code === 0;
 }
 
+/**
+ * Keeps that landed (assistant-sessions-v3 §20): the working copy takes the kept versions as its base (sync.mjs kept,
+ * once per item), the files changed again go to the draft over their new base, and Alembic hears which items were
+ * applied (so it stops moving the draft's entries for them).
+ */
+async function applyKept() {
+  if (!state.kept.length) return;
+  const items = state.kept.slice();
+  const r = await runSync(["kept", COURSE], T.syncMs, JSON.stringify(items));
+  const done = new Set();
+  for (const l of r.lines) { try { const o = JSON.parse(l); if (o && typeof o.applied === "string") done.add(o.applied); } catch {} }
+  if (r.code !== 0) log("kept ended " + r.code);
+  const applied = items.filter((x) => done.has(x.key));
+  if (!applied.length) return;
+  state.kept = state.kept.filter((x) => !done.has(x.key));
+  state.acked = state.acked.concat(applied.map((x) => x.id)).slice(-LIMITS.keptItems);
+  saveState();
+  // The files changed again since they were kept (and a refused Keep's files) go to the draft now, over their base.
+  await scheduleDraft("");
+  await ackKept();
+}
+async function ackKept() {
+  if (!state.acked.length) return;
+  const ids = state.acked.slice(0, 50);
+  try {
+    const res = await call("GET", "/api/agent/inbox?after=" + state.cursor + "&wait=0&applied=" + ids.join(","), undefined, 30000);
+    if (res.ok) { state.acked = state.acked.filter((x) => !ids.includes(x)); saveState(); }
+  } catch {}
+}
+
+/** What waits for the turn's end, in this order: the model, the Keeps that landed, then the files to put back. */
 async function betweenTurns() {
   if (pendingModel) { const m = pendingModel; pendingModel = null; await setModel(m); }
-  if (pendingRevert !== undefined) { const p = pendingRevert; pendingRevert = undefined; await revertNow(p); }
+  // A Keep before a revert: a file kept and then changed again is put back to its kept text, never to the version the
+  // assistant first read.
+  await applyKept();
+  if (state.revert !== null) {
+    const p = state.revert;
+    if (await revertNow(p)) { if (state.revert === p) state.revert = null; saveState(); }
+  }
 }
 
 async function setModel(model) {
@@ -654,13 +738,23 @@ async function handle(it) {
       if (turn) pendingModel = it.model; else await setModel(it.model);
       return;
     case "revert": {
-      let paths = null;
+      let paths = "all";
       if (Array.isArray(it.paths)) {
-        paths = it.paths.filter((p) => typeof p === "string" && p.length <= LIMITS.pathChars && !p.startsWith("/") && !p.split("/").some((x) => x === ".." || x === "." || x === "" || x.startsWith("."))).slice(0, LIMITS.revertPaths);
+        paths = revertPaths(it.paths);
         if (!paths.length) return;
       }
-      if (turn) pendingRevert = pendingRevert === null || paths === null ? null : (pendingRevert || []).concat(paths).slice(0, LIMITS.revertPaths);
-      else await revertNow(paths);
+      state.revert = state.revert === "all" || paths === "all" ? "all" : [...new Set((state.revert || []).concat(paths))].slice(0, LIMITS.revertPaths);
+      saveState();
+      if (!turn) await betweenTurns();
+      return;
+    }
+    case "kept": {
+      const k = keptItem(it);
+      if (!k) return;
+      if (!state.kept.some((x) => x.key === k.key) && state.kept.length < LIMITS.keptItems) state.kept.push(k);
+      saveState();
+      // While a turn runs, after it (the harness's files aren't changed under it).
+      if (!turn) await betweenTurns();
       return;
     }
     case "end":
@@ -676,8 +770,10 @@ async function inboxLoop() {
   let authFails = 0;
   while (!closing) {
     let res;
-    try { res = await call("GET", "/api/agent/inbox?after=" + state.cursor + "&wait=" + T.inboxWaitS, undefined, (T.inboxWaitS + 20) * 1000); }
+    const acking = state.acked.slice(0, 50);
+    try { res = await call("GET", "/api/agent/inbox?after=" + state.cursor + "&wait=" + T.inboxWaitS + (acking.length ? "&applied=" + acking.join(",") : ""), undefined, (T.inboxWaitS + 20) * 1000); }
     catch { backoff = nextBackoff(backoff); await sleep(backoff); continue; }
+    if (res.ok && acking.length) { state.acked = state.acked.filter((x) => !acking.includes(x)); saveState(); }
     if (res.status === 409) { await shutdown(0, "not a running conversation"); return; }
     if (res.status === 401 || res.status === 403) {
       if (++authFails >= 3) { await shutdown(5, "the job isn't running"); return; }
@@ -737,7 +833,8 @@ saveState();
 // Pre-warm (§2.1): the harness starts now and waits silently on stdin; resumed when this relay restarted.
 startHarness(state.sessionId);
 flusher();
-inboxLoop();
+// What an earlier relay read and hadn't applied yet (a Keep that landed, files to put back) goes first.
+betweenTurns().catch(() => {}).finally(() => inboxLoop());
 `;
 
 /**

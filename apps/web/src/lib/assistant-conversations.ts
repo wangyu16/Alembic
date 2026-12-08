@@ -8,7 +8,7 @@ import "server-only";
  */
 import { randomUUID } from "node:crypto";
 import {
-  diffLines, discardFromDraft, saveToDraft, draftPaths, nameOf, ownConversation, pausedWords, readDraft, settleUnsavedItem, SqlQueueStore, undoEntries,
+  diffLines, discardFromDraft, saveToDraft, draftPaths, nameOf, noteKept, ownConversation, pausedWords, readDraft, settleUnsavedItem, SqlQueueStore, undoEntries,
   type DraftPayload, type KeptResult, type SqlClient,
 } from "@alembic/package-ops";
 import { can, canWritePath, fileKind, normalizePath, type Role } from "@alembic/package-contract";
@@ -34,6 +34,9 @@ export async function keepDraft(sql: SqlClient, i: { conversationId: string; use
   if (conv.session_state.startsWith("paused")) return no(409, pausedWords(conv.session_state));
   const archived = (await sql.query<{ a: boolean }>(`select archived_at is not null as a from public.packages where id = $1`, [conv.package_id])).rows[0]?.a;
   if (archived !== false) return no(409, "The course is read-only, so nothing can be kept.");
+  // A Keep that landed since the last look moves the draft's entries onto the kept versions first (§20), so this Keep
+  // is made over them (never over a version an Undo or a co-author has since replaced).
+  if (conv.state !== "ended") await noteKept(sql, conv.id);
   if (i.leaveOut?.length) {
     const left = await discardFromDraft(sql, { conversationId: conv.id, userId: i.userId, paths: i.leaveOut });
     if (!left.ok) return left;

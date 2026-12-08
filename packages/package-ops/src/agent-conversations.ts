@@ -17,6 +17,7 @@ import { ASSISTANT_MODEL, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
 import { can, normalizePath, type Role } from "@alembic/package-contract";
 import type { SqlClient } from "./sql-queue-store";
 import { CONVERSATION_DEFAULT_BUDGET, conversationDefaultBudget, jobCeiling, jobLimit, notEnoughCreditLine } from "./job-credit";
+import { keptApplied, noteKept, type KeptItem } from "./agent-drafts";
 
 /** The fixed task text of a conversation's job (members read `task`; the first message never goes there). */
 export const CONVERSATION_TASK = "Conversation with the assistant";
@@ -104,6 +105,9 @@ async function mine(sql: SqlClient, conversationId: string, userId: string): Pro
   return { ok: true, conv, role };
 }
 
+/** An archived (read-only) course: said where a conversation would start (the panel shows the same words). */
+export const ARCHIVED_WORDS = "This course is archived: the assistant can't change it.";
+
 export const pausedWords = (state: string) =>
   state === "paused:handout"
     ? "The course is on its owner's computer; the assistant waits until it comes back. Editing works as usual."
@@ -132,8 +136,12 @@ async function balanceOf(sql: SqlClient, userId: string): Promise<number> {
  * with it. `tools`: the job's grant (every command; agent_jobs.tools).
  */
 export async function startConversation(sql: SqlClient, i: { packageId: string; userId: string; tools: readonly string[]; scope?: Record<string, unknown>; budget?: number }): Promise<Outcome<{ conversationId: string; state: ConversationState; existing: boolean }>> {
-  const role = await roleOf(sql, i.packageId, i.userId);
+  const who = (await sql.query<{ r: string | null; archived: boolean | null }>(
+    `select public.course_role_of($1, $2::uuid) as r, (select archived_at is not null from public.packages where id = $1) as archived`, [i.packageId, i.userId])).rows[0];
+  const role = (who?.r ?? "none") as Role;
   if (!can(role, "agent.talk")) return no(403, "Only the course's editors can talk with the assistant.");
+  // An archived course is read-only (§19.3 #5): nothing the assistant did could be kept, so it doesn't start.
+  if (who?.archived !== false) return no(409, ARCHIVED_WORDS);
   // One ceiling for every job (owner 2026-12-01): a budget asked for is at most the ceiling; none asked for is the
   // default under the ceiling, or the person's free credit when that is lower (checked below, with the balance).
   const ceiling = await jobCeiling(sql);
@@ -433,63 +441,99 @@ export type InboxItem =
   | { id: number; type: "stop"; turnId: string }
   | { id: number; type: "set_model"; model: string }
   | { id: number; type: "revert"; paths: string[] | null }
+  | ({ id: number; type: "kept" } & KeptItem)
   | { id: number; type: "end" };
 
-/** Hand out the next queued turn, if none is working (one message in flight). */
-async function promoteTurn(sql: SqlClient, conv: ConvRow): Promise<void> {
-  if (conv.state === "ended" || conv.session_state.startsWith("paused")) return;
-  let turn: { id: string; message: string; model: "default" | "strong"; seq: number } | undefined;
+/**
+ * Hand out the next queued turn, if none is working (one message in flight): in ONE statement the turn starts, the
+ * person's notes since (left a file out, discarded, kept) go before its message and are forgotten, the relay's inbox
+ * gets the message and the panel its `turn-start` (§19.3 #6: each round trip is ≈ 70 ms on testing). Returns whether
+ * a turn was handed out.
+ */
+async function promoteTurn(sql: SqlClient, conv: ConvRow): Promise<boolean> {
+  if (conv.state === "ended" || conv.session_state.startsWith("paused")) return false;
+  let turn: { id: string } | undefined;
   try {
-    turn = (await sql.query<{ id: string; message: string; model: "default" | "strong"; seq: number }>(
+    turn = (await sql.query<{ id: string }>(
       `with next as (select t.id from public.agent_turns t where t.conversation_id = $1 and t.status = 'queued'
                       and not exists (select 1 from public.agent_turns w where w.conversation_id = $1 and w.status = 'working')
-                      order by t.seq limit 1 for update skip locked)
-       update public.agent_turns t set status = 'working', started_at = now() from next where t.id = next.id
-       returning t.id, t.message, t.model, t.seq`, [conv.id])).rows[0];
+                      order by t.seq limit 1 for update skip locked),
+            turn as (update public.agent_turns t set status = 'working', started_at = now() from next where t.id = next.id
+                      returning t.id, t.message, t.model, t.seq),
+            old as (select c.pending_note from public.agent_conversations c where c.id = $1 and exists (select 1 from turn) for update),
+            conv as (update public.agent_conversations c set pending_note = null, state = 'working' from old where c.id = $1 returning old.pending_note as note),
+            msg as (insert into public.agent_conversation_inbox (conversation_id, kind, turn_id, payload)
+                    select $1, 'message', turn.id, jsonb_build_object(
+                             'text', case when conv.note is not null then '(' || conv.note || E')\n\n' || turn.message else turn.message end,
+                             'model', case when turn.model = 'strong' then $5 else $4 end)
+                      from turn left join conv on true returning id),
+            ev as (insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
+                   select $2, $3, $1, turn.id, 'turn-start', jsonb_build_object('seq', turn.seq) from turn returning seq)
+       select turn.id from turn, msg, ev`,
+      [conv.id, conv.session_id, conv.job_id, modelFor("default"), modelFor("strong")])).rows[0];
   } catch (e) {
-    if ((e as { code?: string }).code === "23505") return; // another poll handed it out
+    if ((e as { code?: string }).code === "23505") return false; // another poll handed it out
     throw e;
   }
-  if (!turn) return;
-  // What the person decided since (left a file out, discarded) is told with the message, then forgotten.
-  const note = (await sql.query<{ note: string | null }>(
-    `with old as (select pending_note from public.agent_conversations where id = $1 for update)
-     update public.agent_conversations c set pending_note = null, state = 'working' from old where c.id = $1 returning old.pending_note as note`, [conv.id])).rows[0]?.note;
-  const text = note ? `(${note})\n\n${turn.message}` : turn.message;
-  await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, turn_id, payload) values ($1, 'message', $2, $3::text::jsonb)`,
-    [conv.id, turn.id, JSON.stringify({ text, model: modelFor(turn.model) })]);
-  await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, 'turn-start', $5::text::jsonb)`,
-    [conv.session_id, conv.job_id, conv.id, turn.id, JSON.stringify({ seq: turn.seq })]);
-  await settleTurnCredits(sql, conv.id);
+  return Boolean(turn);
 }
 
+/** One look at the inbox: the conversation (as convForJob), whether a queued turn may start, the items after the cursor. */
+type InboxLook = ConvRow & { promotable: boolean; items: Array<{ id: number | string; kind: InboxItem["type"]; turn_id: string | null; payload: Record<string, unknown> }> | null };
+
 /**
- * `GET /api/agent/inbox?after=<cursor>&wait=<s>` (§5): what the relay must do next, after its cursor, in order;
- * waits up to `wait` seconds (25 at most) for something new. Every poll re-checks the job (the caller did, through
- * agentAuth) and marks the relay alive; the first poll of a warming conversation makes it ready.
+ * `GET /api/agent/inbox?after=<cursor>&wait=<s>[&applied=<ids>]` (§5): what the relay must do next, after its cursor,
+ * in order; waits up to `wait` seconds (25 at most) for something new. Every poll re-checks the job (the caller did,
+ * through agentAuth) and marks the relay alive; the first poll of a warming conversation makes it ready. A Keep that
+ * landed is noticed (a `kept` item) at the start of every poll and before a message is handed out, so the relay always
+ * reads it before the next message (§20); `applied`: the `kept` items the relay's working copy took.
+ * Each look is one query; a quiet poll costs one query every `pollMs` (§19.3 #6).
  */
-export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opts: { waitMs?: number; pollMs?: number; aborted?: () => boolean } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opts: { waitMs?: number; pollMs?: number; aborted?: () => boolean; applied?: readonly number[] } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!Number.isSafeInteger(after) || after < 0) return { status: 400, body: { error: "after: the last item's id (0 to start)" } };
   const until = Date.now() + Math.min(opts.waitMs ?? 0, CONVERSATION_LIMITS.inboxWaitSeconds * 1000);
   // The relay is marked alive once per poll, not on every 250 ms look inside it: each write is an UPDATE of the
   // conversation's row, which Realtime sends to the panel as a signal to read again (found live on testing: one
   // read of the panel's events every ~0.8 s while the conversation sat idle).
-  let marked = false;
+  let first = true;
+  let settling: Promise<void> | null = null;
   for (;;) {
-    const conv = await convForJob(sql, a);
-    if (!conv) return { status: 409, body: { error: "this job isn't a conversation" } };
-    if (!marked) {
-      marked = true;
-      await sql.query(
-        `update public.agent_conversations set relay_seen_at = now(),
-                ready_at = case when state = 'warming' then now() else ready_at end,
-                state = case when state = 'warming' then 'ready' else state end
-          where id = $1 and state <> 'ended'`, [conv.id]);
+    const conv = (await sql.query<InboxLook>(
+      `select ${CONV_COLS},
+              exists (select 1 from public.agent_turns t where t.conversation_id = c.id and t.status = 'queued')
+                and not exists (select 1 from public.agent_turns w where w.conversation_id = c.id and w.status = 'working') as promotable,
+              (select jsonb_agg(jsonb_build_object('id', x.id, 'kind', x.kind, 'turn_id', x.turn_id, 'payload', x.payload) order by x.id)
+                 from (select id, kind, turn_id, payload from public.agent_conversation_inbox where conversation_id = c.id and id > $4 order by id limit 20) x) as items
+         from public.agent_jobs j
+         join public.agent_conversations c on c.id = j.conversation_id and c.job_id = j.id and c.package_id = j.package_id
+         join public.agent_sessions s on s.id = c.session_id
+        where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3`, [a.jobId, a.sessionId, a.packageId, after])).rows[0];
+    if (!conv) { await settling; return { status: 409, body: { error: "this job isn't a conversation" } }; }
+    if (first) {
+      first = false;
+      // Independent writes, side by side (a pool runs them at once).
+      const [, , added] = await Promise.all([
+        sql.query(
+          `update public.agent_conversations set relay_seen_at = now(),
+                  ready_at = case when state = 'warming' then now() else ready_at end,
+                  state = case when state = 'warming' then 'ready' else state end
+            where id = $1 and state <> 'ended'`, [conv.id]),
+        opts.applied?.length ? keptApplied(sql, conv.id, opts.applied) : null,
+        conv.state === "ended" ? 0 : noteKept(sql, conv.id),
+      ]);
+      if (added) continue; // read again: the new items come in order
     }
-    if (conv.state === "ended") return { status: 200, body: { cursor: after, end: true, items: [{ id: after, type: "end" }] } };
-    await promoteTurn(sql, conv);
-    const { rows } = await sql.query<{ id: string; kind: InboxItem["type"]; turn_id: string | null; payload: Record<string, unknown> }>(
-      `select id::text, kind, turn_id, payload from public.agent_conversation_inbox where conversation_id = $1 and id > $2 order by id limit 20`, [conv.id, after]);
+    if (conv.state === "ended") { await settling; return { status: 200, body: { cursor: after, end: true, items: [{ id: after, type: "end" }] } }; }
+    if (conv.promotable && !conv.session_state.startsWith("paused")) {
+      // A Keep that landed goes before the message (its files are the course's now, §20).
+      await noteKept(sql, conv.id);
+      if (await promoteTurn(sql, conv)) {
+        // The turns before it are final now (credits): beside the next look, not before it.
+        settling = settleTurnCredits(sql, conv.id);
+        continue;
+      }
+    }
+    const rows = conv.items ?? [];
     if (rows.length || Date.now() >= until || opts.aborted?.()) {
       const items: InboxItem[] = rows.map((r) => {
         const id = Number(r.id);
@@ -498,13 +542,65 @@ export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opt
           case "stop": return { id, type: "stop", turnId: r.turn_id! };
           case "set_model": return { id, type: "set_model", model: String(r.payload["model"] ?? ASSISTANT_MODEL) };
           case "revert": return { id, type: "revert", paths: Array.isArray(r.payload["paths"]) ? (r.payload["paths"] as string[]) : null };
+          case "kept": {
+            const k = r.payload as unknown as KeptItem;
+            return { id, type: "kept", changesetId: k.changesetId, key: k.key, part: k.part, status: k.status, commit: k.commit, files: k.files };
+          }
           default: return { id, type: "end" };
         }
       });
+      await settling;
       return { status: 200, body: { cursor: items.length ? items[items.length - 1]!.id : after, items } };
     }
     await new Promise((r) => setTimeout(r, opts.pollMs ?? 250));
   }
+}
+
+/**
+ * The commands a step may name (§5, §17.3 #2): the relay reports which of these a Bash step runs, never the command
+ * itself. One list for the relay and the server (agent-relay.ts splices it into the script).
+ */
+export const KNOWN_COMMANDS = Object.freeze([
+  "alembic read", "alembic handin", "alembic push", "alembic figure", "alembic sync", "alembic pull", "alembic changes",
+  "alembic status", "alembic fetch", "alembic event", "alembic progress", "node assistant/",
+] as const);
+
+/** The fixed verbs of the `alembic` commands (§5; §19.3 #8: every common command has its words). */
+const ALEMBIC_VERBS: Record<string, string> = {
+  read: "Reading",
+  handin: "Setting changes aside for you to keep",
+  push: "Setting changes aside for you to keep",
+  figure: "Setting a picture aside for you to keep",
+  sync: "Bringing its copy up to date",
+  pull: "Bringing its copy up to date",
+  changes: "Looking at what changed in the course",
+  status: "Checking on a change",
+  fetch: "Reading a web page",
+  event: "Noting what it is doing",
+  progress: "Noting what it is doing",
+};
+
+/**
+ * Which known command a command line runs (null: none, or something else): the first command of its first line,
+ * past `cd <folder> &&` and `VAR=value` prefixes (the harness often writes `cd ~/course && alembic push .`). Nothing
+ * else of the line is kept.
+ */
+export function knownCommand(raw: string): (typeof KNOWN_COMMANDS)[number] | null {
+  const line = raw.split("\n").find((l) => l.trim()) ?? "";
+  for (const part of line.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!)) words.shift();
+    if (!words.length) continue;
+    if (words[0] === "cd") continue;
+    const head = words[0]!.replace(/^.*\//, "");
+    if (head === "alembic" && words[1]) {
+      const k = `alembic ${words[1]}`;
+      return (KNOWN_COMMANDS as readonly string[]).includes(k) ? (k as (typeof KNOWN_COMMANDS)[number]) : null;
+    }
+    if (head === "node" && words[1] && /^(\.\/)?assistant\//.test(words[1])) return "node assistant/";
+    return null;
+  }
+  return null;
 }
 
 /** The step line's verb (§5): a fixed map; Bash commands, arguments and keys never reach the person. */
@@ -527,13 +623,10 @@ export function stepLine(tool: unknown, input: unknown): { verb: string; path?: 
     case "Glob": case "Grep": case "LS": return { verb: "Looking through the course" };
     case "TodoWrite": return { verb: "Planning" };
     case "Bash": {
-      const cmd = typeof o["command"] === "string" ? o["command"].trim() : "";
-      const sub = /^alembic\s+([a-z-]+)/.exec(cmd)?.[1];
-      if (sub === "read") return { verb: "Reading" };
-      if (sub === "handin" || sub === "push" || sub === "figure") return { verb: "Setting changes aside for you to keep" };
-      if (sub === "sync" || sub === "pull" || sub === "changes") return { verb: "Bringing its copy up to date" };
-      if (/^node\s+assistant\//.test(cmd)) return { verb: "Running the course type's check" };
-      return { verb: "Working…" };
+      const cmd = knownCommand(typeof o["command"] === "string" ? o["command"] : "");
+      if (cmd === "node assistant/") return { verb: "Running the course type's check" };
+      const sub = cmd?.startsWith("alembic ") ? cmd.slice("alembic ".length) : null;
+      return { verb: (sub && ALEMBIC_VERBS[sub]) || "Working…" };
     }
     default: return { verb: "Working…" };
   }
@@ -570,12 +663,17 @@ const END_WORDS = {
   budget: "Reached this conversation's budget.",
 };
 
+export type StreamDelta = { turnId: string; kind: "text" | "thinking"; text: string };
+
 /**
  * `POST /api/agent/stream` (§5): a batch of the relay's events. Durable ones are stored (starter-only, §7.1); text
  * deltas are returned for the server to broadcast and never stored. A `done`/`stopped`/`error` ends its turn
  * (idempotent): its credits, the conversation ready again.
+ * Round trips (§19.3 #6): one read (the conversation, its turns and the minute's count), then `onDeltas` (the
+ * Broadcast, before any write: the text reaches the panel without waiting for the rows), one insert for every event of
+ * the batch, and the turn's end when there is one.
  */
-export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown): Promise<{ status: number; body: Record<string, unknown>; deltas: Array<{ turnId: string; kind: "text" | "thinking"; text: string }>; conversationId?: string }> {
+export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, onDeltas?: (conversationId: string, deltas: StreamDelta[]) => void): Promise<{ status: number; body: Record<string, unknown>; deltas: StreamDelta[]; conversationId?: string }> {
   const bad = (reason: string) => ({ status: 400, body: { error: reason }, deltas: [] });
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("a batch is { events, deltas }");
   const b = raw as { events?: unknown; deltas?: unknown };
@@ -584,20 +682,30 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown): P
   if (!Array.isArray(events) || events.length > CONVERSATION_LIMITS.eventsPerBatch) return bad(`events: at most ${CONVERSATION_LIMITS.eventsPerBatch}`);
   if (!Array.isArray(deltas) || deltas.length > CONVERSATION_LIMITS.deltasPerBatch) return bad(`deltas: at most ${CONVERSATION_LIMITS.deltasPerBatch}`);
   if (Buffer.byteLength(JSON.stringify(raw), "utf8") > CONVERSATION_LIMITS.batchBytes) return bad("a batch is at most 512 KiB");
-  const conv = await convForJob(sql, a);
+  const conv = (await sql.query<ConvRow & { turns: Record<string, string> | null; minute: number }>(
+    `select ${CONV_COLS},
+            (select jsonb_object_agg(t.id, t.status) from public.agent_turns t where t.conversation_id = c.id) as turns,
+            (select count(*)::int from public.agent_session_events e where e.conversation_id = c.id and e.at > now() - interval '1 minute') as minute
+       from public.agent_jobs j
+       join public.agent_conversations c on c.id = j.conversation_id and c.job_id = j.id and c.package_id = j.package_id
+       join public.agent_sessions s on s.id = c.session_id
+      where j.id = $1 and j.kind = 'conversation' and j.session_id = $2 and j.package_id = $3`, [a.jobId, a.sessionId, a.packageId])).rows[0];
   if (!conv) return { status: 409, body: { error: "this job isn't a conversation" }, deltas: [] };
   if (conv.state === "ended") return { status: 409, body: { error: "the conversation has ended" }, deltas: [] };
-  const turns = new Map((await sql.query<{ id: string; status: string }>(`select id, status from public.agent_turns where conversation_id = $1`, [conv.id])).rows.map((t) => [t.id, t.status]));
-  const outDeltas: Array<{ turnId: string; kind: "text" | "thinking"; text: string }> = [];
+  const turns = new Map(Object.entries(conv.turns ?? {}));
+  const outDeltas: StreamDelta[] = [];
   for (const d of deltas as Array<Record<string, unknown>>) {
     if (!d || typeof d !== "object" || typeof d["turnId"] !== "string" || turns.get(d["turnId"]) !== "working") continue;
     const kind = d["kind"] === "thinking" ? "thinking" : "text";
     // "Thinking…" only: its summarised text is never shown (§5).
     outDeltas.push({ turnId: d["turnId"], kind, text: kind === "thinking" ? "" : typeof d["text"] === "string" ? d["text"].slice(0, 8000) : "" });
   }
-  const rate = await sql.query<{ n: number }>(`select count(*)::int as n from public.agent_session_events where conversation_id = $1 and at > now() - interval '1 minute'`, [conv.id]);
-  if ((rate.rows[0]?.n ?? 0) + events.length > CONVERSATION_LIMITS.eventsPerMinute) return { status: 429, body: { error: `at most ${CONVERSATION_LIMITS.eventsPerMinute} events a minute` }, deltas: [] };
-  let stored = 0;
+  // A batch over the minute's events is refused whole and posted again later (its deltas with it: not sent now, so
+  // they are never shown twice).
+  if ((conv.minute ?? 0) + events.length > CONVERSATION_LIMITS.eventsPerMinute) return { status: 429, body: { error: `at most ${CONVERSATION_LIMITS.eventsPerMinute} events a minute` }, deltas: [] };
+  // Deltas are never stored, so they don't wait for the rows: the text reaches the panel as soon as it arrives.
+  if (outDeltas.length && onDeltas) onDeltas(conv.id, outDeltas);
+  const rows: Array<{ turn_id: string; kind: string; payload: Record<string, unknown> }> = [];
   const ended: Array<{ turnId: string; kind: "done" | "stopped" | "error" }> = [];
   for (const e of events as Array<Record<string, unknown>>) {
     if (!e || typeof e !== "object") return bad("an event is { kind, turnId, payload }");
@@ -613,12 +721,17 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown): P
     if (turns.get(turnId) !== "working") continue;
     const p = storedPayload(kind as RelayKind, payload as Record<string, unknown>);
     if (!p) return bad(`${kind}: not a valid payload`);
-    await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, $5, $6::text::jsonb)`,
-      [conv.session_id, conv.job_id, conv.id, turnId, kind, JSON.stringify(p)]);
-    stored++;
+    rows.push({ turn_id: turnId, kind, payload: p });
+  }
+  // One insert for the whole batch, in the batch's order (the events' seq follows it).
+  if (rows.length) {
+    await sql.query(
+      `insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
+       select $1, $2, $3, x.e ->> 'turn_id', x.e ->> 'kind', x.e -> 'payload' from jsonb_array_elements($4::text::jsonb) with ordinality as x(e, n) order by x.n`,
+      [conv.session_id, conv.job_id, conv.id, JSON.stringify(rows)]);
   }
   for (const x of ended) await endTurn(sql, conv, x.turnId, x.kind === "done" ? "done" : x.kind === "stopped" ? "stopped" : "failed");
-  return { status: 201, body: { stored, ended: ended.length }, deltas: outDeltas, conversationId: conv.id };
+  return { status: 201, body: { stored: rows.length, ended: ended.length }, deltas: outDeltas, conversationId: conv.id };
 }
 
 /**
@@ -638,18 +751,26 @@ export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "sessio
     `update public.agent_turns set status = $2, end_reason = $3, ended_at = now() where id = $1 and conversation_id = $4 and status = 'working' returning id`,
     [turnId, status, endReason, conv.id]);
   if (!rows.length) return false;
-  await sql.query(`update public.agent_conversations set state = case when state in ('working', 'ready') then 'ready' else state end, last_turn_at = now() where id = $1 and state <> 'ended'`, [conv.id]);
-  const c = await turnCredits(sql, turnId);
-  await sql.query(`update public.agent_turns set credits = $2, credits_estimated = $3 where id = $1`, [turnId, c.credits, c.estimated]);
-  const total = await conversationCredits(sql, conv.id);
+  // Independent of each other: side by side (§19.3 #6).
+  const [, c, total, ceiling] = await Promise.all([
+    sql.query(`update public.agent_conversations set state = case when state in ('working', 'ready') then 'ready' else state end, last_turn_at = now() where id = $1 and state <> 'ended'`, [conv.id]),
+    turnCredits(sql, turnId),
+    conversationCredits(sql, conv.id),
+    endReason === "budget" ? jobCeiling(sql) : Promise.resolve(0),
+  ]);
   // One click up to the ceiling; at the ceiling there is nothing to raise (a new conversation starts afresh).
-  const raiseTo = endReason === "budget" ? Math.min(total.budget + CONVERSATION_LIMITS.raiseStep, await jobCeiling(sql)) : 0;
+  const raiseTo = endReason === "budget" ? Math.min(total.budget + CONVERSATION_LIMITS.raiseStep, ceiling) : 0;
   const kind = status === "done" ? "done" : status === "stopped" ? "stopped" : "error";
   const words = endReason === "budget" ? END_WORDS.budget : endReason === "limit" ? "This reply ran past its time limit." : END_WORDS[kind === "error" ? "error" : kind];
-  await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, $5, $6::text::jsonb)`,
-    [conv.session_id, conv.job_id, conv.id, turnId, kind, JSON.stringify({ reason: endReason, ...(words ? { text: words } : {}), ...(endReason === "budget" && raiseTo > total.budget ? { raiseTo } : {}) })]);
-  await sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload) values ($1, $2, $3, $4, 'cost', $5::text::jsonb)`,
-    [conv.session_id, conv.job_id, conv.id, turnId, JSON.stringify({ credits: c.credits, about: true, conversation: total.credits, budget: total.budget })]);
+  await Promise.all([
+    sql.query(`update public.agent_turns set credits = $2, credits_estimated = $3 where id = $1`, [turnId, c.credits, c.estimated]),
+    // The end line, then the cost line (in this order: one statement).
+    sql.query(`insert into public.agent_session_events (session_id, job_id, conversation_id, turn_id, kind, payload)
+               values ($1, $2, $3, $4, $5, $6::text::jsonb), ($1, $2, $3, $4, 'cost', $7::text::jsonb)`,
+      [conv.session_id, conv.job_id, conv.id, turnId, kind,
+        JSON.stringify({ reason: endReason, ...(words ? { text: words } : {}), ...(endReason === "budget" && raiseTo > total.budget ? { raiseTo } : {}) }),
+        JSON.stringify({ credits: c.credits, about: true, conversation: total.credits, budget: total.budget })]),
+  ]);
   return true;
 }
 

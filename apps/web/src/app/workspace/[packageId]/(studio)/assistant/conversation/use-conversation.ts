@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browserSupabase } from "@/lib/supabase/browser";
 import {
-  applyDeltas, CursorSync, mergeEvents,
+  applyDeltas, CursorSync, mergeEvents, nextDrainAt, settleLive,
   type ConversationView, type Delta, type LiveTurn, type ViewEvent,
 } from "@/lib/assistant-thread";
 
@@ -37,7 +37,7 @@ export async function postAction(conversationId: string, action: string, body: R
 export function useConversation(id: string | null) {
   const [view, setView] = useState<ConversationView | null>(null);
   const [events, setEvents] = useState<ViewEvent[]>([]);
-  const [live, setLive] = useState<Map<string, LiveTurn>>(new Map());
+  const [live, setLive] = useState<ReadonlyMap<string, LiveTurn>>(new Map());
   const [link, setLink] = useState<Link>("connecting");
   const [gone, setGone] = useState<string | null>(null);
   const syncRef = useRef<CursorSync<ConversationView> | null>(null);
@@ -46,6 +46,9 @@ export function useConversation(id: string | null) {
     setView(null); setEvents([]); setLive(new Map()); setGone(null); setLink("connecting");
     if (!id) return;
     let stopped = false;
+    // The events and turns read so far (for settling live text against them, in the same apply).
+    let merged: ViewEvent[] = [];
+    let turns: ConversationView["turns"] = [];
     const sync = new CursorSync<ConversationView>(async (after) => {
       try {
         const r = await fetch(`/api/assistant/conversations/${encodeURIComponent(id)}/events?after=${after}`, { cache: "no-store" });
@@ -55,15 +58,13 @@ export function useConversation(id: string | null) {
       } catch { return null; }
     }, (v) => {
       if (stopped) return;
+      merged = mergeEvents(merged, v.events);
+      turns = v.turns;
       setView(v);
-      setEvents((prev) => mergeEvents(prev, v.events));
-      // A turn that has ended streams nothing more (its stored blocks say it all).
-      setLive((prev) => {
-        if (!v.turns.some((t) => t.status !== "working" && prev.has(t.id))) return prev;
-        const next = new Map(prev);
-        for (const t of v.turns) if (t.status !== "working") next.delete(t.id);
-        return next;
-      });
+      setEvents(merged);
+      // An ended turn's streamed text stays until the stored rows cover it (or the bound passes), then it is settled
+      // (§19.3 #8): never dropped earlier, so the last words don't blink out and back.
+      setLive((prev) => settleLive(prev, v.turns, merged));
     });
     syncRef.current = sync;
     void sync.sync();
@@ -90,7 +91,7 @@ export function useConversation(id: string | null) {
         const deltas = sb.channel(`assistant:${id}`, { config: { private: true } })
           .on("broadcast", { event: "delta" }, (msg: { payload?: { deltas?: Delta[] } }) => {
             const ds = Array.isArray(msg.payload?.deltas) ? msg.payload!.deltas! : [];
-            if (ds.length && !stopped) setLive((prev) => applyDeltas(prev, ds));
+            if (ds.length && !stopped) setLive((prev) => settleLive(applyDeltas(prev, ds), turns, merged));
           })
           .subscribe();
         channels.push(deltas);
@@ -104,6 +105,15 @@ export function useConversation(id: string | null) {
       if (sb) for (const ch of channels) void sb.removeChannel(ch);
     };
   }, [id]);
+
+  // A reply still draining (ended, its streamed text not yet covered by stored rows): look again when its bound passes,
+  // so it settles even if nothing else arrives.
+  useEffect(() => {
+    const at = nextDrainAt(live);
+    if (at === null || !view) return;
+    const t = setTimeout(() => setLive((prev) => settleLive(prev, view.turns, events)), Math.max(0, at - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [live, view, events]);
 
   // The poll: every 2 s while Realtime is down, every 15 s as a safety net while it is up.
   useEffect(() => {

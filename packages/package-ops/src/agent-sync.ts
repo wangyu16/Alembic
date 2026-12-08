@@ -24,6 +24,8 @@
  *   when it changed again.
  * revert: put files back as they were (the person left them out or discarded the draft): the base copy when it is the
  *   pulled version, else the course's copy now; a file the assistant created goes.
+ * kept: a Keep landed (§20): the kept files' base becomes the kept version, so a later Undo or a co-author's edit is
+ *   brought in by sync like any course change, and the kept text never comes back as a draft.
  *
  * Kept as a string without backticks or "${" so it can be written into the sandbox as it is.
  */
@@ -39,10 +41,13 @@ import { writeTarGz } from "./tar-write";
  *   stays the version the assistant read (Keep combines the two by the version rule, or keeps both); said once;
  * - changed here to exactly what the course now has (e.g. the person kept it) → adopted: no longer a draft;
  * - removed here → stays removed (a draft deletion); removed in both → forgotten;
- * - new here → kept as it is; a link or folder where a file was is never written through.
+ * - new here → kept as it is; a link or folder where a file was is never written through;
+ * - a Keep landed (§20, `kept`): the kept version is the file's base, so the kept text counts as unchanged here (an
+ *   Undo or a co-author's edit on top of it comes in like any course change; each kept file is looked at by the next
+ *   sync even when the changes since the pull's commit don't list it).
  * Nothing outside the folder is read or written; hidden files are never part of the course.
  */
-export const SYNC_MERGE_RULE = "unchanged → the course's version; the assistant's unsaved change → kept (base unchanged); equal → adopted; links never followed";
+export const SYNC_MERGE_RULE = "unchanged → the course's version; the assistant's unsaved change → kept (base unchanged); equal → adopted; kept by the person → the kept version is the base; links never followed";
 
 export const SYNC_SCRIPT = String.raw`#!/usr/bin/env node
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, lstatSync, rmSync, existsSync, mkdtempSync, renameSync } from "node:fs";
@@ -375,7 +380,12 @@ async function sync(dir, opts) {
     if (!Array.isArray(j.files)) await fullSync(dir, meta, notes);
     else {
       const later = [];
-      for (const f of j.files) {
+      // A kept file's base is newer than the pull's commit (kept): a change since back to that commit's text (an Undo)
+      // isn't among the changes since it, so each kept file is looked at too.
+      const listed = new Set();
+      const look = j.files.filter((f) => f && typeof f.path === "string").map((f) => { listed.add(f.path); return f; });
+      for (const path of Array.isArray(meta.recheck) ? meta.recheck : []) if (typeof path === "string" && !listed.has(path)) look.push({ path, status: "modified" });
+      for (const f of look) {
         if (!f || typeof f.path !== "string" || f.path.startsWith(".alembic/")) continue;
         const remote = f.status === "removed" ? null : await remoteOf(meta, f.path);
         if (remote === "archive") { later.push(f.path); continue; }
@@ -389,6 +399,8 @@ async function sync(dir, opts) {
       meta.head = j.head;
     }
   }
+  // Every kept file was looked at against the head (or the whole archive): the head's commit covers them now.
+  delete meta.recheck;
   writeMeta(dir, meta);
   report(notes, opts.json, meta.head);
 }
@@ -501,6 +513,99 @@ async function revert(dir, which) {
   writeMeta(dir, meta);
   writeSent(dir, sent);
   say(JSON.stringify({ reverted: n }));
+}
+
+// ---- A Keep landed (assistant-sessions-v3 §20): the working copy takes the kept versions as its new base -----------
+
+/**
+ * kept: what the relay was told of Keeps that landed (stdin: a JSON array of the inbox's kept items: paths and hashes,
+ * never text), applied once each (by its key, recorded in the pull's record), per file:
+ * - landed (the kept text is the course's version now): the file's base becomes the kept version; a file still as it
+ *   was kept is no longer a draft (sync then brings it up to the course, Undo or a co-author's edit included); a file
+ *   changed again is a draft over the kept version (sent again: its new base goes to the draft);
+ * - combined (kept together with someone's edit): a file still as it was kept takes the course's copy now; one
+ *   changed again is left as it is (its base can't be a version the course never had);
+ * - both-changed, unknown: left as it is (no new base);
+ * - a refused Keep: nothing reached the course; its files go to the draft again (sent again), no new base.
+ * Prints one JSON line per item applied ({applied: key}).
+ */
+async function kept(dir) {
+  dir = resolve(dir);
+  const meta = readMeta(dir);
+  if (!meta) die("No pull here.", 2);
+  let items = [];
+  try { items = JSON.parse(readFileSync(0, "utf8")); } catch { die("kept: the items aren't readable", 2); }
+  if (!Array.isArray(items)) die("kept: a list of items", 2);
+  const sent = readSent(dir);
+  meta.kept = Array.isArray(meta.kept) ? meta.kept.filter((k) => typeof k === "string") : [];
+  for (const it of items.slice(0, 100)) {
+    if (!it || typeof it.key !== "string" || !/^[A-Za-z0-9_-]{1,100}:[0-9]{1,4}$/.test(it.key)) continue;
+    if (meta.kept.includes(it.key)) { say(JSON.stringify({ applied: it.key, again: true })); continue; }
+    const files = Array.isArray(it.files) ? it.files.slice(0, 1000) : [];
+    for (const f of files) {
+      if (!f || typeof f.path !== "string" || f.path.startsWith(".alembic/") || !safePath(dir, f.path)) continue;
+      await keptOne(dir, meta, sent, it.status === "done", f);
+    }
+    meta.kept.push(it.key);
+    if (meta.kept.length > 500) meta.kept.splice(0, meta.kept.length - 500);
+    // Recorded item by item: a relay killed part-way applies the rest, and never one twice.
+    writeMeta(dir, meta);
+    writeSent(dir, sent);
+    say(JSON.stringify({ applied: it.key }));
+  }
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX40 = /^[0-9a-f]{40}$/;
+
+async function keptOne(dir, meta, sent, done, f) {
+  const path = f.path;
+  if (!done) { delete sent[path]; return; } // a refused Keep: back to the draft, as it is here
+  // Its base is now newer than the pull's commit: the next sync looks at it whatever the changes since that commit say.
+  if (f.outcome === "landed" || f.outcome === "combined") {
+    meta.recheck = Array.isArray(meta.recheck) ? meta.recheck : [];
+    if (!meta.recheck.includes(path) && meta.recheck.length < 5000) meta.recheck.push(path);
+  }
+  const p = safePath(dir, path);
+  let st = null;
+  try { st = lstatSync(p); } catch { st = null; }
+  const local = st && st.isFile() ? readFileSync(p) : null;
+  if (f.outcome === "landed" && f.kind === "text" && typeof f.version === "string" && HEX64.test(f.version)) {
+    if (local !== null && sha256(local.toString("utf8")) === f.version) {
+      const t = local.toString("utf8");
+      meta.files[path] = { kind: "text", version: f.version, length: t.length };
+      setBase(dir, meta, path, t);
+      return; // as kept: no longer a draft (draft() forgets it, or gives the draft its kept text, which the draft drops)
+    }
+    // Changed again since it was kept (or removed): a draft over the kept version, which the course has (or had).
+    let baseText = null;
+    const r = await remoteOf(Object.assign({}, meta, { files: Object.assign({}, meta.files, { [path]: { kind: "text" } }) }), path);
+    if (r && r !== "archive" && r.kind === "text" && sha256(r.text) === f.version) baseText = r.text;
+    meta.files[path] = { kind: "text", version: f.version, length: baseText === null ? 0 : baseText.length };
+    if (baseText !== null) setBase(dir, meta, path, baseText); else dropBase(dir, meta, path);
+    delete sent[path];
+    return;
+  }
+  if (f.outcome === "landed" && f.kind === "deleted") {
+    // The course no longer has it: here it is gone (nothing to do) or made again (a new file now).
+    delete meta.files[path];
+    dropBase(dir, meta, path);
+    if (local !== null) delete sent[path];
+    return;
+  }
+  if (f.outcome === "landed" && f.kind === "blob" && typeof f.blob === "string" && HEX40.test(f.blob)) {
+    meta.files[path] = { kind: "blob", blob: f.blob };
+    dropBase(dir, meta, path);
+    if (local === null || blobSha(local) !== f.blob) delete sent[path];
+    return;
+  }
+  if (f.outcome === "combined" && f.kind === "text" && typeof f.version === "string" && local !== null && sha256(local.toString("utf8")) === f.version) {
+    const r = await remoteOf(meta, path);
+    if (r === null) { safeRemove(dir, path); delete meta.files[path]; dropBase(dir, meta, path); return; }
+    if (r && r !== "archive") adopt(dir, meta, path, r);
+    return;
+  }
+  // both-changed and the rest: left as they are.
 }
 
 async function pull(dir, force, keepBase) {
@@ -621,6 +726,7 @@ else if (cmd === "sync") await sync(dir, { base: rest.includes("--base"), json: 
 // The relay's own (a conversation): the draft, and putting files back. Paths follow "--", one argument each.
 else if (cmd === "draft") await draft(dir);
 else if (cmd === "revert") await revert(dir, rest[0] === "--all" ? null : rest[0] === "--" ? rest.slice(1) : []);
+else if (cmd === "kept") await kept(dir);
 else die(USAGE, 2);
 `;
 

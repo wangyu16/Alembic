@@ -321,3 +321,63 @@ bound_to = [
   "packages/package-ops/src/agent-conversation-scripts.test.ts :: the working copy: from the course's cache when it has the recorded commit (copied by the user, synced, a pull if that fails), else one pull; then CACHE <commit>",
   "packages/package-ops/src/agent-conversation-scripts.test.ts :: the launch makes the working copy after the job's settings and before the relay starts; relay.json names it; the guide says how drafts work",
 ]
+
+[[claim]]
+id = "AS.34"
+claim = "When a Keep lands, the conversation's working copy takes the kept versions as its base (sync.mjs kept, once per item): after an Undo or a co-author's edit on top of a kept file, sync brings the course's version in and the kept text never comes back as a draft; a file changed again is a draft over the kept version; a combined file still as kept takes the course's copy; both-changed and refused Keeps move no base (a refused Keep's files go back to the draft); replays change nothing."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: Keep → Undo → the next edit never brings the kept text back (and without the kept step it would)",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: Keep → a co-author's edit → the assistant edits another file → Keep leaves the co-author's edit alone",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a Keep landing while the turn changes the file again: the draft is made over the kept version (server and working copy), and a later Undo isn't reversed",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: applying the same Keep again (a relay restart, a replay) changes nothing, also after a sync took an Undo",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a refused Keep moves no base: its files go back to the draft as they are",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: kept together with someone's edit (combined): a file still as kept takes the course's copy; both-changed is left as it is",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a kept removal and a kept picture: the base follows; a path outside the copy is never touched",
+]
+
+[[claim]]
+id = "AS.35"
+claim = "The relay holds a kept item read during a turn and applies it after the turn (before any revert), tells Alembic which items it applied, and a kept item or a revert read before a relay restart is applied once after it."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: read while a turn runs, applied after it (never under the harness), then told to Alembic; a sync after it takes an Undo",
+  "packages/package-ops/src/agent-relay.test.ts :: a relay restart before it was applied: applied once at the start, never twice (the cursor moved past it; its record stays)",
+  "packages/package-ops/src/agent-relay.test.ts :: Leave out during a turn survives a relay restart too (applied at the start)",
+]
+
+[[claim]]
+id = "AS.36"
+claim = "The server notices a Keep the committer finished (done, refused) and adds one kept item per landing (paths and hashes only, once), read before the next message; until the relay applies it, draft entries made over a kept file's earlier version move onto the kept version (an entry that then changes nothing leaves the draft); Discard reverts exactly the draft's files."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: a Keep that landed (§20): entries made over a kept file's earlier version move onto the kept version, old and new; one that then changes nothing leaves the draft",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a landing is one kept item (paths and hashes only), read before the next message; a hand-in made over the old version meanwhile is moved onto the kept one",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: once the relay says it applied it, a hand-in is taken as it is (its working copy's base is the kept version)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Keep → Undo → Keep: the second Keep is made over the kept version, so it never lands over the Undo silently",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a refused Keep is a kept item with no new base; a draft that only held the kept text goes; Discard reverts exactly the draft's files",
+]
+
+[[claim]]
+id = "AS.37"
+claim = "A conversation does not start on an archived (read-only) course; the refusal is plain words."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation doesn't start on an archived (read-only) course, in plain words",
+]
+
+[[claim]]
+id = "AS.38"
+claim = "Round trips of the relay's routes are bounded: agent auth is one query; a stream batch is one read and one insert, its deltas broadcast before the insert; a quiet inbox look is one query."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: agent auth is one query; a stream batch with text is one read and one insert, its deltas sent before the insert; a quiet inbox look is one query",
+]
+
+[[claim]]
+id = "AS.39"
+claim = "Every common alembic command and the course type's check have their own step words, also after `cd <folder> &&` or VAR=value prefixes; nothing of the command line is shown."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: every common alembic command has its words (§19.3 #8), also past `cd <folder> &&` and VAR=value; anything else is Working…",
+]

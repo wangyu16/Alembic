@@ -46,7 +46,15 @@ export interface PanelSnapshot {
   busy: { name: string } | null;
   /** The person's own ended conversations on this course, newest first. */
   ended: EndedItem[];
+  /**
+   * The course is archived (read-only, §19.3 #5): no conversation starts on it (the server refuses, ARCHIVED_LINE);
+   * the person's ended conversations can still be read.
+   */
+  archived: boolean;
 }
+
+/** Why no conversation starts on an archived course: the server's refusal and the panel's line, the same words. */
+export const ARCHIVED_LINE = "This course is archived: the assistant can't change it.";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Events by cursor: merged without duplicates, in order (a Realtime row and a re-read can bring the same one).
@@ -95,7 +103,12 @@ export class CursorSync<R extends { cursor: number; more: boolean }> {
 // Live text (Broadcast deltas): shown while a turn works; a stored `text` event replaces what it covers.
 // ---------------------------------------------------------------------------------------------------------------
 
-export interface LiveTurn { text: string; thinking: boolean }
+/**
+ * A turn's streamed text. `endSeen`: when the panel first saw the turn ended (ms, the panel's clock); `drained`: the
+ * stored text covers what streamed (or the bound passed): the turn is settled and takes no more deltas (a late one
+ * would only repeat what is stored).
+ */
+export interface LiveTurn { text: string; thinking: boolean; endSeen?: number; drained?: boolean }
 export type Delta = { turnId: string; kind: "text" | "thinking"; text: string };
 
 export function applyDeltas(live: ReadonlyMap<string, LiveTurn>, deltas: readonly Delta[]): Map<string, LiveTurn> {
@@ -103,8 +116,9 @@ export function applyDeltas(live: ReadonlyMap<string, LiveTurn>, deltas: readonl
   for (const d of deltas) {
     if (!d || typeof d.turnId !== "string") continue;
     const cur = out.get(d.turnId) ?? { text: "", thinking: false };
+    if (cur.drained) continue;
     if (d.kind === "thinking") out.set(d.turnId, { ...cur, thinking: true });
-    else if (typeof d.text === "string" && d.text) out.set(d.turnId, { text: (cur.text + d.text).slice(0, 256_000), thinking: false });
+    else if (typeof d.text === "string" && d.text) out.set(d.turnId, { ...cur, text: (cur.text + d.text).slice(0, 256_000), thinking: false });
   }
   return out;
 }
@@ -127,6 +141,72 @@ export function liveRemainder(streamed: string, stored: readonly string[]): stri
     rest = rest.replace(/^\s+/, "");
   }
   return rest;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Settled (§19.3 #8): Ready only once a reply's end has arrived AND its streamed text is drawn from the stored rows.
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The bound on draining: a reply the panel has seen ended for this long counts as settled even when the stored rows
+ * never cover its streamed text (a stopped reply whose last words were never stored, an end the stream never brought:
+ * the conversation ended). Rows reach the panel 1–2.5 s after they are stored (§19.2); 5 s covers that with room.
+ */
+export const DRAIN_MS = 5000;
+
+const END_KINDS = new Set(["done", "stopped", "error"]);
+const storedTexts = (turnId: string, events: readonly ViewEvent[]) =>
+  [...events].sort((a, b) => a.seq - b.seq).flatMap((e) => (e.turnId === turnId && e.kind === "text" && typeof e.payload?.["text"] === "string" ? [e.payload["text"] as string] : []));
+
+/** One ended turn: has it settled (its end event read, its streamed text covered by the stored rows, or the bound passed)? */
+function turnSettled(t: ViewTurn, events: readonly ViewEvent[], lv: LiveTurn | undefined, now: number): boolean {
+  if (!lv || lv.drained) return true; // nothing streamed that isn't accounted for
+  const ended = events.some((e) => e.turnId === t.id && END_KINDS.has(e.kind));
+  const covered = !lv.text || liveRemainder(lv.text, storedTexts(t.id, events)) === "";
+  if (ended && covered) return true;
+  return lv.endSeen !== undefined && now - lv.endSeen >= DRAIN_MS;
+}
+
+/**
+ * Is the conversation settled (the state line may say Ready, the composer shows Send rather than Stop)? No reply is
+ * working, and every ended reply that streamed text has both its end event and stored text rows that cover what
+ * streamed. The bound: DRAIN_MS after the panel first saw the reply ended (`endSeen`), it is settled whatever came,
+ * so a reply whose text is never stored can't keep the panel "Working" for ever. A turn that streamed nothing (no
+ * live text: Realtime down, or an older reply) is settled by its own row.
+ */
+export function settled(turns: readonly ViewTurn[], events: readonly ViewEvent[], live: ReadonlyMap<string, LiveTurn>, now = Date.now()): boolean {
+  for (const t of turns) {
+    if (t.status === "working") return false;
+    if (t.status === "queued") continue;
+    if (!turnSettled(t, events, live.get(t.id), now)) return false;
+  }
+  return true;
+}
+
+/**
+ * The panel's live text after a read (use-conversation): an ended turn's entry gets the time the panel first saw it
+ * ended, and is marked drained once it settles (above); its text is kept (a stopped reply's last words that were never
+ * stored stay on screen), only no more deltas are taken. Nothing is dropped before it is covered, so nothing flickers.
+ * Returns the same map when nothing changed.
+ */
+export function settleLive(live: ReadonlyMap<string, LiveTurn>, turns: readonly ViewTurn[], events: readonly ViewEvent[], now = Date.now()): ReadonlyMap<string, LiveTurn> {
+  let out: Map<string, LiveTurn> | null = null;
+  for (const t of turns) {
+    if (t.status === "working" || t.status === "queued") continue;
+    const lv = live.get(t.id);
+    if (!lv || lv.drained) continue;
+    const seen: LiveTurn = lv.endSeen === undefined ? { ...lv, endSeen: now } : lv;
+    const next: LiveTurn = turnSettled(t, events, seen, now) ? { ...seen, drained: true, thinking: false } : seen;
+    if (next !== lv) (out ??= new Map(live)).set(t.id, next);
+  }
+  return out ?? live;
+}
+
+/** When the earliest bound of a turn still draining passes (ms, the panel's clock), or null: the panel looks again then. */
+export function nextDrainAt(live: ReadonlyMap<string, LiveTurn>): number | null {
+  let at: number | null = null;
+  for (const lv of live.values()) if (!lv.drained && lv.endSeen !== undefined) at = Math.min(at ?? Infinity, lv.endSeen + DRAIN_MS);
+  return at;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -279,9 +359,11 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
       const q = [...blocks].reverse().find((b) => b.kind === "question");
       if (q && q.kind === "question") q.open = true;
     }
+    // Streamed text the stored blocks don't cover yet: shown while the turn works and, once it ended, until the stored
+    // rows cover it (§19.3 #8: never dropped before then); a reply whose last words were never stored keeps them.
     const lv = live.get(t.id);
-    const rest = t.status === "working" && lv?.text ? liveRemainder(lv.text, blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []))) : "";
-    if (rest) blocks.push({ kind: "text", text: rest, live: true });
+    const rest = t.status !== "queued" && lv?.text ? liveRemainder(lv.text, blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []))) : "";
+    if (rest) blocks.push({ kind: "text", text: rest, live: t.status === "working" || !lv?.drained });
     const { text, context } = stripContext(t.message);
     return { id: t.id, seq: t.seq, message: text, context, status: t.status, model: t.model, blocks, end, cost, thinking: t.status === "working" && !!lv?.thinking && !rest };
   });
@@ -340,10 +422,13 @@ export function costLine(cost: TurnCost, conv: { credits: number; budget: number
 }
 
 export type Dot = "ok" | "work" | "wait" | "";
-/** The panel's state line (§2.2): Ready / Working / Waiting its turn… */
-export function stateLine(v: Pick<ConversationView, "conversation" | "box">): { dot: Dot; text: string } {
+/**
+ * The panel's state line (§2.2): Ready / Working / Waiting its turn… `isSettled` (settled(), above): a conversation the
+ * server calls ready still reads Working while its last reply's text is being drawn (§19.3 #8).
+ */
+export function stateLine(v: Pick<ConversationView, "conversation" | "box">, isSettled = true): { dot: Dot; text: string } {
   switch (v.conversation.state) {
-    case "ready": return { dot: "ok", text: "Ready" };
+    case "ready": return isSettled ? { dot: "ok", text: "Ready" } : { dot: "work", text: "Working" };
     case "working": return { dot: "work", text: "Working" };
     case "warming": return { dot: "", text: "Getting ready…" };
     case "waiting": return v.box.otherCourse ? { dot: "wait", text: "Waiting its turn" } : { dot: "", text: "Getting ready…" };

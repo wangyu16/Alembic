@@ -18,8 +18,11 @@ export async function POST(req: Request) {
   const body = await jsonBody(req);
   if (body && typeof body === "object" && ("tooBig" in body || "invalid" in body)) return send({ status: 400, body: { error: "a batch is a JSON object of at most 512 KiB" } });
   const c = auth.ctx.claims;
-  const r = await streamBatch(auth.ctx.sql, { jobId: c.job_id, sessionId: c.session_id, packageId: c.package_id, invokerId: c.invoker_id }, body);
-  if (r.conversationId && r.deltas.length) await broadcastDeltas(r.conversationId, r.deltas);
+  // Text deltas go out as soon as the batch is read, before its rows are written (§19.3 #6), side by side with them.
+  let sent: Promise<boolean> | null = null;
+  const r = await streamBatch(auth.ctx.sql, { jobId: c.job_id, sessionId: c.session_id, packageId: c.package_id, invokerId: c.invoker_id }, body,
+    (conversationId, deltas) => { sent = broadcastDeltas(conversationId, deltas); });
+  await sent;
   // A question while the starter's panel is closed: one content-free Needs-you item for them (phase 3; §5 Q8).
   const asked = Array.isArray((body as { events?: unknown } | null)?.events) && ((body as { events: unknown[] }).events).some((e) => (e as { kind?: unknown } | null)?.kind === "question");
   if (r.conversationId && r.status < 300 && asked) await raiseQuestionIfAway(auth.ctx.sql, r.conversationId).catch((e) => console.error("question item:", (e as Error).message));

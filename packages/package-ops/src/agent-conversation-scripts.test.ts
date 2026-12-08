@@ -112,7 +112,7 @@ describe("the harness pin (G-3)", () => {
 });
 
 describe("the harness's argv", () => {
-  const REQUIRED = ["-p", "--input-format", "--output-format", "--verbose", "--include-partial-messages", "--allowedTools", "--permission-prompts", "--model"];
+  const REQUIRED = ["-p", "--input-format", "--output-format", "--verbose", "--include-partial-messages", "--allowedTools", "--permission-mode", "--permission-prompts", "--model"];
 
   it("[AS.8a] [AS.10] carries every required flag exactly once and an explicit model", () => {
     for (const model of ASSISTANT_MODELS) {
@@ -123,6 +123,10 @@ describe("the harness's argv", () => {
       expect(at("--input-format")).toBe("stream-json");
       expect(at("--output-format")).toBe("stream-json");
       expect(at("--permission-prompts")).toBe("none");
+      // §19.3 #7: never the harness's own default (`auto` on 2.1.288): its safety classifier is a large side call
+      // per process, and may run a step outside the grant.
+      expect(at("--permission-mode")).toBe("default");
+      expect(a).not.toContain("--dangerously-skip-permissions");
       expect(at("--model")).toBe(model);
       expect(at("--allowedTools")).toBe(TOOLS);
       expect(a).not.toContain("--resume");

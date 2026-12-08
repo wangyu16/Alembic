@@ -7,6 +7,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -362,6 +363,77 @@ describe("the relay: model, revert, restart, rate limits (assistant-sessions-v3 
     // A reply that ends in an error result is an error turn.
     say("at-mmmmmmmmmmm2", "fail please");
     expect((await waitEnd("at-mmmmmmmmmmm2")).kind).toBe("error");
+  });
+});
+
+describe("the relay: a Keep that landed (assistant-sessions-v3 §20)", () => {
+  const ATOMS = "study-guide/atoms.md";
+  const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  const metaOf = (c: Conv) => JSON.parse(readFileSync(join(c.dir, "course/.alembic/pull.json"), "utf8")) as { files: Record<string, { version?: string }>; kept?: string[] };
+  /** The assistant's change to atoms, kept: in the course now; the relay's kept item for it. */
+  const landKept = (c: Conv, key: string) => {
+    writeFileSync(join(c.dir, "course", ATOMS), "# Atoms, kept\n");
+    A.commit((m) => m.set(ATOMS, "# Atoms, kept\n"));
+    return A.push({ type: "kept", changesetId: key.split(":")[0], key, part: 0, status: "done", commit: A.head(),
+      files: [{ path: ATOMS, outcome: "landed", kind: "text", from: sha(INITIAL[ATOMS]), version: sha("# Atoms, kept\n") }, { path: "../relay.json", outcome: "landed", kind: "deleted", from: null }] });
+  };
+
+  it("[AS.35] read while a turn runs, applied after it (never under the harness), then told to Alembic; a sync after it takes an Undo", async () => {
+    const c = await conversation();
+    A.applied.length = 0;
+    say("at-qqqqqqqqqqq1", "Write something slow please");
+    await until(() => A.deltas().some((d) => d.turnId === "at-qqqqqqqqqqq1"), 10_000, "the first deltas");
+    const id = landKept(c, "draft-keep00000001:0");
+    await until(() => A.polls.some((p) => p >= id), 10_000, "the relay to read it");
+    await sleep(300);
+    expect(ended("at-qqqqqqqqqqq1")).toBeUndefined();
+    expect(metaOf(c).files[ATOMS]!.version).toBe(sha(INITIAL[ATOMS])); // not during the turn
+    await waitEnd("at-qqqqqqqqqqq1");
+    await until(() => metaOf(c).files[ATOMS]!.version === sha("# Atoms, kept\n"), 10_000, "the kept base");
+    await until(() => A.applied.includes(id), 10_000, "the relay to say it applied it");
+    expect(existsSync(join(c.dir, "relay.json"))).toBe(true);
+    await until(() => { const st = JSON.parse(readFileSync(join(c.dir, ".relay-state.json"), "utf8")) as { kept: unknown[]; acked: unknown[] }; return !st.kept.length && !st.acked.length; }, 5000, "nothing left to apply or tell");
+    // Undo in History; the next message's sync brings it in (the kept text is not a draft any more).
+    const drafts = A.drafts.length;
+    A.commit((m) => m.set(ATOMS, INITIAL[ATOMS]));
+    say("at-qqqqqqqqqqq2", "hello");
+    await waitEnd("at-qqqqqqqqqqq2");
+    expect(readFileSync(join(c.dir, "course", ATOMS), "utf8")).toBe(INITIAL[ATOMS]);
+    expect(A.drafts.slice(drafts).flatMap((d) => (d["files"] as Array<{ path: string }> ?? []).map((f) => f.path))).not.toContain(ATOMS);
+  });
+
+  it("[AS.35] a relay restart before it was applied: applied once at the start, never twice (the cursor moved past it; its record stays)", async () => {
+    const c = await conversation();
+    A.applied.length = 0;
+    say("at-rrrrrrrrrrr1", "Run the slowtool please");
+    await until(() => c.fake().find((l) => l["ev"] === "tool-child"), 10_000, "the tool");
+    const id = landKept(c, "draft-keep00000002:0");
+    await until(() => (JSON.parse(readFileSync(join(c.dir, ".relay-state.json"), "utf8")) as { kept: unknown[] }).kept.length === 1, 10_000, "the kept item held for the turn's end");
+    c.proc.kill("SIGKILL");
+    await c.exited;
+    expect(metaOf(c).files[ATOMS]!.version).toBe(sha(INITIAL[ATOMS]));
+    c.start();
+    await until(() => metaOf(c).files[ATOMS]!.version === sha("# Atoms, kept\n"), 10_000, "the kept base after the restart");
+    await until(() => A.applied.includes(id), 10_000, "the ack");
+    expect(metaOf(c).kept).toEqual(["draft-keep00000002:0"]);
+    // Read again (a replay of the same item): applied once.
+    A.push({ ...A.inbox.find((x) => x.id === id)!, type: "kept" });
+    await sleep(1500);
+    expect(metaOf(c).kept).toEqual(["draft-keep00000002:0"]);
+    expect(A.applied.filter((x) => x === id)).toHaveLength(1);
+  });
+
+  it("[AS.35] Leave out during a turn survives a relay restart too (applied at the start)", async () => {
+    const c = await conversation();
+    say("at-sssssssssss1", "Run the slowtool please");
+    await until(() => c.fake().find((l) => l["ev"] === "tool-child"), 10_000, "the tool");
+    writeFileSync(join(c.dir, "course", ATOMS), "changed by the assistant\n");
+    A.push({ type: "revert", paths: [ATOMS] });
+    await until(() => (JSON.parse(readFileSync(join(c.dir, ".relay-state.json"), "utf8")) as { revert: unknown }).revert !== null, 10_000, "the revert held for the turn's end");
+    c.proc.kill("SIGKILL");
+    await c.exited;
+    c.start();
+    await until(() => readFileSync(join(c.dir, "course", ATOMS), "utf8") === INITIAL[ATOMS], 10_000, "the revert after the restart");
   });
 });
 

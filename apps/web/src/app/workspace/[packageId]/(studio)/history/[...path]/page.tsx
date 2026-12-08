@@ -13,7 +13,7 @@ import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { LocalTime } from "@/lib/local-time";
 import { readRestored } from "@/lib/restored-line";
 import { restoreVersionAction, undoAssistantChangeAction } from "../actions";
-import { keptChangesBySha } from "@/lib/assistant-panel";
+import { keptChangesBySha, type KeptChange } from "@/lib/assistant-panel";
 import { SubmitButton } from "../../../../submit-button";
 import { CompareButton, RefreshWhilePending, RestoreButton } from "../restore-ui";
 
@@ -84,11 +84,12 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     ? await supabase.from("needs_you").select("id").eq("package_id", packageId).eq("kind", "both-changed").in("state", ["waiting", "shown"]).eq("payload->>path", path).limit(1)
     : { data: [] };
   const stillWaiting = (waitingTwo ?? []).length > 0;
-  // Versions one Keep of a conversation made: "Undo this assistant change" beside them (assistant-sessions-v3 §6).
+  // Versions one Keep of a conversation made: "Undo this assistant change" beside them (assistant-sessions-v3 §6), or,
+  // once undone or while the undo is on its way, a quiet word instead (§19.3 #8: never offered twice).
   const sqlh = directDb();
   const undoable = mayRestore && sqlh && h.entries.some((e) => e.who.kind === "assistant")
-    ? await keptChangesBySha(sqlh, packageId, h.entries.filter((e) => e.who.kind === "assistant").map((e) => e.sha)).catch(() => new Map<string, string>())
-    : new Map<string, string>();
+    ? await keptChangesBySha(sqlh, packageId, h.entries.filter((e) => e.who.kind === "assistant").map((e) => e.sha)).catch(() => new Map<string, KeptChange>())
+    : new Map<string, KeptChange>();
   const pageHref = (n: number) => `?${n > 1 ? `page=${n}` : ""}`;
   const first = (page - 1) * 50 + 1;
   const docHref = `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -164,12 +165,18 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                 <td className="py-2">
                   <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
                     {isText ? <a className="link-action whitespace-nowrap py-1 text-sm" href={`?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), v: e.sha })}`} data-testid="view-version">View this version</a> : null}
-                    {undoable.get(e.sha) ? (
-                      <form>
-                        <SubmitButton className="link-action whitespace-nowrap py-1 text-sm" pending="Undoing…" formAction={undoAssistantChangeAction.bind(null, packageId, path, undoable.get(e.sha)!)}
-                          title="Every page this change saved comes back as it was before it; a later edit by someone stays beside it.">Undo this assistant change</SubmitButton>
-                      </form>
-                    ) : null}
+                    {(() => {
+                      const kc = undoable.get(e.sha);
+                      if (!kc) return null;
+                      if (kc.undo === "undone") return <span className="whitespace-nowrap py-1 text-xs text-muted" data-testid="assistant-change-undone">Undone</span>;
+                      if (kc.undo === "undoing") return <span className="whitespace-nowrap py-1 text-xs text-muted" data-testid="assistant-change-undoing">Undoing…</span>;
+                      return (
+                        <form>
+                          <SubmitButton className="link-action whitespace-nowrap py-1 text-sm" pending="Undoing…" formAction={undoAssistantChangeAction.bind(null, packageId, path, kc.id)}
+                            title="Every page this change saved comes back as it was before it; a later edit by someone stays beside it.">Undo this assistant change</SubmitButton>
+                        </form>
+                      );
+                    })()}
                     {(k > 0 || page > 1) && mayRestore ? <form><RestoreButton action={restoreVersionAction.bind(null, packageId, path, e.sha, seen, null)} /></form> : k === 0 && page === 1 ? <span className="inline-block px-3 text-xs text-muted">current</span> : null}
                   </span>
                 </td>

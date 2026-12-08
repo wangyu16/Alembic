@@ -31,7 +31,7 @@ const KEY = { kid: "t1", secret: new Uint8Array(32).fill(5) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, handIn } = await import("./agent-endpoint");
 const { keepDraft } = await import("./assistant-conversations");
-const { conversationView, continueConversation, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey } = await import("./assistant-panel");
+const { conversationView, continueConversation, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey, undoStateOf } = await import("./assistant-panel");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const TOOLS = grantedAgentTools(undefined);
@@ -95,11 +95,22 @@ afterAll(async () => { await db?.close(); });
 
 describe("[AS.P5] a co-author's view: busy, and nothing of the conversation (owner Q6, §7.1)", () => {
   it("[AS.P5a] [AS.P5] the panel's snapshot: the starter gets their conversation; a co-author gets only who is talking; another course nothing", async () => {
-    expect(await panelSnapshot(sql, { packageId: pkg, userId: ana })).toEqual({ mine: { id: c, state: expect.any(String) }, busy: null, ended: [] });
+    expect(await panelSnapshot(sql, { packageId: pkg, userId: ana })).toEqual({ mine: { id: c, state: expect.any(String) }, busy: null, ended: [], archived: false });
     const b = await panelSnapshot(sql, { packageId: pkg, userId: ben });
-    expect(b).toEqual({ mine: null, busy: { name: "ana" }, ended: [] });
+    expect(b).toEqual({ mine: null, busy: { name: "ana" }, ended: [], archived: false });
     expect(JSON.stringify(b)).not.toMatch(/Gases|SECRET|ac-/);
-    expect(await panelSnapshot(sql, { packageId: pkg2, userId: other })).toEqual({ mine: null, busy: null, ended: [] });
+    expect(await panelSnapshot(sql, { packageId: pkg2, userId: other })).toEqual({ mine: null, busy: null, ended: [], archived: false });
+  });
+
+  it("[AS.P5d] [AS.P5] an archived (read-only) course: the snapshot says so (the panel starts nothing there, §19.3 #5); restored, it doesn't", async () => {
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [pkg2]);
+    try {
+      expect(await panelSnapshot(sql, { packageId: pkg2, userId: other })).toEqual({ mine: null, busy: null, ended: [], archived: true });
+      expect((await panelSnapshot(sql, { packageId: pkg, userId: ana })).archived).toBe(false); // another course: untouched
+    } finally {
+      await db.query(`update public.packages set archived_at = null where id = $1`, [pkg2]);
+    }
+    expect((await panelSnapshot(sql, { packageId: pkg2, userId: other })).archived).toBe(false);
   });
 
   it("[AS.P5b] [AS.P5] the conversation by cursor: its starter reads it all; a co-author, the owner and another course's member read it as one that doesn't exist", async () => {
@@ -221,7 +232,32 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     const a = await agentOf(c);
     await db.query(`insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id) values ('cset-panel-job', $1, $2, $3, 'done', 1, $4::uuid)`, [pkg, a.jobId, ben, qj]);
     const m = await keptChangesBySha(sql, pkg, [kept, mine, job, "not-a-sha"]);
-    expect([...m]).toEqual([[kept, d.id]]);
+    expect([...m]).toEqual([[kept, { id: d.id, undo: "none" }]]);
     expect((await keptChangesBySha(sql, pkg2, [kept])).size).toBe(0);
+  });
+
+  it("[AS.P7c] [AS.P7] History never offers Undo twice (§19.3 #8): an undo on its way reads as undoing, a landed one as undone; one that didn't land, or another change's, leaves Undo offered", async () => {
+    const d = (await db.query<{ id: string }>(`select id from public.agent_changesets where conversation_id = $1 and status = 'done'`, [c])).rows[0]!;
+    const kept = "a".repeat(40);
+    const undoOf = async () => (await keptChangesBySha(sql, pkg, [kept])).get(kept)?.undo;
+    const restore = async (idem: string, status: string, packageId = pkg) => (await db.query<{ id: string }>(
+      `insert into public.write_queue (package_id, kind, idem_key, payload, actor_id, status) values ($1, 'restore', $2, '{"files":[]}', $3, $4) returning id::text`,
+      [packageId, idem, ana, status])).rows[0]!.id;
+    expect(await undoOf()).toBe("none");
+    // Not this change's: a change whose id starts the same, the same key on another course, a plain restore.
+    await restore(`undo:${d.id}0:slides/gases.slides.md:u1`, "done");
+    await restore(`undo:${d.id}:slides/gases.slides.md:u2`, "done", pkg2);
+    await restore(`restore-${d.id}`, "done");
+    // An undo that didn't land: Undo offered again.
+    await restore(`undo:${d.id}:slides/gases.slides.md:u3`, "refused");
+    expect(await undoOf()).toBe("none");
+    expect(await undoStateOf(sql, pkg, d.id)).toBe("none");
+    // On its way: not offered (undoing); landed: undone.
+    const row = await restore(`undo:${d.id}:slides/gases.slides.md:u4`, "queued");
+    expect(await undoOf()).toBe("undoing");
+    expect(await undoStateOf(sql, pkg, d.id)).toBe("undoing");
+    await db.query(`update public.write_queue set status = 'done' where id = $1::uuid`, [row]);
+    expect(await undoOf()).toBe("undone");
+    expect(await undoStateOf(sql, pkg, d.id)).toBe("undone");
   });
 });
