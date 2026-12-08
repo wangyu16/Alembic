@@ -3,7 +3,7 @@ import { canWritePath, fileKind, normalizePath, unitPartForPath, type Role } fro
 import { CompareLines } from "../../compare-lines";
 import { namePaths, pageName, type ChapterTitles } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
-import { keptAsideNote } from "@/lib/kept-aside-note";
+import { keptAsideNote, undoMetLabel } from "@/lib/kept-aside-note";
 import { yourComputer } from "@/lib/computer-owner";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb, v3Enabled } from "@/lib/db";
@@ -159,6 +159,8 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
                   {e.kept ? <span className="badge badge-warn">The other version, kept when two changes met</span> : (() => {
                     // A restore says which version came back, by its date in the reader's time (blind read 2).
                     const r = readRestored(e.summary);
+                    const met = undoMetLabel(e.summary, !!e.keptAside);
+                    if (met) return met;
                     return r === "undated" ? "Restored an earlier version" : r ? <>Restored the version of <LocalTime at={r.at} /></> : yourComputer(plainSummary(e.summary, chapters), owners, user.id);
                   })()}{e.keptAside ? <span className="mt-0.5 block text-xs text-warn">{yourComputer(keptAsideNote(e.summary, e.actorId, user.id, stillWaiting), owners, user.id)}</span> : null}{e.published ? <>{" "}<span className="text-muted" aria-hidden="true">·</span>{" "}<span className="sr-only">; </span><span className="badge badge-ok" title="This is the version people see on the course website">the version on the website</span></> : null}</td>
                 {isText ? <td className="hidden py-2 pr-2 whitespace-nowrap sm:table-cell"><label className="mr-2 inline-flex items-center gap-1"><input type="radio" form="history-compare" name="a" value={e.sha} defaultChecked={e.sha === ca} /> from</label><label className="inline-flex items-center gap-1"><input type="radio" form="history-compare" name="b" value={e.sha} defaultChecked={e.sha === cb} /> to</label></td> : null}

@@ -16,3 +16,12 @@ describe("the kept-aside note", () => {
     expect(keptAsideNote("Brought back from Ana's computer", "u-ana", "u-ana", false)).toBe("The version from your computer was kept beside this one; that has since been decided.");
   });
 });
+
+describe("an Undo that met later edits (save-speed check 2026-12-08)", () => {
+  it("reads as tried, not done, only when its version was kept beside", async () => {
+    const { undoMetLabel } = await import("./kept-aside-note");
+    expect(undoMetLabel("Undid the assistant's change to Gases · Study guide", true)).toBe("Tried to undo the assistant’s change to Gases · Study guide: the page kept its later edits");
+    expect(undoMetLabel("Undid the assistant's change to Gases · Study guide", false)).toBeNull();
+    expect(undoMetLabel("Saved Gases", true)).toBeNull();
+  });
+});

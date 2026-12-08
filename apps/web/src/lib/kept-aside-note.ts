@@ -12,3 +12,13 @@ export function keptAsideNote(summary: string, actorId: string | undefined, view
   if (!computer) return `This change's version of the page ${then}`;
   return computerForViewer(`The version from ${computer} ${then}`, { computer, computerOwner: actorId }, viewerId);
 }
+
+/**
+ * An Undo that met later edits keeps the page's current text and puts the undone version beside it (Needs you): its
+ * row must not read "Undid …" as if the change were gone (save-speed check 2026-12-08). null: not such an undo. Pure.
+ */
+export function undoMetLabel(summary: string, keptAside: boolean): string | null {
+  if (!keptAside) return null;
+  const m = /^Undid (the assistant’s|the assistant's) change to (.+)$/.exec(summary.trim());
+  return m ? `Tried to undo the assistant’s change to ${m[2]}: the page kept its later edits` : null;
+}
