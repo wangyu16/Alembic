@@ -25,7 +25,7 @@ import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
-import { mergeRemote } from "./merge";
+import { adoptOwn, noteSent, takeRemote, versionState, type VersionState } from "./remote-version";
 import { BOTH_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
@@ -129,11 +129,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const failingRef = useRef(false);
   const [failing, setFailing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const base = useRef<string | null>(p.baseVersion);
-  const baseText = useRef<string>(p.text); // the text of `base`: the merge base for others' changes
+  // The version the screen is edited from, its text (the merge base for others' changes), and our own text the course
+  // accepted last while nothing of anyone else's came in after it (its echo is not someone else's change): remote-version.ts.
+  const vs = useRef<VersionState>(versionState(p.baseVersion, p.text));
   const [conflict, setConflict] = useState<string | null>(null);
   const quiet = useRef(false); // the next change event is a remote update, not typing
-  const lastSent = useRef<string | null>(null); // our own text the course accepted last (its echo is not someone else's change)
   const resuming = useRef(false); // a resumed text not yet in the course: others' versions don't merge into it (audit r4 M-1)
   const early = useRef<{ text: string; version: string } | null>(null); // another person's version that came before the editor opened (audit r5 MEDIUM-2)
   const stranger = useRef(false); // someone else is signed in in this browser now
@@ -306,28 +306,23 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   useImperativeHandle(ref, () => (handle.current = {
     applyRemote(text: string, version: string) {
       const e = editor.current;
-      if (version === base.current) return;
-      if (!e) { early.current = { text, version }; return; } // applied once the editor is open
-      // Our own sync coming back (RC.17): move the merge base forward; typing since then is based on it.
-      if (text === lastSent.current) {
-        base.current = version;
-        baseText.current = text;
-        scheduler.current?.rebase(version);
-        return;
-      }
-      if (resuming.current && scheduler.current?.hasUnsynced) {
+      if (!e) { if (version !== vs.current.base) early.current = { text, version }; return; } // applied once the editor is open
+      const local = e.getText();
+      // Our own save coming back (RC.17) moves the base only; anyone else's version, also a text we had saved before that
+      // is brought back by an Undo or a restore, is merged into the screen (§22.7).
+      const r = takeRemote(vs.current, { text, version }, local, resuming.current && !!scheduler.current?.hasUnsynced);
+      if (r.kind === "echo") { scheduler.current?.rebase(version); return; }
+      if (r.kind === "same") return;
+      if (r.kind === "waiting") {
         setConflict("This document changed elsewhere while your earlier text was waiting to be sent. Your text is kept; when it reaches the course, both are kept.");
         return;
       }
-      const local = e.getText();
-      const m = mergeRemote(baseText.current, local, text);
-      if (!m.applied) {
+      if (r.kind === "conflict") {
         // Same place changed on both sides: leave the screen alone; the next sync keeps both versions.
         setConflict("Someone else also changed the part you are editing. When your text is saved to the course, both versions are kept.");
         return;
       }
-      base.current = version;
-      baseText.current = text;
+      const m = r;
       const edit = diffEdit(local, m.text);
       if (!edit) return;
       quiet.current = !scheduler.current?.hasUnsynced;
@@ -355,6 +350,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const assets = new Map(c.assetUrls ?? []); // grows as figures are added in this session
     // Each text kept is numbered; Save now is done once a text at least as new as its own is in the course.
     const editOf = new WeakMap<object, number>();
+    // How many versions of others the editor had brought in when each text was sent (noteSent).
+    const takenAtSend = new WeakMap<object, number>();
     let edits = 0;
     let landedEdit = 0;
     let lastKeptHere: string | null = null; // the text this tab last kept on the device
@@ -371,6 +368,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         if (!(await stillMine())) return { ok: false, retryable: false, reason: STRANGER };
         // Typed now only once the person has typed in this session, and never on the offline page (audit round 2 M3).
         const sentFrom = d.baseVersion;
+        takenAtSend.set(d, vs.current.taken);
         let adopted: OwnLanded | undefined;
         // Accepted is not yet saved: the worker puts it into the course a few seconds later. "Saved to the course"
         // (and letting the device copy go) waits until it is there, so a reload never shows the text before it
@@ -389,11 +387,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // meanwhile (a co-author's version brought into the editor is then the base, and its live update follows).
           onOwnVersion: (landed, text) => {
             if (landed.both && !disposed) setConflict(BOTH_KEPT_ON_TOP);
-            if (base.current !== sentFrom && base.current !== landed.version) return;
+            if (!adoptOwn(vs.current, landed, text, sentFrom, takenAtSend.get(d))) return;
             adopted = landed;
-            base.current = landed.version;
-            baseText.current = text;
-            lastSent.current = text;
             s.rebase(landed.version);
             // Text this tab kept on this device since (not yet sent) is based on it too, also after a reload; another
             // tab's text in the page's one record keeps its own base (audit 1 MEDIUM-1).
@@ -415,7 +410,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       onSynced: (d) => {
         landedEdit = Math.max(landedEdit, editOf.get(d) ?? 0);
         noteSavedPage({ packageId: c.packageId, person: c.userId ?? "" }, c.docPath, d.text); // Go to… has its headings until the course's index does
-        lastSent.current = d.text;
+        noteSent(vs.current, d.text, takenAtSend.get(d)); // our echo, unless someone else's version came in meanwhile (§22.7)
         resuming.current = false;
         // The editor's own bar says Saved only once the course has this text (RC.13).
         if (editor.current?.getText() === d.text) editor.current.markSaved();
@@ -462,11 +457,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const keep = async (text: string) => {
       // Kept as this tab's person only while they are the one signed in (audit round 3).
       if (!(await stillMine())) return;
-      const draft = { text, baseVersion: base.current };
+      const draft = { text, baseVersion: vs.current.base };
       editOf.set(draft, ++edits);
       lastKeptHere = text;
       s.edit(draft);
-      await store.put({ key, text, baseVersion: base.current, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
+      await store.put({ key, text, baseVersion: vs.current.base, savedAt: Date.now(), private: c.isPrivate, synced: false, ...(c.userId ? { userId: c.userId } : {}) });
       // Offline, kept on this device IS what saving means for now (blind check F3): the editor counts it as saved; its
       // save words (saveStatus) say "Offline: kept on this device" until the course has it.
       if (!navigator.onLine && editor.current?.getText() === text) editor.current.markSaved();
@@ -510,9 +505,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         const resume = resumeFrom(kept, { text: c.text, version: c.baseVersion }, has, c.userId, c.fromDevice === true);
         // Accepted but not yet written: show it, edit from its own base, and take its echo as ours (re-verifier r4 A3/j).
         if (landing && kept) {
-          base.current = kept.baseVersion;
-          baseText.current = kept.text;
-          lastSent.current = kept.text;
+          vs.current.base = kept.baseVersion;
+          vs.current.baseText = kept.text;
+          vs.current.lastSent = kept.text;
         }
         const startText = landing && kept ? kept.text : resume.text;
         // This device sent this very text later than the course's record says (it may not have landed when this page
@@ -597,8 +592,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // The resumed text is edited from ITS base, not the course's current version (audit r3 HIGH-1): the
           // editor's base follows it, and it goes to the course at once, where the version rule merges it with
           // what changed meanwhile; the merged echo then diffs cleanly against this text.
-          base.current = resume.pending.baseVersion;
-          baseText.current = resume.text;
+          vs.current.base = resume.pending.baseVersion;
+          vs.current.baseText = resume.text;
           resuming.current = true;
           s.edit(resume.pending);
           void s.syncNow();
@@ -681,7 +676,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
     const kit = await loadKit(p.kind);
     // The figures go inside the file (RC.23): a downloaded document has no course folder next to it.
     const text = await embedFigures(e.getText(), (t) => resolveCoursePath(p.docPath, t), (path) => p.assetUrls?.get(path));
-    const html = await assembleDownload(kit, text, { packageId: p.packageId, path: p.docPath, baseVersion: base.current ?? "" });
+    const html = await assembleDownload(kit, text, { packageId: p.packageId, path: p.docPath, baseVersion: vs.current.base ?? "" });
     const name = (p.docPath.split("/").pop() ?? "document.md").replace(/\.md$/i, "") + ".html";
     const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: name.endsWith(".slides.html") || name.endsWith(".paged.html") ? name : name.replace(/\.html$/, ".md.html") });

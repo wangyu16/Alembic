@@ -521,3 +521,13 @@ bound_to = [
   "apps/web/src/lib/assistant-panel.sql.test.ts :: three changes to ONE page (the third blind check): each told with the reply it came after, so kept / kept-then-undone / discarded can be told apart",
   "apps/web/src/lib/assistant-thread.test.ts :: #10 a Keep undone from History says so",
 ]
+
+[[claim]]
+id = "AS.53"
+claim = "Live re-check 2026-12-08 (§22.7): an Undo or a restore that brings back a text an open editor saved itself reaches its screen (a text equal to its last save is its own echo only while no one else's version came in after it); the editor's base always names a text its screen is in step with, so its next save is merged over the Undo and the Restore, never landed over them."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the live sequence (save, Keep, Undo, B saves, Restore, A types a word): A follows each, the course keeps the Undo and the Restore",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: control: the rule at f7601965 reproduces the live loss (the Undo taken as A's own echo, the stale tab's save landed whole)",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the rule: our own echo still moves only the base; once another version came in, our earlier text coming back is shown",
+]

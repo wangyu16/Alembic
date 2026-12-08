@@ -1291,3 +1291,24 @@ inside the undone section → "both kept" notice and a Needs-you item; the next 
 for Both changed, unchanged): it is said and offered in Needs you, never silent. The Undo note is left when the Undo is
 queued (it nearly always lands; a refused restore is shown in History). The working dot after Back relies on the
 message's request having answered before the page changed.
+
+### 22.7 Live re-check of §22.6 #1 (2026-12-08, on testing at `f7601965`; code + tests, local, not deployed, no migration)
+
+The browser check of §22.6 #1 (course "BV7 sync test", `study-guide/gases.md`; write_queue rows 1225–1230) failed and
+lost data: tab A saved the page (V1), the assistant's change was kept from B (A got it), B's History "Undo this assistant
+change" → A never updated; B saved (A showed B's edit *and* the undone paragraph); B restored V1 → A never updated; A typed
+one word and saved → the course held the undone paragraph and the text the Restore removed, no conflict. Claim `AS.53`.
+
+| # | Finding | Root cause (from testing's rows) | Fix | Tests |
+|---|---|---|---|---|
+| 1 | Undo and Restore never showed in A. | Not Realtime: `doc_versions` is in `supabase_realtime` (update published, replica identity default, members' select policy) and the worker's `recordLandedVersion` moved V1's row (`f767…`) to the Undo's and then the Restore's commit (`dc2783bf`). Both UPDATEs reached A. The Undo (and the Restore) brought back **V1, the text A had itself saved last**, and `applyRemote` took any text equal to `lastSent` as A's own echo: it moved the base to V1 and left the screen on V2. | `remote-version.ts` (`takeRemote`, `noteSent`, `adoptOwn`; the editor's rule, pure): a text equal to our last save is our echo only while no one else's version came in after it; taking another version clears it, a save on its way while one came in neither marks its echo nor adopts its version (counted, so an A→B→A Undo is not "nothing came in"). | AS.53a, AS.53c |
+| 2 | A's save landed whole over the Undo and the Restore. | Consequence of #1: the base the editor sent (`baseVersion` `f767…` = V1, row 1230) named the restored text while the screen held V2 + B's edit (B's save had been merged against base text V1, so the paragraph became "A's own change"). Base = head, so the version rule landed it as written: correct for the claim, the claim was false. The committer can't tell (a version names a text, not a moment). | #1's fix: the base always names a text the screen is in step with. | AS.53a (the editor's payload through the real committer), AS.53b (control: the f7601965 rule reproduces the live rows) |
+
+**Why §22.6's tests passed.** AS.51d/e wrote the stale editor's save by hand with `baseVersion` = the kept version; no test
+ran the editor's own rule on the events, and their page's first text was seeded, never saved from the editor, so the
+Undo never brought back the editor's `lastSent`. PGlite was not the gap (testing's Realtime delivered the UPDATEs).
+
+**Production (`e5a883d6`).** Landings record `on conflict do nothing` and the editor listens to INSERT only, so an Undo or
+Restore raises no event: an open editor stays stale (§22.6 #1 as found), but its base stays the version on its screen and
+its next save is merged over the Undo (or kept as both). The echo rule is the same there, but no event brings back an
+earlier text, so the silent overwrite needs `f7601965`'s UPDATE events. Deploy: **web** only.

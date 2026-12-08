@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { drainCourse, ownLandedVersion, recordLandedVersion, SqlQueueStore, type QueueStore, type WorkingRepo } from "@alembic/package-ops";
 import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
+import { adoptOwn, noteSent, takeRemote, versionState, type VersionState } from "./orz-editor/remote-version";
 
 const h = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const PATH = "study-guide/gases.md";
@@ -168,5 +169,159 @@ describe("[AS.51] §22.6 #1: an Undo in History reaches an open editor; a stale 
     // The editor hears "both kept", not just "Saved": the course holds its text on top, as a Both-changed outcome.
     const own = await ownLandedVersion(row, PATH, async () => true);
     expect(own).toMatchObject({ version: h(typed), both: true });
+  });
+});
+
+/**
+ * The live sequence of 2026-12-08 on testing (course "BV7 sync test", page study-guide/gases.md; write_queue rows
+ * 1225-1230): tab A saves the page, the assistant's change is kept, Undo in History, B saves, B restores an earlier
+ * version, A types a word and saves. A is an open editor driven by the editor's own rule (remote-version.ts: what
+ * applyRemote does with a version that comes in, what a landed save does to its base), fed every version-row change in
+ * order (what Realtime sends: the trigger above), reading each version's text at its commit as readVersionAction does;
+ * its saves are the editor's payload (the screen and `baseVersion` = its base) through the real committer.
+ */
+const V0 = "# Gases\n\n## Objectives\n\n*What a student can do after this chapter.*\n\n## First section\n\nStart writing here.\n";
+const V1 = V0.replace("Start writing here.", "Start writing here. Gases fill their container and are described by pressure, volume, temperature and amount.");
+const PARA = "\nThe kinetic molecular theory explains gas behavior in terms of moving particles.\n";
+const V2 = V1 + PARA; // the assistant's change, kept
+const BOYLE = "Plain edit from tab B: Boyle's law relates pressure and volume.";
+const V3 = V1.replace("described by pressure", `described by ${BOYLE}pressure`); // B's plain save
+
+type Rule = { take: typeof takeRemote; sent: typeof noteSent; adopt: typeof adoptOwn };
+/** The rule at f7601965 (deployed to testing): any text equal to the one last sent was taken as our own echo. */
+const OLD_RULE: Rule = {
+  take(s, r, local) {
+    if (r.version === s.base) return { kind: "same" };
+    if (r.text === s.lastSent) { s.base = r.version; s.baseText = r.text; return { kind: "echo" }; }
+    const out = takeRemote({ ...s, lastSent: null }, r, local);
+    if (out.kind === "show") { s.base = r.version; s.baseText = r.text; }
+    return out;
+  },
+  sent(s, text) { s.lastSent = text; },
+  adopt(s, landed, text, sentFrom) {
+    if (s.base !== sentFrom && s.base !== landed.version) return false;
+    s.base = landed.version; s.baseText = text; s.lastSent = text; return true;
+  },
+};
+const NEW_RULE: Rule = { take: takeRemote, sent: noteSent, adopt: adoptOwn };
+
+class OpenEditor {
+  vs: VersionState;
+  screen: string;
+  have: string;
+  heard = 0;
+  constructor(private pkg: string, private repo: ReturnType<typeof fakeRepo>, private rule: Rule, text: string, commit: string) {
+    this.vs = versionState(h(text), text);
+    this.screen = text;
+    this.have = commit;
+  }
+  /** Every version-row change since the last call, as doc-editor's listener + readVersionAction + applyRemote take them. */
+  async hear(): Promise<void> {
+    const ev = await events(this.pkg);
+    for (const e of ev.slice(this.heard)) {
+      if (e.commit_sha === this.have) continue;
+      if (await this.repo.isAncestor!(e.commit_sha, this.have)) continue; // an older commit than the screen's
+      const text = await this.repo.readFile(e.commit_sha, PATH);
+      if (text === null || h(text) !== e.version) continue;
+      this.have = e.commit_sha;
+      const r = this.rule.take(this.vs, { text, version: e.version }, this.screen);
+      if (r.kind === "show") this.screen = r.text;
+    }
+    this.heard = ev.length;
+  }
+  /** Type, then Save now: the editor's payload through the committer, then what the landed save does to the base. */
+  async save(q: SqlQueueStore, store: QueueStore, typed: string, idem: string): Promise<void> {
+    this.screen = typed;
+    const sentFrom = this.vs.base;
+    const takenAt = this.vs.taken;
+    const id = await q.insert({ packageId: this.pkg, kind: "sync", idem, actorId: owner, payload: { files: [{ path: PATH, baseVersion: sentFrom, text: typed }], fromOpenEditor: true } });
+    await drainCourse(this.pkg, "w1", store, this.repo);
+    const row = (await db.query<{ status: string; payload: { files: Array<{ path: string; text: string }> }; result: { head?: string; at?: string; files: Array<{ path: string; outcome: string }> } }>(`select status, payload, result from public.write_queue where id = $1`, [id])).rows[0]!;
+    const own = await ownLandedVersion(row, PATH, async () => true);
+    if (own && this.rule.adopt(this.vs, own, typed, sentFrom, takenAt) && own.commit) this.have = own.commit;
+    this.rule.sent(this.vs, typed, takenAt);
+    await this.hear();
+  }
+}
+
+async function liveSequence(rule: Rule) {
+  const pkg = await seedPackage(db, { owner });
+  const repo = fakeRepo({ [PATH]: V0 });
+  const c0 = repo.headId();
+  await recordLandedVersion(sql, pkg, PATH, h(V0), c0);
+  const store = workerStore(repo);
+  const q = new SqlQueueStore(sql);
+  const a = new OpenEditor(pkg, repo, rule, V0, c0);
+  await a.hear();
+  // 1225: A types the first sentence and saves.
+  await a.save(q, store, V1, "a-1");
+  const cA = repo.headId();
+  expect(repo.file(PATH)).toBe(V1);
+  // 1226: the assistant's change is kept (from B's panel): A gets the paragraph.
+  await q.insert({ packageId: pkg, kind: "sync", idem: "keep", actorId: owner, payload: { files: [{ path: PATH, baseVersion: h(V1), text: V2 }], fromOpenEditor: false } });
+  await drainCourse(pkg, "w1", store, repo);
+  await a.hear();
+  expect(a.screen).toBe(V2);
+  // 1227: B, History, "Undo this assistant change" (a restore of A's commit).
+  await q.insert({ packageId: pkg, kind: "restore", idem: "undo:k:study-guide/gases.md:1", actorId: owner, payload: { files: [{ path: PATH, baseVersion: h(V2), text: V1, restoreOf: cA }], summary: "Undid the assistant's change" } });
+  await drainCourse(pkg, "w1", store, repo);
+  await a.hear();
+  const afterUndo = a.screen;
+  // 1228: B's plain save, from the Undo's version.
+  await q.insert({ packageId: pkg, kind: "sync", idem: "b-1", actorId: owner, payload: { files: [{ path: PATH, baseVersion: h(V1), text: V3 }], fromOpenEditor: true } });
+  await drainCourse(pkg, "w1", store, repo);
+  await a.hear();
+  const afterB = a.screen;
+  // 1229: B, History, Restore of the earlier version (A's).
+  await q.insert({ packageId: pkg, kind: "restore", idem: "restore-1", actorId: owner, payload: { files: [{ path: PATH, baseVersion: h(V3), text: V1, restoreOf: cA }], summary: "Restored an earlier version" } });
+  await drainCourse(pkg, "w1", store, repo);
+  await a.hear();
+  const afterRestore = a.screen;
+  const baseSent = a.vs.base;
+  // 1230: A types one word and saves now.
+  await a.save(q, store, a.screen.replace("Start writing here.", "Start writing here now."), "a-2");
+  return { afterUndo, afterB, afterRestore, baseSent, course: repo.file(PATH)!, history: repo.history(PATH) };
+}
+
+describe("[AS.53] §22.7: an Undo or a restore that brings back a text this editor saved reaches it, and its next save keeps them", () => {
+  it("[AS.53a] [AS.53] the live sequence (save, Keep, Undo, B saves, Restore, A types a word): A follows each, the course keeps the Undo and the Restore", async () => {
+    const r = await liveSequence(NEW_RULE);
+    expect(r.afterUndo).toBe(V1);                  // the Undo reached A (it brought back A's own earlier text)
+    expect(r.afterB).toBe(V3);                     // B's save, without the undone paragraph
+    expect(r.afterRestore).toBe(V1);               // the Restore reached A
+    expect(r.baseSent).toBe(h(V1));                // and A's base names the text on its screen
+    expect(r.course).toBe(V1.replace("Start writing here.", "Start writing here now."));
+    expect(r.course).not.toContain("kinetic molecular");
+    expect(r.course).not.toContain("Boyle");
+  });
+
+  it("[AS.53b] [AS.53] control: the rule at f7601965 reproduces the live loss (the Undo taken as A's own echo, the stale tab's save landed whole)", async () => {
+    const r = await liveSequence(OLD_RULE);
+    expect(r.afterUndo).toBe(V2);                  // "A never updated"
+    expect(r.afterB).toContain("kinetic molecular"); // "B plain save reached A (combined with A's stale text)"
+    expect(r.afterB).toContain("Boyle");
+    expect(r.afterRestore).toBe(r.afterB);         // "A never updated"
+    expect(r.baseSent).toBe(h(V1));                // base names the restored text, the screen holds another
+    expect(r.course).toContain("kinetic molecular"); // the undone paragraph back
+    expect(r.course).toContain("Boyle");             // and the text the Restore removed
+  });
+
+  it("[AS.53c] [AS.53] the rule: our own echo still moves only the base; once another version came in, our earlier text coming back is shown", () => {
+    const s = versionState(h(V0), V0);
+    noteSent(s, V1, 0);
+    expect(takeRemote(s, { text: V1, version: h(V1) }, V1)).toEqual({ kind: "echo" });
+    expect(s.base).toBe(h(V1));
+    expect(takeRemote(s, { text: V2, version: h(V2) }, V1)).toEqual({ kind: "show", text: V2 });
+    expect(s.lastSent).toBeNull();
+    expect(takeRemote(s, { text: V1, version: h(V1) }, V2)).toEqual({ kind: "show", text: V1 });
+    expect(s.base).toBe(h(V1));
+    // A save on its way while another version came in can't mark its echo afterwards, nor adopt its version.
+    const t = versionState(h(V1), V1);
+    const takenAt = t.taken;
+    expect(takeRemote(t, { text: V2, version: h(V2) }, V1).kind).toBe("show");
+    expect(takeRemote(t, { text: V1, version: h(V1) }, V2).kind).toBe("show"); // undone back to where the save went from
+    noteSent(t, V3, takenAt);
+    expect(t.lastSent).toBeNull();
+    expect(adoptOwn(t, { version: h(V3) }, V3, h(V1), takenAt)).toBe(false);
   });
 });
