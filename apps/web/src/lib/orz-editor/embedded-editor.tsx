@@ -99,6 +99,11 @@ export interface EmbeddedEditorHandle {
   /** Another person's synced text and its version. */
   applyRemote(text: string, version: string): void;
   syncNow(): Promise<void>;
+  /**
+   * Take no typing while a change the person kept elsewhere (the assistant's Keep, §22.5) is on its way into this page,
+   * so nobody types into text about to be replaced; `false` takes typing again (never for a stranger's session).
+   */
+  hold(on: boolean): void;
 }
 
 /** A page-menu entry that needs a connection, while there is none. */
@@ -132,6 +137,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   const resuming = useRef(false); // a resumed text not yet in the course: others' versions don't merge into it (audit r4 M-1)
   const early = useRef<{ text: string; version: string } | null>(null); // another person's version that came before the editor opened (audit r5 MEDIUM-2)
   const stranger = useRef(false); // someone else is signed in in this browser now
+  const keptHold = useRef(false); // a kept change is on its way into this page (hold)
   const [strangerShown, setStrangerShown] = useState<false | "stranger" | "signed-out">(false);
   const live = useRef(false); // the person typed in this session (else what is sent was kept on the device)
   const props = useRef(p);
@@ -333,6 +339,12 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       quiet.current = false;
     },
     syncNow: () => scheduler.current?.syncNow() ?? Promise.resolve(),
+    hold(on: boolean) {
+      keptHold.current = on;
+      const e = editor.current;
+      if (!e) return; // applied once the editor is open
+      try { e.setReadOnly(on || stranger.current); } catch { /* the editor refuses: the notice still says so */ }
+    },
   }), []);
 
   useEffect(() => {
@@ -572,7 +584,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         });
         editor.current = e;
         e.setWords(EDITOR_WORDS); // the toast after Save now in Alembic's words (D-144), not the editor's "Saved."
-        if (stranger.current) { try { e.setReadOnly(true); } catch { /* nothing is kept anyway */ } }
+        if (stranger.current || keptHold.current) { try { e.setReadOnly(true); } catch { /* nothing is kept anyway */ } }
         setReady(true);
         e.on("change", ({ text }) => {
           if (quiet.current) { e.markSaved(); return; } // a remote update with nothing of ours on top: already synced

@@ -1,17 +1,20 @@
 "use client";
 
-import { BookOpen, Check, CircleAlert, CircleStop, Coins, LoaderCircle, MessageSquare, Pencil } from "lucide-react";
+import { BookOpen, Check, CircleAlert, CircleStop, Coins, LoaderCircle, MessageSquare, Pencil, RotateCcw } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
 import { costLine, stoppedLine, type Block, type Question, type Step, type TurnView } from "@/lib/assistant-thread";
 
 /**
  * The conversation's thread (assistant-sessions-v3 §2.2, §5; the approved mock-up): the person's message on the right,
- * then the reply: its steps (a plain verb, the page's name, the path faint, seconds), its text as plain text (never
- * markup: it is the assistant's, untrusted), its questions with one-click choices, its end line and its credits.
- * `changes`: the tray holds unsaved changes (a Stop's line mentions them only then).
+ * then the reply: its steps (a plain verb, the page's name, the path faint, seconds), its text (a stored block as the
+ * server rendered it: the one Markdown parser into a closed list of plain elements, §22.5; the streaming tail as plain
+ * text), its questions with one-click choices, its end line and its credits.
+ * `changes`: the tray holds unsaved changes (a Stop's line mentions them only then). `pending`: messages just sent that
+ * the server hasn't listed yet (shown at once, §22.5), with what happens to them.
  */
-export function Thread({ turns, conv, changes, working, onAnswer, onRaise, onEnd }: {
+export function Thread({ turns, conv, changes, working, onAnswer, onRaise, onEnd, pending = [] }: {
   turns: TurnView[];
+  pending?: Array<{ key: string; text: string; after: boolean }>;
   conv: { credits: number; budget: number; state: string };
   changes: boolean;
   working: boolean;
@@ -29,16 +32,29 @@ export function Thread({ turns, conv, changes, working, onAnswer, onRaise, onEnd
           {t.context ? <p className="-mt-1 ml-auto text-xs text-faint">about {t.context}</p> : null}
           {t.status === "queued" ? (
             <p className="-mt-1 ml-auto flex items-center gap-1 text-xs text-faint" data-testid="conversation-queued">
-              <LoaderCircle aria-hidden className="size-3" />{conv.state === "working" ? "Sent after this reply" : "Waiting to send…"}
+              <LoaderCircle aria-hidden className="size-3" />{conv.state === "working" ? QUEUED_WORDS : "Waiting to send…"}
             </p>
           ) : (
             <Reply t={t} conv={conv} changes={changes} working={working} onAnswer={onAnswer} onRaise={onRaise} onEnd={onEnd} />
           )}
         </div>
       ))}
+      {pending.map((m) => (
+        <div key={m.key} className="flex flex-col gap-2" data-testid="conversation-pending">
+          <div className="ml-auto max-w-[88%] whitespace-pre-wrap break-words rounded-[12px_12px_4px_12px] border border-edge bg-elevated px-3 py-2 text-sm opacity-80" data-testid="conversation-message">
+            {m.text}
+          </div>
+          <p className="-mt-1 ml-auto flex items-center gap-1 text-xs text-faint" role="status">
+            <LoaderCircle aria-hidden className="size-3 motion-safe:animate-spin" />{m.after ? QUEUED_WORDS : "Sending…"}
+          </p>
+        </div>
+      ))}
     </>
   );
 }
+
+/** A follow-up written while a reply runs (§5; §22.5: said in the future, it isn't sent yet). */
+export const QUEUED_WORDS = "Will be sent after this reply";
 
 function Reply({ t, conv, changes, working, onAnswer, onRaise, onEnd }: { t: TurnView; conv: { credits: number; budget: number; state: string }; changes: boolean; working: boolean; onAnswer: (text: string) => Promise<unknown>; onRaise: (to: number) => Promise<unknown>; onEnd: () => Promise<unknown> }) {
   const live = t.status === "working";
@@ -86,7 +102,10 @@ function BlockView({ b, working, onAnswer }: { b: Block; working: boolean; onAns
         </ol>
       );
     case "text":
-      return (
+      // A stored block: the server's safe rendering (the one parser, a closed list of elements, no raw HTML, no image).
+      return b.html !== undefined && !b.live ? (
+        <div className="chat-md break-words leading-relaxed" data-testid="conversation-text" dangerouslySetInnerHTML={{ __html: b.html }} />
+      ) : (
         <div className="whitespace-pre-wrap break-words leading-relaxed" data-testid="conversation-text">
           {b.text}{b.live ? <span aria-hidden className="ml-px inline-block h-3.5 w-[7px] translate-y-0.5 bg-accent motion-safe:animate-pulse" /> : null}
         </div>
@@ -99,7 +118,7 @@ function BlockView({ b, working, onAnswer }: { b: Block; working: boolean; onAns
 }
 
 function StepLine({ s }: { s: Step }) {
-  const Icon = s.state === "error" ? CircleAlert : s.state === "live" ? (s.verb === "Editing" ? Pencil : s.verb === "Reading" ? BookOpen : LoaderCircle) : Check;
+  const Icon = s.state === "error" ? CircleAlert : s.state === "retried" ? RotateCcw : s.state === "live" ? (s.verb === "Editing" ? Pencil : s.verb === "Reading" ? BookOpen : LoaderCircle) : Check;
   return (
     <li className="flex min-h-6 items-start gap-2 text-[13px] text-muted">
       <Icon aria-hidden className={`mt-[3px] size-3.5 shrink-0 ${s.state === "live" ? "text-accent" : s.state === "error" ? "text-warn" : ""} ${s.state === "live" && Icon === LoaderCircle ? "motion-safe:animate-spin" : ""}`} />
@@ -108,7 +127,7 @@ function StepLine({ s }: { s: Step }) {
         {s.label ? <span className="text-ink"> {s.label}</span> : null}
         {s.path ? <span className="ml-1.5 break-all font-mono text-[11.5px] text-faint">{s.path}</span> : null}
         {s.state === "error" && s.error ? <span className="block text-xs text-warn">{s.error}</span> : null}
-        <span className="sr-only">{s.state === "live" ? " (working)" : s.state === "error" ? " (didn't work)" : " (done)"}</span>
+        {s.state === "retried" ? null : <span className="sr-only">{s.state === "live" ? " (working)" : s.state === "error" ? " (didn't work)" : " (done)"}</span>}
       </span>
       {s.seconds !== null ? <span className="mt-0.5 shrink-0 text-[11.5px] text-faint">{s.seconds} s</span> : null}
     </li>

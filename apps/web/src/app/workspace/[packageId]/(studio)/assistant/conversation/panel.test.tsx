@@ -8,7 +8,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ARCHIVED_LINE, buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
 import { ConversationPanel, EndedList, ReadFooter } from "./conversation-panel";
 import { Thread } from "./thread";
-import { ChangesTray } from "./tray";
+import { ChangesTray, trayStartsFolded } from "./tray";
+import { AssistantOpening } from "./opening";
 
 const at = (s: number) => new Date(Date.parse("2026-12-07T10:00:00Z") + s * 1000).toISOString();
 const turn = (id: string, n: number, status: ViewTurn["status"], o: Partial<ViewTurn> = {}): ViewTurn => ({
@@ -142,7 +143,7 @@ describe("blind check 2026-12-08 (§22): the panel's words and controls", () => 
   it("[AS.P11d] [AS.P11] one list of earlier conversations, each with Continue (a continued one marked); reading one offers Continue too, or says why not", () => {
     const list = renderToStaticMarkup(<EndedList items={ended} onOpen={() => {}} onContinue={async () => null} canContinue />);
     expect(list).toContain("Your earlier conversations");
-    expect(list).toContain("· continued");
+    expect(list).toContain("· continues an earlier one");
     expect(list).toMatch(/<button type="button"[^>]*aria-busy="false"[^>]*data-testid="conversation-continue"[^>]*>Continue</);
     expect(renderToStaticMarkup(<EndedList items={ended} onOpen={() => {}} onContinue={async () => null} canContinue={false} />)).not.toMatch(/>Continue</);
     const read = renderToStaticMarkup(<ReadFooter onContinue={async () => null} canContinue archived={false} />);
@@ -161,5 +162,91 @@ describe("blind check 2026-12-08 (§22): the panel's words and controls", () => 
     const pin = readFileSync(join(__dirname, "../../studio-panel.tsx"), "utf8");
     expect(pin).toMatch(/Keep the \$\{what\} beside the page/);
     expect(pin).toMatch(/what = tab === "assistant" \? "assistant"/);
+  });
+});
+
+describe("second blind check 2026-12-08 (§22.5): the panel's words and controls", () => {
+  const ended = [
+    { id: "ac-000000000009", title: "Tighten the Gases slides", startedAt: "2026-12-01T10:00:00Z", endedAt: "2026-12-01T10:20:00Z", endReason: "person", turns: 8, credits: 21.2, unsaved: 0 },
+    { id: "ac-000000000008", title: "Older one", startedAt: "2026-11-30T10:00:00Z", endedAt: "2026-11-30T10:20:00Z", endReason: "idle", turns: 2, credits: 0.04, unsaved: 0 },
+  ];
+
+  it("[AS.P12b] [AS.P12] a reply's stored text shows as the server rendered it (Markdown as formatting); the streaming tail stays plain text", () => {
+    const t1 = turn("at-000000000001", 1, "done", { endedAt: at(5) });
+    const events: ViewEvent[] = [
+      { seq: 1, turnId: t1.id, kind: "text", payload: { text: "- **Avogadro's law:** added", html: "<ul><li><strong>Avogadro’s law:</strong> added</li></ul>" }, at: at(2) },
+      { seq: 2, turnId: t1.id, kind: "done", payload: {}, at: at(5) },
+    ];
+    const html = renderToStaticMarkup(<Thread turns={buildThread([t1], events)} conv={{ credits: 1, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(html).toContain("<strong>Avogadro’s law:</strong>");
+    expect(html).not.toContain("**");
+    // Live text (deltas, not stored yet): plain, escaped.
+    const t2 = turn("at-000000000002", 2, "working");
+    const live = new Map([[t2.id, { text: "<b>so far</b> **bold**", thinking: false }]]);
+    const html2 = renderToStaticMarkup(<Thread turns={buildThread([t2], [], live)} conv={{ credits: 1, budget: 200, state: "working" }} changes={false} working onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(html2).toContain("&lt;b&gt;so far&lt;/b&gt; **bold**");
+  });
+
+  it("[AS.P12c] [AS.P12] a step that didn't work, where the reply went on: one plain line, not an error", () => {
+    const t1 = turn("at-000000000001", 1, "done", { endedAt: at(9) });
+    const events: ViewEvent[] = [
+      { seq: 1, turnId: t1.id, kind: "step", payload: { verb: "Working…", id: "a" }, at: at(1) },
+      { seq: 2, turnId: t1.id, kind: "step-done", payload: { id: "a", ok: false, error: "This step didn't work." }, at: at(2) },
+      { seq: 3, turnId: t1.id, kind: "step", payload: { verb: "Reading", id: "b", path: "study-guide/gases.md", label: "Gases · Study guide" }, at: at(3) },
+      { seq: 4, turnId: t1.id, kind: "step-done", payload: { id: "b", ok: true }, at: at(4) },
+      { seq: 5, turnId: t1.id, kind: "done", payload: {}, at: at(9) },
+    ];
+    const html = renderToStaticMarkup(<Thread turns={buildThread([t1], events)} conv={{ credits: 1, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(html).toContain("A step didn&#x27;t work; it tried another way.");
+    expect(html).not.toContain("This step didn&#x27;t work.");
+    expect(html).not.toContain("Working…");
+  });
+
+  it("[AS.P12d] [AS.P12] a message sent shows at once: after this reply while one runs, else Sending…", () => {
+    const t1 = turn("at-000000000001", 1, "working");
+    const html = renderToStaticMarkup(<Thread turns={buildThread([t1], [])} conv={{ credits: 1, budget: 200, state: "working" }} changes={false} working onAnswer={noop} onRaise={noop} onEnd={noop}
+      pending={[{ key: "1-a:0", text: "Also add a summary", after: true }]} />);
+    expect(html).toMatch(/data-testid="conversation-pending"/);
+    expect(html).toContain("Also add a summary");
+    expect(html).toContain("Will be sent after this reply");
+    const queued = renderToStaticMarkup(<Thread turns={buildThread([t1, turn("at-000000000002", 2, "queued")], [])} conv={{ credits: 1, budget: 200, state: "working" }} changes={false} working onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(queued).toContain("Will be sent after this reply");
+    expect(queued).not.toContain("Sent after this reply<");
+  });
+
+  it("[AS.P12e] [AS.P12] the earlier list: the conversation the current one continues says so instead of offering Continue", () => {
+    const list = renderToStaticMarkup(<EndedList items={ended} onOpen={() => {}} onContinue={async () => null} canContinue continuedHere="ac-000000000009" />);
+    expect(list).toContain("Continued in the current conversation");
+    expect(list.match(/data-testid="conversation-continue"/g)).toHaveLength(1); // only the other one
+    expect(list).toContain("under 0.1 credit");
+    // From the server's list too (the current conversation continued it), before the conversation's own view is read.
+    const fromList = renderToStaticMarkup(<EndedList items={[{ ...ended[0]!, continuedIn: "current" as const }]} onOpen={() => {}} onContinue={async () => null} canContinue />);
+    expect(fromList).toContain("Continued in the current conversation");
+    expect(fromList).not.toMatch(/>Continue</);
+  });
+
+  it("[AS.P12g] [AS.P12] the phone's tray: open with one file, folded with several; its toggle and file rows are 44 px tall", () => {
+    expect(trayStartsFolded(1)).toBe(false);
+    expect(trayStartsFolded(2)).toBe(true);
+    const html = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={{ id: "d", keeping: false, reason: null, proposals: [], files: [{ path: "study-guide/gases.md", label: "Gases", private: false, added: 2, removed: 0 }] }}
+      working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
+    expect(html).toMatch(/<button type="button" class="flex min-h-11[^"]*"[^>]*data-testid="conversation-tray-toggle"/);
+    expect(html).toMatch(/<button type="button" class="flex min-h-11 w-full[^"]*" aria-expanded="false"/);
+    expect(html).toMatch(/sticky bottom-0/);
+  });
+
+  it("[AS.P12h] [AS.P12] opening the panel shows a skeleton at once (the cached transcript once the tab has one)", () => {
+    const html = renderToStaticMarkup(<AssistantOpening packageId="p-1" />);
+    expect(html).toContain("Opening the assistant…");
+    expect(html).toMatch(/data-testid="conversation-opening"/);
+  });
+
+  it("[AS.P12i] [AS.P12] More careful is explained in visible words, and the balance counts the set-aside credit and says what a credit is", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(join(__dirname, "conversation-panel.tsx"), "utf8");
+    expect(src).toMatch(/data-testid="conversation-careful-words">\{CAREFUL_WORDS\}/);
+    expect(src).toMatch(/balanceLine\(view\.balance, view\.setAside \?\? 0, isEnded\)\}\. \{creditMeaning\(view\.usdPerCredit\)\}/);
+    expect(src).not.toMatch(/title="Uses the stronger model/);
   });
 });

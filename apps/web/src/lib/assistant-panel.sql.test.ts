@@ -31,7 +31,7 @@ const KEY = { kid: "t1", secret: new Uint8Array(32).fill(5) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, handIn } = await import("./agent-endpoint");
 const { keepDraft } = await import("./assistant-conversations");
-const { conversationView, continueConversation, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey, undoStateOf } = await import("./assistant-panel");
+const { conversationState, conversationView, continueConversation, recapChanges, EVENTS_PER_READ, keptChangesBySha, panelSnapshot, raiseQuestionIfAway, settleQuestionItem, questionKey, undoStateOf } = await import("./assistant-panel");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const TOOLS = grantedAgentTools(undefined);
@@ -126,6 +126,14 @@ describe("[AS.P5] a co-author's view: busy, and nothing of the conversation (own
     expect(v.view.draft).toMatchObject({ status: "draft", files: [{ path: "slides/gases.slides.md", private: false }] });
     expect(JSON.stringify(v.view)).not.toContain("SECRET"); // file text only through the diff endpoint
     expect(v.view.conversation).toMatchObject({ id: c, budget: 200 });
+    // [AS.P12o] A reply's text comes rendered (the one parser, a closed list of elements) beside its plain text (§22.5).
+    expect(v.view.events[4]!.payload).toEqual({ text: "Four slides write the gas constant differently.", html: "<p>Four slides write the gas constant differently.</p>" });
+    // [AS.P12p] The balance: what the conversation set aside (its open hold) is said apart, part of the balance (§22.5).
+    expect(v.view.setAside).toBe(200);
+    expect(v.view.balance).toBe(700);
+    // [AS.P12q] The Assistant button's look: a reply runs; for anyone else, no such conversation.
+    expect(await conversationState(sql, { conversationId: c, userId: ana })).toEqual({ ok: true, state: "working", working: true });
+    expect(await conversationState(sql, { conversationId: c, userId: ben })).toMatchObject({ ok: false, status: 404 });
     for (const who of [ben, owner, other]) expect(await conversationView(sql, { conversationId: c, userId: who, after: 0 }), who).toMatchObject({ ok: false, status: 404 });
     expect(await conversationView(sql, { conversationId: "ac-000000000000", userId: ana, after: 0 })).toMatchObject({ ok: false, status: 404 });
     expect(await conversationView(sql, { conversationId: c, userId: ana, after: -1 })).toMatchObject({ ok: false, status: 400 });
@@ -205,13 +213,17 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     const note = String((await db.query<{ pending_note: string }>(`select pending_note from public.agent_conversations where id = $1`, [r.conversationId])).rows[0]!.pending_note);
     expect(note).toMatch(/They asked: Tighten the Gases slides/);
     expect(note).toMatch(/You answered: Done: the slides now use R = 0\.08206\./);
-    expect(note).toMatch(/1 changed file is still unsaved/);
+    // [AS.P12n] What became of the changes, by path (§22.5).
+    expect(note).toMatch(/What happened to the changes you made \(paths only\):\n- Still unsaved, waiting for them to keep or discard \(read the course as it is now\): slides\/gases\.slides\.md/);
     expect(note).not.toMatch(/SECRET|Context:/);
     expect(note.length).toBeLessThanOrEqual(3600);
     // [AS.49a] It says what it continues (blind check 2026-12-08, §22: a Continue that worked looked like nothing
     // happened): the earlier one's name, read by its starter only; a plain start or pre-warm continues nothing.
     const v = await conversationView(sql, { conversationId: r.conversationId, userId: ana, after: 0 });
     expect(v.ok && v.view.conversation.continues).toBe("Tighten the Gases slides");
+    // [AS.P12e] The list knows the current conversation went on from it (no second Continue offered there).
+    expect(v.ok && v.view.conversation.continuesId).toBe(c);
+    expect((await panelSnapshot(sql, { packageId: pkg, userId: ana })).ended.find((e) => e.id === c)).toMatchObject({ continuedIn: "current" });
     expect(await conversationView(sql, { conversationId: r.conversationId, userId: ben, after: 0 })).toMatchObject({ ok: false, status: 404 });
     // A live conversation already written in goes on as it is: no recap pushed into it.
     await db.query(`update public.agent_conversations set pending_note = null where id = $1`, [r.conversationId]);
@@ -222,6 +234,7 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     // Listed under the same name, marked as a continuation.
     const listed = (await panelSnapshot(sql, { packageId: pkg, userId: ana })).ended.find((e) => e.id === r.conversationId);
     expect(listed).toMatchObject({ title: "Tighten the Gases slides", continued: true });
+    expect((await panelSnapshot(sql, { packageId: pkg, userId: ana })).ended.find((e) => e.id === c)).toMatchObject({ continuedIn: "later" });
     // [AS.49b] Continue right after an End (no pre-warm in between: the blind check's path) makes a new conversation
     // with the recap and the name; its refusal (an archived course) comes back in words.
     await pass();
@@ -286,6 +299,40 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     await db.query(`update public.write_queue set status = 'done' where id = $1::uuid`, [row]);
     expect(await undoOf()).toBe("undone");
     expect(await undoStateOf(sql, pkg, d.id)).toBe("undone");
+  });
+});
+
+describe("[AS.P12] Continue's recap: what became of every change (second blind check 2026-12-08, §22.5)", () => {
+  it("[AS.P12n] [AS.P12] kept (History), kept then undone, left out, discarded, both kept, refused: each path with its outcome, oldest first", async () => {
+    const a = await agentOf(c);
+    const queueRow = async (key: string, status: string, files: string[], result: unknown) => (await db.query<{ id: string }>(
+      `insert into public.write_queue (package_id, kind, idem_key, payload, invoker_id, status, result) values ($1, 'changeset', $2, $3::text::jsonb, $4, $5, $6::text::jsonb) returning id::text`,
+      [pkg, key, JSON.stringify({ files: files.map((path) => ({ path, baseVersion: null, text: "x" })) }), ana, status, JSON.stringify(result)])).rows[0]!.id;
+    const set = async (id: string, status: string, q: string | null, paths: string[] | null = null, reason: string | null = null) => db.query(
+      `insert into public.agent_changesets (id, package_id, job_id, invoker_id, status, files, queue_row_id, conversation_id, pending_paths, reason, updated_at)
+       values ($1, $2, $3, $4, $5, 1, $6::uuid, $7, $8, $9, now() + interval '1 hour')`, [id, pkg, a.jobId, ana, status, q, c, paths, reason]);
+    await set("cset-recap-k1", "done", await queueRow("changeset:recap-k1", "done", ["notes/kept.md", "notes/both.md"], { commits: ["e".repeat(40)], files: [{ path: "notes/kept.md", outcome: "landed" }, { path: "notes/both.md", outcome: "both-changed" }] }));
+    await set("cset-recap-k2", "done", await queueRow("changeset:recap-k2", "refused", ["notes/refused.md"], {}));
+    await set("cset-recap-d1", "discarded", null, ["notes/discarded-at-end.md"]);
+    await set("cset-recap-d2", "discarded", null, ["notes/kept-meanwhile.md"], "kept meanwhile");
+    for (const p of [{ paths: ["notes/left.md"], why: "left-out" }, { paths: ["notes/thrown.md"], why: "discarded" }, { paths: ["notes/old.md"] }]) {
+      await db.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [c, JSON.stringify(p)]);
+    }
+    const got = await recapChanges(sql, [c]);
+    expect(got).toEqual(expect.arrayContaining([
+      { path: "slides/gases.slides.md", outcome: "undone" }, // kept in P7b, undone from History in P7c
+      { path: "notes/kept.md", outcome: "kept" },
+      { path: "notes/both.md", outcome: "both-kept" },
+      { path: "notes/refused.md", outcome: "not-saved" },
+      { path: "notes/discarded-at-end.md", outcome: "discarded" },
+      { path: "notes/left.md", outcome: "left-out" },
+      { path: "notes/thrown.md", outcome: "discarded" },
+      { path: "notes/old.md", outcome: "put-back" },
+    ]));
+    expect(got.map((x) => x.path)).not.toContain("notes/kept-meanwhile.md");
+    // Nobody else's conversation counts; nothing but paths and outcomes.
+    expect(await recapChanges(sql, [])).toEqual([]);
+    expect(JSON.stringify(got)).not.toMatch(/SECRET|"x"/);
   });
 });
 

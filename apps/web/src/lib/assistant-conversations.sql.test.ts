@@ -589,7 +589,7 @@ describe("[AS.4] drafts and Keep (§6)", () => {
     expect(q[0]!.payload.files[0]).toMatchObject({ baseVersion: sha(base), text: "# Gases\n\nNew 2.\n" });
     expect(q[0]!.invoker_id).toBe(ana);
     expect((await db.query<{ status: string; pending_payload: unknown }>(`select status, pending_payload from public.agent_changesets where id = $1`, [id])).rows[0]).toEqual({ status: "queued", pending_payload: null });
-    expect((await db.query<{ payload: { paths: string[] } }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert'`, [c])).rows.at(-1)!.payload).toEqual({ paths: ["study-guide/gases.md"] });
+    expect((await db.query<{ payload: { paths: string[] } }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert'`, [c])).rows.at(-1)!.payload).toEqual({ paths: ["study-guide/gases.md"], why: "left-out" });
     expect(String((await conv(c))["pending_note"])).toMatch(/ana left out study-guide\/gases\.md.*ana kept your changes to 1 file/);
     expect(await draftRow()).toBeUndefined();
   });
@@ -620,7 +620,7 @@ describe("[AS.4] drafts and Keep (§6)", () => {
     expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
     expect((await db.query<{ status: string; pending_payload: unknown }>(`select status, pending_payload from public.agent_changesets where id = $1`, [id])).rows[0]).toEqual({ status: "discarded", pending_payload: null });
     // Exactly the draft's files (never "everything changed here": a Keep on its way is no draft, §20).
-    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id`, [c])).rows.at(-1)!.payload).toEqual({ paths: ["study-guide/gases.md"] });
+    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id`, [c])).rows.at(-1)!.payload).toEqual({ paths: ["study-guide/gases.md"], why: "discarded" });
     expect(await keepDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: false, status: 404 });
     expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: id })).toMatchObject({ ok: false, status: 409 });
   });
@@ -825,7 +825,7 @@ describe("[AS.7k] a Keep landing reaches the relay (§20; found live on testing,
     if (working) expect((await streamBatch(sql, a, { events: [{ kind: "done", turnId: working.id }] })).status).toBe(201);
     await handIn(ctx.ctx, { changesetId: "cset-kept-d1", files: [{ path: "study-guide/one.md", baseVersion: null, text: "1\n" }, { path: "study-guide/two.md", baseVersion: null, text: "2\n" }] });
     expect(await discardDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
-    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id desc limit 1`, [c])).rows[0]!.payload).toEqual({ paths: ["study-guide/one.md", "study-guide/two.md"] });
+    expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert' order by id desc limit 1`, [c])).rows[0]!.payload).toEqual({ paths: ["study-guide/one.md", "study-guide/two.md"], why: "discarded" });
   });
 });
 
@@ -1302,7 +1302,9 @@ describe("blind check 2026-12-08 (§22): an unreachable AI service, credit held 
     const j = await jobOf(c);
     const ai = String(j["ai_job_id"]);
     const acct = async (u: string) => (await db.query<{ id: string }>(`select id from public.ledger_accounts where kind = 'user' and user_id = $1::uuid`, [u])).rows[0]!.id;
-    expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)).toEqual({ endedAt: null, conversation: true, cleanupPending: false });
+    // [AS.P12f] With its course's name (every task row of the credit page names it, §22.5).
+    const courseTitle = (await db.query<{ title: string }>(`select p.title from public.packages p join public.agent_jobs j on j.package_id = p.id where j.ai_job_id::text = $1`, [ai])).rows[0]!.title;
+    expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)).toEqual({ endedAt: null, conversation: true, cleanupPending: false, course: courseTitle });
     await endByPerson(sql, { conversationId: c, userId: ana });
     // Ended by the person, before the worker's pass stamped it: already ended for the page.
     expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)?.endedAt).toEqual(expect.any(String));

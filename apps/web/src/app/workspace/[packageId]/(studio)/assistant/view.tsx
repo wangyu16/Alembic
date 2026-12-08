@@ -45,6 +45,9 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   const mayAsk = can(role as Role, "agent.talk");
   // Conversations with the assistant (assistant-sessions-v3 phase 3), where the deployment switches them on.
   const convOn = assistantConversationsEnabled();
+  // The panel's snapshot is read alongside the rest (§22.5: reopening the panel was 6–12 s), used when a conversation shows.
+  const snapDb = convOn && mayAsk ? directDb() : null;
+  const early = snapDb ? panelSnapshot(snapDb, { packageId, userId: user!.id }).catch(() => null) : null;
   const [{ data: course }, { data: jobRows }, { data: account }] = await Promise.all([
     supabase.from("packages").select("title, type:manifest->>type").eq("id", packageId).maybeSingle(),
     supabase.from("agent_jobs").select(`id, task, task_id, task_source, status, summary, spent_credits, budget_credits, started_at, ended_at, settled_at, max_minutes${convOn ? ", kind, invoker_id" : ""}`).eq("package_id", packageId).order("started_at", { ascending: false }).limit(convOn ? 20 : 10),
@@ -199,7 +202,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   // A conversation (phase 3): an editor, no request on its way (one live job per course), the course not handed out.
   const sqlc = convOn && mayAsk && !live && !out ? directDb() : null;
   if (sqlc) {
-    const snapshot = await panelSnapshot(sqlc, { packageId, userId: user!.id });
+    const snapshot = (await early) ?? await panelSnapshot(sqlc, { packageId, userId: user!.id });
     const openId = open && /^ac-[a-z0-9]{12}$/.test(open) ? open : null;
     sw.done();
     return (

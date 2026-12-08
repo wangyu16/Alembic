@@ -14,6 +14,7 @@ import {
   draftPaths, draftPathShown, jobCeiling, nameOf, ownConversation, pageName, parseCourseOp, readDraft, someoneWaiting, startConversation,
   type SqlClient,
 } from "@alembic/package-ops";
+import { renderChatMarkdown } from "@alembic/renderer";
 import { describeOp } from "./course-op-words";
 import type { ConversationView, ConvState, EndedItem, PanelSnapshot, TurnStatus, ViewEvent, ViewTurn } from "./assistant-thread";
 export type { EndedItem, PanelSnapshot } from "./assistant-thread";
@@ -53,13 +54,22 @@ export async function panelSnapshot(sql: SqlClient, i: { packageId: string; user
        from public.agent_conversations c
       where c.package_id = $1 and c.invoker_id = $2::uuid and c.state = 'ended'
       order by c.started_at desc limit 10`, [i.packageId, i.userId]);
+  // Which of them a later conversation of the person's continued (Continue sets `scope.continues`): the live one
+  // ("Continued in the current conversation", second blind check 2026-12-08, §22.5), or a later ended one.
+  const by = new Map((await sql.query<{ from_id: string; state: string }>(
+    `select scope ->> 'continues' as from_id, state from public.agent_conversations
+      where package_id = $1 and invoker_id = $2::uuid and scope ? 'continues' order by started_at`, [i.packageId, i.userId])).rows.map((r) => [r.from_id, r.state]));
   const ended = rows
     // A pre-warmed conversation nobody wrote in is not worth listing.
     .filter((r) => r.turns > 0 || (r.unsaved ?? 0) > 0)
-    .map((r) => ({
-      id: r.id, title: titleOf(r.title, r.first), startedAt: r.started_at, endedAt: r.ended_at, endReason: r.end_reason,
-      turns: r.turns, credits: Number(r.credits), unsaved: r.unsaved ?? 0, ...(r.title ? { continued: true } : {}),
-    }));
+    .map((r): EndedItem => {
+      const next = by.get(r.id);
+      return {
+        id: r.id, title: titleOf(r.title, r.first), startedAt: r.started_at, endedAt: r.ended_at, endReason: r.end_reason,
+        turns: r.turns, credits: Number(r.credits), unsaved: r.unsaved ?? 0, ...(r.title ? { continued: true } : {}),
+        ...(next ? { continuedIn: next === "ended" ? "later" as const : "current" as const } : {}),
+      };
+    });
   // An archived course is read-only (§19.3 #5): the panel starts nothing on it (the server refuses too).
   const archived = (await sql.query<{ archived: boolean }>(`select archived_at is not null as archived from public.packages where id = $1`, [i.packageId])).rows[0]?.archived === true;
   return { mine, busy, ended, archived };
@@ -87,10 +97,13 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
   const m = await ownConversation(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   const { conv, role } = m;
-  const c = (await sql.query<{ state: ConvState; budget: string; careful: boolean; end_reason: string | null; started_at: string; ended_at: string | null; sandbox_ref: string | null; job_status: string | null; title: string | null }>(
+  const c = (await sql.query<{ state: ConvState; budget: string; careful: boolean; end_reason: string | null; started_at: string; ended_at: string | null; sandbox_ref: string | null; job_status: string | null; title: string | null; continues_id: string | null; drawn: string | null; captured: string | null; hold_open: boolean | null; usd: string | null }>(
     `select c.state, c.budget_credits::text as budget, c.careful, c.end_reason, c.started_at::text as started_at, c.ended_at::text as ended_at, c.title,
-            s.sandbox_ref, j.status as job_status
+            c.scope ->> 'continues' as continues_id, s.sandbox_ref, j.status as job_status,
+            h.drawn::text as drawn, h.captured::text as captured, h.status = 'open' as hold_open,
+            (select p.usd_per_credit::text from public.credit_prices p where p.valid_from <= now() order by p.valid_from desc limit 1) as usd
        from public.agent_conversations c join public.agent_sessions s on s.id = c.session_id left join public.agent_jobs j on j.id = c.job_id
+            left join public.holds h on h.job_id = j.ai_job_id
       where c.id = $1`, [conv.id])).rows[0]!;
   const turns = (await sql.query<{ id: string; seq: number; message: string; status: TurnStatus; model: "default" | "strong"; credits: string; credits_estimated: boolean; credits_final: boolean; end_reason: string | null; started_at: string | null; ended_at: string | null }>(
     `select id, seq, message, status, model, credits::text as credits, credits_estimated, credits_final, end_reason, started_at::text as started_at, ended_at::text as ended_at
@@ -131,8 +144,13 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
       endReason: c.end_reason, startedAt: c.started_at, endedAt: c.ended_at,
       // Set only by Continue (the earlier conversation's name): the panel says this one goes on from it.
       continues: c.title ?? null,
+      continuesId: c.continues_id && /^ac-[a-z0-9]{12}$/.test(c.continues_id) ? c.continues_id : null,
     },
     turns, events, cursor, more,
+    // The credit set aside for this conversation and not used (yet): part of the person's balance, shown as such
+    // (second blind check 2026-12-08, §22.5: the balance seemed to drop by 200 on merely opening the panel).
+    setAside: c.hold_open ? Math.max(0, Number(c.drawn ?? 0) - Math.max(Number(c.captured ?? 0), Number(usage?.credits ?? 0))) : 0,
+    usdPerCredit: c.usd !== null && Number(c.usd) > 0 ? Number(c.usd) : null,
     draft: d && (files.length || proposals.length) ? { id: d.id, status: d.status, reason: d.reason, files: files.map((p) => ({ path: p, label: labelOf(p), private: isPrivate(p), ...(isRecordsPath(p) ? { records: true } : {}) })), proposals } : null,
     box: { otherCourse, restingUntil, someoneWaiting: waiting },
     balance: await balanceOf(sql, i.userId),
@@ -141,10 +159,27 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
   return { ok: true, view };
 }
 
+/**
+ * Is a reply of the person's own conversation running? (The Assistant button's working mark while the panel is closed,
+ * §22.5.) One small read: the state and whether a turn works; someone else's conversation answers as none.
+ */
+export async function conversationState(sql: SqlClient, i: { conversationId: string; userId: string }): Promise<Result<{ state: ConvState; working: boolean }>> {
+  if (!/^ac-[a-z0-9]{12}$/.test(i.conversationId)) return no(404, "This conversation can't be opened.");
+  const r = (await sql.query<{ state: ConvState; working: boolean }>(
+    `select c.state, exists (select 1 from public.agent_turns t where t.conversation_id = c.id and t.status in ('working', 'queued')) as working
+       from public.agent_conversations c where c.id = $1 and c.invoker_id = $2::uuid`, [i.conversationId, i.userId])).rows[0];
+  if (!r) return no(404, "This conversation can't be opened.");
+  return { ok: true, state: r.state, working: r.state !== "ended" && r.working };
+}
+
 /** An event's payload as the panel needs it: only the fields it shows, a page's name beside its path. */
 function shownPayload(kind: string, p: Record<string, unknown>): Record<string, unknown> {
   const path = typeof p["path"] === "string" ? p["path"] : null;
   if ((kind === "step" || kind === "file") && path) return { ...p, label: labelOf(path), private: isPrivate(path) };
+  // A reply's text, rendered on the server by the one Markdown parser into a closed list of plain elements (§22.5):
+  // raw HTML shown as text, links http(s)/mailto with noopener, no image loaded. The panel shows `html` once stored;
+  // the streaming tail stays plain text until its block is stored.
+  if (kind === "text" && typeof p["text"] === "string") { try { return { ...p, html: renderChatMarkdown(p["text"]) }; } catch { return p; } }
   return p;
 }
 
@@ -156,32 +191,191 @@ function shownPayload(kind: string, p: Record<string, unknown>): Record<string, 
 export const RECAP_CHARS = 3600;
 
 export interface RecapTurn { message: string; reply: string | null; status: string }
+
 /**
- * The recap of an ended conversation: what was shown (the person's messages, the assistant's final words of each
- * reply) and what became of its changes; never a file's text (the harness's own session, which holds every file it
- * read, is gone with its home). Newest turns are kept first when it doesn't all fit.
+ * What became of one changed file (second blind check 2026-12-08, §22.5: the recap said only "they kept your changes
+ * once", so a change kept and then undone read as still in the course): paths and outcomes only, never a file's text.
  */
-export function buildRecap(i: { turns: readonly RecapTurn[]; kept: number; discarded: number; unsaved: number }): string {
-  const clip = (s: string, n: number) => { const t = s.replace(/^Context: [^\n]*(?:\n«[\s\S]*?»)?\n\n/, "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-  const head = "This continues an earlier conversation with the same teacher. What was said there, in short:";
-  const changes = [
-    i.kept ? `they kept your changes ${i.kept === 1 ? "once" : `${i.kept} times`} (now in the course)` : "",
-    i.discarded ? `they discarded changes ${i.discarded === 1 ? "once" : `${i.discarded} times`}` : "",
-    i.unsaved ? `${i.unsaved} changed ${i.unsaved === 1 ? "file is" : "files are"} still unsaved and waiting for them; read the course as it is now` : "",
-  ].filter(Boolean);
-  const tail = changes.length ? `\nChanges: ${changes.join("; ")}.` : "";
+export type ChangeOutcome = "kept" | "undone" | "both-kept" | "saving" | "not-saved" | "left-out" | "discarded" | "put-back" | "unsaved";
+export interface RecapChange { path: string; outcome: ChangeOutcome }
+
+/** The outcomes in the recap's order, each in plain words for the assistant. */
+export const OUTCOME_WORDS: ReadonlyArray<[ChangeOutcome, string]> = [
+  ["kept", "Kept (saved to the course; each in its History)"],
+  ["undone", "Kept, then undone by them from History (back as it was before)"],
+  ["both-kept", "Kept, but someone had changed it meanwhile: both versions were kept, they choose in Needs you"],
+  ["saving", "Kept, still on its way into the course"],
+  ["not-saved", "Kept, but the course refused it (not saved)"],
+  ["left-out", "Left out by them (put back as it was)"],
+  ["discarded", "Discarded by them (put back as it was)"],
+  ["put-back", "Left out or discarded by them (put back as it was)"],
+  ["unsaved", "Still unsaved, waiting for them to keep or discard (read the course as it is now)"],
+];
+/** The changes part of a recap is at most this long, so the conversation itself always has room. */
+export const RECAP_CHANGES_CHARS = 1400;
+
+/** The structured "what happened to changes" part (paths and outcomes only). Empty when nothing was changed. */
+export function changesSection(changes: readonly RecapChange[], max = RECAP_CHANGES_CHARS): string {
+  const seen = new Set<string>();
+  const by = new Map<ChangeOutcome, string[]>();
+  for (const c of changes) {
+    const k = `${c.outcome}\u0000${c.path}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    by.set(c.outcome, [...(by.get(c.outcome) ?? []), c.path]);
+  }
+  if (!by.size) return "";
+  const head = "What happened to the changes you made (paths only):";
   const lines: string[] = [];
-  let used = head.length + tail.length + 2;
-  const turns = [...i.turns].reverse();
-  let dropped = 0;
-  for (const [k, t] of turns.entries()) {
-    const n = i.turns.length - k;
-    const line = `${n}. They asked: ${clip(t.message, 500)}${t.reply ? `\n   You answered: ${clip(t.reply, 700)}` : t.status === "stopped" ? "\n   (They stopped that reply.)" : ""}`;
-    if (used + line.length + 1 > RECAP_CHARS) { dropped = turns.length - k; break; }
-    lines.unshift(line);
+  let used = head.length;
+  const groups = OUTCOME_WORDS.filter(([o]) => by.has(o));
+  for (const [g, [o, words]] of groups.entries()) {
+    const paths = by.get(o)!;
+    // Each group gets a fair share of what is left, so a long list never hides the other outcomes.
+    const share = Math.floor((max - used) / (groups.length - g)) - words.length - 6;
+    let list = "";
+    let k = 0;
+    for (; k < paths.length; k++) {
+      const add = (k ? ", " : "") + paths[k]!;
+      const more = paths.length - k - 1 ? ` and ${paths.length - k - 1} more` : "";
+      if (list.length + add.length + more.length > share && k > 0) break;
+      list += add;
+    }
+    if (k < paths.length) list += ` and ${paths.length - k} more`;
+    const line = `- ${words}: ${list}`;
+    lines.push(line);
     used += line.length + 1;
   }
-  return `${head}\n${dropped ? `(${dropped} earlier ${dropped === 1 ? "message" : "messages"} left out.)\n` : ""}${lines.join("\n")}${tail}`.slice(0, RECAP_CHARS);
+  return `${head}\n${lines.join("\n")}`.slice(0, max);
+}
+
+const clipText = (s: string, n: number) => {
+  const t = s.replace(/^Context: [^\n]*(?:\n«[\s\S]*?»)?\n\n/, "").replace(/\s+/g, " ").trim();
+  if (n <= 0) return "";
+  return t.length > n ? `${t.slice(0, Math.max(1, n - 1))}…` : t;
+};
+/** How much of each message and reply a turn keeps at each level of detail (0: full, 3: the message's gist only). */
+const LEVELS: ReadonlyArray<[number, number]> = [[500, 700], [200, 260], [100, 110], [60, 0]];
+
+function turnLine(t: RecapTurn, n: number, level: number): string {
+  const [m, r] = LEVELS[level]!;
+  const reply = t.reply && r ? `\n   You answered: ${clipText(t.reply, r)}` : t.status === "stopped" && level < 3 ? "\n   (They stopped that reply.)" : "";
+  return `${n}. They asked: ${clipText(t.message, m)}${reply}`;
+}
+
+/**
+ * The recap of an ended conversation (Continue, §2.1): the WHOLE conversation within RECAP_CHARS (second blind check
+ * 2026-12-08, §22.5: the newest turns were kept and the start was dropped, so the assistant said "my notes leave out the
+ * first three messages"), oldest first. Older turns are told more briefly first (four levels of detail); past that, the
+ * first message and the newest stay and the ones between are named by their gist on one line. Then, always, what became
+ * of each changed file: kept (with History), undone, left out, discarded, still unsaved (paths and outcomes only).
+ * Never a file's text, never the page-context line. `earlier`: the conversation this one itself continued (its name).
+ */
+export function buildRecap(i: { turns: readonly RecapTurn[]; changes: readonly RecapChange[]; earlier?: string | null }): string {
+  const head = `This continues an earlier conversation with the same teacher${i.earlier ? ` (which itself went on from “${clipText(i.earlier, 120)}”)` : ""}. All of it, in short, oldest first:`;
+  const changes = changesSection(i.changes);
+  const room = RECAP_CHARS - head.length - (changes ? changes.length + 1 : 0) - 2;
+  const n = i.turns.length;
+  const level = i.turns.map(() => 0);
+  // Each turn's line length at each level, once (linear in the conversation's length).
+  const lens = i.turns.map((t, k) => LEVELS.map((_, l) => turnLine(t, k + 1, l).length + 1));
+  let total = lens.reduce((sum, l) => sum + l[0]!, 0);
+  // Oldest first, the newest two last: each round tells every turn more briefly until it fits.
+  const order = [...Array(n).keys()].sort((a, b) => (a >= n - 2 ? 1 : 0) - (b >= n - 2 ? 1 : 0) || a - b);
+  let fits = total <= room;
+  for (let target = 1; target < LEVELS.length && !fits; target++) {
+    for (const k of order) {
+      if (level[k]! >= target) continue;
+      total += lens[k]![target]! - lens[k]![level[k]!]!;
+      level[k] = target;
+      if ((fits = total <= room)) break;
+    }
+  }
+  let body: string;
+  if (fits) {
+    body = i.turns.map((t, k) => turnLine(t, k + 1, level[k]!)).join("\n");
+  } else {
+    // Still too long (a very long conversation): the first message, then the middle by gist, then the newest ones.
+    const first = turnLine(i.turns[0]!, 1, 3);
+    const tail: string[] = [];
+    let used = first.length + 1 + 120;
+    for (let k = n - 1; k > 0 && tail.length < n - 2; k--) {
+      const line = turnLine(i.turns[k]!, k + 1, k >= n - 2 ? 2 : 3);
+      if (used + line.length + 1 > room * 0.6) break;
+      tail.unshift(line);
+      used += line.length + 1;
+    }
+    const from = 2, to = n - tail.length;
+    let middle = "";
+    if (to >= from) {
+      const lead = from === to ? `${from}. In short: ` : `${from}–${to}. In short, they asked about: `;
+      const left = room - used - lead.length;
+      const gists = i.turns.slice(from - 1, to).map((t) => clipText(t.message, 40));
+      let list = "";
+      for (const g of gists) {
+        const add = (list ? "; " : "") + g;
+        if (list.length + add.length > left - 2) { list += list ? "; …" : "…"; break; }
+        list += add;
+      }
+      middle = `${lead}${list}`;
+    }
+    body = [first, middle, ...tail].filter(Boolean).join("\n");
+  }
+  return `${head}\n${body}${changes ? `\n${changes}` : ""}`.slice(0, RECAP_CHARS);
+}
+
+/** The conversation another continued (`scope.continues`, set by Continue), or null. */
+async function continuedFrom(sql: SqlClient, conversationId: string): Promise<string | null> {
+  const r = (await sql.query<{ c: string | null }>(`select scope ->> 'continues' as c from public.agent_conversations where id = $1`, [conversationId])).rows[0]?.c ?? null;
+  return r && /^ac-[a-z0-9]{12}$/.test(r) ? r : null;
+}
+
+/**
+ * What became of the changes of these conversations, oldest first (paths and outcomes only): each Keep through its
+ * queue row (landed, both kept, refused, on its way) and its Undo in History; each leave-out and discard (the relay's
+ * revert items, and a discarded draft's paths); the draft still unsaved.
+ */
+export async function recapChanges(sql: SqlClient, conversationIds: readonly string[]): Promise<RecapChange[]> {
+  if (!conversationIds.length) return [];
+  const sets = (await sql.query<{ id: string; status: string; reason: string | null; paths: string[] | null; q_status: string | null; result: { files?: Array<{ path: string; outcome: string }> } | null; q_paths: string[] | null; undone: boolean; at: string }>(
+    `select ch.id, ch.status, ch.reason, ch.pending_paths as paths, q.status as q_status, q.result, ch.updated_at::text as at,
+            (select coalesce(array_agg(f ->> 'path'), '{}') from jsonb_array_elements(
+                case when jsonb_typeof(q.payload -> 'files') = 'array' then q.payload -> 'files' else '[]'::jsonb end
+                || case when jsonb_typeof(q.payload -> 'appends') = 'array' then q.payload -> 'appends' else '[]'::jsonb end) f) as q_paths,
+            exists (select 1 from public.write_queue u where u.package_id = ch.package_id and u.kind = 'restore' and u.status = 'done'
+                       and left(u.idem_key, length('restore:undo:' || ch.id || ':')) = 'restore:undo:' || ch.id || ':') as undone
+       from public.agent_changesets ch left join public.write_queue q on q.id = ch.queue_row_id
+      where ch.conversation_id = any($1::text[]) order by ch.updated_at`, [conversationIds])).rows;
+  const reverts = (await sql.query<{ payload: { paths?: unknown; why?: unknown }; at: string }>(
+    `select payload, created_at::text as at from public.agent_conversation_inbox where conversation_id = any($1::text[]) and kind = 'revert' order by id`, [conversationIds])).rows;
+  const out: Array<RecapChange & { at: string }> = [];
+  for (const r of reverts) {
+    const paths = Array.isArray(r.payload.paths) ? r.payload.paths.filter((p): p is string => typeof p === "string") : [];
+    const outcome: ChangeOutcome = r.payload.why === "left-out" ? "left-out" : r.payload.why === "discarded" ? "discarded" : "put-back";
+    for (const path of paths) out.push({ path, outcome, at: r.at });
+  }
+  for (const s of sets) {
+    if (s.status === "draft") { for (const path of s.paths ?? []) out.push({ path, outcome: "unsaved", at: s.at }); continue; }
+    if (s.status === "discarded") {
+      // A draft emptied because its files were kept meanwhile, or joined into a newer draft, is no outcome of its own.
+      if (s.reason === "kept meanwhile" || s.reason === "joined the newer draft") continue;
+      for (const path of s.paths ?? []) out.push({ path, outcome: "discarded", at: s.at });
+      continue;
+    }
+    if (s.status === "purged") continue;
+    const paths = s.q_paths?.length ? s.q_paths : s.paths ?? [];
+    if (s.status === "keeping" || !s.q_status || ["queued", "processing", "retry"].includes(s.q_status) || s.status === "pending") {
+      for (const path of paths) out.push({ path, outcome: "saving", at: s.at });
+      continue;
+    }
+    if (s.q_status !== "done") { for (const path of paths) out.push({ path, outcome: "not-saved", at: s.at }); continue; }
+    const landed = new Map((s.result?.files ?? []).map((f) => [f.path, f.outcome]));
+    for (const path of paths) {
+      const o = landed.get(path);
+      out.push({ path, outcome: o === "both-changed" ? "both-kept" : s.undone && !isRecordsPath(path) ? "undone" : "kept", at: s.at });
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at)).map(({ path, outcome }) => ({ path, outcome }));
 }
 
 /** The recap of the person's own ended conversation, read on the server (the starter only). */
@@ -193,15 +387,23 @@ export async function recapOf(sql: SqlClient, i: { conversationId: string; userI
   const replies = new Map((await sql.query<{ turn_id: string; text: string | null }>(
     `select distinct on (turn_id) turn_id, payload->>'text' as text from public.agent_session_events
       where conversation_id = $1 and kind = 'text' and turn_id is not null order by turn_id, seq desc`, [m.conv.id])).rows.map((r) => [r.turn_id, r.text]));
-  const sets = (await sql.query<{ status: string; files: number }>(`select status, files from public.agent_changesets where conversation_id = $1`, [m.conv.id])).rows;
   const own = (await sql.query<{ title: string | null }>(`select title from public.agent_conversations where id = $1`, [m.conv.id])).rows[0]?.title ?? null;
+  // The chain this one continues (each Continue names the one before): their changes count too (a file kept two
+  // conversations ago and undone since is still said), at most a few back, the person's own only.
+  const chain = [m.conv.id];
+  for (let k = 0, at: string | null = m.conv.id; k < 5 && at; k++) {
+    at = await continuedFrom(sql, at);
+    if (!at || chain.includes(at)) break;
+    const mine = (await sql.query<{ ok: boolean }>(`select invoker_id = $2::uuid as ok from public.agent_conversations where id = $1`, [at, i.userId])).rows[0]?.ok === true;
+    if (!mine) break;
+    chain.push(at);
+  }
   return {
     ok: true, packageId: m.conv.package_id, title: titleOf(own, turns[0]?.message ?? null),
     recap: buildRecap({
       turns: turns.map((t) => ({ message: t.message, reply: replies.get(t.id) ?? null, status: t.status })),
-      kept: sets.filter((s) => ["queued", "pending", "done", "keeping"].includes(s.status)).length,
-      discarded: sets.filter((s) => s.status === "discarded").length,
-      unsaved: sets.find((s) => s.status === "draft")?.files ?? 0,
+      changes: await recapChanges(sql, chain),
+      earlier: own && chain.length > 1 ? own : null,
     }),
   };
 }
@@ -221,8 +423,9 @@ export async function continueConversation(sql: SqlClient, i: { fromId: string; 
   // unused: it takes the recap as a new one would (found live on testing: Continue was otherwise never possible).
   // One already written in goes on as it is.
   const set = await sql.query<{ id: string }>(
-    `update public.agent_conversations c set pending_note = $2, title = $4 where c.id = $1 and c.invoker_id = $3::uuid and c.state <> 'ended'
-        and not exists (select 1 from public.agent_turns t where t.conversation_id = c.id) returning c.id`, [s.conversationId, r.recap, i.userId, r.title.slice(0, 200)]);
+    `update public.agent_conversations c set pending_note = $2, title = $4, scope = c.scope || jsonb_build_object('continues', $5::text)
+      where c.id = $1 and c.invoker_id = $3::uuid and c.state <> 'ended'
+        and not exists (select 1 from public.agent_turns t where t.conversation_id = c.id) returning c.id`, [s.conversationId, r.recap, i.userId, r.title.slice(0, 200), i.fromId]);
   return set.rows.length ? { ...s, existing: false } : s;
 }
 

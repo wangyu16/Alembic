@@ -8,6 +8,7 @@ import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseText
 import { sendSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
+import { ASSISTANT_KEPT_EVENT, KEPT_HOLD_MS, keptConcerns, keptNotice, type KeptState } from "@/lib/assistant-live";
 
 export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; front?: { theme: string | null }; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
@@ -22,6 +23,31 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
   // `have` came from a co-author's version (not this editor's own save): only then can an own save be older than it,
   // and only then is it asked about (one GitHub question, not one per save).
   const haveFromOthers = useRef(false);
+  // The assistant's change kept from the panel beside this page (assistant-sessions-v3 §22.5): typing waits until it is
+  // in (it comes by the live update below, like a co-author's), so nobody types into text about to be replaced.
+  const [kept, setKept] = useState<KeptState | null>(null);
+  const keptRef = useRef<KeptState | null>(null);
+  const keptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showKept = (s: KeptState | null) => {
+    keptRef.current = s;
+    setKept(s);
+    if (keptTimer.current) { clearTimeout(keptTimer.current); keptTimer.current = null; }
+    if (s === "holding") keptTimer.current = setTimeout(() => showKept("late"), KEPT_HOLD_MS);
+    if (s === "arrived") keptTimer.current = setTimeout(() => showKept(null), 5000);
+  };
+  const releaseKept = (s: KeptState | null) => { ed.current?.hold(false); showKept(s); };
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const d = keptConcerns((ev as CustomEvent).detail, p.packageId, p.path);
+      if (!d) return;
+      if (d.waiting) { showKept("waiting"); return; }
+      ed.current?.hold(true);
+      showKept("holding");
+    };
+    window.addEventListener(ASSISTANT_KEPT_EVENT, on);
+    return () => { window.removeEventListener(ASSISTANT_KEPT_EVENT, on); if (keptTimer.current) clearTimeout(keptTimer.current); };
+  }, [p.packageId, p.path]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const take = (row: { version: string; commit_sha: string }) =>
     readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current).then((text) => {
       if (text === null) return;
@@ -29,6 +55,8 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       haveFromOthers.current = true;
       ed.current?.applyRemote(text, row.version);
       noteKeptVersion(p.packageId, p.path, text, row.version);
+      // A kept change on its way: this is it (or a newer version over it); typing again.
+      if (keptRef.current && keptRef.current !== "arrived") releaseKept("arrived");
     });
 
   // Live updates (A8): a new version of this document (a co-author's sync, an edit on GitHub) comes in while it is open.
@@ -67,6 +95,17 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
 
   return (
     <div className="flex h-full flex-col">
+      {kept ? (
+        <div data-testid="kept-incoming" className={`notice flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none border-x-0 border-t-0 px-3 py-1.5 ${kept === "late" ? "notice-warn" : ""}`} role="status">
+          <span className="min-w-0 flex-1">{keptNotice(kept)}</span>
+          {kept === "late" ? (
+            <>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>Reload</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => releaseKept(null)}>Type here anyway</button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {others.length ? (
         <div data-testid="presence" className="notice rounded-none border-x-0 border-t-0 px-3 py-1.5 font-medium" role="status">
           Also here: {others.join(", ")}

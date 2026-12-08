@@ -6,6 +6,7 @@ import {
   applyDeltas, CursorSync, mergeEvents, nextDrainAt, settleLive,
   type ConversationView, type Delta, type LiveTurn, type ViewEvent,
 } from "@/lib/assistant-thread";
+import { readCached, saveCached } from "@/lib/assistant-live";
 
 /** How the panel hears of changes: Realtime (rows and Broadcast), or the 2 s poll while Realtime is down (§5). */
 export type Link = "connecting" | "live" | "polling";
@@ -33,8 +34,11 @@ export async function postAction(conversationId: string, action: string, body: R
  * re-read on every Realtime signal (a new event row, the conversation's row changing) and on every (re)connect, so
  * anything missed while the connection was down is read again; text deltas from the private Broadcast channel, shown
  * until the stored block replaces them; the 2 s poll while Realtime is down. The open panel says so every minute.
+ *
+ * Opening it shows the transcript last seen in this tab at once (§22.5: reopening mid-reply was a 6–12 s blank), and
+ * reads only what came after it; every read keeps the transcript for next time (sessionStorage, bounded).
  */
-export function useConversation(id: string | null) {
+export function useConversation(id: string | null, packageId: string | null = null) {
   const [view, setView] = useState<ConversationView | null>(null);
   const [events, setEvents] = useState<ViewEvent[]>([]);
   const [live, setLive] = useState<ReadonlyMap<string, LiveTurn>>(new Map());
@@ -49,6 +53,22 @@ export function useConversation(id: string | null) {
     // The events and turns read so far (for settling live text against them, in the same apply).
     let merged: ViewEvent[] = [];
     let turns: ConversationView["turns"] = [];
+    // The transcript last seen in this tab: shown at once, the read goes on from its cursor.
+    const cached = readCached(id);
+    if (cached) {
+      merged = cached.events;
+      turns = cached.view.turns;
+      setView(cached.view);
+      setEvents(cached.events);
+    }
+    let savedAt = 0;
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    let latest: ConversationView | null = cached?.view ?? null;
+    const save = () => {
+      saveTimer = null;
+      savedAt = Date.now();
+      if (latest && !stopped) saveCached(packageId, latest, merged);
+    };
     const sync = new CursorSync<ConversationView>(async (after) => {
       try {
         const r = await fetch(`/api/assistant/conversations/${encodeURIComponent(id)}/events?after=${after}`, { cache: "no-store" });
@@ -65,7 +85,11 @@ export function useConversation(id: string | null) {
       // An ended turn's streamed text stays until the stored rows cover it (or the bound passes), then it is settled
       // (§19.3 #8): never dropped earlier, so the last words don't blink out and back.
       setLive((prev) => settleLive(prev, v.turns, merged));
+      latest = v;
+      // Kept for the next opening, at most every 2 s.
+      if (!saveTimer) saveTimer = setTimeout(save, Math.max(0, 2000 - (Date.now() - savedAt)));
     });
+    if (cached) sync.cursor = cached.view.cursor;
     syncRef.current = sync;
     void sync.sync();
 
@@ -100,11 +124,12 @@ export function useConversation(id: string | null) {
       }
     })();
     return () => {
+      if (saveTimer) { clearTimeout(saveTimer); save(); }
       stopped = true;
       syncRef.current = null;
       if (sb) for (const ch of channels) void sb.removeChannel(ch);
     };
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A reply still draining (ended, its streamed text not yet covered by stored rows): look again when its bound passes,
   // so it settles even if nothing else arrives.

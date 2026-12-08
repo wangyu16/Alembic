@@ -83,7 +83,9 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
   // Tasks still holding credit that have in fact finished (G9 critic 4): their unused part comes back a fixed time after
   // (a conversation's a minute after it ended). Read on the server: the job's ledger id isn't readable by members
   // (0072), so the person's own client could never read it (blind check 2026-12-08, §22: every task read "still running").
-  const holding = activity.flatMap((r) => (r.type === "task" && r.running ? [r.jobId] : [])).slice(0, 100);
+  // Every task row shown (§22.5: each names its course and kind, a finished conversation its end time), the running first.
+  const holding = [...activity.slice(0, shown).flatMap((r) => (r.type === "task" && r.running ? [r.jobId] : [])),
+    ...activity.slice(0, shown).flatMap((r) => (r.type === "task" && !r.running ? [r.jobId] : []))].slice(0, 100);
   const dbc = holding.length && account ? directDb() : null;
   const held: Map<string, HeldTask> = dbc && account ? await heldTasks(dbc, account.id, holding).catch(() => new Map<string, HeldTask>()) : new Map<string, HeldTask>();
   const settleRule = { minutes: SETTLE_AFTER_MINUTES, conversationSeconds: CONVERSATION_SETTLE_SECONDS };
@@ -171,7 +173,9 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
                     <span>
                       {(() => {
                         const w = taskWords(r.running, held.get(r.jobId), now, settleRule);
-                        return w.finished ? <>{w.label}, <span data-testid="task-finished">{w.state}</span></> : w.state ? `${w.label}, ${w.state}` : w.label;
+                        return w.finished ? <>{w.label}, <span data-testid="task-finished">{w.state}</span></>
+                          : w.state ? `${w.label}, ${w.state}`
+                          : w.endedAt ? <>{w.label}, ended <LocalTime at={w.endedAt} /></> : w.label;
                       })()}
                       <span className="block text-xs text-muted">
                         {r.setAside >= 0.005 ? <>Set aside {fmt(r.setAside)} · </> : null}used {fmt(r.used)}

@@ -184,8 +184,11 @@ export function finishedLine(endedAt: string, now: Date, settleMinutes: number, 
   return `${word} — the unused part comes back ${when}`;
 }
 
-/** A task still holding credit, as the server reads it (credit-tasks.ts): ended or not, a conversation or not. */
-export interface HeldTask { endedAt: string | null; conversation: boolean; cleanupPending: boolean }
+/**
+ * A task of the person's own, as the server reads it (credit-tasks.ts): ended or not, a conversation or not, its course's
+ * name (§22.5: the page's rows named neither the course nor the kind of work).
+ */
+export interface HeldTask { endedAt: string | null; conversation: boolean; cleanupPending: boolean; course?: string | null }
 
 /**
  * A task row's words on the credit page (blind check 2026-12-08, §22): a conversation reads as one ("Conversation with
@@ -194,10 +197,12 @@ export interface HeldTask { endedAt: string | null; conversation: boolean; clean
  * conversation whose cleanup is still pending keeps the task's 11 minutes. `finished`: the "comes back" words, or null
  * while it runs or once its credit came back. Pure.
  */
-export function taskWords(running: boolean, job: HeldTask | undefined, now: Date, settle: { minutes: number; conversationSeconds: number }): { label: string; state: string | null; finished: boolean } {
+export function taskWords(running: boolean, job: HeldTask | undefined, now: Date, settle: { minutes: number; conversationSeconds: number }): { label: string; state: string | null; finished: boolean; endedAt?: string | null } {
   const conversation = job?.conversation === true;
-  const label = conversation ? "Conversation with the assistant" : "Assistant task";
-  if (!running) return { label, state: null, finished: false };
+  const course = job?.course?.replace(/\s+/g, " ").trim();
+  const label = `${conversation ? "Conversation with the assistant" : "Assistant task"}${course ? ` · ${course.length > 80 ? `${course.slice(0, 79)}…` : course}` : ""}`;
+  // Done: when it ended (the page shows the time in the reader's own clock).
+  if (!running) return { label, state: null, finished: false, ...(job?.endedAt ? { endedAt: job.endedAt } : {}) };
   if (job?.endedAt) {
     const minutes = conversation && !job.cleanupPending ? Math.ceil((settle.conversationSeconds + 30) / 60) : settle.minutes;
     return { label, state: finishedLine(job.endedAt, now, minutes, conversation ? "ended" : "finished"), finished: true };

@@ -646,6 +646,40 @@ export const KNOWN_COMMANDS = Object.freeze([
   "alembic status", "alembic fetch", "alembic event", "alembic progress", "node assistant/",
 ] as const);
 
+/**
+ * Any other command by its kind (second blind check 2026-12-08, §22.5: a continued conversation's steps all read
+ * "Working…", because the assistant looked through the course with `cat`, `ls` and `grep`). The relay reports only the
+ * kind (one of these names), never the command; the server turns it into words. One list for both (spliced into the
+ * relay like KNOWN_COMMANDS). Matched on the first command of the first line, past `cd <folder> &&` and VAR=value.
+ */
+export const COMMAND_KINDS = Object.freeze({
+  look: ["cat", "head", "tail", "less", "more", "ls", "find", "grep", "egrep", "fgrep", "rg", "wc", "tree", "stat", "file", "diff", "cmp", "du", "pwd", "sort", "uniq", "jq", "awk", "sed", "git", "echo", "printf", "test", "realpath", "basename", "dirname"],
+  arrange: ["mkdir", "cp", "mv", "touch", "ln", "rm", "rmdir"],
+  check: ["node", "python", "python3", "npx", "npm", "pnpm", "uv", "bash", "sh"],
+} as const);
+export type CommandKind = keyof typeof COMMAND_KINDS;
+export const COMMAND_KIND_VERBS: Record<CommandKind, string> = {
+  look: "Looking through the course",
+  arrange: "Arranging files",
+  check: "Running a check",
+};
+/** A step whose tool or command has no words of its own (§5: never the tool's own name). */
+export const DEFAULT_STEP_VERB = "Working on it";
+
+/** The kind of a command line (null: none of COMMAND_KINDS); as the relay's own copy. */
+export function commandKind(raw: string): CommandKind | null {
+  const line = raw.split("\n").find((l) => l.trim()) ?? "";
+  for (const part of line.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!)) words.shift();
+    if (!words.length || words[0] === "cd") continue;
+    const head = words[0]!.replace(/^.*\//, "");
+    for (const [k, heads] of Object.entries(COMMAND_KINDS)) if ((heads as readonly string[]).includes(head)) return k as CommandKind;
+    return null;
+  }
+  return null;
+}
+
 /** The fixed verbs of the `alembic` commands (§5; §19.3 #8: every common command has its words). */
 const ALEMBIC_VERBS: Record<string, string> = {
   read: "Reading",
@@ -707,9 +741,16 @@ export function stepLine(tool: unknown, input: unknown): { verb: string; path?: 
       const cmd = knownCommand(typeof o["command"] === "string" ? o["command"] : "");
       if (cmd === "node assistant/") return { verb: "Running the course type's check" };
       const sub = cmd?.startsWith("alembic ") ? cmd.slice("alembic ".length) : null;
-      return { verb: (sub && ALEMBIC_VERBS[sub]) || "Working…" };
+      if (sub && ALEMBIC_VERBS[sub]) return { verb: ALEMBIC_VERBS[sub]! };
+      if (cmd) return { verb: DEFAULT_STEP_VERB };
+      // Any other command: its kind as the relay reported it (never the command itself), else read here from a line.
+      const kind = typeof o["kind"] === "string" && Object.hasOwn(COMMAND_KIND_VERBS, o["kind"]) ? (o["kind"] as CommandKind)
+        : typeof o["command"] === "string" ? commandKind(o["command"]) : null;
+      return { verb: kind ? COMMAND_KIND_VERBS[kind] : DEFAULT_STEP_VERB };
     }
-    default: return { verb: "Working…" };
+    case "WebFetch": case "WebSearch": return { verb: "Looking it up" };
+    case "Task": case "Agent": return { verb: "Working on a part of it" };
+    default: return { verb: DEFAULT_STEP_VERB };
   }
 }
 

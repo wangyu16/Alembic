@@ -360,7 +360,8 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
     const gone = draftEmpty(next);
     const r = await sql.query<{ id: string }>(
       gone
-        ? `update public.agent_changesets set status = 'discarded', pending_payload = null, pending_paths = null, files = 0, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`
+        // Discarded: the text goes, the paths stay (only paths: what became of the changes, for Continue's recap, §22.5).
+        ? `update public.agent_changesets set status = 'discarded', pending_payload = null, files = 0, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`
         : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`,
       gone ? [cur.id, cur.at] : [cur.id, cur.at, JSON.stringify(next), draftPaths(next), draftPaths(next).length]);
     if (!r.rows.length) continue;
@@ -368,7 +369,8 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
       // Exactly the files the draft held (never "everything changed here"): a file whose Keep is still on its way to
       // the course is no draft, and must not be put back (§20).
       for (const item of revertItems(out)) {
-        await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, JSON.stringify(item)]);
+        // `why`: left out or discarded (the relay reads only `paths`; Continue's recap reads both, §22.5).
+        await sql.query(`insert into public.agent_conversation_inbox (conversation_id, kind, payload) values ($1, 'revert', $2::text::jsonb)`, [m.conv.id, JSON.stringify({ ...item, why: paths ? "left-out" : "discarded" })]);
       }
       const who = await nameOf(sql, i.userId);
       const named = out.length > 20 ? `${out.slice(0, 20).join(", ")} and ${out.length - 20} more` : out.join(", ");

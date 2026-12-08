@@ -5,7 +5,9 @@
  * end line), the changed-files tray, the credits, and the state in words. No framework, no IO: the panel and its tests
  * share it.
  *
- * Everything the assistant wrote is untrusted text: it is shown as plain text (React escapes it), never as markup.
+ * Everything the assistant wrote is untrusted text: its stored text blocks come with `html` the server rendered by the
+ * one Markdown parser into a closed list of plain elements (@alembic/renderer `renderChatMarkdown`, §22.5); anything
+ * else (the streaming tail, questions, steps) is shown as plain text (React escapes it), never as markup.
  */
 
 export type ConvState = "warming" | "ready" | "working" | "waiting" | "resting" | "ended";
@@ -25,6 +27,8 @@ export interface ConversationView {
     endReason: string | null; startedAt: string; endedAt: string | null;
     /** The earlier conversation this one continues (its name), or null (Continue, §2.1). */
     continues?: string | null;
+    /** …and its id (the earlier list says "Continued in the current conversation" beside it, §22.5). */
+    continuesId?: string | null;
   };
   turns: ViewTurn[];
   /** Events after the cursor asked for, in order; `more`: there are further ones (ask again from `cursor`). */
@@ -34,13 +38,22 @@ export interface ConversationView {
   /** The draft (paths only, named; its text and diffs come from the diff endpoint). `keeping`: a Keep on its way. */
   draft: { id: string; status: "draft" | "keeping"; reason: string | null; files: ViewDraftFile[]; proposals?: string[] } | null;
   box: { otherCourse: boolean; restingUntil: string | null; someoneWaiting: boolean };
+  /** The person's spendable balance (the ledger's: the conversation's set-aside credit already out of it). */
   balance: number;
+  /** Set aside for this conversation and not used yet (its hold, open): comes back unused (§22.5). */
+  setAside?: number;
+  /** What one credit costs (the operator's price), or null when none is set. */
+  usdPerCredit?: number | null;
   /** The most one conversation may set aside (a raise stops there). */
   ceiling: number;
 }
 
 /** The person's own ended conversation, as the panel lists it. */
-export interface EndedItem { id: string; title: string; startedAt: string; endedAt: string | null; endReason: string | null; turns: number; credits: number; unsaved: number; continued?: boolean }
+/**
+ * `continued`: this one continues an earlier conversation; `continuedIn`: a later conversation of the person's went on
+ * from this one (the current, live one, or a later ended one).
+ */
+export interface EndedItem { id: string; title: string; startedAt: string; endedAt: string | null; endReason: string | null; turns: number; credits: number; unsaved: number; continued?: boolean; continuedIn?: "current" | "later" }
 /** What the panel opens with (the server reads it for the person, §7.1). */
 export interface PanelSnapshot {
   /** The person's own live conversation on this course. */
@@ -217,14 +230,15 @@ export function nextDrainAt(live: ReadonlyMap<string, LiveTurn>): number | null 
 // ---------------------------------------------------------------------------------------------------------------
 
 export interface Question { id: string; text: string; choices: string[]; recommended?: string; detail?: string }
-export interface Step { id?: string; verb: string; label?: string; path?: string; state: "live" | "done" | "error"; error?: string; seconds: number | null }
+/** `retried`: a step that didn't work and the reply went on another way (said in plain words, not as an error). */
+export interface Step { id?: string; verb: string; label?: string; path?: string; state: "live" | "done" | "error" | "retried"; error?: string; seconds: number | null }
 export type Block =
   | { kind: "steps"; steps: Step[] }
-  | { kind: "text"; text: string; live: boolean }
+  | { kind: "text"; text: string; live: boolean; html?: string }
   | { kind: "question"; questions: Question[]; open: boolean }
   | { kind: "note"; text: string };
 export interface TurnEnd { kind: "done" | "stopped" | "error"; reason: string; text: string | null; raiseTo: number | null; seconds: number | null }
-export interface TurnCost { credits: number; about: boolean; conversation: number; budget: number }
+export interface TurnCost { credits: number; about: boolean; conversation: number; budget: number; estimated?: boolean }
 export interface TurnView {
   id: string; seq: number; message: string; context: string | null; status: TurnStatus; model: "default" | "strong";
   blocks: Block[]; end: TurnEnd | null; cost: TurnCost | null; thinking: boolean;
@@ -295,7 +309,7 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
         case "turn-start": startAt ??= e.at; break;
         case "step": {
           finishRunning(e.at);
-          const step: Step = { verb: str(p["verb"]) ?? "Working…", state: "live", seconds: null,
+          const step: Step = { verb: stepVerb(str(p["verb"])), state: "live", seconds: null,
             ...(str(p["id"]) ? { id: str(p["id"])! } : {}), ...(str(p["path"]) ? { path: str(p["path"])! } : {}), ...(str(p["label"]) ? { label: str(p["label"])! } : {}) };
           const last = blocks[blocks.length - 1];
           if (last?.kind === "steps") last.steps.push(step); else blocks.push({ kind: "steps", steps: [step] });
@@ -315,7 +329,7 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
         }
         case "text": {
           const text = str(p["text"]);
-          if (text) blocks.push({ kind: "text", text, live: false });
+          if (text) blocks.push({ kind: "text", text, live: false, ...(str(p["html"]) !== undefined ? { html: str(p["html"])! } : {}) });
           break;
         }
         case "question": {
@@ -356,7 +370,7 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
     // The turn's credits: the turn's own row once final (a stopped call's usage counts a moment later, §16.2 #6), else
     // its cost line, "about".
     const c0 = cost as TurnCost | null;
-    if (t.final || (c0 === null && ended && t.credits > 0)) cost = { credits: t.credits, about: !t.final || t.estimated, conversation: c0?.conversation ?? 0, budget: c0?.budget ?? 0 };
+    if (t.final || (c0 === null && ended && t.credits > 0)) cost = { credits: t.credits, about: !t.final || t.estimated, conversation: c0?.conversation ?? 0, budget: c0?.budget ?? 0, estimated: t.final && t.estimated };
     // The last question of the newest answered turn waits for an answer.
     if (t.seq === lastSeq) {
       const q = [...blocks].reverse().find((b) => b.kind === "question");
@@ -367,9 +381,55 @@ export function buildThread(turns: readonly ViewTurn[], events: readonly ViewEve
     const lv = live.get(t.id);
     const rest = t.status !== "queued" && lv?.text ? liveRemainder(lv.text, blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []))) : "";
     if (rest) blocks.push({ kind: "text", text: rest, live: t.status === "working" || !lv?.drained });
+    // Steps that didn't work and were followed by more work (§22.5): the reply recovered, so they read in plain words.
+    settleRetries(blocks, end as TurnEnd | null, t.status);
     const { text, context } = stripContext(t.message);
     return { id: t.id, seq: t.seq, message: text, context, status: t.status, model: t.model, blocks, end, cost, thinking: t.status === "working" && !!lv?.thinking && !rest };
   });
+}
+
+/**
+ * A step's words: the server's (its fixed map); an older row's "Working…" reads as today's words for a step without
+ * its own (§22.5: one set of words, live and continued alike).
+ */
+export const DEFAULT_STEP_VERB = "Working on it";
+export function stepVerb(v: string | undefined): string {
+  if (!v || v === "Working…" || v === "Working...") return DEFAULT_STEP_VERB;
+  return v;
+}
+
+/** The course type's check (package-ops' step map): its failure is its own words, never a retry. */
+export const CHECK_VERB = "Running the course type's check";
+
+/** What a step that didn't work says once the reply went on (§22.5). */
+export const RETRIED_WORDS = "A step didn't work; it tried another way.";
+
+/**
+ * Steps that didn't work, where the reply went on (a later step finished, text followed, or the reply ended done): each
+ * run of them becomes ONE plain line, RETRIED_WORDS, instead of "Working… This step didn't work." followed by success.
+ * A failed step that is the reply's last word (nothing after it, the reply not done) keeps its error, and so does the
+ * course type's check: its words are the type package's own, shown as given (§6, FD-09/FD-10), never smoothed over.
+ */
+export function settleRetries(blocks: Block[], end: TurnEnd | null, status: TurnStatus): void {
+  const flat: Array<{ b: number; s: number }> = [];
+  blocks.forEach((b, bi) => { if (b.kind === "steps") b.steps.forEach((_, si) => flat.push({ b: bi, s: si })); });
+  const stepAt = (x: { b: number; s: number }) => (blocks[x.b] as Extract<Block, { kind: "steps" }>).steps[x.s]!;
+  const doneAll = end?.kind === "done" || status === "done";
+  for (let k = 0; k < flat.length; k++) {
+    const st = stepAt(flat[k]!);
+    if (st.state !== "error" || st.verb === CHECK_VERB) continue;
+    const laterStep = flat.slice(k + 1).some((x) => stepAt(x).state === "done" || stepAt(x).state === "live");
+    const laterText = blocks.slice(flat[k]!.b + 1).some((b) => b.kind === "text");
+    if (!(laterStep || laterText || doneAll)) continue;
+    st.state = "retried";
+    st.verb = RETRIED_WORDS;
+    delete st.error; delete st.label; delete st.path;
+  }
+  // One line for a run of them.
+  for (const b of blocks) {
+    if (b.kind !== "steps") continue;
+    b.steps = b.steps.filter((st, k) => !(st.state === "retried" && b.steps[k - 1]?.state === "retried"));
+  }
 }
 
 /** An ended turn's line from its reason, when the stream didn't say (plain words; never the relay's own). */
@@ -416,21 +476,59 @@ export function trayOf(draft: ConversationView["draft"], events: readonly ViewEv
 export const credits = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
 /**
- * "This reply 4.6 credits · conversation 9.1 of 200" (§8); "about" until settled. No balance on a reply (blind check
- * 2026-12-08, §22): an old reply showed today's balance as if it were then's; the panel shows the balance now once, in
- * its state line (`balanceLine`).
+ * A number of credits in words (second blind check 2026-12-08, §22.5: "about 0.0 of 200 credits"): "0", "under 0.1",
+ * else one decimal without a trailing ".0" ("1.2", "10").
+ */
+export function creditAmount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n < 0.1) return "under 0.1";
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? r.toLocaleString("en-US") : r.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+/** "1 credit", "under 0.1 credit", "10 credits". */
+export const creditWords = (n: number) => { const a = creditAmount(n); return `${a} ${a === "1" || a === "under 0.1" ? "credit" : "credits"}`; };
+
+/** The conversation's running total (§8): "this conversation: 10 of 200 credits". */
+export const conversationLine = (used: number, budget: number) => `${creditAmount(used)} of ${Math.round(budget).toLocaleString("en-US")} credits`;
+
+/**
+ * "This reply: under 0.1 credit · this conversation: 10 of 200 credits" (§8, §22.5). No balance on a reply (blind check
+ * 2026-12-08, §22): the panel shows the balance now once (`balanceLine`).
  */
 export function costLine(cost: TurnCost, conv: { credits: number; budget: number }, stopped = false): string {
   const total = Math.max(cost.conversation, conv.credits);
   const budget = cost.budget || conv.budget;
   return [
-    `This reply ${cost.about ? "about " : ""}${credits(cost.credits)} credits${stopped ? " (until stopped)" : ""}`,
-    `conversation ${credits(total)} of ${Math.round(budget)}`,
+    `This reply: ${creditWords(cost.credits)}${stopped ? " (until stopped)" : cost.estimated ? " (estimated)" : ""}`,
+    `this conversation: ${conversationLine(total, budget)}`,
   ].join(" · ");
 }
 
-/** The person's balance now, shown once in the panel's state line. */
-export const balanceLine = (balance: number) => `your balance ${Math.floor(balance)}`;
+/** A whole number of credits, grouped ("30,936"). */
+const whole = (n: number) => Math.floor(Math.max(0, n) + 1e-6).toLocaleString("en-US");
+
+/**
+ * The person's balance, once, in the panel's state line (§22.5). The credit set aside for this conversation is still
+ * theirs until used, so the balance shown counts it (opening the panel never seems to take 200), and the set-aside part
+ * is said in words; after the conversation ended, until its unused part is back, when it comes back.
+ */
+export function balanceLine(balance: number, setAside = 0, ended = false): string {
+  const total = balance + Math.max(0, setAside);
+  if (setAside < 0.05) return `Your balance: ${whole(total)} credits`;
+  return ended
+    ? `Your balance: ${whole(total)} credits (the ${creditAmount(setAside)} set aside for this conversation comes back within about 2 minutes)`
+    : `Your balance: ${whole(total)} credits, ${whole(setAside)} of them set aside for this conversation (what it doesn't use comes back)`;
+}
+
+/** What a credit is, said once (the operator's price, as the credit page's buy buttons work it out). */
+export function creditMeaning(usdPerCredit: number | null | undefined): string {
+  if (!usdPerCredit || !Number.isFinite(usdPerCredit) || usdPerCredit <= 0) return "Credits pay for the assistant's AI use: you pay only for what it uses.";
+  const usd = usdPerCredit >= 0.01 ? `$${(Math.round(usdPerCredit * 100) / 100).toFixed(2)}` : `$${usdPerCredit.toPrecision(2)}`;
+  return `1 credit = ${usd} of AI use; you pay only for what it uses.`;
+}
+
+/** The "More careful" switch, in visible words (§22.5: it was a tooltip only). */
+export const CAREFUL_WORDS = "More careful: a stronger AI model from your next message on. Slower, and each reply costs more.";
 
 /** What a Stop says (§5): its time, and the unsaved changes only when there are some (blind check 2026-12-08, §22). */
 export function stoppedLine(seconds: number | null, changes: boolean): string {
@@ -493,4 +591,36 @@ export function singleFlight<A extends unknown[], R>(fn: (...a: A) => Promise<R>
     running = fn(...a).finally(() => { running = null; });
     return running;
   };
+}
+
+/**
+ * Messages just sent, shown at once as bubbles (§22.5), less those the server now lists as turns (each pending message
+ * matched to one turn with its text that wasn't there when it was sent), and none older than a minute (its key starts
+ * with the time it was sent, ms). Returns the same array when nothing goes.
+ */
+export function pendingShown<P extends { key: string; text: string }>(pending: readonly P[], turns: readonly ViewTurn[], now = Date.now()): P[] {
+  if (!pending.length) return pending as P[];
+  const counts = new Map<string, number>();
+  for (const t of turns) { const m = stripContext(t.message).text.trim(); counts.set(m, (counts.get(m) ?? 0) + 1); }
+  // A pending message is listed once the turns hold more of its text than were there before it: the newest pending
+  // ones are matched last, so an earlier identical message (already a turn) doesn't hide a new one.
+  const out: P[] = [];
+  const seen = new Map<string, number>();
+  for (const m of pending) {
+    const sentAt = Number(m.key.split("-")[0]);
+    if (Number.isFinite(sentAt) && now - sentAt > 60_000) continue;
+    const t = m.text.trim();
+    const before = m.key.includes(":") ? Number(m.key.split(":")[1]) : 0;
+    const used = seen.get(t) ?? 0;
+    if ((counts.get(t) ?? 0) > before + used) { seen.set(t, used + 1); continue; }
+    out.push(m);
+  }
+  return out.length === pending.length ? (pending as P[]) : out;
+}
+
+/** A pending message's key: when it was sent, and how many turns already held its text then (see pendingShown). */
+export function pendingKey(text: string, turns: readonly ViewTurn[], now = Date.now()): string {
+  const t = text.trim();
+  const before = turns.filter((x) => stripContext(x.message).text.trim() === t).length;
+  return `${now}-${Math.random().toString(36).slice(2, 8)}:${before}`;
 }

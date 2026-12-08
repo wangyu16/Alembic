@@ -99,3 +99,30 @@ bound_to = [
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: one list of earlier conversations, each with Continue (a continued one marked); reading one offers Continue too, or says why not",
   "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the assistant page lists conversations once (the panel's list); its own list keeps the background requests",
 ]
+
+[[claim]]
+id = "AS.P12"
+claim = "Second blind check 2026-12-08 (§22.5): Continue's recap tells the whole conversation within its budget and what became of every changed file (paths and outcomes only); replies render Markdown safely through the one parser; a failed step the reply recovered from reads in plain words; the balance counts the set-aside credit and says what a credit is; credit page rows name their course and kind; an open editor takes no typing while a kept change comes in; the phone tray opens on one file with 44 px targets; a sent follow-up shows at once; a working mark and the cached transcript on reopening; More careful in visible words; a conversation continued by the current one says so."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-recap.test.ts :: a long one: the start is never dropped; older turns are told more briefly; it fits",
+  "apps/web/src/lib/assistant-recap.test.ts :: what happened to the changes: each outcome with its paths, never file text; bounded, every outcome kept",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: kept (History), kept then undone, left out, discarded, both kept, refused: each path with its outcome, oldest first",
+  "packages/renderer/src/chat.test.ts :: shows raw HTML as text, never markup",
+  "packages/renderer/src/chat.test.ts :: keeps only http(s) and mailto links, each opening apart with noopener; other addresses leave their words",
+  "packages/renderer/src/chat.test.ts :: never loads an image (inside or outside the course): its description as text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a reply's stored text shows as the server rendered it (Markdown as formatting); the streaming tail stays plain text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a step that didn't work, where the reply went on: one plain line, not an error",
+  "apps/web/src/lib/assistant-thread.test.ts :: one set of step words: an older row's Working… reads as today's; a failed step the reply recovered from is one plain line; the check's own failure stays",
+  "apps/web/src/lib/assistant-thread.test.ts :: credits in clear words: no 'about 0.0'; the reply and the conversation; the balance counts what is set aside; what a credit is",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation: open while it is, ended with a short countdown once it ended",
+  "apps/web/src/lib/assistant-live.test.ts :: a Keep concerns the open page only when it names it on the same course",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the phone's tray: open with one file, folded with several; its toggle and file rows are 44 px tall",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a message sent shows at once: after this reply while one runs, else Sending…",
+  "apps/web/src/lib/assistant-thread.test.ts :: a message just sent shows until the server lists it (an identical earlier message doesn't hide it), at most a minute",
+  "apps/web/src/lib/assistant-live.test.ts :: a running reply is remembered for the Assistant button, forgotten after 30 minutes or when it ends",
+  "apps/web/src/lib/assistant-live.test.ts :: the transcript is kept bounded, in order, its cursor at the last event kept; read back for the next opening",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: opening the panel shows a skeleton at once (the cached transcript once the tab has one)",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: More careful is explained in visible words, and the balance counts the set-aside credit and says what a credit is",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the earlier list: the conversation the current one continues says so instead of offering Continue",
+]

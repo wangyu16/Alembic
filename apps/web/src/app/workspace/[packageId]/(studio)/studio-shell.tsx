@@ -3,6 +3,8 @@
  * The course studio's frame (workspace UI v3 §2–§4): a compact bar, a thin rail whose outline slides over the page
  * (pinnable), and the page area, which takes everything else. The page owns the screen; the rest comes when called.
  */
+import { AssistantWorkingDot } from "./assistant-working";
+import { AssistantOpening } from "./assistant/conversation/opening";
 import { can, type Role } from "@alembic/package-contract";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -270,6 +272,7 @@ export function StudioShell(p: {
         <Link href={withFrom("assistant")} prefetch={false} replace={panelOpen} onClick={() => { if (!panelOpen && (docPath || here_)) setOpening("assistant"); }} aria-current={panelOpen && pathname.endsWith("/assistant") ? "page" : undefined} className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 aria-[current=page]:border-accent aria-[current=page]:text-accent sm:inline-flex" data-testid="studio-assistant" title="Ask the course assistant (⌘J)">
           <Sparkles aria-hidden className="size-4" />
           <span className="hidden xl:inline">Assistant</span>
+          <AssistantWorkingDot packageId={p.packageId} />
         </Link>
         ) : (
           <button type="button" disabled className="btn btn-ghost btn-sm hidden shrink-0 gap-1.5 disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex" data-testid="studio-assistant" title="The assistant needs a connection: you're offline">
@@ -309,7 +312,7 @@ export function StudioShell(p: {
         {/* The phone's tabs (workspace UI v3 §9): the course, the page, the assistant, Needs you. */}
         <PhoneTabs base={base} pathname={pathname} docPath={docPath} panelOpen={panelOpen} needsYou={p.needsYou} packageId={p.packageId} online={online}
           onPanel={(tab) => { if (panelOpen) { router.replace(withFrom(tab)); return; } setOpening(tab); router.push(withFrom(tab)); }} />
-        {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder><p className="px-4 py-4 text-sm text-muted">Opening…</p></StudioPanel> : null}
+        {opening && !panelOpen ? <StudioPanel packageId={p.packageId} tab={opening} from={null} placeholder>{opening === "assistant" ? <AssistantOpening packageId={p.packageId} /> : <p className="px-4 py-4 text-sm text-muted">Opening…</p>}</StudioPanel> : null}
         <GotoPalette packageId={p.packageId} person={p.userId} outline={p.outline} open={goto} onClose={() => setGoto(false)} />
         <OfflineKeeping packageId={p.packageId} title={p.title} outline={p.outline} docPath={inHistory ? null : docPath} />
       </div>
@@ -344,7 +347,7 @@ function PhoneTabs({ base, pathname, docPath, panelOpen, needsYou, packageId, on
       <a href={`${base}/course`} className={cls("course")} aria-current={on("course") ? "page" : undefined}><BookOpen aria-hidden className="size-5" />Course</a>
       {page ? <a href={docHref(packageId, page)} className={cls("page")} aria-current={on("page") ? "page" : undefined}><FileText aria-hidden className="size-5" />Page</a>
         : <span className={`${cls("page")} opacity-40`}><FileText aria-hidden className="size-5" />Page</span>}
-      <button type="button" disabled={!online} onClick={() => onPanel("assistant")} className={`${cls("assistant")} disabled:opacity-50`} aria-pressed={on("assistant")}><Sparkles aria-hidden className="size-5" />{online ? "Assistant" : "Offline"}</button>
+      <button type="button" disabled={!online} onClick={() => onPanel("assistant")} className={`${cls("assistant")} relative disabled:opacity-50`} aria-pressed={on("assistant")}><Sparkles aria-hidden className="size-5" />{online ? "Assistant" : "Offline"}<AssistantWorkingDot packageId={packageId} className="absolute right-[calc(50%-1.1rem)] top-1" /></button>
       <button type="button" disabled={!online} onClick={() => onPanel("needs-you")} className={`${cls("needs-you")} relative disabled:opacity-50`} aria-pressed={on("needs-you")}>
         <Bell aria-hidden className="size-5" />{online ? "Needs you" : "Offline"}
         {needsYou ? <span className="absolute right-[calc(50%-1.25rem)] top-0.5 rounded-full bg-accent px-1 text-[10px] font-semibold leading-4 text-[var(--accent-ink)]">{needsYou}</span> : null}

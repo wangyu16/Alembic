@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELAY_KNOWN_COMMANDS, RELAY_LIMITS, RELAY_SCRIPT } from "./agent-relay";
 import { SYNC_SCRIPT } from "./agent-sync";
-import { CONVERSATION_LIMITS, RELAY_EVENT_KINDS } from "./agent-conversations";
+import { COMMAND_KINDS, CONVERSATION_LIMITS, RELAY_EVENT_KINDS } from "./agent-conversations";
 import { fakeAlembic, type FakeAlembic } from "./agent-sandbox.test-support";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -564,7 +564,7 @@ describe("the relay: the draft's pace (assistant-sessions-v3 §5; draft hand-ins
 });
 
 describe("the relay, adversarially (assistant-sessions-v3 §5, §7)", () => {
-  it("[AS.29] never sends a tool's input or output, a secret, a file's text or a path outside the working copy", async () => {
+  it("[AS.29] [AS.50] never sends a tool's input or output, a secret, a file's text or a path outside the working copy", async () => {
     const c = await conversation();
     // A link in the copy pointing at the home's secrets: never followed, never sent.
     symlinkSync(join(home, ".alembic-env"), join(c.dir, "course/study-guide/env.md"));
@@ -573,12 +573,14 @@ describe("the relay, adversarially (assistant-sessions-v3 §5, §7)", () => {
     const all = JSON.stringify(A.batches.map((b) => b.raw)) + JSON.stringify(A.drafts);
     for (const marker of ["sk-ant", "job-secret", "PASSWD-MARKER", "/etc/passwd", "TOOL-INPUT-MARKER", "TOOL-ERROR-MARKER", "FILE-BODY-MARKER", "relay.json", "alembic-env", "description", home]) expect(all, marker).not.toContain(marker);
     const steps = ofTurn("at-nnnnnnnnnnn1").filter((e) => e.kind === "step").map((e) => e.payload);
-    expect(steps.map((s) => s["input"])).toEqual([{}, {}, {}, { file_path: "/course/study-guide/gases.md" }, { command: "alembic read" }, {}]);
+    // [AS.50a] Any other command: only its kind ("look"), never the command (second blind check 2026-12-08).
+    expect(steps.map((s) => s["input"])).toEqual([{ kind: "look" }, {}, {}, { file_path: "/course/study-guide/gases.md" }, { command: "alembic read" }, {}]);
     for (const s of steps) {
       const input = s["input"] as Record<string, string>;
       for (const [k, v] of Object.entries(input)) {
-        expect(["file_path", "command"]).toContain(k);
+        expect(["file_path", "command", "kind"]).toContain(k);
         if (k === "command") expect(RELAY_KNOWN_COMMANDS).toContain(v);
+        else if (k === "kind") expect(Object.keys(COMMAND_KINDS)).toContain(v);
         else expect(v).toMatch(/^\/course\/[^.][^\0]*$/);
       }
     }

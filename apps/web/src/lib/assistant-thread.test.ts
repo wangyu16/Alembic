@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  applyDeltas, buildThread, costLine, CursorSync, DRAIN_MS, isWorking, lifeLine, liveRemainder, mergeEvents, nextDrainAt, queuedTurns, settled, settleLive, singleFlight, stateLine, stripContext, trayOf, withContext,
+  applyDeltas, balanceLine, buildThread, CAREFUL_WORDS, costLine, creditAmount, creditMeaning, CursorSync, pendingKey, pendingShown, RETRIED_WORDS, stepVerb, DRAIN_MS, isWorking, lifeLine, liveRemainder, mergeEvents, nextDrainAt, queuedTurns, settled, settleLive, singleFlight, stateLine, stripContext, trayOf, withContext,
   type ConversationView, type LiveTurn, type ViewEvent, type ViewTurn,
 } from "./assistant-thread";
 
@@ -45,7 +45,7 @@ describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
     expect(steps[2]!.error).toBe("The check found nothing to read.");
     expect(v!.end).toMatchObject({ kind: "done", text: null });
     expect(v!.cost).toEqual({ credits: 4.6, about: true, conversation: 4.6, budget: 200 });
-    expect(costLine(v!.cost!, { credits: 4.6, budget: 200 })).toBe("This reply about 4.6 credits · conversation 4.6 of 200");
+    expect(costLine(v!.cost!, { credits: 4.6, budget: 200 })).toBe("This reply: 4.6 credits · this conversation: 4.6 of 200 credits");
     expect(JSON.stringify(v)).not.toMatch(/command|input/);
   });
 
@@ -116,8 +116,8 @@ describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
   it("[AS.P1f] [AS.P1] a turn's credits: final from its row (a stopped call counts a moment later), about until then", () => {
     const t1 = turn("at-000000000009", 1, "done", { credits: 5.2, final: true, estimated: true });
     const events = [ev(t1.id, "done", {}, 4), ev(t1.id, "cost", { credits: 4.6, about: true, conversation: 4.6, budget: 200 }, 4)];
-    expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 4.6, budget: 200 });
-    expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, true)).toBe("This reply 5.2 credits (until stopped) · conversation 9.1 of 200");
+    expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 4.6, budget: 200, estimated: true });
+    expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, true)).toBe("This reply: 5.2 credits (until stopped) · this conversation: 9.1 of 200 credits");
   });
 });
 
@@ -279,5 +279,58 @@ describe("[AS.P9] Ready only once the reply has ended and its text is drawn (§1
     expect(buildThread([stopped], [first, stop], live)[0]!.blocks.filter((b) => b.kind === "text").at(-1)).toEqual({ kind: "text", text: "Nothing is saved yet.", live: false });
     // A re-read with nothing new changes nothing (no re-render).
     expect(settleLive(live, [stopped], [first, stop], now + 9_000)).toBe(live);
+  });
+});
+
+describe("[AS.P12] second blind check 2026-12-08 (§22.5): credits in words, steps, sent messages", () => {
+  it("[AS.P12j] [AS.P12] credits in clear words: no 'about 0.0'; the reply and the conversation; the balance counts what is set aside; what a credit is", () => {
+    expect([0, 0.04, 0.1, 1, 1.24, 10, 13.06, 1234.5].map(creditAmount)).toEqual(["0", "under 0.1", "0.1", "1", "1.2", "10", "13.1", "1,234.5"]);
+    expect(costLine({ credits: 0.03, about: true, conversation: 10, budget: 200 }, { credits: 10, budget: 200 })).toBe("This reply: under 0.1 credit · this conversation: 10 of 200 credits");
+    expect(costLine({ credits: 1, about: false, conversation: 1, budget: 200, estimated: true }, { credits: 1, budget: 200 })).toBe("This reply: 1 credit (estimated) · this conversation: 1 of 200 credits");
+    expect(costLine({ credits: 0, about: false, conversation: 0, budget: 200 }, { credits: 0, budget: 200 })).not.toMatch(/0\.0|about/);
+    // Opening: 200 set aside from 30,936 leaves 30,736 spendable; the balance shown doesn't drop.
+    expect(balanceLine(30_736, 200)).toBe("Your balance: 30,936 credits, 200 of them set aside for this conversation (what it doesn't use comes back)");
+    expect(balanceLine(30_736, 187.4)).toBe("Your balance: 30,923 credits, 187 of them set aside for this conversation (what it doesn't use comes back)");
+    // Ended, the hold not released yet: the same balance, and when the rest comes back; released: the balance alone.
+    expect(balanceLine(30_736, 187.4, true)).toBe("Your balance: 30,923 credits (the 187.4 set aside for this conversation comes back within about 2 minutes)");
+    expect(balanceLine(30_923.6, 0, true)).toBe("Your balance: 30,923 credits");
+    expect(creditMeaning(0.01)).toBe("1 credit = $0.01 of AI use; you pay only for what it uses.");
+    expect(creditMeaning(null)).toMatch(/you pay only for what it uses/);
+    expect(CAREFUL_WORDS).toMatch(/stronger AI model.*costs more/);
+  });
+
+  it("[AS.P12k] [AS.P12] one set of step words: an older row's Working… reads as today's; a failed step the reply recovered from is one plain line; the check's own failure stays", () => {
+    expect(stepVerb("Working…")).toBe("Working on it");
+    expect(stepVerb(undefined)).toBe("Working on it");
+    expect(stepVerb("Reading")).toBe("Reading");
+    const t1 = turn("at-000000000101", 1, "done", { endedAt: at(20) });
+    const events = [
+      ev(t1.id, "step", { verb: "Working…", id: "a" }, 1), ev(t1.id, "step-done", { id: "a", ok: false, error: "This step didn't work." }, 2),
+      ev(t1.id, "step", { verb: "Working…", id: "b" }, 2), ev(t1.id, "step-done", { id: "b", ok: false, error: "This step didn't work." }, 3),
+      ev(t1.id, "step", { verb: "Editing", id: "c", path: "study-guide/gases.md" }, 4), ev(t1.id, "step-done", { id: "c", ok: true }, 5),
+      ev(t1.id, "step", { verb: "Running the course type's check", id: "d" }, 6), ev(t1.id, "step-done", { id: "d", ok: false, error: "Gases: 2 problems found" }, 8),
+      ev(t1.id, "text", { text: "Done." }, 9), ev(t1.id, "done", {}, 10),
+    ];
+    const steps = buildThread([t1], events)[0]!.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []));
+    expect(steps.map((x) => [x.verb, x.state, x.error ?? null])).toEqual([
+      [RETRIED_WORDS, "retried", null],
+      ["Editing", "done", null],
+      ["Running the course type's check", "error", "Gases: 2 problems found"],
+    ]);
+    // A failed step that is the reply's last word keeps its error.
+    const t2 = turn("at-000000000102", 1, "failed", { endedAt: at(5), endReason: "error" });
+    const last = buildThread([t2], [ev(t2.id, "step", { verb: "Editing", id: "x" }, 1), ev(t2.id, "step-done", { id: "x", ok: false, error: "This step didn't work." }, 2), ev(t2.id, "error", { text: "Stopped." }, 3)])[0]!;
+    expect(last.blocks.flatMap((b) => (b.kind === "steps" ? b.steps : []))[0]).toMatchObject({ state: "error", error: "This step didn't work." });
+  });
+
+  it("[AS.P12l] [AS.P12] a message just sent shows until the server lists it (an identical earlier message doesn't hide it), at most a minute", () => {
+    const now = T0 + 10_000;
+    const turns = [turn("at-000000000201", 1, "done", { message: "Context: the teacher has Gases (a.md) open.\n\nAgain" })];
+    const k = pendingKey("Again", turns, now);
+    expect(k).toMatch(/:1$/);
+    const p = [{ key: k, text: "Again" }];
+    expect(pendingShown(p, turns, now)).toBe(p);
+    expect(pendingShown(p, [...turns, turn("at-000000000202", 2, "queued", { message: "Again" })], now)).toEqual([]);
+    expect(pendingShown(p, turns, now + 61_000)).toEqual([]);
   });
 });

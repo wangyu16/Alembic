@@ -1,6 +1,6 @@
 import { endByPerson, markSeen, raiseBudget, sendMessage, setCareful, stopTurn } from "@alembic/package-ops";
 import { discardDraft, draftDiff, draftFiles, keepDraft } from "@/lib/assistant-conversations";
-import { conversationView, settleQuestionItem } from "@/lib/assistant-panel";
+import { conversationState, conversationView, settleQuestionItem } from "@/lib/assistant-panel";
 import { json, person, reply, smallBody } from "../../../_person";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +53,8 @@ export async function POST(req: Request, { params }: Ctx) {
 }
 
 /**
- * `diff?path=` (a drafted file: before, after, the changed lines), `files` (the drafted paths) and `events?after=`
+ * `diff?path=` (a drafted file: before, after, the changed lines), `files` (the drafted paths), `state` (is a reply
+ * running) and `events?after=`
  * (phase 3: the conversation as its panel shows it, the events after the cursor; the panel's catch-up and its 2 s
  * fallback when Realtime is down), starter only.
  */
@@ -63,6 +64,8 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!p.ok) return p.res;
   if (action === "diff") return reply(await draftDiff(p.sql, { conversationId: id, userId: p.userId, path: new URL(req.url).searchParams.get("path") ?? "" }));
   if (action === "files") return reply(await draftFiles(p.sql, { conversationId: id, userId: p.userId }));
+  // `state`: is a reply running (the Assistant button's mark while the panel is closed, §22.5).
+  if (action === "state") return reply(await conversationState(p.sql, { conversationId: id, userId: p.userId }));
   if (action === "events") {
     const after = Number(new URL(req.url).searchParams.get("after") ?? "0");
     return reply(await conversationView(p.sql, { conversationId: id, userId: p.userId, after }));

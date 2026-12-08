@@ -379,7 +379,7 @@ id = "AS.39"
 claim = "Every common alembic command and the course type's check have their own step words, also after `cd <folder> &&` or VAR=value prefixes; nothing of the command line is shown."
 oracle = "conformance"
 bound_to = [
-  "packages/package-ops/src/agent-drafts.test.ts :: every common alembic command has its words (§19.3 #8), also past `cd <folder> &&` and VAR=value; anything else is Working…",
+  "packages/package-ops/src/agent-drafts.test.ts :: every common alembic command has its words (§19.3 #8), also past `cd <folder> &&` and VAR=value; anything else by its kind, else Working on it",
 ]
 
 [[claim]]
@@ -488,4 +488,13 @@ claim = "Blind check 2026-12-08 (§22): Continue gives the new (or unused pre-wa
 oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/assistant-panel.sql.test.ts :: Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter",
+]
+
+[[claim]]
+id = "AS.50"
+claim = "Second blind check 2026-12-08 (§22.5): any other command is named by its kind only (look / arrange / check), never the command; the relay sends only the kind; a step with no words of its own reads 'Working on it'."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: any other command reads by its kind (second blind check: a continued conversation's steps all said Working…); the relay sends only the kind",
+  "packages/package-ops/src/agent-relay.test.ts :: never sends a tool's input or output, a secret, a file's text or a path outside the working copy",
 ]

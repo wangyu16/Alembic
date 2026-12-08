@@ -107,16 +107,19 @@ describe("G9 critic 4: a finished task whose unused credit is on its way back", 
 describe("blind check 2026-12-08 (§22): an ended conversation reads as ended, its credit back within about 2 minutes", () => {
   const rule = { minutes: 11, conversationSeconds: 60 };
   const at = (s: string) => new Date(`2026-12-08T15:${s}Z`);
-  it("[AS.47e] [AS.47] a conversation: open while it is, ended with a short countdown once it ended", () => {
+  it("[AS.47e] [AS.47] [AS.P12] a conversation: open while it is, ended with a short countdown once it ended", () => {
     expect(taskWords(true, { endedAt: null, conversation: true, cleanupPending: false }, at("00:00"), rule)).toEqual({ label: "Conversation with the assistant", state: "open", finished: false });
     expect(taskWords(true, { endedAt: "2026-12-08T15:00:00Z", conversation: true, cleanupPending: false }, at("00:10"), rule))
       .toEqual({ label: "Conversation with the assistant", state: "ended — the unused part comes back within about 2 minutes", finished: true });
     expect(taskWords(true, { endedAt: "2026-12-08T15:00:00Z", conversation: true, cleanupPending: false }, at("02:30"), rule).state).toBe("ended — the unused part comes back any minute now");
-    expect(taskWords(false, { endedAt: "2026-12-08T15:00:00Z", conversation: true, cleanupPending: false }, at("03:00"), rule)).toEqual({ label: "Conversation with the assistant", state: null, finished: false });
+    expect(taskWords(false, { endedAt: "2026-12-08T15:00:00Z", conversation: true, cleanupPending: false }, at("03:00"), rule)).toEqual({ label: "Conversation with the assistant", state: null, finished: false, endedAt: "2026-12-08T15:00:00Z" });
   });
   it("[AS.47f] [AS.47] a conversation whose cleanup is pending keeps the 11 minutes; a task is as before; nothing known reads as running", () => {
     expect(taskWords(true, { endedAt: "2026-12-08T15:00:00Z", conversation: true, cleanupPending: true }, at("00:00"), rule).state).toBe("ended — the unused part comes back within about 11 minutes");
     expect(taskWords(true, { endedAt: "2026-12-08T15:00:00Z", conversation: false, cleanupPending: false }, at("03:00"), rule).state).toBe("finished — the unused part comes back within about 8 minutes");
     expect(taskWords(true, undefined, at("00:00"), rule)).toEqual({ label: "Assistant task", state: "still running", finished: false });
+    // [AS.P12f] Every row names its course and kind; a finished conversation its end time (second blind check, §22.5).
+    expect(taskWords(true, { endedAt: null, conversation: true, cleanupPending: false, course: "General  Chemistry I" }, at("00:00"), rule).label).toBe("Conversation with the assistant · General Chemistry I");
+    expect(taskWords(false, { endedAt: "2026-12-08T15:00:00Z", conversation: false, cleanupPending: false, course: "Gases" }, at("03:00"), rule)).toEqual({ label: "Assistant task · Gases", state: null, finished: false, endedAt: "2026-12-08T15:00:00Z" });
   });
 });

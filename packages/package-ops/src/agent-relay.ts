@@ -32,7 +32,7 @@
  * as it is; the limits are spliced in from `RELAY_LIMITS` so the tests and the script share one copy.
  */
 
-import { KNOWN_COMMANDS } from "./agent-conversations";
+import { COMMAND_KINDS, KNOWN_COMMANDS } from "./agent-conversations";
 
 /** The relay's bounds (the endpoint's own are in agent-conversations.ts `CONVERSATION_LIMITS`; these stay under them). */
 export const RELAY_LIMITS = Object.freeze({
@@ -166,6 +166,20 @@ function knownCommand(raw) {
     const head = words[0].replace(/^.*\//, "");
     if (head === "alembic" && words[1]) { const k = "alembic " + words[1]; return KNOWN.includes(k) ? k : null; }
     if (head === "node" && words[1] && /^(\.\/)?assistant\//.test(words[1])) return "node assistant/";
+    return null;
+  }
+  return null;
+}
+
+/** The kind of any other command line (as the server's commandKind): a name from KINDS, never the command. */
+function commandKind(raw) {
+  const line = String(raw).split("\n").find((l) => l.trim()) || "";
+  for (const part of line.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+    if (!words.length || words[0] === "cd") continue;
+    const head = words[0].replace(/^.*\//, "");
+    for (const k of Object.keys(KINDS)) if (KINDS[k].includes(head)) return k;
     return null;
   }
   return null;
@@ -494,6 +508,8 @@ function stepInput(name, input) {
   if (name === "Bash" && typeof o.command === "string") {
     const k = knownCommand(o.command);
     if (k) return { command: k };
+    const kind = commandKind(o.command);
+    if (kind) return { kind };
   }
   return {};
 }
@@ -935,4 +951,5 @@ export const RELAY_SCRIPT =
   "const LIMITS = " + JSON.stringify(RELAY_LIMITS) + ";\n" +
   "const TIMING = " + JSON.stringify(RELAY_TIMING) + ";\n" +
   "const KNOWN = " + JSON.stringify(RELAY_KNOWN_COMMANDS) + ";\n" +
+  "const KINDS = " + JSON.stringify(COMMAND_KINDS) + ";\n" +
   BODY;

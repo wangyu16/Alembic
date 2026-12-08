@@ -18,6 +18,9 @@ export { definitionAddresses, includeAddresses, linkAddresses, renderMarkdown } 
 export { prepareSources } from "orz-markdown";
 export type { PrepareSourcesOptions } from "orz-markdown";
 
+// The assistant's replies in the conversation panel: an allowlist of plain elements over the one parser's tokens.
+export { chatLinkOk, renderChatMarkdown } from "./chat";
+
 export * from "./theme-css";
 export * from "./learning-resource";
 export * from "./document";
