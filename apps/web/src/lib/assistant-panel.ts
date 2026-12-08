@@ -201,9 +201,14 @@ export async function continueConversation(sql: SqlClient, i: { fromId: string; 
   const r = await recapOf(sql, { conversationId: i.fromId, userId: i.userId });
   if (!r.ok) return r;
   const s = await startConversation(sql, { packageId: r.packageId, userId: i.userId, tools: i.tools });
-  if (!s.ok || s.existing) return s;
-  await sql.query(`update public.agent_conversations set pending_note = $2 where id = $1 and invoker_id = $3::uuid and state <> 'ended'`, [s.conversationId, r.recap, i.userId]);
-  return s;
+  if (!s.ok) return s;
+  // The panel pre-warms a conversation as soon as it opens (Q9), so the person's own live one is usually there, still
+  // unused: it takes the recap as a new one would (found live on testing: Continue was otherwise never possible).
+  // One already written in goes on as it is.
+  const set = await sql.query<{ id: string }>(
+    `update public.agent_conversations c set pending_note = $2 where c.id = $1 and c.invoker_id = $3::uuid and c.state <> 'ended'
+        and not exists (select 1 from public.agent_turns t where t.conversation_id = c.id) returning c.id`, [s.conversationId, r.recap, i.userId]);
+  return set.rows.length ? { ...s, existing: false } : s;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

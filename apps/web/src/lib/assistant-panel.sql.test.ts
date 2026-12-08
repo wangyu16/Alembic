@@ -184,15 +184,24 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     expect(snap.ended).toEqual([expect.objectContaining({ id: c, title: "Tighten the Gases slides", turns: 1, unsaved: 1 })]);
     expect((await panelSnapshot(sql, { packageId: pkg, userId: ben })).ended).toEqual([]);
     expect(await continueConversation(sql, { fromId: c, userId: ben, tools: TOOLS })).toMatchObject({ ok: false, status: 404 });
+    // The panel pre-warmed a conversation when it opened (nobody wrote in it yet): Continue gives that one the recap.
+    const pre = await startConversation(sql, { packageId: pkg, userId: ana, tools: TOOLS });
+    if (!pre.ok) throw new Error(pre.message);
     const r = await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS });
     if (!r.ok) throw new Error(r.message);
     expect(r.existing).toBe(false);
+    expect(r.conversationId).toBe(pre.conversationId);
     const note = String((await db.query<{ pending_note: string }>(`select pending_note from public.agent_conversations where id = $1`, [r.conversationId])).rows[0]!.pending_note);
     expect(note).toMatch(/They asked: Tighten the Gases slides/);
     expect(note).toMatch(/You answered: Done: the slides now use R = 0\.08206\./);
     expect(note).toMatch(/1 changed file is still unsaved/);
     expect(note).not.toMatch(/SECRET|Context:/);
     expect(note.length).toBeLessThanOrEqual(3600);
+    // A live conversation already written in goes on as it is: no recap pushed into it.
+    await db.query(`update public.agent_conversations set pending_note = null where id = $1`, [r.conversationId]);
+    expect((await sendMessage(sql, { conversationId: r.conversationId, userId: ana, text: "Hello" })).ok).toBe(true);
+    expect(await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS })).toMatchObject({ ok: true, existing: true, conversationId: r.conversationId });
+    expect((await db.query<{ pending_note: string | null }>(`select pending_note from public.agent_conversations where id = $1`, [r.conversationId])).rows[0]!.pending_note).toBeNull();
     await endByPerson(sql, { conversationId: r.conversationId, userId: ana });
   });
 

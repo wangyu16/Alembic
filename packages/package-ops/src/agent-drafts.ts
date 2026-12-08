@@ -72,6 +72,8 @@ export const draftEmpty = (d: DraftPayload) => d.files.length === 0 && d.appends
 /**
  * Fold entries into the conversation's draft (creating it when there is none), by compare-and-set on the row's
  * `updated_at` so a Keep or Discard meanwhile is never overwritten (a few tries, then the caller says "try again").
+ * The stamp goes back as text (`$n::text::timestamptz`): a parameter typed timestamptz is serialised by postgres.js
+ * through a JS Date, which drops the microseconds, so the compare never matched on the server (found live on testing).
  */
 export async function saveToDraft(sql: SqlClient, c: { conversationId: string; packageId: string; jobId: string; invokerId: string }, add: Parameters<typeof mergeIntoDraft>[1]): Promise<{ ok: true; draftId: string; files: number } | { ok: false; reason: string }> {
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -91,7 +93,7 @@ export async function saveToDraft(sql: SqlClient, c: { conversationId: string; p
       }
       const r = await sql.query<{ id: string }>(
         `update public.agent_changesets set pending_payload = $2::text::jsonb, pending_paths = $3, files = $4, updated_at = clock_timestamp()
-          where id = $1 and status = 'draft' and updated_at = $5::timestamptz returning id`,
+          where id = $1 and status = 'draft' and updated_at = $5::text::timestamptz returning id`,
         [cur.id, JSON.stringify(next), draftPaths(next), files, cur.at]);
       if (r.rows.length) return { ok: true, draftId: cur.id, files };
     } catch (e) {
@@ -145,8 +147,8 @@ export async function discardFromDraft(sql: SqlClient, i: { conversationId: stri
     const gone = draftEmpty(next);
     const r = await sql.query<{ id: string }>(
       gone
-        ? `update public.agent_changesets set status = 'discarded', pending_payload = null, pending_paths = null, files = 0, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::timestamptz returning id`
-        : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::timestamptz returning id`,
+        ? `update public.agent_changesets set status = 'discarded', pending_payload = null, pending_paths = null, files = 0, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`
+        : `update public.agent_changesets set pending_payload = $3::text::jsonb, pending_paths = $4, files = $5, updated_at = clock_timestamp() where id = $1 and status = 'draft' and updated_at = $2::text::timestamptz returning id`,
       gone ? [cur.id, cur.at] : [cur.id, cur.at, JSON.stringify(next), draftPaths(next), draftPaths(next).length]);
     if (!r.rows.length) continue;
     const out = paths ?? draftPaths(d);

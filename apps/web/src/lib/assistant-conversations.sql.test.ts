@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import {
-  CONVERSATION_TASK, courseUser, SandboxResting, endByPerson, inboxPoll, orchestratorPass, raiseBudget, sendMessage, setCareful, signAgentToken, startConversation, stopTurn, streamBatch,
+  CONVERSATION_TASK, courseUser, SandboxResting, discardFromDraft, endByPerson, inboxPoll, saveToDraft, orchestratorPass, raiseBudget, sendMessage, setCareful, signAgentToken, startConversation, stopTurn, streamBatch,
   type SandboxExec, type SqlClient,
 } from "@alembic/package-ops";
 import { ASSISTANT_HARNESS_VERSION, ASSISTANT_STRONG_MODEL } from "@alembic/ai-assist";
@@ -424,6 +424,14 @@ describe("[AS.3] turns: one message in flight, Stop, per-turn metering, the budg
     (a as unknown as { ai: string }).ai = String((await jobOf(c))["ai_job_id"]);
   });
 
+  it("[AS.3a0] [AS.5] a long poll with nothing new marks the relay alive once, not on every look (each mark is a Realtime signal to the panel)", async () => {
+    let marks = 0;
+    const counting: SqlClient = { query: (text, params) => { if (/set relay_seen_at/.test(text)) marks++; return sql.query(text, params); } };
+    const r = await inboxPoll(counting, a, 1_000_000_000, { waitMs: 1200, pollMs: 50 });
+    expect(r.body["items"]).toEqual([]);
+    expect(marks).toBe(1);
+  });
+
   it("[AS.3a] [AS.5] [AS.6] a second message waits until the first reply ends; the relay gets them one at a time, in order, by cursor", async () => {
     const m1 = await sendMessage(sql, { conversationId: c, userId: ana, text: "First" });
     const m2 = await sendMessage(sql, { conversationId: c, userId: ana, text: "Second" });
@@ -603,6 +611,24 @@ describe("[AS.4] drafts and Keep (§6)", () => {
     expect((await db.query<{ payload: object }>(`select payload from public.agent_conversation_inbox where conversation_id = $1 and kind = 'revert'`, [c])).rows.at(-1)!.payload).toEqual({});
     expect(await keepDraft(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: false, status: 404 });
     expect(await keepDraft(sql, { conversationId: c, userId: ana, draftId: id })).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("[AS.4e2] [AS.7] the draft's compare-and-set works through postgres.js (a timestamptz parameter loses its microseconds): a second hand-in, Leave out and Discard", async () => {
+    // postgres.js serialises a parameter the server types timestamptz through a JS Date (milliseconds only); PGlite
+    // passes the string as it is. This client does what postgres.js does, so the stamp's round trip is the real one.
+    const likePostgresJs: SqlClient = {
+      query: (text, params) => sql.query(text, params?.map((v, i) => (typeof v === "string" && new RegExp(`\\$${i + 1}::timestamptz`).test(text) ? new Date(v).toISOString() : v))),
+    };
+    // A stamp with microseconds (clock_timestamp() almost always has them).
+    const add = (path: string, text: string) => ({ files: [{ path, baseVersion: sha("Guide\n"), text }], appends: [], courseOps: [] });
+    expect(await saveToDraft(likePostgresJs, { conversationId: c, packageId: pkg, jobId: a.jobId, invokerId: ana }, add("study-guide/gases.md", "Guide 4\n"))).toMatchObject({ ok: true });
+    await db.query(`update public.agent_changesets set updated_at = '2026-12-08 01:51:27.683052+00' where conversation_id = $1 and status = 'draft'`, [c]);
+    expect(await saveToDraft(likePostgresJs, { conversationId: c, packageId: pkg, jobId: a.jobId, invokerId: ana }, add("study-guide/thermo.md", "Thermo 2\n"))).toMatchObject({ ok: true, files: 2 });
+    await db.query(`update public.agent_changesets set updated_at = '2026-12-08 01:52:27.683052+00' where conversation_id = $1 and status = 'draft'`, [c]);
+    expect(await discardFromDraft(likePostgresJs, { conversationId: c, userId: ana, paths: ["study-guide/gases.md"] })).toMatchObject({ ok: true, left: 1 });
+    await db.query(`update public.agent_changesets set updated_at = '2026-12-08 01:53:27.683052+00' where conversation_id = $1 and status = 'draft'`, [c]);
+    expect(await discardFromDraft(likePostgresJs, { conversationId: c, userId: ana })).toMatchObject({ ok: true, left: 0 });
+    expect(await draftRow()).toBeUndefined();
   });
 
   it("[AS.4f] [AS.7] the person's rights at Keep, not at drafting: a lost role keeps nothing; a paused course keeps nothing", async () => {

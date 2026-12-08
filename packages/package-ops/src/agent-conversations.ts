@@ -471,14 +471,21 @@ async function promoteTurn(sql: SqlClient, conv: ConvRow): Promise<void> {
 export async function inboxPoll(sql: SqlClient, a: ConvAgent, after: number, opts: { waitMs?: number; pollMs?: number; aborted?: () => boolean } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   if (!Number.isSafeInteger(after) || after < 0) return { status: 400, body: { error: "after: the last item's id (0 to start)" } };
   const until = Date.now() + Math.min(opts.waitMs ?? 0, CONVERSATION_LIMITS.inboxWaitSeconds * 1000);
+  // The relay is marked alive once per poll, not on every 250 ms look inside it: each write is an UPDATE of the
+  // conversation's row, which Realtime sends to the panel as a signal to read again (found live on testing: one
+  // read of the panel's events every ~0.8 s while the conversation sat idle).
+  let marked = false;
   for (;;) {
     const conv = await convForJob(sql, a);
     if (!conv) return { status: 409, body: { error: "this job isn't a conversation" } };
-    await sql.query(
-      `update public.agent_conversations set relay_seen_at = now(),
-              ready_at = case when state = 'warming' then now() else ready_at end,
-              state = case when state = 'warming' then 'ready' else state end
-        where id = $1 and state <> 'ended'`, [conv.id]);
+    if (!marked) {
+      marked = true;
+      await sql.query(
+        `update public.agent_conversations set relay_seen_at = now(),
+                ready_at = case when state = 'warming' then now() else ready_at end,
+                state = case when state = 'warming' then 'ready' else state end
+          where id = $1 and state <> 'ended'`, [conv.id]);
+    }
     if (conv.state === "ended") return { status: 200, body: { cursor: after, end: true, items: [{ id: after, type: "end" }] } };
     await promoteTurn(sql, conv);
     const { rows } = await sql.query<{ id: string; kind: InboxItem["type"]; turn_id: string | null; payload: Record<string, unknown> }>(

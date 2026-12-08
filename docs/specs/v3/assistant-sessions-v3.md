@@ -380,7 +380,7 @@ anonymous client, each reading conversation rows, draft payloads and the Broadca
 - **The cost shown first (R.25)** stays for background jobs. In a conversation, the running per-reply line plus the
   budget replace it, as in Claude Code's own cost line.
 
-## 9. Latency budget per turn (phase 0: harness side measured, Alembic side still estimated)
+## 9. Latency budget per turn (phase 0: harness side measured; the whole path measured live on testing 2026-12-07, §19)
 
 No timings are recorded for today's jobs in Status.md or DecisionLog.md. Phase 0 (§14) measured everything the
 harness does, locally on a Mac, against a stub with a fixed 600 ms time to first byte (so the harness's own share is
@@ -391,21 +391,21 @@ until the first warm conversation runs on testing (phase 2, §11).
 
 **Warm turn (the common case):**
 
-| Step | Phase 0 | Source |
-|---|---|---|
-| POST message → row + NOTIFY → inbox long poll returns → relay writes to stdin | 0.1–0.4 s *est.* | not measured |
-| `alembic sync` before the turn (one `changes` call, usually empty) | 0.2–0.5 s *est.* | not measured |
-| Harness: message on stdin → its request leaves | **0.04–0.13 s** (15 warm turns; median ≈ 0.06 s) | stub |
-| Gateway: key check and **count_tokens** before the call (requests measured at **77 KB** for a first call and **≈ 122 KB** after reading a 39 KB study guide, 21 tools: above the 16 KB threshold, §19) | 0.3–0.5 s *est.* | sizes: stub log |
-| Model: time to first stream event, warm process, cache hit (Sonnet, direct) | **1.1–1.75 s** (n = 3) | real |
-| Harness: first stream event → first text delta | **0.01–0.025 s** | stub, real |
-| First event → relay batch (≤ 250 ms) → POST → Realtime → panel | 0.3–0.7 s *est.* | not measured |
-| **First visible step or text** | **≈ 2–3.5 s** (≈ 1.2–1.9 s of it measured) | |
-| Each further step: the tool runs, the next request leaves | **Read 0.02–0.44 s** (0.44 s with the harness's own count_tokens after a 39 KB read), **Write 0.04–0.06 s**, tool result → next request ≈ 0.07–0.12 s; then the model's own time | stub |
-| A real two-step turn (Read the study guide, think 4 s, answer), cold | 7.7 s; warm follow-up with a Read: 3.9 s | real |
-| A typical edit request (8–15 model calls), e.g. the Gases slides | 30–90 s *est.*, with steps visible throughout | not measured |
-| **Stop**: control message → acknowledged → turn ended | **4–32 ms → 29–115 ms** (mid-text and mid-tool; real Sonnet: 21 ms → 58 ms); the upstream request is closed at once | stub, real |
-| Keep → queue → commit landed | 2–10 s *est.* (committer, one commit) | not measured |
+| Step | Phase 0 | Source | Measured on testing (2026-12-07, §19) |
+|---|---|---|---|
+| POST message → row + NOTIFY → inbox long poll returns → relay writes to stdin | 0.1–0.4 s *est.* | not measured | **1.9–2.4 s** from the keypress to the stored `turn-start` (the person's POST alone 1.3–2.1 s; the relay's poll hands it out 0.2–0.6 s after) |
+| `alembic sync` before the turn (one `changes` call, usually empty) | 0.2–0.5 s *est.* | not measured | inside the next row (not separable from outside the box) |
+| Harness: message on stdin → its request leaves | **0.04–0.13 s** (15 warm turns; median ≈ 0.06 s) | stub | not separable |
+| Gateway: key check and **count_tokens** before the call (requests measured at **77 KB** for a first call and **≈ 122 KB** after reading a 39 KB study guide, 21 tools: above the 16 KB threshold, §19) | 0.3–0.5 s *est.* | sizes: stub log | inside the next row |
+| Model: time to first stream event, warm process, cache hit (Sonnet, direct) | **1.1–1.75 s** (n = 3) | real | `turn-start` → first call charged (its end): **6.2 s** on a cold cache (23k written); a warm follow-up's first text **4.6 s** after its `turn-start` |
+| Harness: first stream event → first text delta | **0.01–0.025 s** | stub, real | not separable |
+| First event → relay batch (≤ 250 ms) → POST → Realtime → panel | 0.3–0.7 s *est.* | not measured | a stored event reaches the browser **0.2–0.7 s** after its insert, then the panel's read by cursor (**1.6–1.9 s** a read) shows it: **1.0–2.5 s**. Text deltas come by Broadcast in chunks **every 1.25–1.37 s** (≈ 530 characters each), drawn within 0.1 s of arriving: the relay posts one batch at a time and each `POST /api/agent/stream` takes ≈ 1.3 s (≈ 70 ms to the database, queries in series) |
+| **First visible step or text** | **≈ 2–3.5 s** (≈ 1.2–1.9 s of it measured) | | keypress → first step shown **7.8–11.5 s**, first text **7.1 s** (no tool, More careful) to **14–16 s** (after a tool); far above the estimate: see §19.3 |
+| Each further step: the tool runs, the next request leaves | **Read 0.02–0.44 s** (0.44 s with the harness's own count_tokens after a 39 KB read), **Write 0.04–0.06 s**, tool result → next request ≈ 0.07–0.12 s; then the model's own time | stub | steps 2–4 s apart (model time dominates) |
+| A real two-step turn (Read the study guide, think 4 s, answer), cold | 7.7 s; warm follow-up with a Read: 3.9 s | real | a one-line question with one tool step: **16–18 s** keypress → done |
+| A typical edit request (8–15 model calls), e.g. the Gases slides | 30–90 s *est.*, with steps visible throughout | not measured | one-sentence edit (3 calls) **14.8 s**; two-file edit **25 s** |
+| **Stop**: control message → acknowledged → turn ended | **4–32 ms → 29–115 ms** (mid-text and mid-tool; real Sonnet: 21 ms → 58 ms); the upstream request is closed at once | stub, real | click → Stop POST back 1.4 s → `stopped` stored **3.4 s** → panel Ready **4.3 s**; the model went on writing ≈ 3.4 s (563 → 1,891 characters) until the interrupt reached it; the stopped call charged as an estimate (1.07 credits, `estimated`), G-1 ✅ |
+| Keep → queue → commit landed | 2–10 s *est.* (committer, one commit) | not measured | click → queue row **1.9 s** → commit landed **8.7 s** (committer 6.8 s); the panel says “Saved” at 3.4 s |
 
 **Cold start (first message, no pre-warm):**
 - 0 s for the 15 s orchestrator pass, because the claim is triggered by `NOTIFY` (or the pass runs every 2 s while a
@@ -419,6 +419,12 @@ until the first warm conversation runs on testing (phase 2, §11).
   reply when the process was started ≥ 3 s earlier (pre-warm). Real Sonnet, spawn and message together: first stream
   event at 2.6 s.
 - **Total about 5–12 s with the cache, 20–60 s without** *est.* Pre-warm on panel open hides most of it.
+- **Measured on testing (2026-12-07, §19):** the claim **2.2–3.2 s** after the conversation's row (the 2 s quick
+  pass); `/wake` of a suspended box **≈ 9 s**; prepare + launch **18.4 s** cold (the first pull of the General Chemistry
+  testing copy, 22 MB / 439 files, ≈ 7 s of it, then the cache made as root) and **8.8–12.6 s** on an awake box for a
+  small course (8.8 s from the cache + `sync`, 10.0 s with a pull); the harness was already the pin (2.1.288, no
+  install); the relay's first poll marks it ready **1.4 s** after the harness starts. Open the panel → **Ready: 33–36 s
+  cold, 15–19 s awake** (of which ≈ 3–4.5 s is the panel's route loading before its POST).
 
 **Recovery (crash, rest, box restart): `--resume`.** Spawn → first output line **1.0–1.75 s**; first stream event of
 the resumed turn **1.6–2.5 s** with the stub (600 ms of it the stub) and **3.4 s** with real Sonnet; the resumed call
@@ -871,3 +877,93 @@ events by cursor in order and paged, the question item, Continue's recap, Histor
 and fixed: `order by seq` bound to the text alias, so pages came in text order), `conversation/panel.test.tsx` (AS.P8:
 a co-author's rendered panel, the controls' types and busy states, escaped text); `ui-response.test.ts` covers the new
 files.
+
+## 19. Live on testing (2026-12-07)
+
+The first live end-to-end run of conversations, on **testing only** (owner's go-ahead 2026-12-07): Alembic `d68dc8c8`
+on alembic-test.orz.how with `ALEMBIC_ASSISTANT_CONVERSATIONS=1`, migrations 0107/0108 applied, testing's own box
+(instabox `m_agrbrtcdqaxwh5up7y6tvfqpdy`: 4 vCPU, 8 GiB, suspended at the start; auto-suspend after 30 min idle,
+120 min run limit), the real model through the gateway, driven in headless Chrome as the owner's testing account, with
+the browser's Realtime frames, the worker/web/gateway logs, the box and the database watched. Production and its box
+were not touched. Courses: the General Chemistry testing copy (`pkg-general-chemistry-testing-copy-ndc336m7`: it turned
+out to be **archived**, so only reading worked there) and a throwaway course made for the run
+(`pkg-assistant-live-test-2026-12-07-w8uxm11g`: Gases + Thermochemistry, the new-course stubs).
+
+### 19.1 What worked
+
+- **Warm-up on panel open** from a suspended box (wake, prepare, a first full pull, the course cache created as root
+  and then used by the next conversation of the course: `CACHE <commit>` recorded in `agent_sandboxes.cache_commits`),
+  the pinned harness 2.1.288 found in place (no install), the relay started, ready on its first poll.
+- **Questions, an edit, steps streaming**: replies stream by Broadcast, steps and end lines arrive as rows (Realtime
+  as a signal, read by cursor); "Editing Gases · Study guide" with the page's name; the tray with the real diff.
+- **A follow-up while it works** ("Send after this reply"): held, answered as the next turn.
+- **Stop mid-reply**: stopped through the tunnel, the relay and the gateway; "Stopped by you after 10 s"; the stopped
+  call charged as an estimate (G-1).
+- **Keep → the normal write path**: one changeset through the queue, one commit, one History entry "Changes by the
+  assistant"; **Undo this assistant change** from History restored the page (a third version, "Undid the assistant's
+  change").
+- **More careful**: the next reply on Opus (`set_model`), marked "· more careful".
+- **End** (box freed, home folder and processes gone, nothing left running), **Continue** from the ended list (a
+  2,403-character recap in the new conversation's first message; the assistant answered from it).
+- **Idle with someone waiting**: another session's conversation queued for the box; this one ended "after a quiet
+  while" 2.3 minutes after its last turn (the 2-minute window) and the box went to the other in 2.2 s.
+- **Idle with nobody waiting**: with the panel closed, the conversation ended "idle" 10 min 13 s after the panel's last
+  `seen` (the 10-minute window plus the 15 s pass); while the panel was open its `seen` every minute kept it alive.
+- **Pre-warm costs nothing**: two conversations warmed and never written in were settled at 0 credits.
+- **Credits**: each reply's panel figure equals the ledger's captures for its calls exactly (21.9 = 6.41 + 12.19 +
+  3.33; 3.2; 2.5; 15.2; 1.4; 1.1 estimated; 14.3; 13.1 on Opus). No errors in the worker, web or gateway logs; the
+  relay logged only its start.
+
+### 19.2 Measurements
+
+In the §9 table (column "Measured on testing") and its cold-start list. In short: **open → Ready 33–36 s cold, 15–19 s
+on an awake box; keypress → first step 8–12 s, first text 7–16 s; deltas in ≈ 1.3 s chunks; Stop 4.3 s to Ready;
+Keep → commit 8.7 s.** The per-call first call of a conversation is the expensive one (a 23k-token cache write).
+
+### 19.3 Failures and findings (root causes)
+
+1. **Leave this file out, Discard (and Keep with files left out) always failed** ("The assistant changed the files
+   meanwhile; please try again.", 409). The draft's compare-and-set sends `updated_at::text` back as
+   `$n::timestamptz`; postgres.js serialises a parameter the server types timestamptz through a JS `Date`, which keeps
+   milliseconds only, so the stamp (`clock_timestamp()`, microseconds) never matched: every try missed. Reproduced
+   against the testing database (`…27.683052+00` came back `…27.683+00`). The same compare guards **a second hand-in
+   into an existing draft** (`saveToDraft`), which then fails as "the draft changed meanwhile". PGlite passes the
+   string as it is, so the SQL tests passed. **Fixed (uncommitted):** `$n::text::timestamptz` at the three compares
+   (`agent-drafts.ts`), test `AS.4e2` with a client that serialises as postgres.js does (fails on the old code).
+2. **The relay's long poll wrote the conversation's row every ~0.8 s** (`relay_seen_at` on every 250 ms look inside one
+   poll): each write is a Realtime UPDATE to the panel, which read its events again each time (a 1.7 s read, back to
+   back, for as long as the panel was open). `relay_seen_at` is read nowhere. **Fixed (uncommitted):** marked once per
+   poll; test `AS.3a0` (20 marks → 1).
+3. **Continue was never offered after a reload**: opening the panel pre-warms a conversation, so the ended list's
+   Continue (shown only with no current conversation) disappeared, and the server answered Continue with the existing
+   conversation without the recap. **Fixed (uncommitted):** Continue is offered beside an unused (no turn yet)
+   pre-warmed conversation, and `continueConversation` gives that conversation the recap (`AS.P7` extended). Verified
+   live only through End → Continue (the old path).
+4. **A kept change can come back after an Undo (not fixed: design).** Keep landed sentence A; Undo in History removed
+   it; the next turn's edit to the same file put A back in the draft (the tray showed A + the new sentence B against the
+   course). Cause: Keep never tells the working copy, so the kept file stays "changed here" against its pulled base;
+   `alembic sync` before the next turn saw the course back at the base (Keep then Undo cancel out) and kept the file as
+   the assistant's unsaved draft; Keep of that draft would silently undo the Undo. The same holds for a co-author's
+   edit on top of a kept file. Needs a design change: e.g. on Keep, the kept files' base moves to the kept version
+   (an inbox item the relay applies, or `sync` asking which sent files were kept) before the next merge.
+5. **A conversation starts on an archived (read-only) course** and the assistant edits its copy; each set-aside is
+   refused ("A change couldn't be set aside for you: the course is read-only") only after the work is done. Should say
+   so at the start (questions only), or not start.
+6. **Latency is dominated by Alembic's own hops, not the harness**: every web request costs 1.3–2.1 s (testing's VM is
+   ≈ 70 ms from the database and the routes run their queries in series), so text arrives in ≈ 1.3 s chunks (the relay
+   posts one batch at a time) and rows show 1–2.5 s after they are stored. Cuts: §9's "send Broadcast from the relay's
+   batch directly" (or broadcast before the batch's inserts), fewer queries in `agentAuth`/`streamBatch`, and (with
+   fix 2) no more back-to-back event reads.
+7. **Cost: one ≈ 48.6k-token uncached call per harness process** (12.2 credits, ≈ 10 output tokens, no cache read)
+   with the first Bash step of a process, again after a failed step in a later turn; 55–80 % of a first reply's cost.
+   Not attributed yet (likely a harness side request with its own prompt); worth a look with the gateway's request log.
+8. **Small UX notes**: common `alembic` commands show as "Working…" (only read/handin/push/figure/sync/pull/changes have
+   verbs); the state reads "Ready" up to ~2 s before the last text chunk is drawn; History still offers "Undo this
+   assistant change" beside a change already undone.
+
+### 19.4 Not covered
+
+A co-author's save between turns (`sync` keeping a draft), a relay restart, the box's 120-minute run limit while held
+(instabox suspends it then: a held conversation meets it at its own 120-minute warm limit), the layout audit at
+390/1024/1440, the fixes of §19.3 #1–3 on the box (they need a deploy). Total spent: **72.7 credits** of the owner's
+testing balance (≈ $0.73 at the list rate).

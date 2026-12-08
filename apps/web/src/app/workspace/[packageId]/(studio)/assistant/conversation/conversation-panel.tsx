@@ -265,7 +265,7 @@ export function ConversationPanel(p: {
             {view && view.turns.length === 0 && !isEnded ? (
               <p className="text-muted">{p.from ? "Ask about this page, or anything in the course." : "Ask for work anywhere in this course."} You’ll see each step as it works, and nothing is saved until you choose <b className="text-ink">Keep changes</b>.</p>
             ) : null}
-            <EndedList items={ended.filter((e) => e.id !== current)} onOpen={(id) => setViewing(id)} onContinue={(id) => start(id)} canContinue={!current || isEnded} />
+            <EndedList items={ended.filter((e) => e.id !== current)} onOpen={(id) => setViewing(id)} onContinue={(id) => start(id)} canContinue={!current || isEnded || view?.turns.length === 0} />
             {p.extras ? <div className="mt-4">{p.extras}</div> : null}
           </details>
         ) : null}
