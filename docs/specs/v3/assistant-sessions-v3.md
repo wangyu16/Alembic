@@ -370,7 +370,8 @@ anonymous client, each reading conversation rows, draft payloads and the Broadca
   `turn.ended_at`, so no gateway change is needed. Optionally, the relay could tag a header later. The usage rows are
   written before charging (gateway step 5), so the number is available within a second of the turn's end. It is
   shown as "This reply 4.6 credits · conversation 9.1 of 200 · your balance 742". The final settlement keeps today's
-  11-minute rule; the panel says "about" until then.
+  11-minute rule for requests; a conversation's hold is released a minute after its job ended (§22); the panel says
+  "about" until then.
 - **Budget reached:** the gateway refuses the next call (worst case > what is left). The turn ends as "Reached this
   conversation's budget", with **Raise to 400** (holds more if the balance allows) or **End**.
 - **Balance runs out:** a raise fails, and the person is pointed to the credit page. Nothing past the hold is ever
@@ -1165,3 +1166,73 @@ against the code before the fix (with 0114 applied, which the old code runs with
 - The relay's draft gap means the tray can lag a writing step by up to 30 s mid-reply (the step lines and `file`
   counts still stream); the reply's end always sets everything aside first.
 - Not changed: the relay's own (lower) limits stay its courtesy, the server's are the guard.
+
+## 22. Blind check (2026-12-08; code + tests, local, not deployed)
+
+A blind educator check of conversations on testing (throwaway course "Blind assistant check 2026-12-08",
+`pkg-blind-assistant-check-2026-12-08-pxpu7e1o`, archived at the end). During it testing's gateway container had lost
+its network (an infrastructure outage, fixed by restarting it), so every AI call failed; that exposed the product
+problems below. Diagnosed read-only from testing's database and the web/gateway/worker logs. On `phase5/workspace-v3`
+after `f0d99037`: code and tests only, nothing deployed, **no migration**. Claims `AS.46`–`AS.49`
+(`docs/claims/assistant-sessions.toml`) and `AS.P11` (`docs/claims/assistant-panel.toml`); every new server, relay and
+gateway test was run against the code before the fix and failed there.
+
+### 22.1 Root causes (evidence)
+
+1. **~4 minutes of "Starting on it…", then the harness's developer text.** The web's pass-through
+   (`/api/agent/ai/v1/messages`) could not reach the gateway (`connect EHOSTUNREACH 172.20.0.3:4100` in the web log at
+   14:53:14, 14:53:54, 14:54:35: the harness's retries); the unhandled `fetch` error became Next's bodiless 500, and the
+   gateway logged nothing (no call reached it). Claude Code 2.1.288 retries a failing call **10 times by default**
+   (`CLAUDE_CODE_MAX_RETRIES`, default 10, clamped at 15: read in the pinned binary, `@anthropic-ai/claude-code-darwin-arm64@2.1.288`),
+   then writes its own assistant line, model `<synthetic>`: "API Error: 500 status code (no body) · If it persists, check
+   your inference gateway (<ANTHROPIC_BASE_URL's host>)", which the relay stored and the panel showed as the reply.
+2. **Holds not released.** Four conversations: ended by the person at 14:36:04, 14:48:40, 14:54:48 and idle at 14:58:02;
+   their jobs ended 6–13 s later (End works); the holds came back at 14:47:17, 15:00:00, 15:06:15 (the last one 15:09):
+   **11 minutes after each job's end, by design** (`SETTLE_AFTER_MINUTES`, the gateway's longest call), not the outage.
+   The credit page said "Assistant task, still running" (never "finished — comes back within …") because it read
+   `agent_jobs.ai_job_id` through the person's own client, a column members may not read since 0072 (checked in
+   testing's column privileges): the read was refused, so every held task looked running. Archiving the course didn't
+   end its conversation (the pre-warm there ended by its own 2-minute rule).
+3. **Continue "did nothing".** `ac-0318885eaf1c` was made 5 s after the End of `ac-cfc2fafbb4ae`, with an 868-character
+   recap as its pending note and no turn: Continue worked on the server. The panel then showed what looked like a fresh
+   empty conversation (the recap is only a note for the next message), with the same ended conversation still offering
+   Continue: nothing said it had continued. Also: a Continue pressed while the pre-warm's start was on its way got the
+   pre-warm's answer (`singleFlight` returned the running promise, dropping `continueFrom`), and Continue's refusals
+   went to a notice away from the button. The read view had no Continue.
+4. **A follow-up both sent and put back.** `stopTurn` marked the queued turns `stopped` (kept as rows) and returned their
+   text to the composer: the thread showed each as a sent message with "Stopped by you", and the box had it again.
+5. **Wording/UI:** the Stop line always said "The changes made so far stay in the list below" (even with none); its icon
+   was `Square` (reads as an unticked checkbox); the Assistant page's own "Earlier" list repeated every conversation under
+   the panel's "Your earlier conversations"; Pin was a bare icon; "Opening…" was a blank panel.
+6. **The balance on a reply's cost line** was the balance now (`view.balance`), shown on every old reply as if then.
+
+### 22.2 Fixes
+
+| # | Fix | Tests |
+|---|---|---|
+| 1 | **Fail fast, plain words.** The harness gets `CLAUDE_CODE_MAX_RETRIES=2` (conversations only, `HARNESS_ENV`; background jobs unchanged). The web pass-through answers an unreachable gateway at once with 503 and Anthropic's error shape (`api_error`, "the AI service can't be reached just now", `Retry-After: 30`), logged once; the gateway answers an upstream it can't reach (DNS, connect, a timeout before headers) with the same 503 instead of throwing, and its outer catch says 503 too (was 502 "upstream failed"); a client that left is still a Stop. **The relay** never passes the harness's API-error line (an assistant line with `error` / `is_api_error_message`, or model `<synthetic>` starting "API Error"/"Request timed out"/"Connection error"): the turn ends as `error` with `reason: "unreachable"`; a 4xx the gateway gave on purpose (not 408/429: the budget, a refused field) stays a plain error (the budget line still comes from the hold). It bounds the model's silence: **45 s** (`RELAY_TIMING.modelWaitMs`) after the message is written, after each tool result, or from the first `system/api_retry`, with no stream event from the model → the interrupt, then (unanswered in 10 s) the harness's group and `--resume`; the turn ends as unreachable. **The server** ends such a turn with one line: "The assistant couldn't reach the AI service just now. Nothing was charged for this reply. Try again in a minute." ("Nothing was charged" only when the turn's calls cost nothing), and drops a harness API-error text an older relay sends (never stored). | AS.46a–d (relay as a process: the API error, a 402, a hang before any output and after a tool step, an interrupt never answered; a Stop stays a Stop; a slow reply isn't cut), AS.46e (env), AS.46f (gateway: DNS down → 503 in < 1 s, nothing charged, lock freed; client gone → thrown), AS.46g (pass-through: refused / EHOSTUNREACH → 503; a 529 passed through), AS.46h (SQL: the line, charged vs not, an old relay's text dropped and read as unreachable, a 402, a reply merely mentioning "API Error" kept) |
+| 2 | **Prompt release.** `settle` releases a **conversation's** hold `CONVERSATION_SETTLE_SECONDS` (60) after its job ended, when its cleanup worked (the job ends only after `killScript` killed the harness, so no call of it can start; a call cut by the kill is a Stop to the gateway, charged within seconds); a request keeps 11 minutes, and so does a conversation whose cleanup is pending. A charge that still lands after the release is charged in full as an overrun (ledger_capture), never lost. End → hold back in ≈ 1¼–1½ minutes (the next pass, then 60 s, then a pass). **Archiving** the course ends its live conversation at the next pass (`conversationDue`: reason `role`, "can no longer edit"), a turn in progress too. **The credit page** reads, on the server and only for the person's own account (`lib/credit-tasks.ts`, by the ledger's payer), whether each held task ended, is a conversation, and has a pending cleanup: "Conversation with the assistant, open" while it is; "…, ended — the unused part comes back within about 2 minutes" after; requests as before. | AS.47a (End: open at 30 s, released at 70 s, the charge first, a late charge an overrun; a request not settled at 70 s), AS.47b (cleanup failing → kept; released once clean), AS.47c (archive mid-turn → ended, released), AS.47d (the page's read: own account only, a person ended before the pass counts as ended, a member's own read of `ai_job_id` is 42501), AS.47e–f (the words) |
+| 3 | **Continue that shows.** `continueConversation` also sets the new (or unused pre-warmed) conversation's `title` to the earlier one's name (set only by Continue); the view carries `continues`; the panel says "Continues “<name>”. The assistant has a summary of that conversation; write your next message to go on.", and the ended list marks it "· continued". A Continue waits for a start already on its way, then goes; its refusal is said beside the button that was pressed (UI-3). The read view has Continue (or "End your current conversation to continue this one."). | AS.49 (in AS.P7a: the name, the starter only, listed as continued, right after an End, an archived course's refusal in words), AS.P11d |
+| 4 | **Stop with a follow-up:** queued turns not yet handed out are **deleted** (never handed out, so nothing of them exists elsewhere) and returned to the box unsent; a follow-up the server already handed out is the turn stopped, shown as sent, not returned (a hand-out racing the Stop wins or loses whole: `for update skip locked` vs the delete). | AS.3b (updated), AS.48a |
+| 5 | Stop line mentions unsaved changes only when the tray has some (`stoppedLine`); its icon is `CircleStop` (the composer's Stop a filled square); conversations listed once (the Assistant page's own list keeps only background requests, "Earlier requests in the background"); Pin's title and label "Keep the assistant beside the page" (/ "Let the assistant slide over the page again"; "panel" on other tabs), `aria-pressed`, a visible "Pin beside" from `xl`; opening shows a skeleton. | AS.P11a, b, e |
+| 6 | **No balance on a reply's line** ("This reply 4.6 credits · conversation 9.1 of 200"); the balance now is shown once in the state line ("your balance 742", `balanceLine`). Chosen over storing the balance at each turn's settle: no column, nothing to keep in step, and it can't be wrong. | AS.P11c, assistant-thread tests updated |
+
+### 22.3 Deploy notes
+
+No migration. **Web** (pass-through, endpoints, panel, credit page), **worker** (settle, archive end, the harness env in
+`relay.json`, the new `relay.mjs` installed at the next prepare: until then an old relay's API-error text is still
+dropped and read as unreachable by the server), **gateway** (503 on an unreachable upstream). To verify on testing: a
+reply with the gateway stopped ends within ≈ 10 s in the plain line (no host, no status code); End → the credit page
+reads "ended — comes back within about 2 minutes" and the hold is released within 2 minutes; Continue from the list
+and from the read view shows "Continues …"; a follow-up queued then Stop is back in the box and not in the thread.
+
+### 22.4 Residual
+
+- The 45 s bound can cut a model whose first token takes longer (a very large prompt with a cold cache): it is said as
+  "couldn't reach the AI service", nothing lost, the next message goes on (the harness's own first-byte watchdog is
+  not used: not in the pinned version's public settings).
+- A conversation's settle relies on its cleanup having killed the harness; a call whose usage the gateway journals
+  (database down) and writes after the release becomes an overrun on the person's account, as for requests after 11
+  minutes today.
+- Archive ends a conversation as `role` ("It ended because you can no longer edit this course."): no `archived` end
+  reason without a migration.

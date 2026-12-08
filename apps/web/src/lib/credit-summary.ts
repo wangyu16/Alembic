@@ -178,8 +178,29 @@ export function creditActivity(entries: Array<CreditEntryRow & { created_at: str
  * the page still said "still running, 34.40 set aside"). The hold is released a fixed time after the job ends
  * (`SETTLE_AFTER_MINUTES`, the gateway's longest call), so the wait is said in minutes. Pure.
  */
-export function finishedLine(endedAt: string, now: Date, settleMinutes: number): string {
+export function finishedLine(endedAt: string, now: Date, settleMinutes: number, word = "finished"): string {
   const left = Math.ceil(settleMinutes - (now.getTime() - new Date(endedAt).getTime()) / 60_000);
   const when = left <= 0 ? "any minute now" : `within about ${left} minute${left === 1 ? "" : "s"}`;
-  return `finished — the unused part comes back ${when}`;
+  return `${word} — the unused part comes back ${when}`;
+}
+
+/** A task still holding credit, as the server reads it (credit-tasks.ts): ended or not, a conversation or not. */
+export interface HeldTask { endedAt: string | null; conversation: boolean; cleanupPending: boolean }
+
+/**
+ * A task row's words on the credit page (blind check 2026-12-08, §22): a conversation reads as one ("Conversation with
+ * the assistant, open" while it is; "ended — the unused part comes back within about 2 minutes" once it ended, its hold
+ * released a minute after its end, `conversationSettleSeconds`, at the worker's next pass); a task as before. A
+ * conversation whose cleanup is still pending keeps the task's 11 minutes. `finished`: the "comes back" words, or null
+ * while it runs or once its credit came back. Pure.
+ */
+export function taskWords(running: boolean, job: HeldTask | undefined, now: Date, settle: { minutes: number; conversationSeconds: number }): { label: string; state: string | null; finished: boolean } {
+  const conversation = job?.conversation === true;
+  const label = conversation ? "Conversation with the assistant" : "Assistant task";
+  if (!running) return { label, state: null, finished: false };
+  if (job?.endedAt) {
+    const minutes = conversation && !job.cleanupPending ? Math.ceil((settle.conversationSeconds + 30) / 60) : settle.minutes;
+    return { label, state: finishedLine(job.endedAt, now, minutes, conversation ? "ended" : "finished"), finished: true };
+  }
+  return { label, state: conversation ? "open" : "still running", finished: false };
 }

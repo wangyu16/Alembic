@@ -293,3 +293,34 @@ describe("G8 round 2 (ledger audit)", () => {
     await vi.waitFor(async () => expect((await handleMessages(req(ok), d)).status).toBe(200));
   });
 });
+
+describe("blind check 2026-12-08 (assistant-sessions-v3 §22): the AI service out of reach", () => {
+  it("[AS.46f] [AS.46] a call that can't reach the AI service (no DNS, no connection) is answered at once: 503, Anthropic's error shape, nothing charged, the lock freed", async () => {
+    const logs: string[] = [];
+    const dnsDown = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo EAI_AGAIN api.anthropic.com"), { code: "EAI_AGAIN" }) });
+    let fail = true;
+    const d = deps({
+      upstream: vi.fn(async () => { if (fail) throw dnsDown; return new Response(JSON.stringify({ id: "msg_ok", usage: { input_tokens: 1, output_tokens: 1 } })); }),
+      log: (m: string) => { logs.push(m); },
+    });
+    const t0 = Date.now();
+    const r = await handleMessages(req(ok), d);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(r.status).toBe(503);
+    expect(r.headers.get("retry-after")).toBe("30");
+    expect(await r.json()).toEqual({ type: "error", error: { type: "api_error", message: "the AI service can't be reached from Alembic just now" } });
+    expect(d.recordUsage).not.toHaveBeenCalled();
+    expect(d.capture).not.toHaveBeenCalled();
+    expect(logs.some((l) => l.includes("upstream unreachable") && l.includes("EAI_AGAIN"))).toBe(true);
+    // Not left locked: the next call goes through once the service is back.
+    fail = false;
+    expect((await handleMessages(req(ok), d)).status).toBe(200);
+  });
+
+  it("[AS.46f] [AS.46] a client that went away before the answer is still a Stop (the error is thrown, not answered)", async () => {
+    const ac = new AbortController();
+    const d = deps({ upstream: vi.fn(async () => { ac.abort(); throw new DOMException("aborted", "AbortError"); }) });
+    const r = new Request("http://g/v1/messages", { method: "POST", headers: { "x-api-key": TOKEN, "content-type": "application/json" }, body: JSON.stringify(ok), signal: ac.signal });
+    await expect(handleMessages(r, d)).rejects.toThrow();
+  });
+});

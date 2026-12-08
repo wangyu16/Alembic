@@ -1,18 +1,19 @@
 "use client";
 
-import { BookOpen, Check, CircleAlert, Coins, LoaderCircle, MessageSquare, Pencil, Square } from "lucide-react";
+import { BookOpen, Check, CircleAlert, CircleStop, Coins, LoaderCircle, MessageSquare, Pencil } from "lucide-react";
 import { BusyButton } from "@/components/busy-button";
-import { costLine, type Block, type Question, type Step, type TurnView } from "@/lib/assistant-thread";
+import { costLine, stoppedLine, type Block, type Question, type Step, type TurnView } from "@/lib/assistant-thread";
 
 /**
  * The conversation's thread (assistant-sessions-v3 §2.2, §5; the approved mock-up): the person's message on the right,
  * then the reply: its steps (a plain verb, the page's name, the path faint, seconds), its text as plain text (never
  * markup: it is the assistant's, untrusted), its questions with one-click choices, its end line and its credits.
+ * `changes`: the tray holds unsaved changes (a Stop's line mentions them only then).
  */
-export function Thread({ turns, conv, balance, working, onAnswer, onRaise, onEnd }: {
+export function Thread({ turns, conv, changes, working, onAnswer, onRaise, onEnd }: {
   turns: TurnView[];
   conv: { credits: number; budget: number; state: string };
-  balance: number | null;
+  changes: boolean;
   working: boolean;
   onAnswer: (text: string) => Promise<unknown>;
   onRaise: (to: number) => Promise<unknown>;
@@ -31,7 +32,7 @@ export function Thread({ turns, conv, balance, working, onAnswer, onRaise, onEnd
               <LoaderCircle aria-hidden className="size-3" />{conv.state === "working" ? "Sent after this reply" : "Waiting to send…"}
             </p>
           ) : (
-            <Reply t={t} conv={conv} balance={balance} working={working} onAnswer={onAnswer} onRaise={onRaise} onEnd={onEnd} />
+            <Reply t={t} conv={conv} changes={changes} working={working} onAnswer={onAnswer} onRaise={onRaise} onEnd={onEnd} />
           )}
         </div>
       ))}
@@ -39,7 +40,7 @@ export function Thread({ turns, conv, balance, working, onAnswer, onRaise, onEnd
   );
 }
 
-function Reply({ t, conv, balance, working, onAnswer, onRaise, onEnd }: { t: TurnView; conv: { credits: number; budget: number; state: string }; balance: number | null; working: boolean; onAnswer: (text: string) => Promise<unknown>; onRaise: (to: number) => Promise<unknown>; onEnd: () => Promise<unknown> }) {
+function Reply({ t, conv, changes, working, onAnswer, onRaise, onEnd }: { t: TurnView; conv: { credits: number; budget: number; state: string }; changes: boolean; working: boolean; onAnswer: (text: string) => Promise<unknown>; onRaise: (to: number) => Promise<unknown>; onEnd: () => Promise<unknown> }) {
   const live = t.status === "working";
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="conversation-reply">
@@ -51,10 +52,10 @@ function Reply({ t, conv, balance, working, onAnswer, onRaise, onEnd }: { t: Tur
       {live && !t.thinking && !t.blocks.length ? <p className="flex items-center gap-1.5 text-muted" role="status"><LoaderCircle aria-hidden className="size-3.5 motion-safe:animate-spin" />Starting on it…</p> : null}
       {t.end && (t.end.kind !== "done" || t.end.text) ? (
         <div className={`flex items-start gap-2 rounded-lg border border-edge-soft bg-elevated px-2.5 py-2 text-xs ${t.end.kind === "error" ? "text-warn" : "text-muted"}`} role="status" data-testid="conversation-end-line">
-          {t.end.kind === "stopped" ? <Square aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+          {t.end.kind === "stopped" ? <CircleStop aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
           <span className="min-w-0 flex-1">
             {t.end.kind === "stopped" && t.end.reason === "stopped"
-              ? `Stopped by you${t.end.seconds !== null ? ` after ${t.end.seconds} s` : ""}. The changes made so far stay in the list below, not saved. Write a follow-up to go on or redirect it.`
+              ? stoppedLine(t.end.seconds, changes)
               : t.end.text ?? "The assistant stopped before it finished this reply. You can ask again."}
             {t.end.reason === "budget" ? (
               <span className="mt-2 flex flex-wrap items-center gap-2">
@@ -69,7 +70,7 @@ function Reply({ t, conv, balance, working, onAnswer, onRaise, onEnd }: { t: Tur
       ) : null}
       {t.cost ? (
         <p className="flex flex-wrap items-center gap-1.5 text-xs text-faint" data-testid="conversation-cost">
-          <Coins aria-hidden className="size-3.5" />{costLine(t.cost, conv, balance, t.status === "stopped")}
+          <Coins aria-hidden className="size-3.5" />{costLine(t.cost, conv, t.status === "stopped")}
         </p>
       ) : null}
     </div>

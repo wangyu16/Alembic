@@ -183,7 +183,7 @@ describe("[AS.P6] a question while the panel is closed (§5 Q8, §16.2 #3)", () 
 });
 
 describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => {
-  it("[AS.P7a] [AS.P7] Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter", async () => {
+  it("[AS.P7a] [AS.P7] [AS.49] Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter", async () => {
     const a = await agentOf(c);
     await streamBatch(sql, a, { events: [{ kind: "text", turnId, payload: { text: "Done: the slides now use R = 0.08206." } }, { kind: "done", turnId, payload: {} }] });
     expect(await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS })).toMatchObject({ ok: false, status: 409 }); // still going on
@@ -208,12 +208,35 @@ describe("[AS.P7] Continue with a recap; History's Undo (owner Q2, §6)", () => 
     expect(note).toMatch(/1 changed file is still unsaved/);
     expect(note).not.toMatch(/SECRET|Context:/);
     expect(note.length).toBeLessThanOrEqual(3600);
+    // [AS.49a] It says what it continues (blind check 2026-12-08, §22: a Continue that worked looked like nothing
+    // happened): the earlier one's name, read by its starter only; a plain start or pre-warm continues nothing.
+    const v = await conversationView(sql, { conversationId: r.conversationId, userId: ana, after: 0 });
+    expect(v.ok && v.view.conversation.continues).toBe("Tighten the Gases slides");
+    expect(await conversationView(sql, { conversationId: r.conversationId, userId: ben, after: 0 })).toMatchObject({ ok: false, status: 404 });
     // A live conversation already written in goes on as it is: no recap pushed into it.
     await db.query(`update public.agent_conversations set pending_note = null where id = $1`, [r.conversationId]);
     expect((await sendMessage(sql, { conversationId: r.conversationId, userId: ana, text: "Hello" })).ok).toBe(true);
     expect(await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS })).toMatchObject({ ok: true, existing: true, conversationId: r.conversationId });
     expect((await db.query<{ pending_note: string | null }>(`select pending_note from public.agent_conversations where id = $1`, [r.conversationId])).rows[0]!.pending_note).toBeNull();
     await endByPerson(sql, { conversationId: r.conversationId, userId: ana });
+    // Listed under the same name, marked as a continuation.
+    const listed = (await panelSnapshot(sql, { packageId: pkg, userId: ana })).ended.find((e) => e.id === r.conversationId);
+    expect(listed).toMatchObject({ title: "Tighten the Gases slides", continued: true });
+    // [AS.49b] Continue right after an End (no pre-warm in between: the blind check's path) makes a new conversation
+    // with the recap and the name; its refusal (an archived course) comes back in words.
+    await pass();
+    const again = await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS });
+    if (!again.ok) throw new Error(again.message);
+    expect(again.existing).toBe(false);
+    const v2 = await conversationView(sql, { conversationId: again.conversationId, userId: ana, after: 0 });
+    expect(v2.ok && v2.view.conversation.continues).toBe("Tighten the Gases slides");
+    expect(String((await db.query<{ n: string }>(`select pending_note as n from public.agent_conversations where id = $1`, [again.conversationId])).rows[0]!.n)).toMatch(/They asked: Tighten the Gases slides/);
+    await endByPerson(sql, { conversationId: again.conversationId, userId: ana });
+    await pass();
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [pkg]);
+    try {
+      expect(await continueConversation(sql, { fromId: c, userId: ana, tools: TOOLS })).toMatchObject({ ok: false, status: 409, message: "This course is archived: the assistant can't change it." });
+    } finally { await db.query(`update public.packages set archived_at = null where id = $1`, [pkg]); }
   });
 
   it("[AS.P7b] [AS.P7] History: a version a conversation's Keep made is offered for Undo; a request's own hand-in and other versions are not", async () => {

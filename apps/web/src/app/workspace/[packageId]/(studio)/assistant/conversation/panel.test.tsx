@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ARCHIVED_LINE, buildThread, type ViewEvent, type ViewTurn } from "@/lib/assistant-thread";
-import { ConversationPanel } from "./conversation-panel";
+import { ConversationPanel, EndedList, ReadFooter } from "./conversation-panel";
 import { Thread } from "./thread";
 import { ChangesTray } from "./tray";
 
@@ -57,7 +57,7 @@ describe("[AS.P8] the panel as rendered", () => {
       ev(t2.id, "done", {}),
     ];
     const html = renderToStaticMarkup(
-      <Thread turns={buildThread([t1, t2], events)} conv={{ credits: 199, budget: 200, state: "ready" }} balance={742} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />,
+      <Thread turns={buildThread([t1, t2], events)} conv={{ credits: 199, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />,
     );
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; done");
     expect(html).not.toContain("<script>");
@@ -101,5 +101,65 @@ describe("[AS.P8] the panel as rendered", () => {
     const only = renderToStaticMarkup(<ChangesTray conversationId="ac-000000000001" tray={{ ...tray, files: [] }} working={false} ended={false} onKeep={noop} onDiscard={noop} onLeaveOut={noop} />);
     expect(only).toContain("1 course change proposed");
     expect(only).not.toContain("files changed");
+  });
+});
+
+describe("blind check 2026-12-08 (§22): the panel's words and controls", () => {
+  const ended = [{ id: "ac-000000000009", title: "Tighten the Gases slides", startedAt: "2026-12-01T10:00:00Z", endedAt: "2026-12-01T10:20:00Z", endReason: "person", turns: 2, credits: 4.2, unsaved: 0, continued: true }];
+
+  it("[AS.P11a] [AS.P11] opening shows the shape of the panel (a skeleton), never a blank panel", () => {
+    const html = renderToStaticMarkup(
+      <ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: null, ended: [], archived: false }} openId={null} noCredit={null} />,
+    );
+    expect(html).toMatch(/data-testid="conversation-opening"/);
+    expect(html).toContain("Opening the assistant…");
+    // Busy with someone else, or archived: their own lines, no skeleton.
+    expect(renderToStaticMarkup(<ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: { name: "Ana" }, ended: [], archived: false }} openId={null} noCredit={null} />)).not.toMatch(/conversation-opening/);
+    expect(renderToStaticMarkup(<ConversationPanel packageId="p-1" from={null} fromLabel={null} initial={{ mine: null, busy: null, ended: [], archived: true }} openId={null} noCredit={null} />)).not.toMatch(/conversation-opening/);
+  });
+
+  it("[AS.P11b] [AS.P11] a Stop's line names unsaved changes only when there are some; its icon is a stop sign, not an empty box", () => {
+    let seq = 0;
+    const t1 = turn("at-000000000001", 1, "stopped", { endReason: "stopped", endedAt: at(10) });
+    const events: ViewEvent[] = [{ seq: ++seq, turnId: t1.id, kind: "turn-start", payload: {}, at: at(0) }, { seq: ++seq, turnId: t1.id, kind: "stopped", payload: { reason: "stopped" }, at: at(10) }];
+    const none = renderToStaticMarkup(<Thread turns={buildThread([t1], events)} conv={{ credits: 1, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(none).toContain("Stopped by you after 10 s.");
+    expect(none).not.toContain("list below");
+    expect(none).not.toMatch(/lucide-square\b/);
+    expect(none).toMatch(/lucide-circle-stop/);
+    const some = renderToStaticMarkup(<Thread turns={buildThread([t1], events)} conv={{ credits: 1, budget: 200, state: "ready" }} changes working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(some).toContain("The changes made so far stay in the list below, not saved.");
+  });
+
+  it("[AS.P11c] [AS.P11] a reply's cost line carries no balance (an old reply would show today's balance as then's)", () => {
+    const t1 = turn("at-000000000001", 1, "done", { credits: 4.6, final: true });
+    const events: ViewEvent[] = [{ seq: 1, turnId: t1.id, kind: "done", payload: {}, at: at(5) }, { seq: 2, turnId: t1.id, kind: "cost", payload: { credits: 4.6, about: false, conversation: 4.6, budget: 200 }, at: at(5) }];
+    const html = renderToStaticMarkup(<Thread turns={buildThread([t1], events)} conv={{ credits: 4.6, budget: 200, state: "ready" }} changes={false} working={false} onAnswer={noop} onRaise={noop} onEnd={noop} />);
+    expect(html).toMatch(/data-testid="conversation-cost"/);
+    expect(html).not.toMatch(/balance/);
+  });
+
+  it("[AS.P11d] [AS.P11] one list of earlier conversations, each with Continue (a continued one marked); reading one offers Continue too, or says why not", () => {
+    const list = renderToStaticMarkup(<EndedList items={ended} onOpen={() => {}} onContinue={async () => null} canContinue />);
+    expect(list).toContain("Your earlier conversations");
+    expect(list).toContain("· continued");
+    expect(list).toMatch(/<button type="button"[^>]*aria-busy="false"[^>]*data-testid="conversation-continue"[^>]*>Continue</);
+    expect(renderToStaticMarkup(<EndedList items={ended} onOpen={() => {}} onContinue={async () => null} canContinue={false} />)).not.toMatch(/>Continue</);
+    const read = renderToStaticMarkup(<ReadFooter onContinue={async () => null} canContinue archived={false} />);
+    expect(read).toMatch(/data-testid="conversation-read-continue"[^>]*>Continue</);
+    expect(renderToStaticMarkup(<ReadFooter onContinue={async () => null} canContinue={false} archived={false} />)).toContain("End your current conversation to continue this one.");
+    expect(renderToStaticMarkup(<ReadFooter onContinue={async () => null} canContinue archived />)).not.toMatch(/>Continue</);
+  });
+
+  it("[AS.P11e] [AS.P11] the assistant page lists conversations once (the panel's list); its own list keeps the background requests", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const view = readFileSync(join(__dirname, "../view.tsx"), "utf8");
+    const extras = view.slice(view.indexOf("<ConversationPanel"), view.indexOf("</main>", view.indexOf("<ConversationPanel")));
+    expect(extras).toContain("{earlierOf(false)}");
+    expect(extras).not.toMatch(/\{earlier\}/);
+    const pin = readFileSync(join(__dirname, "../../studio-panel.tsx"), "utf8");
+    expect(pin).toMatch(/Keep the \$\{what\} beside the page/);
+    expect(pin).toMatch(/what = tab === "assistant" \? "assistant"/);
   });
 });

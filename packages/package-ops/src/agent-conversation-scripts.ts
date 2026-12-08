@@ -145,6 +145,10 @@ export function harnessArgv(o: { model: string; allowedTools: string; resume?: s
  * The harness's quiet environment (§4, §14.3): required, not cosmetic. Without `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
  * the harness sends betas the gateway refuses; `DISABLE_AUTOUPDATER` keeps the pinned version (G-3); `SHELL=/bin/bash`
  * with no rc file keeps a Stop during the first command fast. The Bash time limits are `launchScript`'s.
+ * `CLAUDE_CODE_MAX_RETRIES` (blind check 2026-12-08, §22): the harness retries a failing AI call 10 times by default
+ * (checked in the pinned 2.1.288's own code: default 10, at most 15), which with a failing upstream kept a reply on
+ * "Starting on it…" for about 4 minutes; 2 retries fail within seconds once the gateway answers fast, and the relay
+ * says so in plain words (`api` errors, RELAY_TIMING.modelWaitMs).
  */
 export const HARNESS_ENV: Readonly<Record<string, string>> = Object.freeze({
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -156,6 +160,7 @@ export const HARNESS_ENV: Readonly<Record<string, string>> = Object.freeze({
   CLAUDE_CODE_MAX_OUTPUT_TOKENS: "8000",
   BASH_DEFAULT_TIMEOUT_MS: "1200000",
   BASH_MAX_TIMEOUT_MS: "1200000",
+  CLAUDE_CODE_MAX_RETRIES: "2",
 });
 
 /** Unset for the relay and the harness: no file is read by a non-interactive shell (no rc file, §14.3). */

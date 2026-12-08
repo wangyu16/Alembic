@@ -84,6 +84,27 @@ async function turn(text) {
   const t = text.toLowerCase();
   emit({ type: "system", subtype: "init", session_id: session, model, cwd: process.cwd(), tools: ["Read", "Edit", "Write", "Bash"] });
   try {
+    // A failed AI call, as 2.1.288 reports it (blind check 2026-12-08, §22): its retries (api_retry), then its own
+    // assistant line (model "<synthetic>", the gateway's host in its words) and an error result.
+    const apiError = /apierror(\d{3})/.exec(t);
+    if (apiError) {
+      const code = Number(apiError[1]);
+      for (let k = 1; k <= 2; k++) emit({ type: "system", subtype: "api_retry", attempt: k, max_retries: 2, retry_delay_ms: 5, error_status: code, error: "server_error", session_id: session });
+      const words = `API Error: ${code} status code (no body) · If it persists, check your inference gateway (alembic-test.orz.how).`;
+      emit({ type: "assistant", message: { id: `msg_${++n}`, role: "assistant", model: "<synthetic>", content: [{ type: "text", text: words }] }, parent_tool_use_id: null, session_id: session, error: code === 402 ? "billing_error" : "server_error" });
+      emit({ type: "result", subtype: "success", is_error: true, result: words, num_turns: 1, session_id: session, total_cost_usd: 0, usage: {} });
+      return;
+    }
+    // The upstream hangs: nothing from the model, until an interrupt (the relay's bound on the model's silence).
+    if (t.includes("hangmodel")) {
+      if (t.includes("aftertool")) {
+        await say("Reading first. ", 0, s);
+        await tool("Read", { file_path: join(course, "study-guide/gases.md") }, async () => ({ text: "ok" }), s);
+        emit({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 2, retry_delay_ms: 5, error_status: 529, error: "overloaded", session_id: session });
+      }
+      await new Promise((r) => s.addEventListener("abort", r, { once: true }));
+      return result(false);
+    }
     if (t.includes("summar")) {
       if (!(await say("I will read the gases study guide first. ", 2, s))) return result(false);
       if (!(await tool("Read", { file_path: join(course, "study-guide/gases.md") }, async () => ({ text: readFileSync(join(course, "study-guide/gases.md"), "utf8") }), s))) return result(false);

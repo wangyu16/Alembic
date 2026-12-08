@@ -39,6 +39,7 @@ const KEY = { kid: "t1", secret: new Uint8Array(32).fill(3) };
 process.env["ALEMBIC_AGENT_KEYS"] = `t1:${Buffer.from(KEY.secret).toString("base64")}`;
 const { agentAuth, agentAuthWith, handIn } = await import("./agent-endpoint");
 const { keepDraft, discardDraft, draftDiff, draftFiles, undoAssistantChange, broadcastDeltas } = await import("./assistant-conversations");
+const { heldTasks } = await import("./credit-tasks");
 
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 let sql: SqlClient;
@@ -467,7 +468,7 @@ describe("[AS.3] turns: one message in flight, Stop, per-turn metering, the budg
     expect((r2.body["items"] as Array<{ type: string; text: string }>).map((x) => x.text)).toEqual(["Second"]);
   });
 
-  it("[AS.3b] [AS.5] [AS.6] Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn", async () => {
+  it("[AS.3b] [AS.5] [AS.6] [AS.48] Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn", async () => {
     await sendMessage(sql, { conversationId: c, userId: ana, text: "Third" });
     const s1 = await stopTurn(sql, { conversationId: c, userId: ana });
     const s2 = await stopTurn(sql, { conversationId: c, userId: ana });
@@ -483,7 +484,9 @@ describe("[AS.3] turns: one message in flight, Stop, per-turn metering, the budg
     await sendMessage(sql, { conversationId: c, userId: ana, text: "Fourth" });
     await inboxPoll(sql, a, 0);
     expect((await turns(c))[1]).toMatchObject({ credits: "0.8000", credits_estimated: true, credits_final: true });
-    expect((await turns(c))[3]!.status).toBe("working");
+    // The returned message is no turn any more (blind check 2026-12-08, §22: it showed as sent AND came back to the box).
+    expect((await turns(c)).map((x) => x.status)).toEqual(["done", "stopped", "working"]);
+    expect((await db.query(`select 1 from public.agent_turns where conversation_id = $1 and message = 'Third'`, [c])).rows).toHaveLength(0);
   });
 
   it("[AS.3c] [AS.12] [AS.5] the stream: only the closed kinds, a turn of this conversation, bounded; tool inputs never stored; deltas never stored", async () => {
@@ -1178,5 +1181,162 @@ describe("[AS.44] L1: a cleanup that fails is kept pending, logged and tried aga
     } finally { cleanupFails = false; }
     await run();
     expect((await db.query<{ p: boolean }>(`select cleanup_pending as p from public.agent_jobs where id = $1`, [jobId])).rows[0]!.p).toBe(false);
+  });
+});
+
+describe("blind check 2026-12-08 (§22): an unreachable AI service, credit held after the end, Stop with a follow-up", () => {
+  const usageOf = (ai: string, credits: number) =>
+    db.query(`insert into public.gateway_usage (job_id, call_id, model, usage, usd, credits, created_at, estimated) values ($1::uuid, $2, 'claude-haiku-5-5', '{}', 0, $3, now(), false)`, [ai, `msg_${Math.random().toString(36).slice(2)}`, credits]);
+  const endLine = async (turnId: string) => (await db.query<{ kind: string; payload: Record<string, unknown> }>(`select kind, payload from public.agent_session_events where turn_id = $1 and kind in ('done', 'stopped', 'error')`, [turnId])).rows;
+  const holdOf = async (ai: string) => (await db.query<{ status: string }>(`select status from public.holds where job_id = $1::uuid`, [ai])).rows[0]!.status;
+  const ageEnd = (jobId: string, secs: number) => db.query(`update public.agent_jobs set ended_at = now() - make_interval(secs => $2) where id = $1`, [jobId, secs]);
+
+  it("[AS.46h] [AS.46] an unreachable AI service ends the reply in one plain line (nothing charged, when nothing was); the harness's own words are never stored", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const a = await agentOf(c);
+    const ai = String((await jobOf(c))["ai_job_id"]);
+    const handOut = async (text: string) => { await sendMessage(sql, { conversationId: c, userId: ana, text }); await inboxPoll(sql, a, 0); return (await turns(c)).find((t) => t.status === "working")!.id; };
+    // The new relay: its error end says unreachable; nothing was charged.
+    const t1 = await handOut("One");
+    expect((await streamBatch(sql, a, { events: [{ kind: "error", turnId: t1, payload: { reason: "unreachable" } }] })).status).toBe(201);
+    expect(await endLine(t1)).toEqual([{ kind: "error", payload: { reason: "unreachable", text: "The assistant couldn't reach the AI service just now. Nothing was charged for this reply. Try again in a minute." } }]);
+    expect((await turns(c)).find((t) => t.id === t1)).toMatchObject({ status: "failed", end_reason: "error" });
+    // A reply that had made calls before the service went away: never "nothing was charged".
+    const t2 = await handOut("Two");
+    await usageOf(ai, 1.25);
+    await streamBatch(sql, a, { events: [{ kind: "error", turnId: t2, payload: { reason: "unreachable" } }] });
+    expect((await endLine(t2))[0]!.payload["text"]).toBe("The assistant couldn't reach the AI service just now. Try again in a minute.");
+    // An older relay passes the harness's own words on: never stored, and its end reads the same plain line.
+    const t3 = await handOut("Three");
+    const words = "API Error: 500 status code (no body) · If it persists, check your inference gateway (alembic-test.orz.how).";
+    await streamBatch(sql, a, { events: [{ kind: "text", turnId: t3, payload: { text: words } }, { kind: "error", turnId: t3, payload: {} }] });
+    expect((await endLine(t3))[0]!.payload).toMatchObject({ reason: "unreachable" });
+    // A call the gateway refused on purpose (402) is not "unreachable"; its words are not stored either.
+    const t4 = await handOut("Four");
+    await streamBatch(sql, a, { events: [{ kind: "text", turnId: t4, payload: { text: "API Error: 402 {\"type\":\"error\"} · check your inference gateway (alembic-test.orz.how)" } }, { kind: "error", turnId: t4, payload: {} }] });
+    expect((await endLine(t4))[0]!.payload).toEqual({ reason: "error", text: "The assistant stopped before it finished this reply. You can ask again." });
+    const stored = JSON.stringify((await db.query(`select payload from public.agent_session_events where conversation_id = $1`, [c])).rows);
+    expect(stored).not.toMatch(/API Error|inference gateway|alembic-test\.orz\.how|status code/);
+    // An ordinary reply's text that merely mentions an API error is kept (only the harness's own line is dropped).
+    const t5 = await handOut("Five");
+    await streamBatch(sql, a, { events: [{ kind: "text", turnId: t5, payload: { text: "Your slide says the API Error rate is 2%." } }, { kind: "done", turnId: t5, payload: {} }] });
+    expect((await db.query(`select 1 from public.agent_session_events where turn_id = $1 and kind = 'text'`, [t5])).rows).toHaveLength(1);
+  });
+
+  it("[AS.47a] [AS.47] End releases a conversation's hold a minute after its job ended, not 11; a task's keeps the 11 minutes; a late charge after the release is never lost", async () => {
+    await clearBox();
+    const c = await warm(pkg, ben);
+    const j = await jobOf(c);
+    const jobId = String(j["id"]), ai = String(j["ai_job_id"]);
+    await usageOf(ai, 0.5); // a call made before the End, not yet charged by the gateway
+    expect((await endByPerson(sql, { conversationId: c, userId: ben })).ok).toBe(true);
+    await pass(); // its processes killed, its job ended
+    expect((await db.query<{ status: string; ended: boolean; cleanup_pending: boolean }>(`select status, ended_at is not null as ended, cleanup_pending from public.agent_jobs where id = $1`, [jobId])).rows[0]).toEqual({ status: "cancelled", ended: true, cleanup_pending: false });
+    expect(await holdOf(ai)).toBe("open"); // a call cut off by the kill still gets charged first
+    await ageEnd(jobId, 30);
+    await pass();
+    expect(await holdOf(ai)).toBe("open");
+    await ageEnd(jobId, 70);
+    await pass();
+    expect(await holdOf(ai)).toBe("released");
+    const settled = (await db.query<{ settled: boolean; spent: string; ai_status: string }>(
+      `select j.settled_at is not null as settled, j.spent_credits::text as spent, a.status as ai_status from public.agent_jobs j join public.ai_jobs a on a.id = j.ai_job_id where j.id = $1`, [jobId])).rows[0]!;
+    expect(settled).toEqual({ settled: true, spent: "0.5000", ai_status: "done" });
+    // The charge was taken before the release; one that still lands after it is charged in full (an overrun, owed by
+    // the person: Ben here, so the others' later starts aren't refused for a debt), never lost.
+    const captured = await db.query<{ n: string }>(`select coalesce(sum(amount), 0)::text as n from public.ledger_entries where job_id = $1::uuid and kind = 'capture'`, [ai]);
+    expect(Number(captured.rows[0]!.n)).toBeCloseTo(0.5, 4);
+    await db.query(`select public.ledger_capture($1::uuid, 'msg_late', 0.3)`, [ai]);
+    expect((await db.query(`select 1 from public.ledger_entries where job_id = $1::uuid and kind = 'overrun' and amount = 0.3`, [ai])).rows).toHaveLength(1);
+    // A request (task) ended 70 s ago isn't settled yet: its longest call may still run (11 minutes).
+    const sess = String(j["session_id"]);
+    await db.query(`insert into public.agent_jobs (id, session_id, package_id, invoker_id, payer, task, status, budget_credits, ended_at) values ('aj-reqsettle001', $1, $2, $3, 'invoker', 'Check', 'done', 5, now() - interval '70 seconds')`, [sess, pkg, ben]);
+    await pass();
+    expect((await db.query<{ s: boolean }>(`select settled_at is not null as s from public.agent_jobs where id = 'aj-reqsettle001'`)).rows[0]!.s).toBe(false);
+    await db.query(`update public.agent_jobs set settled_at = now() where id = 'aj-reqsettle001'`);
+  });
+
+  it("[AS.47b] [AS.47] a conversation whose cleanup failed keeps its hold for the 11 minutes (its harness may still be calling)", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const j = await jobOf(c);
+    const jobId = String(j["id"]), ai = String(j["ai_job_id"]);
+    cleanupFails = true;
+    try {
+      await endByPerson(sql, { conversationId: c, userId: ana });
+      await pass();
+      await ageEnd(jobId, 120);
+      await pass();
+      expect((await db.query<{ p: boolean }>(`select cleanup_pending as p from public.agent_jobs where id = $1`, [jobId])).rows[0]!.p).toBe(true);
+      expect(await holdOf(ai)).toBe("open");
+    } finally { cleanupFails = false; }
+    await pass(); // cleaned now
+    expect((await db.query<{ p: boolean }>(`select cleanup_pending as p from public.agent_jobs where id = $1`, [jobId])).rows[0]!.p).toBe(false);
+    await pass();
+    expect(await holdOf(ai)).toBe("released");
+  });
+
+  it("[AS.47c] [AS.47] archiving the course ends its live conversation at the next pass, a turn in progress too, and its hold comes back a minute later", async () => {
+    await clearBox();
+    const c = await warm(pkg2, other);
+    const a = await agentOf(c);
+    const j = await jobOf(c);
+    await sendMessage(sql, { conversationId: c, userId: other, text: "Work on it" });
+    await inboxPoll(sql, a, 0);
+    await db.query(`update public.packages set archived_at = now() where id = $1`, [pkg2]);
+    try {
+      await pass();
+      expect(await conv(c)).toMatchObject({ state: "ended", end_reason: "role" });
+      expect((await turns(c))[0]).toMatchObject({ status: "stopped", end_reason: "ended" });
+      expect((await db.query<{ ended: boolean }>(`select ended_at is not null as ended from public.agent_jobs where id = $1`, [j["id"]])).rows[0]!.ended).toBe(true);
+      await ageEnd(String(j["id"]), 70);
+      await pass();
+      expect(await holdOf(String(j["ai_job_id"]))).toBe("released");
+    } finally { await db.query(`update public.packages set archived_at = null where id = $1`, [pkg2]); }
+  });
+
+  it("[AS.47d] [AS.47] the credit page reads whether the person's own held tasks ended (and which are conversations), never anyone else's; a member can't read the ledger id itself", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const j = await jobOf(c);
+    const ai = String(j["ai_job_id"]);
+    const acct = async (u: string) => (await db.query<{ id: string }>(`select id from public.ledger_accounts where kind = 'user' and user_id = $1::uuid`, [u])).rows[0]!.id;
+    expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)).toEqual({ endedAt: null, conversation: true, cleanupPending: false });
+    await endByPerson(sql, { conversationId: c, userId: ana });
+    // Ended by the person, before the worker's pass stamped it: already ended for the page.
+    expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)?.endedAt).toEqual(expect.any(String));
+    await pass();
+    expect((await heldTasks(sql, await acct(ana), [ai])).get(ai)).toMatchObject({ conversation: true, cleanupPending: false });
+    // Someone else's account asking for Ana's job learns nothing; ids that aren't ids are dropped.
+    expect((await heldTasks(sql, await acct(ben), [ai])).size).toBe(0);
+    expect((await heldTasks(sql, await acct(ana), ["x' or 1=1 --"])).size).toBe(0);
+    // Why the page reads it on the server: a member's own read of the ledger id is refused (0072).
+    expect(await readErr(ana, `select ai_job_id from public.agent_jobs where id = $1`, [j["id"]])).toBe("42501");
+  });
+
+  it("[AS.48a] [AS.48] Stop with a follow-up the server already handed out: that one is stopped and stays a sent turn, nothing comes back to the box", async () => {
+    await clearBox();
+    const c = await warm(pkg, ana);
+    const a = await agentOf(c);
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "First" });
+    await inboxPoll(sql, a, 0);
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Follow-up" });
+    const t = await turns(c);
+    // The first reply ends and the follow-up is handed out before the person's Stop arrives.
+    await streamBatch(sql, a, { events: [{ kind: "done", turnId: t[0]!.id }] });
+    await inboxPoll(sql, a, 0);
+    expect((await turns(c)).map((x) => x.status)).toEqual(["done", "working"]);
+    const s = await stopTurn(sql, { conversationId: c, userId: ana });
+    expect(s).toMatchObject({ ok: true, stopping: true, returned: [] });
+    expect((await db.query(`select 1 from public.agent_conversation_inbox where turn_id = $1 and kind = 'stop'`, [t[1]!.id])).rows).toHaveLength(1);
+    expect((await turns(c)).map((x) => x.status)).toEqual(["done", "working"]);
+    // Still queued (not handed out): taken back whole, in order; the next message numbers on.
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Q1" });
+    await sendMessage(sql, { conversationId: c, userId: ana, text: "Q2" });
+    expect(await stopTurn(sql, { conversationId: c, userId: ana })).toMatchObject({ ok: true, returned: ["Q1", "Q2"] });
+    expect((await turns(c)).map((x) => x.status)).toEqual(["done", "working"]);
+    const m = await sendMessage(sql, { conversationId: c, userId: ana, text: "Q3" });
+    expect(m.ok && m.seq).toBe(3);
   });
 });

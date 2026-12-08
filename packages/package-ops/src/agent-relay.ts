@@ -90,6 +90,13 @@ export const RELAY_TIMING = Object.freeze({
    * per conversation. A writing step inside the gap arms one timer for the rest of it; the turn's end always sets aside.
    */
   draftGapMs: 30_000,
+  /**
+   * The model's silence (blind check 2026-12-08, §22): a reply whose AI call hasn't answered this long after its message
+   * was written, or after the harness first reported a failed call (`api_retry`), ends as "couldn't reach the AI
+   * service" (an interrupt, then the harness's group if it doesn't end the turn). The harness's own retries are bounded
+   * too (HARNESS_ENV `CLAUDE_CODE_MAX_RETRIES`); this is the bound when the upstream hangs instead of failing.
+   */
+  modelWaitMs: 45_000,
   restartMinMs: 500,
   restartWindowMs: 10 * 60_000,
   shutdownFlushMs: 3000,
@@ -118,6 +125,19 @@ const MODEL = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const END = new Set(["done", "stopped", "error"]);
 const WRITES = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash"]);
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
+/**
+ * The harness's own message for an AI call that failed for good ("API Error: 500 … check your inference gateway (host)"):
+ * an assistant line it makes itself (model "<synthetic>", or marked by its error fields). Never shown: its words name
+ * the gateway's host and status codes; the turn ends as "couldn't reach the AI service" instead (§22).
+ */
+function isApiError(o) {
+  if (typeof o.error === "string" && o.error) return true;
+  if (o.is_api_error_message === true) return true;
+  const m = o.message && typeof o.message === "object" ? o.message : {};
+  if (m.model !== "<synthetic>") return false;
+  const c = Array.isArray(m.content) ? m.content : [];
+  return c.some((b) => b && b.type === "text" && typeof b.text === "string" && /^\s*(API Error|Request timed out|Connection error|Unable to connect)/i.test(b.text));
+}
 
 function log(msg) { try { process.stderr.write(new Date().toISOString() + " relay: " + msg + "\n"); } catch {} }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -502,6 +522,10 @@ function handleLine(me, o) {
   }
   const t = turn;
   if (!t || !t.written) return;
+  // The harness tells of a failed AI call it will try again: from the first one, the model's silence is bounded.
+  if (o.type === "system" && o.subtype === "api_retry") { watchModel(t); return; }
+  if (o.type === "stream_event" || (o.type === "assistant" && !isApiError(o))) modelAnswered(t);
+  if (o.type === "assistant" && isApiError(o)) { if (!apiRefused(o)) t.api = true; return; }
   if (o.type === "stream_event") {
     const ev = o.event && typeof o.event === "object" ? o.event : {};
     if (ev.type === "content_block_start" && ev.content_block && (ev.content_block.type === "thinking" || ev.content_block.type === "redacted_thinking")) enqueueDelta(t.id, "thinking");
@@ -541,13 +565,44 @@ function handleLine(me, o) {
       if (!tool || WRITES.has(tool.name)) wrote = true;
     }
     if (wrote) draftSoon(t);
+    // The model's next call follows the tool results: its silence is bounded again.
+    watchModel(t);
     return;
   }
   if (o.type === "result") {
-    const kind = o.subtype === "success" && o.is_error !== true ? "done" : t.stopping ? "stopped" : "error";
+    const kind = o.subtype === "success" && o.is_error !== true && !t.api ? "done" : t.stopping ? "stopped" : "error";
     finishTurn(t, kind);
   }
 }
+
+/**
+ * A failed call the gateway refused on purpose (a 4xx other than 408/429: the budget, a field it doesn't take): not
+ * "unreachable"; its turn ends with the plain error line (or the budget's, which Alembic reads from the hold).
+ */
+function apiRefused(o) {
+  let code = Number.isSafeInteger(o.api_error_status) ? o.api_error_status : 0;
+  if (!code) {
+    const c = o.message && Array.isArray(o.message.content) ? o.message.content : [];
+    const b = c.find((x) => x && x.type === "text" && typeof x.text === "string");
+    const m = b ? /API Error:?\s*(\d{3})\b/i.exec(b.text) : null;
+    code = m ? Number(m[1]) : 0;
+  }
+  return code >= 400 && code < 500 && code !== 408 && code !== 429;
+}
+
+/** The model's silence is bounded from now (the message written, or a failed call reported), unless already. */
+function watchModel(t) {
+  if (t.modelTimer || t.finishing || turn !== t) return;
+  t.modelTimer = setTimeout(() => {
+    t.modelTimer = null;
+    if (turn !== t || t.finishing || t.stopping) return;
+    log("no answer from the AI service in " + T.modelWaitMs + " ms");
+    t.api = true;
+    control({ subtype: "interrupt" });
+    t.timer = setTimeout(() => { if (turn === t && !t.finishing) { restartHarness("an interrupt wasn't answered"); finishTurn(t, "error"); } }, T.stopGraceMs);
+  }, T.modelWaitMs);
+}
+function modelAnswered(t) { if (t.modelTimer) { clearTimeout(t.modelTimer); t.modelTimer = null; } }
 
 /** The first line of a course type's check's words (its own, §5), bounded. */
 function firstLine(content) {
@@ -684,7 +739,7 @@ async function onMessage(item) {
     if (held.length < LIMITS.heldMessages) held.push(item); else enqueueEvent("error", item.turnId, {});
     return;
   }
-  const t = { id: item.turnId, written: false, stopping: false, finishing: false, tools: new Map(), texts: 0, timer: null };
+  const t = { id: item.turnId, written: false, stopping: false, finishing: false, tools: new Map(), texts: 0, timer: null, modelTimer: null, api: false };
   turn = t;
   state.inFlight = t.id;
   saveState();
@@ -701,7 +756,7 @@ async function onMessage(item) {
   let text = item.text;
   if (pre.length) text = "(" + pre.join("; ") + ")\n\n" + text;
   t.written = writeLine({ type: "user", message: { role: "user", content: text.slice(0, LIMITS.messageChars + LIMITS.notes * LIMITS.noteChars) }, parent_tool_use_id: null, session_id: state.sessionId || "" });
-  if (!t.written) finishTurn(t, "error");
+  if (!t.written) finishTurn(t, "error"); else watchModel(t);
 }
 
 let finishingNow = null;
@@ -715,11 +770,13 @@ function finishTurn(t, kind) {
 }
 async function finishTurnNow(t, kind) {
   if (t.timer) clearTimeout(t.timer);
+  modelAnswered(t);
   clearDraftTimer();
   // Every file it changed is set aside before its end line (the tray is whole when the reply ends).
   if (drafting) await drafting;
   if (t.written) await scheduleDraft(t.id);
-  enqueueEvent(kind, t.id, {});
+  // An AI call that failed for good (the harness's own error, or the model's silence): said as such by Alembic (§22).
+  enqueueEvent(kind, t.id, kind === "error" && t.api ? { reason: "unreachable" } : {});
   if (turn === t) { turn = null; state.inFlight = null; saveState(); }
   if (closing) return;
   if (!turn) {

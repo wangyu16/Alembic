@@ -3,8 +3,10 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { TOPUP_AMOUNTS_CENTS } from "@/lib/stripe-topups";
 import { LocalDate, LocalTime } from "@/lib/local-time";
-import { creditActivity, entrySign, finishedLine, formatCredits as fmt, summarizeCredit, type CreditEntryRow } from "@/lib/credit-summary";
-import { clampJobMinutes, SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
+import { creditActivity, entrySign, formatCredits as fmt, summarizeCredit, taskWords, type CreditEntryRow, type HeldTask } from "@/lib/credit-summary";
+import { clampJobMinutes, CONVERSATION_SETTLE_SECONDS, SETTLE_AFTER_MINUTES } from "@alembic/package-ops";
+import { directDb } from "@/lib/db";
+import { heldTasks } from "@/lib/credit-tasks";
 import { buyCreditAction } from "./actions";
 import { SubmitButton } from "../submit-button";
 
@@ -78,12 +80,13 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
   const sum = summarizeCredit(history, pendingExpiry);
   // A task's entries as one row (blind read 2): what it set aside, used and gave back.
   const activity = creditActivity(history);
-  // Tasks still holding credit that have in fact finished (G9 critic 4): their unused part comes back a fixed time after.
+  // Tasks still holding credit that have in fact finished (G9 critic 4): their unused part comes back a fixed time after
+  // (a conversation's a minute after it ended). Read on the server: the job's ledger id isn't readable by members
+  // (0072), so the person's own client could never read it (blind check 2026-12-08, §22: every task read "still running").
   const holding = activity.flatMap((r) => (r.type === "task" && r.running ? [r.jobId] : [])).slice(0, 100);
-  const { data: endedRows } = holding.length
-    ? await supabase.from("agent_jobs").select("ai_job_id, ended_at").in("ai_job_id", holding).not("ended_at", "is", null)
-    : { data: [] as Array<{ ai_job_id: string; ended_at: string }> };
-  const endedAt = new Map(((endedRows ?? []) as Array<{ ai_job_id: string; ended_at: string }>).map((j) => [j.ai_job_id, j.ended_at]));
+  const dbc = holding.length && account ? directDb() : null;
+  const held: Map<string, HeldTask> = dbc && account ? await heldTasks(dbc, account.id, holding).catch(() => new Map<string, HeldTask>()) : new Map<string, HeldTask>();
+  const settleRule = { minutes: SETTLE_AFTER_MINUTES, conversationSeconds: CONVERSATION_SETTLE_SECONDS };
   const rows: Array<{ label: string; value: number; sign: "+" | "−" | ""; always?: boolean }> = [
     { label: "Given to you by the Alembic team", value: sum.given, sign: "+", always: true },
     { label: "Bought", value: sum.bought, sign: "+" },
@@ -166,17 +169,19 @@ export default async function CreditPage({ searchParams }: { searchParams: Promi
                 r.type === "task" ? (
                   <li key={r.jobId} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 p-2">
                     <span>
-                      {r.running && endedAt.has(r.jobId) ? <>Assistant task, <span data-testid="task-finished">{finishedLine(endedAt.get(r.jobId)!, now, SETTLE_AFTER_MINUTES)}</span></>
-                        : r.running ? "Assistant task, still running" : "Assistant task"}
+                      {(() => {
+                        const w = taskWords(r.running, held.get(r.jobId), now, settleRule);
+                        return w.finished ? <>{w.label}, <span data-testid="task-finished">{w.state}</span></> : w.state ? `${w.label}, ${w.state}` : w.label;
+                      })()}
                       <span className="block text-xs text-muted">
                         {r.setAside >= 0.005 ? <>Set aside {fmt(r.setAside)} · </> : null}used {fmt(r.used)}
-                        {r.running && !endedAt.has(r.jobId) ? " so far" : null}
+                        {r.running && !held.get(r.jobId)?.endedAt ? " so far" : null}
                         {r.returned >= 0.005 ? <> · {fmt(r.returned)} returned</> : null}
                         {r.refunded >= 0.005 ? <> · {fmt(r.refunded)} returned because it failed</> : null}
                       </span>
                     </span>
                     <span className="tabular-nums text-muted">
-                      {r.running && endedAt.has(r.jobId)
+                      {r.running && held.get(r.jobId)?.endedAt
                         ? <>{fmt(Math.max(0, r.setAside - r.used))} coming back</>
                         : r.running
                         ? <>{fmt(r.net)} set aside</>

@@ -122,6 +122,16 @@ export const keyHash = (token: string) => createHash("sha256").update(token, "ut
 const json = (status: number, message: string) =>
   new Response(JSON.stringify({ type: "error", error: { type: status === 402 ? "budget_exhausted" : "gateway_error", message } }), { status, headers: { "content-type": "application/json" } });
 
+/**
+ * The AI service can't be reached from here (no DNS, no connection, a reset before any answer: blind check 2026-12-08,
+ * §22, when the gateway's container lost its DNS): answered at once with 503 and Anthropic's own error shape, so the
+ * harness sees a retryable server error (and gives up after its bounded retries), never a hang or a bodiless 500.
+ * Nothing was sent upstream to charge.
+ */
+export const UNREACHABLE_MESSAGE = "the AI service can't be reached from Alembic just now";
+export const unreachable = () =>
+  new Response(JSON.stringify({ type: "error", error: { type: "api_error", message: UNREACHABLE_MESSAGE } }), { status: 503, headers: { "content-type": "application/json", "retry-after": "30" } });
+
 /** Each job's last call (shape hashes and Anthropic's numbers only), for the realistic bound of the next (bound.ts). */
 const lastCall = new Map<string, PrevCall>();
 /** count_tokens answers per identical request. */
@@ -392,7 +402,11 @@ export async function handleMessages(req: Request, deps: GatewayDeps): Promise<R
       AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]));
   } catch (e) {
     release();
-    throw e;
+    // A Stop before the answer started is the client's own going (nothing to say to it); anything else is the AI service
+    // out of reach: said at once, plainly (no call was made, nothing is charged).
+    if (upstreamAbort.signal.aborted || req.signal.aborted) throw e;
+    deps.log?.(`upstream unreachable for job ${jobId}: ${(e as Error).message}${(e as { cause?: { code?: string } }).cause?.code ? ` (${(e as { cause: { code: string } }).cause.code})` : ""}`);
+    return unreachable();
   }
   if (!up.ok || !up.body) {
     release();

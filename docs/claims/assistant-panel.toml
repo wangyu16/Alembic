@@ -87,3 +87,15 @@ bound_to = [
   "apps/web/src/lib/assistant-thread.test.ts :: all text stored but no end event yet: Working; a working turn: Working; nothing streamed: settled by the turn's row",
   "apps/web/src/lib/assistant-thread.test.ts :: a stopped reply whose last words are never stored: settled DRAIN_MS after the panel saw it end, its words kept",
 ]
+
+[[claim]]
+id = "AS.P11"
+claim = "Blind check 2026-12-08 (§22): opening shows a skeleton; a Stop's line names unsaved changes only when there are some, with a stop-sign icon; a reply's cost line has no balance (the balance now is shown once, in the state line); one list of earlier conversations with Continue, and Continue in the read view (or why not); Pin says 'Keep the assistant beside the page'."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: opening shows the shape of the panel (a skeleton), never a blank panel",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a Stop's line names unsaved changes only when there are some; its icon is a stop sign, not an empty box",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a reply's cost line carries no balance (an old reply would show today's balance as then's)",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: one list of earlier conversations, each with Continue (a continued one marked); reading one offers Continue too, or says why not",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the assistant page lists conversations once (the panel's list); its own list keeps the background requests",
+]

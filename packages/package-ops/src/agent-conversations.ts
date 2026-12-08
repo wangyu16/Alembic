@@ -278,14 +278,17 @@ export async function sendMessage(sql: SqlClient, i: { conversationId: string; u
 
 /**
  * Stop (§5): the turn being answered is interrupted by the relay (the control message, never a signal: phase 0);
- * messages sent after it come back to the composer, in order. Asking twice sends one Stop.
+ * messages sent after it come back to the composer, in order, unsent: their turns are taken back (deleted: never
+ * handed out, so nothing of them exists anywhere else), so the thread never shows them as sent (blind check 2026-12-08,
+ * §22). A follow-up the server had already handed out is the turn being answered: it is the one stopped, shown as
+ * sent, and not returned. Asking twice sends one Stop.
  */
 export async function stopTurn(sql: SqlClient, i: { conversationId: string; userId: string }): Promise<Outcome<{ stopping: boolean; returned: string[] }>> {
   const m = await mine(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
+  // Only turns still queued (never started): a hand-out racing this (promoteTurn locks the row) wins or loses whole.
   const back = await sql.query<{ message: string }>(
-    `update public.agent_turns set status = 'stopped', end_reason = 'stopped', ended_at = now()
-      where conversation_id = $1 and status = 'queued' returning message, seq`, [m.conv.id]);
+    `delete from public.agent_turns where conversation_id = $1 and status = 'queued' and started_at is null returning message, seq`, [m.conv.id]);
   const working = await sql.query<{ id: string }>(
     `insert into public.agent_conversation_inbox (conversation_id, kind, turn_id)
      select t.conversation_id, 'stop', t.id from public.agent_turns t
@@ -741,6 +744,34 @@ const END_WORDS = {
   budget: "Reached this conversation's budget.",
 };
 
+/**
+ * An AI call that failed for good (blind check 2026-12-08, §22: the upstream unreachable, 5xx, 429, overloaded): one
+ * plain line, never the harness's own words (they name the gateway's host and status codes). "Nothing was charged"
+ * only when nothing was.
+ */
+export const unreachableWords = (charged: boolean) =>
+  charged
+    ? "The assistant couldn't reach the AI service just now. Try again in a minute."
+    : "The assistant couldn't reach the AI service just now. Nothing was charged for this reply. Try again in a minute.";
+
+/**
+ * The harness's own text for a failed AI call ("API Error: 500 status code (no body) … check your inference gateway
+ * (alembic-test.orz.how)"), as an older relay passes it on: never stored or shown; its turn's error end reads as
+ * `unreachableWords` instead.
+ */
+export const HARNESS_API_ERROR = /^\s*(API Error\b|Request timed out\b|Connection error\b|Unable to connect to API\b)|check your inference gateway/i;
+/**
+ * What a harness API error text says (null: not one): `refused` for a call the gateway refused on purpose (a 4xx other
+ * than 408/429: the budget, a field it doesn't take), whose turn keeps the plain error line (or the budget's);
+ * `unreachable` for everything else (5xx, 429, 529 overloaded, a timeout, no connection).
+ */
+export function harnessApiError(text: string): "unreachable" | "refused" | null {
+  if (!HARNESS_API_ERROR.test(text)) return null;
+  const m = /API Error:?\s*(\d{3})\b/i.exec(text);
+  const code = m ? Number(m[1]) : 0;
+  return code >= 400 && code < 500 && code !== 408 && code !== 429 ? "refused" : "unreachable";
+}
+
 export type StreamDelta = { turnId: string; kind: "text" | "thinking"; text: string };
 
 /**
@@ -805,7 +836,9 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
   // they are never shown twice).
   if ((conv.minute ?? 0) + events.length > CONVERSATION_LIMITS.eventsPerMinute) return slow(`at most ${CONVERSATION_LIMITS.eventsPerMinute} events a minute`, 5);
   const rows: Array<{ turn_id: string; kind: string; payload: Record<string, unknown> }> = [];
-  const ended: Array<{ turnId: string; kind: "done" | "stopped" | "error" }> = [];
+  const ended: Array<{ turnId: string; kind: "done" | "stopped" | "error"; unreachable: boolean }> = [];
+  // Turns whose AI call failed for good, by the harness's own words in this batch (an older relay passes them on).
+  const apiFailed = new Set<string>();
   for (const e of events as Array<Record<string, unknown>>) {
     if (!e || typeof e !== "object") return bad("an event is { kind, turnId, payload }");
     const kind = e["kind"];
@@ -815,11 +848,15 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
     const payload = e["payload"] ?? {};
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return bad("payload: an object");
     if (Buffer.byteLength(JSON.stringify(payload), "utf8") > 64 * 1024) return bad("payload: at most 64 KiB");
-    if (kind === "done" || kind === "stopped" || kind === "error") { ended.push({ turnId, kind }); continue; }
+    if (kind === "done" || kind === "stopped" || kind === "error") { ended.push({ turnId, kind, unreachable: kind === "error" && (payload as Record<string, unknown>)["reason"] === "unreachable" }); continue; }
     // Only the turn being answered gets lines (a late batch for an ended turn is dropped, not refused).
     if (turns.get(turnId) !== "working") continue;
     const p = storedPayload(kind as RelayKind, payload as Record<string, unknown>);
     if (!p) return bad(`${kind}: not a valid payload`);
+    if (kind === "text") {
+      const api = harnessApiError(String(p["text"]));
+      if (api) { if (api === "unreachable") apiFailed.add(turnId); continue; }
+    }
     rows.push({ turn_id: turnId, kind, payload: p });
   }
   // The stored bytes (phase 4 attack round M1): a minute's over 1 MiB waits (429, its Retry-After the minute's end);
@@ -844,7 +881,10 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
         where conversation_id = $3 and exists (select 1 from ins)`,
       [conv.session_id, conv.job_id, conv.id, JSON.stringify(rows), bytes, turnNow]);
   }
-  for (const x of ended) await endTurn(sql, conv, x.turnId, x.kind === "done" ? "done" : x.kind === "stopped" ? "stopped" : "failed");
+  for (const x of ended) {
+    const unreachable = x.kind === "error" && (x.unreachable || apiFailed.has(x.turnId));
+    await endTurn(sql, conv, x.turnId, x.kind === "done" ? "done" : x.kind === "stopped" ? "stopped" : "failed", unreachable ? "unreachable" : undefined);
+  }
   return { status: 201, body: { stored: rows.length, ended: ended.length, ...(dropped ? { dropped, reason: "this reply's lines are past what is stored for one reply" } : {}) }, deltas: outDeltas, conversationId: conv.id };
 }
 
@@ -852,9 +892,9 @@ export async function streamBatch(sql: SqlClient, a: ConvAgent, raw: unknown, on
  * End a turn (idempotent: only a working one). Its credits so far (final later, §8), the cost line and the end line;
  * the conversation ready again (or still ended). A failed turn whose hold is nearly spent reads as the budget reached.
  */
-export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "session_id" | "job_id" | "ai_job_id">, turnId: string, status: "done" | "stopped" | "failed", reason?: "limit" | "ended"): Promise<boolean> {
-  let endReason: "done" | "stopped" | "budget" | "limit" | "error" | "ended" = reason ?? (status === "done" ? "done" : status === "stopped" ? "stopped" : "error");
-  if (status === "failed" && !reason && conv.ai_job_id) {
+export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "session_id" | "job_id" | "ai_job_id">, turnId: string, status: "done" | "stopped" | "failed", reason?: "limit" | "ended" | "unreachable"): Promise<boolean> {
+  let endReason: "done" | "stopped" | "budget" | "limit" | "error" | "ended" | "unreachable" = reason ?? (status === "done" ? "done" : status === "stopped" ? "stopped" : "error");
+  if (status === "failed" && (!reason || reason === "unreachable") && conv.ai_job_id) {
     const left = (await sql.query<{ left: string | null }>(
       `select (h.drawn - h.captured - coalesce((select sum(u.credits) from public.gateway_usage u where u.job_id = h.job_id and not u.captured), 0))::text as left
          from public.holds h where h.job_id = $1::uuid and h.status = 'open'`, [conv.ai_job_id])).rows[0]?.left;
@@ -863,7 +903,8 @@ export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "sessio
   }
   const { rows } = await sql.query<{ id: string }>(
     `update public.agent_turns set status = $2, end_reason = $3, ended_at = now() where id = $1 and conversation_id = $4 and status = 'working' returning id`,
-    [turnId, status, endReason, conv.id]);
+    // "unreachable" is the end line's word; the turn's row says error (its column's closed list).
+    [turnId, status, endReason === "unreachable" ? "error" : endReason, conv.id]);
   if (!rows.length) return false;
   // Independent of each other: side by side (§19.3 #6).
   const [, c, total, ceiling] = await Promise.all([
@@ -875,7 +916,8 @@ export async function endTurn(sql: SqlClient, conv: Pick<ConvRow, "id" | "sessio
   // One click up to the ceiling; at the ceiling there is nothing to raise (a new conversation starts afresh).
   const raiseTo = endReason === "budget" ? Math.min(total.budget + CONVERSATION_LIMITS.raiseStep, ceiling) : 0;
   const kind = status === "done" ? "done" : status === "stopped" ? "stopped" : "error";
-  const words = endReason === "budget" ? END_WORDS.budget : endReason === "limit" ? "This reply ran past its time limit." : END_WORDS[kind === "error" ? "error" : kind];
+  const words = endReason === "budget" ? END_WORDS.budget : endReason === "limit" ? "This reply ran past its time limit."
+    : endReason === "unreachable" ? unreachableWords(c.credits > 0) : END_WORDS[kind === "error" ? "error" : kind];
   await Promise.all([
     sql.query(`update public.agent_turns set credits = $2, credits_estimated = $3 where id = $1`, [turnId, c.credits, c.estimated]),
     // The end line, then the cost line (in this order: one statement).
@@ -923,8 +965,9 @@ export function conversationLimitsUnder(capMinutes?: number | null): Record<keyo
  */
 export async function conversationDue(sql: SqlClient, jobId: string, waiting: boolean, capMinutes?: number): Promise<{ conversationId: string; reason: EndReason } | null> {
   const L = conversationLimitsUnder(capMinutes);
-  const { rows } = await sql.query<{ id: string; minutes: number; idle: number | null; turns: number; working: number; queued: number; session_state: string; state: string }>(
+  const { rows } = await sql.query<{ id: string; minutes: number; idle: number | null; turns: number; working: number; queued: number; session_state: string; state: string; archived: boolean | null }>(
     `select c.id, extract(epoch from now() - j.started_at) / 60 as minutes,
+            (select p.archived_at is not null from public.packages p where p.id = j.package_id) as archived,
             extract(epoch from now() - greatest(coalesce(c.last_turn_at, c.ready_at, j.started_at), case when $2 then null else c.panel_seen_at end)) / 60 as idle,
             (select count(*)::int from public.agent_turns t where t.conversation_id = c.id and t.started_at is not null) as turns,
             (select count(*)::int from public.agent_turns t where t.conversation_id = c.id and t.status = 'working') as working,
@@ -936,6 +979,9 @@ export async function conversationDue(sql: SqlClient, jobId: string, waiting: bo
   if (!c) return null;
   if (c.state === "ended") return { conversationId: c.id, reason: "person" };
   if (c.session_state === "paused:handout") return { conversationId: c.id, reason: "handout" };
+  // The course was archived (read-only, §20.2): nothing more can be kept, so the conversation ends at once (its turn
+  // too) and its hold comes back (blind check 2026-12-08, §22). Said as "can no longer edit this course" (`role`).
+  if (c.archived === true) return { conversationId: c.id, reason: "role" };
   if (c.working > 0 || c.queued > 0) {
     // A turn in progress finishes first; past the limit by a whole turn's time, it ends anyway.
     if (Number(c.minutes) > (waiting ? L.warmWaitingMinutes : L.warmMinutes) + L.turnMinutes) return { conversationId: c.id, reason: "limit" };

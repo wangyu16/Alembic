@@ -161,10 +161,14 @@ export async function AssistantView({ packageId, message, panel = false, from = 
   );
   // Earlier requests and ready-made tasks, and conversations (a conversation's job: its starter sees it as theirs, with
   // its credits; anyone else only that there was one, §7.1).
-  const earlierJobs = [...jobs.filter((j) => j !== live && j !== recent), ...convJobs].sort((x, y) => y.started_at.localeCompare(x.started_at));
-  const earlier = earlierJobs.length ? (
+  // With the conversation panel, conversations are listed once, by the panel ("Your earlier conversations (only you see
+  // them)"); this list keeps the requests made in the background (blind check 2026-12-08, §22: a second list repeated
+  // every conversation).
+  const earlierOf = (withConversations: boolean) => {
+  const earlierJobs = [...jobs.filter((j) => j !== live && j !== recent), ...(withConversations ? convJobs : [])].sort((x, y) => y.started_at.localeCompare(x.started_at));
+  return earlierJobs.length ? (
     <section className="mt-8" data-testid="assistant-history">
-      <h2 className="font-medium">Earlier</h2>
+      <h2 className="font-medium">{withConversations ? "Earlier" : "Earlier requests in the background"}</h2>
       <ul className="panel mt-3 divide-y divide-edge-soft">
         {earlierJobs.map((j) => j.kind === "conversation" ? (
           <li key={j.id} className="p-4 text-sm" data-testid="assistant-history-conversation">
@@ -189,6 +193,8 @@ export async function AssistantView({ packageId, message, panel = false, from = 
       <p className="mt-2 text-xs text-muted">See exactly what changed in <Link href={`/workspace/${packageId}/history`}>History</Link>.</p>
     </section>
   ) : null;
+  };
+  const earlier = earlierOf(true);
 
   // A conversation (phase 3): an editor, no request on its way (one live job per course), the course not handed out.
   const sqlc = convOn && mayAsk && !live && !out ? directDb() : null;
@@ -216,7 +222,7 @@ export async function AssistantView({ packageId, message, panel = false, from = 
                   <p className="mt-2 text-xs text-muted">It works on its own and saves as it goes (no Keep): you see what it did here and in each page’s History.</p>
                   <div className="mt-2"><AskForm packageId={packageId} from={from} panel={panel} fromLabel={from ? pageName(from) : null} credit={credit} /></div>
                 </details>
-                {earlier}
+                {earlierOf(false)}
               </>
             )}
           />

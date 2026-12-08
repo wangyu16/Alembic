@@ -631,3 +631,58 @@ describe("the relay, adversarially (assistant-sessions-v3 §5, §7)", () => {
     expect(RELAY_SCRIPT).not.toContain("${");
   });
 });
+
+describe("the relay: an AI service that can't be reached (blind check 2026-12-08, assistant-sessions-v3 §22)", () => {
+  it("[AS.46a] [AS.46] the harness's own API error never leaves the sandbox: no text, the turn ends at once as unreachable", async () => {
+    const c = await conversation();
+    const t0 = Date.now();
+    say("at-uuuuuuuuuuu1", "please apierror500");
+    expect(await waitEnd("at-uuuuuuuuuuu1", 5000)).toMatchObject({ kind: "error", payload: { reason: "unreachable" } });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const sent = JSON.stringify(A.batches.map((b) => b.raw));
+    expect(sent).not.toMatch(/API Error|inference gateway|alembic-test\.orz\.how|status code/);
+    expect(ofTurn("at-uuuuuuuuuuu1").map((e) => e.kind)).toEqual(["error"]);
+    // The conversation goes on: the next message is answered by the same harness.
+    say("at-uuuuuuuuuuu2", "hello");
+    expect((await waitEnd("at-uuuuuuuuuuu2")).kind).toBe("done");
+    expect(starts(c)).toHaveLength(1);
+  });
+
+  it("[AS.46b] [AS.46] a call the gateway refused on purpose (402: the budget) is a plain error, not 'unreachable'", async () => {
+    await conversation();
+    say("at-uuuuuuuuuuu3", "please apierror402");
+    const e = await waitEnd("at-uuuuuuuuuuu3", 5000);
+    expect(e.kind).toBe("error");
+    expect(e.payload).toEqual({});
+    expect(JSON.stringify(A.batches.map((b) => b.raw))).not.toMatch(/API Error|inference gateway/);
+  });
+
+  it("[AS.46c] [AS.46] an upstream that hangs: the model's silence is bounded (interrupt, then the turn ends as unreachable), also after a tool step", async () => {
+    const c = await conversation({ timing: { modelWaitMs: 800 } });
+    const t0 = Date.now();
+    say("at-uuuuuuuuuuu4", "hangmodel please");
+    expect(await waitEnd("at-uuuuuuuuuuu4", 6000)).toMatchObject({ kind: "error", payload: { reason: "unreachable" } });
+    expect(Date.now() - t0).toBeLessThan(6000);
+    expect(c.fake().filter((l) => l["ev"] === "control").map((l) => l["subtype"])).toEqual(["interrupt"]);
+    // After a tool step that worked, the next call's silence is bounded again.
+    say("at-uuuuuuuuuuu5", "hangmodel aftertool please");
+    expect(await waitEnd("at-uuuuuuuuuuu5", 8000)).toMatchObject({ kind: "error", payload: { reason: "unreachable" } });
+    expect(ofTurn("at-uuuuuuuuuuu5").filter((e) => e.kind !== "file").map((e) => e.kind)).toEqual(["text", "step", "step-done", "error"]);
+    // A reply that answers is never cut off by the bound (it streams within it), and a Stop stays a Stop.
+    say("at-uuuuuuuuuuu6", "Write something slow please");
+    expect((await waitEnd("at-uuuuuuuuuuu6", 20_000)).kind).toBe("done");
+    say("at-uuuuuuuuuuu7", "hangmodel please");
+    await sleep(200);
+    A.push({ type: "stop", turnId: "at-uuuuuuuuuuu7" });
+    expect(await waitEnd("at-uuuuuuuuuuu7", 5000)).toMatchObject({ kind: "stopped", payload: {} });
+    expect(starts(c)).toHaveLength(1);
+  });
+
+  it("[AS.46d] [AS.46] an interrupt the hung harness never answers: its group goes, the turn ends as unreachable, the harness resumes", async () => {
+    const c = await conversation({ timing: { modelWaitMs: 500, stopGraceMs: 800 }, env: { FAKE_IGNORE_INTERRUPT: "1" } });
+    say("at-uuuuuuuuuuu8", "hangmodel please");
+    expect(await waitEnd("at-uuuuuuuuuuu8", 6000)).toMatchObject({ kind: "error", payload: { reason: "unreachable" } });
+    await until(() => starts(c).length === 2, 5000, "the harness's restart");
+    expect(starts(c)[1]!["resume"]).toMatch(SESSION);
+  });
+});

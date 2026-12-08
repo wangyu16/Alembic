@@ -49,6 +49,7 @@ export function StudioPanel({ packageId, tab, from, placeholder = false, besideL
   const [at, setAt] = useState<string | null>(null);
   useEffect(() => { setAt(new URLSearchParams(window.location.search).get("at")); }, []);
   const q = from ? `?from=${encodeURIComponent(from)}` : at ? `?at=${encodeURIComponent(at)}` : "";
+  const what = tab === "assistant" ? "assistant" : "panel";
   const tabClass = (on: boolean) => `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 ${on ? "bg-elevated text-ink" : "text-muted hover:text-ink"}`;
   return (
     <aside
@@ -66,8 +67,12 @@ export function StudioPanel({ packageId, tab, from, placeholder = false, besideL
           <span className={`${tabClass(true)} min-w-0 shrink`} aria-current="page"><Columns2 aria-hidden className="size-4 shrink-0" /><span className="truncate">{besideLabel}</span></span>
         ) : null}
         <span className="flex-1" />
-        <button type="button" onClick={() => { const v = !pinned; setPinned(v); localStorage.setItem(PIN_KEY, v ? "1" : "0"); }} className="hidden rounded p-1.5 text-muted hover:bg-elevated hover:text-ink lg:block" title={pinned ? "Let it slide over the page" : "Keep it beside the page"}>
-          {pinned ? <PinOff aria-hidden className="size-4" /> : <Pin aria-hidden className="size-4" />}<span className="sr-only">{pinned ? "Unpin" : "Pin"}</span>
+        {/* What Pin does, in words (blind check 2026-12-08, §22: the bare pin icon wasn't understood). */}
+        <button type="button" onClick={() => { const v = !pinned; setPinned(v); localStorage.setItem(PIN_KEY, v ? "1" : "0"); }} className="hidden items-center gap-1 rounded p-1.5 text-xs text-muted hover:bg-elevated hover:text-ink lg:inline-flex"
+          title={pinned ? `Let the ${what} slide over the page again` : `Keep the ${what} beside the page`} aria-pressed={pinned} data-testid="studio-panel-pin">
+          {pinned ? <PinOff aria-hidden className="size-4" /> : <Pin aria-hidden className="size-4" />}
+          <span className="sr-only">{pinned ? `Let the ${what} slide over the page again` : `Keep the ${what} beside the page`}</span>
+          <span aria-hidden className="hidden xl:inline">{pinned ? "Unpin" : "Pin beside"}</span>
         </button>
         <button type="button" onClick={close} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-ink" title="Close (Esc)" data-testid="studio-panel-close">
           <X aria-hidden className="size-4" /><span className="sr-only">Close</span>

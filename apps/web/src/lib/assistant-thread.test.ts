@@ -45,7 +45,7 @@ describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
     expect(steps[2]!.error).toBe("The check found nothing to read.");
     expect(v!.end).toMatchObject({ kind: "done", text: null });
     expect(v!.cost).toEqual({ credits: 4.6, about: true, conversation: 4.6, budget: 200 });
-    expect(costLine(v!.cost!, { credits: 4.6, budget: 200 }, 742)).toBe("This reply about 4.6 credits · conversation 4.6 of 200 · your balance 742");
+    expect(costLine(v!.cost!, { credits: 4.6, budget: 200 })).toBe("This reply about 4.6 credits · conversation 4.6 of 200");
     expect(JSON.stringify(v)).not.toMatch(/command|input/);
   });
 
@@ -117,7 +117,7 @@ describe("[AS.P1] the event stream becomes the transcript (§5)", () => {
     const t1 = turn("at-000000000009", 1, "done", { credits: 5.2, final: true, estimated: true });
     const events = [ev(t1.id, "done", {}, 4), ev(t1.id, "cost", { credits: 4.6, about: true, conversation: 4.6, budget: 200 }, 4)];
     expect(buildThread([t1], events)[0]!.cost).toEqual({ credits: 5.2, about: true, conversation: 4.6, budget: 200 });
-    expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, null, true)).toBe("This reply 5.2 credits (until stopped) · conversation 9.1 of 200");
+    expect(costLine({ credits: 5.2, about: false, conversation: 9.1, budget: 200 }, { credits: 9.1, budget: 200 }, true)).toBe("This reply 5.2 credits (until stopped) · conversation 9.1 of 200");
   });
 });
 

@@ -442,3 +442,50 @@ oracle = "conformance"
 bound_to = [
   "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message",
 ]
+
+[[claim]]
+id = "AS.46"
+claim = "Blind check 2026-12-08 (§22): an AI call that fails for good ends its reply within seconds in one plain line, never the harness's own words (gateway host, status codes): the harness retries at most 2 times; the relay drops the harness's API-error line, bounds the model's silence (45 s after the message, a tool result or a reported retry: interrupt, then the group), and says `unreachable`; a 4xx the gateway gave on purpose stays a plain error; the server never stores the harness's API-error text and says 'Nothing was charged' only when nothing was; the web pass-through and the gateway answer an unreachable gateway or AI service at once with a 503 in Anthropic's error shape."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: the harness's own API error never leaves the sandbox: no text, the turn ends at once as unreachable",
+  "packages/package-ops/src/agent-relay.test.ts :: a call the gateway refused on purpose (402: the budget) is a plain error, not 'unreachable'",
+  "packages/package-ops/src/agent-relay.test.ts :: an upstream that hangs: the model's silence is bounded (interrupt, then the turn ends as unreachable), also after a tool step",
+  "packages/package-ops/src/agent-relay.test.ts :: an interrupt the hung harness never answers: its group goes, the turn ends as unreachable, the harness resumes",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: is quiet, keeps the pin and uses bash",
+  "apps/gateway/src/gateway.test.ts :: a call that can't reach the AI service (no DNS, no connection) is answered at once: 503, Anthropic's error shape, nothing charged, the lock freed",
+  "apps/gateway/src/gateway.test.ts :: a client that went away before the answer is still a Stop (the error is thrown, not answered)",
+  "apps/web/src/app/api/agent/ai/v1/messages/route.test.ts :: a gateway that refuses the connection: a plain 503 at once, in Anthropic's error shape (never a bodiless 500)",
+  "apps/web/src/app/api/agent/ai/v1/messages/route.test.ts :: EHOSTUNREACH (the outage's own error) likewise; a gateway that answers is passed through unchanged",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: an unreachable AI service ends the reply in one plain line (nothing charged, when nothing was); the harness's own words are never stored",
+]
+
+[[claim]]
+id = "AS.47"
+claim = "Blind check 2026-12-08 (§22): a conversation's hold is released a minute after its job ended (its processes already killed), not 11; a request's keeps 11 minutes, and so does a conversation whose cleanup failed; a charge landing after the release is an overrun, never lost; archiving the course ends its live conversation at the next pass; the credit page reads, on the server and for the person's own account only, whether each held task ended and whether it is a conversation (a member can't read the ledger id: the page's old read was refused, so every task read 'still running')."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: End releases a conversation's hold a minute after its job ended, not 11; a task's keeps the 11 minutes; a late charge after the release is never lost",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation whose cleanup failed keeps its hold for the 11 minutes (its harness may still be calling)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: archiving the course ends its live conversation at the next pass, a turn in progress too, and its hold comes back a minute later",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the credit page reads whether the person's own held tasks ended (and which are conversations), never anyone else's; a member can't read the ledger id itself",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation: open while it is, ended with a short countdown once it ended",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation whose cleanup is pending keeps the 11 minutes; a task is as before; nothing known reads as running",
+]
+
+[[claim]]
+id = "AS.48"
+claim = "Blind check 2026-12-08 (§22): Stop returns the follow-ups still queued to the composer and takes their turns back (never shown as sent); a follow-up the server had already handed out is the turn stopped, shown as sent, and not returned."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop with a follow-up the server already handed out: that one is stopped and stays a sent turn, nothing comes back to the box",
+]
+
+[[claim]]
+id = "AS.49"
+claim = "Blind check 2026-12-08 (§22): Continue gives the new (or unused pre-warmed) conversation the recap and the earlier one's name; the panel says what it continues; the ended list marks it; a Continue right after End works; a refusal comes back in words."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter",
+]

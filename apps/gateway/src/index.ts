@@ -107,8 +107,10 @@ createServer(async (req, res) => {
     }
     if (!gone) res.end();
   } catch (e) {
+    // Its own database or the AI service out of reach (blind check 2026-12-08, §22): a fast, plain 503 the harness retries
+    // a bounded number of times, never a bodiless 500.
     console.error("[alembic-gateway] request failed:", (e as Error).message);
-    if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
-    res.end('{"type":"error","error":{"type":"gateway_error","message":"upstream failed"}}');
+    if (!res.headersSent) res.writeHead(503, { "content-type": "application/json", "retry-after": "30" });
+    res.end('{"type":"error","error":{"type":"api_error","message":"the AI service can\'t be reached from Alembic just now"}}');
   }
 }).listen(port, () => console.log(`[alembic-gateway] listening on :${port}`));

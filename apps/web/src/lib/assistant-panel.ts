@@ -58,7 +58,7 @@ export async function panelSnapshot(sql: SqlClient, i: { packageId: string; user
     .filter((r) => r.turns > 0 || (r.unsaved ?? 0) > 0)
     .map((r) => ({
       id: r.id, title: titleOf(r.title, r.first), startedAt: r.started_at, endedAt: r.ended_at, endReason: r.end_reason,
-      turns: r.turns, credits: Number(r.credits), unsaved: r.unsaved ?? 0,
+      turns: r.turns, credits: Number(r.credits), unsaved: r.unsaved ?? 0, ...(r.title ? { continued: true } : {}),
     }));
   // An archived course is read-only (§19.3 #5): the panel starts nothing on it (the server refuses too).
   const archived = (await sql.query<{ archived: boolean }>(`select archived_at is not null as archived from public.packages where id = $1`, [i.packageId])).rows[0]?.archived === true;
@@ -87,8 +87,8 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
   const m = await ownConversation(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   const { conv, role } = m;
-  const c = (await sql.query<{ state: ConvState; budget: string; careful: boolean; end_reason: string | null; started_at: string; ended_at: string | null; sandbox_ref: string | null; job_status: string | null }>(
-    `select c.state, c.budget_credits::text as budget, c.careful, c.end_reason, c.started_at::text as started_at, c.ended_at::text as ended_at,
+  const c = (await sql.query<{ state: ConvState; budget: string; careful: boolean; end_reason: string | null; started_at: string; ended_at: string | null; sandbox_ref: string | null; job_status: string | null; title: string | null }>(
+    `select c.state, c.budget_credits::text as budget, c.careful, c.end_reason, c.started_at::text as started_at, c.ended_at::text as ended_at, c.title,
             s.sandbox_ref, j.status as job_status
        from public.agent_conversations c join public.agent_sessions s on s.id = c.session_id left join public.agent_jobs j on j.id = c.job_id
       where c.id = $1`, [conv.id])).rows[0]!;
@@ -129,6 +129,8 @@ export async function conversationView(sql: SqlClient, i: { conversationId: stri
     conversation: {
       id: conv.id, state: c.state, budget: Number(c.budget), careful: c.careful, credits: Number(usage?.credits ?? 0), estimated: usage?.estimated === true,
       endReason: c.end_reason, startedAt: c.started_at, endedAt: c.ended_at,
+      // Set only by Continue (the earlier conversation's name): the panel says this one goes on from it.
+      continues: c.title ?? null,
     },
     turns, events, cursor, more,
     draft: d && (files.length || proposals.length) ? { id: d.id, status: d.status, reason: d.reason, files: files.map((p) => ({ path: p, label: labelOf(p), private: isPrivate(p), ...(isRecordsPath(p) ? { records: true } : {}) })), proposals } : null,
@@ -183,7 +185,7 @@ export function buildRecap(i: { turns: readonly RecapTurn[]; kept: number; disca
 }
 
 /** The recap of the person's own ended conversation, read on the server (the starter only). */
-export async function recapOf(sql: SqlClient, i: { conversationId: string; userId: string }): Promise<Result<{ recap: string; packageId: string }>> {
+export async function recapOf(sql: SqlClient, i: { conversationId: string; userId: string }): Promise<Result<{ recap: string; packageId: string; title: string }>> {
   const m = await ownConversation(sql, i.conversationId, i.userId);
   if (!m.ok) return m;
   if (m.conv.state !== "ended") return no(409, "That conversation is still going on.");
@@ -192,8 +194,9 @@ export async function recapOf(sql: SqlClient, i: { conversationId: string; userI
     `select distinct on (turn_id) turn_id, payload->>'text' as text from public.agent_session_events
       where conversation_id = $1 and kind = 'text' and turn_id is not null order by turn_id, seq desc`, [m.conv.id])).rows.map((r) => [r.turn_id, r.text]));
   const sets = (await sql.query<{ status: string; files: number }>(`select status, files from public.agent_changesets where conversation_id = $1`, [m.conv.id])).rows;
+  const own = (await sql.query<{ title: string | null }>(`select title from public.agent_conversations where id = $1`, [m.conv.id])).rows[0]?.title ?? null;
   return {
-    ok: true, packageId: m.conv.package_id,
+    ok: true, packageId: m.conv.package_id, title: titleOf(own, turns[0]?.message ?? null),
     recap: buildRecap({
       turns: turns.map((t) => ({ message: t.message, reply: replies.get(t.id) ?? null, status: t.status })),
       kept: sets.filter((s) => ["queued", "pending", "done", "keeping"].includes(s.status)).length,
@@ -204,8 +207,10 @@ export async function recapOf(sql: SqlClient, i: { conversationId: string; userI
 }
 
 /**
- * Continue (§2.1): a new conversation on the same course, its first message carrying the recap of the ended one. A
- * live conversation of the person's own answers as itself (its note untouched).
+ * Continue (§2.1): a new conversation on the same course, its first message carrying the recap of the ended one, and
+ * the earlier one's name as its title (the panel says "Continues …": found in the blind check 2026-12-08, §22, that a
+ * Continue that worked looked like nothing happened). A live conversation of the person's own answers as itself (its
+ * note untouched); any refusal comes back with its words.
  */
 export async function continueConversation(sql: SqlClient, i: { fromId: string; userId: string; tools: readonly string[] }): Promise<Result<{ conversationId: string; state: ConvState; existing: boolean }>> {
   const r = await recapOf(sql, { conversationId: i.fromId, userId: i.userId });
@@ -216,8 +221,8 @@ export async function continueConversation(sql: SqlClient, i: { fromId: string; 
   // unused: it takes the recap as a new one would (found live on testing: Continue was otherwise never possible).
   // One already written in goes on as it is.
   const set = await sql.query<{ id: string }>(
-    `update public.agent_conversations c set pending_note = $2 where c.id = $1 and c.invoker_id = $3::uuid and c.state <> 'ended'
-        and not exists (select 1 from public.agent_turns t where t.conversation_id = c.id) returning c.id`, [s.conversationId, r.recap, i.userId]);
+    `update public.agent_conversations c set pending_note = $2, title = $4 where c.id = $1 and c.invoker_id = $3::uuid and c.state <> 'ended'
+        and not exists (select 1 from public.agent_turns t where t.conversation_id = c.id) returning c.id`, [s.conversationId, r.recap, i.userId, r.title.slice(0, 200)]);
   return set.rows.length ? { ...s, existing: false } : s;
 }
 

@@ -351,12 +351,25 @@ async function finishJobRow(c: OrchestratorConfig, j: Pick<JobRow, "id" | "sessi
  */
 export const SETTLE_AFTER_MINUTES = 11;
 
+/**
+ * A conversation's hold comes back this soon after its job ended (blind check 2026-12-08, §22: ended conversations held
+ * 200 credits each for 11 more minutes, read as "still running"). Its job ends only after its cleanup killed every
+ * process of the course user (the harness with them), so no call of it can still be starting; a call cut off by that
+ * kill is a Stop to the gateway (G-1), charged within seconds (its count ≤ 3 s, its usage write ≤ 10 s). A charge that
+ * still lands after the release is charged in full as an overrun (ledger_capture), never lost. A job whose cleanup
+ * failed (`cleanup_pending`) keeps the 11 minutes.
+ */
+export const CONVERSATION_SETTLE_SECONDS = 60;
+
 /** Release the holds of ended jobs once no call can still be running (the gateway's longest call is 10 minutes). */
 async function settle(c: OrchestratorConfig): Promise<void> {
   const { sql } = c;
   const due = await sql.query<{ id: string; ai_job_id: string | null }>(
     `select id, ai_job_id::text from public.agent_jobs
-      where status in ('done', 'failed', 'cancelled') and settled_at is null and ended_at < now() - interval '${SETTLE_AFTER_MINUTES} minutes' limit 20`);
+      where status in ('done', 'failed', 'cancelled') and settled_at is null
+        and (ended_at < now() - interval '${SETTLE_AFTER_MINUTES} minutes'
+             or (kind = 'conversation' and not cleanup_pending and ended_at < now() - make_interval(secs => ${CONVERSATION_SETTLE_SECONDS})))
+      order by ended_at limit 20`);
   for (const j of due.rows) {
     if (j.ai_job_id) {
       // What the meter recorded and the ledger hasn't charged yet (the gateway's charge failed and waits for the worker's

@@ -23,6 +23,8 @@ export interface ConversationView {
   conversation: {
     id: string; state: ConvState; budget: number; careful: boolean; credits: number; estimated: boolean;
     endReason: string | null; startedAt: string; endedAt: string | null;
+    /** The earlier conversation this one continues (its name), or null (Continue, §2.1). */
+    continues?: string | null;
   };
   turns: ViewTurn[];
   /** Events after the cursor asked for, in order; `more`: there are further ones (ask again from `cursor`). */
@@ -38,7 +40,7 @@ export interface ConversationView {
 }
 
 /** The person's own ended conversation, as the panel lists it. */
-export interface EndedItem { id: string; title: string; startedAt: string; endedAt: string | null; endReason: string | null; turns: number; credits: number; unsaved: number }
+export interface EndedItem { id: string; title: string; startedAt: string; endedAt: string | null; endReason: string | null; turns: number; credits: number; unsaved: number; continued?: boolean }
 /** What the panel opens with (the server reads it for the person, §7.1). */
 export interface PanelSnapshot {
   /** The person's own live conversation on this course. */
@@ -413,15 +415,26 @@ export function trayOf(draft: ConversationView["draft"], events: readonly ViewEv
 
 export const credits = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
-/** "This reply 4.6 credits · conversation 9.1 of 200 · your balance 742" (§8); "about" until settled. */
-export function costLine(cost: TurnCost, conv: { credits: number; budget: number }, balance: number | null, stopped = false): string {
+/**
+ * "This reply 4.6 credits · conversation 9.1 of 200" (§8); "about" until settled. No balance on a reply (blind check
+ * 2026-12-08, §22): an old reply showed today's balance as if it were then's; the panel shows the balance now once, in
+ * its state line (`balanceLine`).
+ */
+export function costLine(cost: TurnCost, conv: { credits: number; budget: number }, stopped = false): string {
   const total = Math.max(cost.conversation, conv.credits);
   const budget = cost.budget || conv.budget;
   return [
     `This reply ${cost.about ? "about " : ""}${credits(cost.credits)} credits${stopped ? " (until stopped)" : ""}`,
     `conversation ${credits(total)} of ${Math.round(budget)}`,
-    ...(balance !== null ? [`your balance ${Math.floor(balance)}`] : []),
   ].join(" · ");
+}
+
+/** The person's balance now, shown once in the panel's state line. */
+export const balanceLine = (balance: number) => `your balance ${Math.floor(balance)}`;
+
+/** What a Stop says (§5): its time, and the unsaved changes only when there are some (blind check 2026-12-08, §22). */
+export function stoppedLine(seconds: number | null, changes: boolean): string {
+  return `Stopped by you${seconds !== null ? ` after ${seconds} s` : ""}.${changes ? " The changes made so far stay in the list below, not saved." : ""} Write a follow-up to go on or redirect it.`;
 }
 
 export type Dot = "ok" | "work" | "wait" | "";

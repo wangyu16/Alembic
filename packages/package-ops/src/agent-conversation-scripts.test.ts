@@ -160,7 +160,7 @@ describe("the harness's argv", () => {
 });
 
 describe("the harness's environment", () => {
-  it("[AS.8b] [AS.10] is quiet, keeps the pin and uses bash", () => {
+  it("[AS.8b] [AS.10] [AS.46] is quiet, keeps the pin and uses bash", () => {
     expect(HARNESS_ENV).toMatchObject({
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_TELEMETRY: "1",
@@ -172,6 +172,10 @@ describe("the harness's environment", () => {
       BASH_DEFAULT_TIMEOUT_MS: "1200000",
       BASH_MAX_TIMEOUT_MS: "1200000",
     });
+    // [AS.46e] A failing AI call is retried a bounded few times (2.1.288's default is 10, about 4 minutes with a failing
+    // upstream: blind check 2026-12-08, §22); within its own clamp (at most 15).
+    expect(Number(HARNESS_ENV["CLAUDE_CODE_MAX_RETRIES"])).toBeGreaterThanOrEqual(1);
+    expect(Number(HARNESS_ENV["CLAUDE_CODE_MAX_RETRIES"])).toBeLessThanOrEqual(3);
     expect([...HARNESS_ENV_UNSET].sort()).toEqual(["BASH_ENV", "ENV"]);
     expect(HARNESS_ENV).not.toHaveProperty("BASH_ENV");
     expect(HARNESS_ENV).not.toHaveProperty("ENV");
