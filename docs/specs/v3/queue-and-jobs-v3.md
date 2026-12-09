@@ -133,7 +133,92 @@ offered back to their authors).
   `Alembic-Write: <row id>` trailer. Found → the row already landed; record
   the result from that commit, never commit again. (This closes the
   stale-holder double-commit: the second holder sees the first holder's
-  commit before moving the ref.)
+  commit before moving the ref.) Since write-batching-v3: 100 commits, then
+  the direct question; since 2026-12-09: not asked when it can't find
+  anything (§3.1).
+
+### 3.1 When the scan is skipped, and the lease renewed (save speed, second batch, 2026-12-09; migration 0116)
+
+**What the scan can find.** A commit counts as the row's only if its id is among the row's **planned commits**
+(`planned_shas`), or if the repository adapter flags it `byAlembic` (G2 finding 4, G2 r2: a trailer on a pushed commit
+proves nothing). The GitHub adapter never flags `byAlembic`, and says so (`landedByPlanOnly`). So for it, a row whose
+`planned_shas` is empty is "not landed" whatever the branch's history holds, and the scan is **not asked** (neither the
+first one nor the one right before the move). This is not a guess: with that adapter there is no state in which the
+skipped request could have answered anything else. A row with planned commits is scanned exactly as before (one page of
+100, then the direct question for planned commits deeper than the page; write-batching-v3 round 1, A4). The per-page
+size stays 100: the scan now runs only on that rare path (a retry after a failed, unclear or superseded move, or a
+crash), where a batch's row can sit up to 39 commits deep.
+
+The line (door-c-v3 §2) is **not** used for this decision: it moves with every move Alembic makes, a stale holder's
+too, so "the head is the line" proves neither that the row landed nor that it didn't. The planned-commit record is the
+proof:
+
+- **Invariant P (planned before landed).** An attempt's commits can reach the branch only after
+  `committer_record_planned` appended them to the row **while that attempt's claim was current** (holder, fence, a live
+  lease, the same `attempts`; checked again in the UPDATE itself, under the row's lock). Every later claim of the row
+  (`committer_next`, `nextInBatch`, `nextOver`: an UPDATE under the same lock that increments `attempts`) is therefore
+  either after that record, and reads the commits in `planned_shas`, or before it, and then the record fails ("claim
+  lost") and that attempt never moves the ref (the move is after the record: `beforeMove` one by one; a batch moves
+  only to the commit before the first row whose record failed, after every earlier row recorded). `release` and `hold`
+  give an attempt back (`attempts` - 1), so the same (holder, fence, attempts) can come round again under one lease;
+  that is safe because a claim is given back only when no attempt of it can still move (a batch's moves are made by
+  the drain itself, after its claims check; an abandoned attempt's batch is sealed and its signal aborted, and a record
+  it still makes adds only commits that never move). A change that gives back a claim with an attempt still running
+  needs a per-claim token first (write-batching-v3, "Guard for future changes").
+- **A stale holder** (its lease lapsed; another worker took the course): if it recorded before the new claim, the new
+  holder's row carries its commits and is scanned, before deciding and again right before the move; if it records
+  after, the record fails and it can't move. A stale holder that recorded and then moves after the new holder's scan
+  races it on the compare-and-swap move (the head read right before a non-force update): one lands; if it is the stale
+  one, the new holder's move fails as a moved head, it decides again, and the scan before its next move finds the
+  stale holder's commit (its planned commits are on the row): done, no second commit. ("Compare-and-swap" here is the
+  head read right before a non-force update, which GitHub refuses unless it is a fast-forward: the same thing, because
+  the commit moved to descends from the head expected through commits only this attempt built.)
+- **A crash after the ref move, before `finish`:** the commits were recorded before the move; the row stays
+  'processing'; the next claim reads them (and counts an abandonment), scans, and records the row as found landed.
+- **Retries:** `finish(retry)`, `hold` and `release` never clear `planned_shas`; an attempt that recorded nothing never
+  moved the ref.
+- **Two workers at once:** one lease per course (fenced); the claims and the record are fenced; as a stale holder.
+- **The head moved by a person** between the decision to skip and the move: the move is a compare-and-swap from the
+  head the row was decided on, so it fails and the row is decided again on the new head (and waits for Door C while the
+  head is not the line). A person's commit is never the row's (not planned).
+- **The fenced claim check right before the move stays** (one statement for all of a batch's rows,
+  `committer_claim_current` per row), and the planned commits are recorded by the same fenced function as before
+  (`committer_record_planned`, now its "claim lost" read as superseded instead of a separate check first).
+
+**Lease (restating write-batching round 1, A3).** `lease_until = now() + 60 s`. The committer keeps a conservative
+local view of it (a monotonic clock, from the moment before the acquire was sent) and renews it only when less is
+left than the next step needs: before a row is decided, the row's deadline + 5 s (50 s, so at least every 10 s, as
+above); before the claims are checked and the branch moved, and before each row is recorded (one by one too), 30 s.
+Safety never rests on the renewal: every write of the queue's state (claims, planned commits, finishes, releases,
+holds) is fenced in SQL by holder, fence and a live lease on the database's clock, and a lease can be taken over only
+after it lapsed there (the line's compare-and-set, Door C's follow-up item and the items raised after a landing are not
+fenced, as before). The local view assumes `committer_acquire`'s 60 s (`LEASE_MS`); a monotonic clock that stops while
+the machine is suspended can miss a lapse, which the fenced claims check and record then catch. A lapse the local view did not foresee shows as a refused fenced
+write ("lease lost"): nothing more is recorded and the next holder reclaims the rows (and finds what landed). Only a
+store that declares its lease length (`leaseMs`, the SQL store) skips renewals; any other renews every time, as before.
+
+**Fewer statements (migration 0116, additive).** `committer_take(course, holder, fence)` renews (or takes) the lease and
+claims the next row in one call (`committer_acquire` then `committer_next`, unchanged, plus the "after an outage" mark
+the store read separately); a given fence that is no longer the lease's claims nothing. `committer_finish_landed(…,
+versions)` finishes a row (exactly `committer_finish`), clears a wait's `held_since` on a retry, and records the
+versions the row landed (`doc_versions`, the same upsert as `recordLandedVersion`), in one transaction under the same
+fence; a failure of the versions' insert is rolled back alone (the finish stands, the function answers false) and the
+store records them one by one as before. `nextInBatch` and `nextOver` return the outage mark with the claim. The store
+falls back to the separate calls when 0116 is not applied (undefined function), so the order of applying the migration
+and deploying is free; migration first is the intended order.
+
+**Self-audit (2026-12-09, one independent read-only round on this amendment and the diff).** No HIGH: the skip was
+confirmed exactly equivalent to the old scan for the GitHub adapter (and for the batch's own view, whose flagged commits
+are a row's only after its record), and Invariant P, the stale holder, crash, retry, two-worker and push cases, the
+single claims check, the gate's 40001 reading, the permission overlap, the tree cache and 0116's plpgsql were checked
+sound. Fixed: M1, a row applied alone was recorded without renewing the lease after the worker's read of a combined text
+(now renewed before every record, one by one too, and that read waits at most 10 s, a slower one is recorded after the
+finish); M2, a failed version insert rolled back a landed row's finish (now a savepoint, as above); LOW-1–LOW-4, wording
+above (attempts given back, fast-forward move, which writes are fenced, the lease length and a suspended clock). Fixed
+too (it predates this batch): a batch decided again re-decided a row found landed in its first round with only the last
+page of history, so a landing deeper than that could be applied a second time; such a row now keeps its result. Open
+(predates, LOW-5): the worker's holder name (`worker-<host>-<pid>`) must be unique per process; two containers sharing
+both would share a lease.
 
 ## 4. Forbidden content arriving through GitHub (Door C)
 

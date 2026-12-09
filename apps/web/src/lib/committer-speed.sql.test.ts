@@ -8,7 +8,7 @@ import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import type { FetchLike, FetchResponse } from "@alembic/github-bridge";
-import { enqueueSync, type SqlClient } from "@alembic/package-ops";
+import { enqueueSync, SqlQueueStore, type SqlClient } from "@alembic/package-ops";
 import { asRole, freshDatabase, seedPackage, seedUser } from "./discovery-pglite";
 import { drainOne, forgetCourseTokens } from "../../../worker/src/committer-loop";
 
@@ -117,7 +117,7 @@ const save = (pkg: string, text: string, from: string) =>
   enqueueSync(sql, { actorId: owner, packageId: pkg, syncId: randomUUID(), files: [{ path: PATH, baseVersion: from, text }], fromOpenEditor: true });
 
 describe("a one-file save's GitHub requests (save speed, 2026-12-08)", () => {
-  it("[SP.2] at most 9 GitHub requests per save once the token is kept: the token is minted once across passes, the head's commit is read once, the texts are read together", async () => {
+  it("[SP.2][SP.8] at most 7 GitHub requests per save once the token is kept: the token is minted once across passes, the head's tree known from the last save, no history scan, the texts read together", async () => {
     forgetCourseTokens();
     const { pkg, gh } = await course();
     const logs: string[] = [];
@@ -129,22 +129,22 @@ describe("a one-file save's GitHub requests (save speed, 2026-12-08)", () => {
     const first = gh.calls.splice(0);
     expect(gh.file(PATH)).toBe(T1);
     expect(first.filter((c) => c.endsWith("/access_tokens"))).toHaveLength(1); // the first pass mints the token
-    expect(first.length).toBeLessThanOrEqual(10);
+    expect(first.filter((c) => c === "GET /commits")).toHaveLength(0); // no planned commits: nothing to scan for (§3.1)
+    expect(first.length).toBeLessThanOrEqual(9);
 
     const T2 = T1.replace("Text one.", "Text two.");
     await save(pkg, T2, sha256(T1));
     expect(await drainOne(cfg, pkg)).toBe(1);
     const second = gh.calls.splice(0);
     expect(gh.file(PATH)).toBe(T2);
-    // The second pass: no new token (before: one per pass), the head's commit read once (before: twice, the build
-    // read it again for its tree), the trailer scan kept (one page of history).
+    // The second pass: no new token (before: one per pass), the head's tree known (the first pass built that commit:
+    // second batch, it was read again), no trailer scan (second batch: the row has no planned commits).
     expect(second.filter((c) => c.endsWith("/access_tokens"))).toHaveLength(0);
-    expect(second.filter((c) => c === "GET /git/commits/:sha")).toHaveLength(1);
-    expect(second.filter((c) => c === "GET /commits")).toHaveLength(1);
-    expect(second.length).toBeLessThanOrEqual(9);
+    expect(second.filter((c) => c === "GET /git/commits/:sha")).toHaveLength(0);
+    expect(second.filter((c) => c === "GET /commits")).toHaveLength(0);
+    expect(second.length).toBeLessThanOrEqual(7);
     expect(second).toEqual([
-      "GET /git/ref/heads/main", "GET /git/commits/:sha", // the head and its tree
-      "GET /commits", // the trailer scan (unchanged in this batch)
+      "GET /git/ref/heads/main", // the head (its tree known from the last save's build)
       "GET /contents", "GET /contents", // the page at the head and the settings, together (the base text is the head's page: read once)
       "POST /git/trees", "POST /git/commits", "GET /git/ref/heads/main", "PATCH /git/refs/heads/main",
     ]);
@@ -170,6 +170,83 @@ describe("a one-file save's GitHub requests (save speed, 2026-12-08)", () => {
     expect(slow).toHaveLength(1);
     expect(slow[0]).toMatch(/^\[slow\] committer row [0-9a-f-]{36} \(done\) \d+ ms: token \d+ ms, github \d+ calls \d+ ms \(GET git\/ref \d+, .*PATCH git\/refs \d+\), db \d+ statements \d+ ms, record version \d+ ms$/);
     expect(slow[0]).not.toContain(PATH); // never a file's name
+  });
+});
+
+/** The worker's database client, counting every statement it sends. */
+function counting(inner: SqlClient) {
+  const statements: string[] = [];
+  const client: SqlClient = { query: <T,>(text: string, params?: unknown[]) => { statements.push(text.replace(/\s+/g, " ").trim().slice(0, 60)); return inner.query<T>(text, params); } };
+  return { client, statements };
+}
+
+describe("a one-file save's cost, second batch (2026-12-09)", () => {
+  it("[SP.8] a one-file save: at most 11 database statements (the course's place, the claim with the lease, the line, the role, the base, the record, the next in the batch, the claims check, the line's move, the finish with its versions, the next claim)", async () => {
+    forgetCourseTokens();
+    const { pkg, gh } = await course();
+    await db.query(`insert into public.course_watch (package_id, line_head) values ($1, $2) on conflict (package_id) do update set line_head = excluded.line_head`, [pkg, gh.main]);
+    const { client, statements } = counting(sql);
+    const cfg = { sql: client, appId: "1", privateKey: pem, holder: "w-speed2", fetchImpl: gh.fetch };
+    const T1 = T0.replace("Text.", "Text one.");
+    await save(pkg, T1, sha256(T0));
+    expect(await drainOne(cfg, pkg)).toBe(1);
+    expect(gh.file(PATH)).toBe(T1);
+    expect(statements.length).toBeLessThanOrEqual(11);
+    expect(statements.filter((s) => /committer_acquire/.test(s))).toEqual([]); // renewed with the claims only
+    expect(statements.filter((s) => /committer_take/.test(s))).toHaveLength(2);
+    expect(statements.filter((s) => /committer_finish_landed/.test(s))).toHaveLength(1);
+    expect(statements.filter((s) => /doc_versions \(package_id/.test(s))).toEqual([]); // the version recorded with the finish
+    // Recorded as before: the version at its commit, the line moved to it.
+    const v = await db.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and version = $2`, [pkg, sha256(T1)]);
+    expect(v.rows[0]?.commit_sha).toBe(gh.main);
+    const l = await db.query<{ line_head: string }>(`select line_head from public.course_watch where package_id = $1`, [pkg]);
+    expect(l.rows[0]?.line_head).toBe(gh.main);
+  });
+
+  it("[SP.8] after someone else's commit the head's tree is read again; after Alembic's own, not", async () => {
+    forgetCourseTokens();
+    const { pkg, gh } = await course();
+    const cfg = { sql, appId: "1", privateKey: pem, holder: "w-speed2", fetchImpl: gh.fetch };
+    await save(pkg, T0.replace("Text.", "A."), sha256(T0));
+    await drainOne(cfg, pkg);
+    gh.calls.splice(0);
+    // A commit Alembic didn't build (as Door C would see it): its tree is unknown.
+    const before = gh.main;
+    gh.commits.set("f".repeat(40), { tree: gh.commits.get(before)!.tree, parents: [before], message: "outside" });
+    gh.main = "f".repeat(40);
+    // Door C took it as the course's line (an outside commit is judged before saves build on it).
+    await db.query(`insert into public.course_watch (package_id, line_head) values ($1, $2) on conflict (package_id) do update set line_head = excluded.line_head`, [pkg, gh.main]);
+    await save(pkg, T0.replace("Text.", "B."), sha256(T0.replace("Text.", "A.")));
+    expect(await drainOne(cfg, pkg)).toBe(1);
+    const calls = gh.calls.splice(0);
+    expect(calls.filter((c) => c === "GET /git/commits/:sha")).toHaveLength(1);
+    expect(calls.length).toBeLessThanOrEqual(9); // the base text is at the earlier commit here: one read more
+    await save(pkg, T0.replace("Text.", "C."), sha256(T0.replace("Text.", "B.")));
+    expect(await drainOne(cfg, pkg)).toBe(1);
+    expect(gh.calls.filter((c) => c === "GET /git/commits/:sha")).toHaveLength(0);
+  });
+
+  it("[SP.8] an Undo/Restore: no history read (it read it twice), the settings with its text: at most 7 requests", async () => {
+    forgetCourseTokens();
+    const { pkg, gh } = await course();
+    const cfg = { sql, appId: "1", privateKey: pem, holder: "w-speed2", fetchImpl: gh.fetch };
+    const T1 = T0.replace("Text.", "Text one.");
+    await save(pkg, T1, sha256(T0));
+    await drainOne(cfg, pkg);
+    gh.calls.splice(0);
+    const store = new SqlQueueStore(sql);
+    const id = await store.insert({ packageId: pkg, kind: "restore", idem: randomUUID(), actorId: owner, payload: { files: [{ path: PATH, baseVersion: sha256(T1), text: T0, restoreOf: "0".repeat(40) }], summary: "Undid" } });
+    expect(await drainOne(cfg, pkg)).toBe(1);
+    const calls = gh.calls.splice(0);
+    expect(gh.file(PATH)).toBe(T0);
+    expect(calls.filter((c) => c === "GET /commits")).toHaveLength(0);
+    expect(calls.length).toBeLessThanOrEqual(7);
+    expect(gh.mostReads).toBeGreaterThanOrEqual(2); // the page and the settings together
+    const { rows } = await db.query<{ status: string }>(`select status from public.write_queue where id = $1`, [id]);
+    expect(rows[0]?.status).toBe("done");
+    // The restored text's version moved to the new commit (open editors hear of it, §22.6 #1).
+    const v = await db.query<{ commit_sha: string }>(`select commit_sha from public.doc_versions where package_id = $1 and version = $2`, [pkg, sha256(T0)]);
+    expect(v.rows[0]?.commit_sha).toBe(gh.main);
   });
 });
 

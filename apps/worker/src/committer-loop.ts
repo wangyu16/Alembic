@@ -8,7 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { defaultFetch, GitHubClient, installationTokenSource, workingRepo, type FetchLike, type TokenSource } from "@alembic/github-bridge";
-import { drainCourse, itemsForLandedChange, recordLandedVersion, SqlQueueStore, withHarness, type FileOutcome, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
+import { drainCourse, itemsForLandedChange, recordLandedVersion, SqlQueueStore, withHarness, type FileOutcome, type LandedVersion, type QueueRow, type QueueStore, type RemovedChapter, type SqlClient } from "@alembic/package-ops";
 import { fileKind, profileFor, siteTypeKeyOf, SITE_TYPES, unitPartForPath, WorkingManifestV3Schema, type WorkingManifestV3 } from "@alembic/package-contract";
 import { adaptiveReads } from "./adaptive-reads";
 import { PhaseClock, timedFetch, timedSql } from "./slow-log";
@@ -41,10 +41,34 @@ export function courseTokens(cfg: Pick<CommitterConfig, "appId" | "privateKey" |
   }
   return t;
 }
-/** Tests: start without kept tokens. */
-export function forgetCourseTokens(): void { tokenSources.clear(); }
+/**
+ * Each commit's tree, per repository, kept across passes (save speed, second batch): a commit never changes, so a save
+ * right after Alembic's own commit (whose tree the build learnt) reads only the branch's ref, not its commit.
+ */
+const commitTrees = new Map<string, Map<string, string>>();
+export function courseTrees(installationId: number, owner: string, repo: string): Map<string, string> {
+  const key = `${installationId}:${owner}/${repo}`;
+  let t = commitTrees.get(key);
+  if (!t) {
+    t = new Map();
+    if (commitTrees.size >= 500) commitTrees.delete(commitTrees.keys().next().value!);
+    commitTrees.set(key, t);
+  }
+  return t;
+}
+/** Tests: start without kept tokens or trees. */
+export function forgetCourseTokens(): void { tokenSources.clear(); commitTrees.clear(); }
 
 const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+
+/** How long a row's finish waits for a combined or kept text read back from GitHub before recording it after. */
+export const PRE_FINISH_READ_MS = 10_000;
+/** `p`, or a rejection once `ms` passed (`p` still runs; a later failure of it is not unhandled). */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  p.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error("slow read")), ms); })]).finally(() => clearTimeout(timer));
+}
 
 /** Courses with rows that are due now. */
 export async function dueCourses(sql: SqlClient, limit = 20): Promise<string[]> {
@@ -86,13 +110,18 @@ export async function drainOne(cfg0: CommitterConfig, packageId: string): Promis
     timedFetch(cfg.fetchImpl ?? defaultFetch, clock, cfg0.now),
   );
   // A change of thousands of files (a course brought back from a computer) reads each commit whole (hand-out-v3 §11).
-  const repo = readOnceAtCommit(adaptiveReads(workingRepo(client, coords), client, coords));
+  const repo = readOnceAtCommit(adaptiveReads(workingRepo(client, coords, "main", { trees: courseTrees(Number(c!.installation_id), coords.owner, coords.repo) }), client, coords));
   const raw = new SqlQueueStore(cfg.sql);
   const payloads = new Map<string, QueueRow>();
   // Every method of the SQL store passes through (blobKnown went missing once: uploads were all refused live);
-  // only next, nextInBatch, finish and baseText are wrapped below.
+  // only acquireNext, next, nextInBatch, finish and baseText are wrapped below.
   const store: QueueStore = {
     ...(bindAll(raw) as unknown as QueueStore),
+    async acquireNext(p, holder, fence) {
+      const t = await raw.acquireNext(p, holder, fence);
+      if (t.row) payloads.set(t.row.id, t.row);
+      return t;
+    },
     async next(p, holder, fence) {
       const row = await raw.next(p, holder, fence);
       if (row) payloads.set(row.id, row);
@@ -120,22 +149,34 @@ export async function drainOne(cfg0: CommitterConfig, packageId: string): Promis
     },
   };
   async function finishAndRecord(i: Parameters<QueueStore["finish"]>[0]): Promise<void> {
-    await raw.finish(i);
     // Record what the course now holds for each file this row wrote: at the row's own commit (`at`), since in a
     // batch `head` is the batch's new head and a later save there may have changed the same file (write-batching-v3).
     const res = i.result as { head?: string; at?: string } | undefined;
     const head = res?.at ?? res?.head;
     const row = payloads.get(i.id);
-    if (i.status !== "done" || !head || !row) return;
+    if (i.status !== "done" || !head || !row) {
+      await raw.finish(i);
+      return;
+    }
     // A file that landed holds exactly the text sent (version rule: write = incoming), so it needn't be
-    // read back from GitHub; combined or kept versions are read (RC.19: GitHub budget per sync).
+    // read back from GitHub; combined or kept versions are read (RC.19: GitHub budget per sync), together, before the
+    // row is finished: the versions are recorded with the finish, in one statement (0116, save speed second batch).
+    // A version the page had before (a restore, an Undo) moves to this commit, so open editors hear of it (§22.6 #1).
     const outcomeOf = new Map(((i.result as { files?: Array<{ path: string; outcome: string }> } | undefined)?.files ?? []).map((x) => [x.path, x.outcome]));
-    for (const f of row.payload.files) {
-      if (f.text === null) continue;
-      const text = outcomeOf.get(f.path) === "landed" ? f.text : await repo.readFile(head, f.path);
-      if (text === null) continue;
-      // A version the page had before (a restore, an Undo) moves to this commit, so open editors hear of it (§22.6 #1).
-      await clock.time("record", () => recordLandedVersion(cfg.sql, packageId, f.path, sha256(text), head));
+    const texts = row.payload.files.filter((f) => f.text !== null);
+    // At most PRE_FINISH_READ_MS: the finish must not wait long on GitHub (self-audit M1); a slower text is read after it.
+    const read = await Promise.allSettled(texts.map((f) => (outcomeOf.get(f.path) === "landed" ? Promise.resolve(f.text) : within(repo.readFile(head, f.path), PRE_FINISH_READ_MS))));
+    const versions: LandedVersion[] = [];
+    const unread: string[] = [];
+    read.forEach((r, n) => {
+      if (r.status === "rejected") unread.push(texts[n]!.path);
+      else if (r.value !== null) versions.push({ path: texts[n]!.path, version: sha256(r.value), commit: head });
+    });
+    await clock.time("record", () => raw.finish({ ...i, versions }));
+    // A text GitHub didn't give: read once more after the finish and recorded alone; a second failure throws, as before.
+    for (const path of unread) {
+      const text = await repo.readFile(head, path);
+      if (text !== null) await clock.time("record", () => recordLandedVersion(cfg.sql, packageId, path, sha256(text), head));
     }
     await raiseBothChanged(cfg, packageId, row, { ...(i.result as object), head }, repo).catch((e) => console.error("[committer] raising items failed", (e as Error).message));
     await retireForGone(cfg, packageId, row, i.result).catch((e) => console.error("[committer] retiring items failed", (e as Error).message));

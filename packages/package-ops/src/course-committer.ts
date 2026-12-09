@@ -110,6 +110,29 @@ export interface QueueStore {
   baseText(packageId: string, path: string, version: string): Promise<string | null | undefined>;
   /** Is this attempt still the live claim on the row? (Checked right before every ref move.) */
   claimCurrent?(rowId: string, holder: string, fence: string, attempts: number): Promise<boolean>;
+  /**
+   * Save speed, second batch (queue-and-jobs-v3 §3.1): are all these claims still current? One question for a whole
+   * batch, each row checked exactly as `claimCurrent` checks it. Not given: asked row by row.
+   */
+  claimsCurrent?(claims: Array<{ id: string; attempts: number }>, holder: string, fence: string): Promise<boolean>;
+  /**
+   * Record this attempt's built commits only while its claim is current, in one fenced call: false (nothing recorded)
+   * when the claim was lost. Given: no separate `claimCurrent` is asked before it. Not given: `claimCurrent`, then
+   * `recordPlanned`, as before.
+   */
+  recordPlannedIfCurrent?(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<boolean>;
+  /**
+   * Renew (or take) the lease and claim the next row in one call (migration 0116, `committer_take`). `fence` null: take
+   * or renew whatever the lease is; given: claim nothing unless the lease is still that fence. Not given: `acquire`,
+   * then `next`.
+   */
+  acquireNext?(packageId: string, holder: string, fence: string | null): Promise<{ fence: string | null; row?: QueueRow }>;
+  /**
+   * The lease's length in ms, when every write of this store is fenced on a live lease in the database (and a lease is
+   * taken over only after it lapsed there): the committer then renews only when less than the next step needs is left
+   * (queue-and-jobs-v3 §3.1). Not given: renewed before every step, as before.
+   */
+  leaseMs?(): number;
   /** Is this blob in the course's upload ledger, recorded for this kind of file? (contract v3 §11.2, K1.10) */
   blobKnown?(packageId: string, sha: string, kind: string): Promise<boolean>;
   /**
@@ -197,6 +220,11 @@ export interface WorkingRepo {
   isAncestor?(commit: string, head: string): Promise<boolean>;
   /** Newest first. `byAlembic` must be true only for commits Alembic itself wrote (its App identity). */
   recentCommits(limit: number): Promise<Array<{ sha: string; message: string; byAlembic?: boolean }>>;
+  /**
+   * True when `recentCommits` never flags `byAlembic` (the GitHub adapter): a row's landing is then recognised only by
+   * its planned commits, so a row without any is not scanned (queue-and-jobs-v3 §3.1).
+   */
+  landedByPlanOnly?: boolean;
 }
 
 /** One file in a commit: text (null = delete) or an existing blob by id. */
@@ -289,7 +317,10 @@ function prefetchTexts(row: QueueRow, store: QueueStore, repo: WorkingRepo, head
   for (const file of row.payload.files) {
     if (!textDecided(row, file)) continue;
     current.set(file.path, quiet(repo.readFile(head, file.path)));
-    if (forced || row.kind === "restore" || (row.kind === "system" && file.path === "alembic.json")) continue;
+    // A restore's page status follows it (followStatus reads the settings after the decision): asked with its texts
+    // (save speed, second batch: it was one more request after them). No base text: a restore isn't combined.
+    if (row.kind === "restore") { needSettings = true; continue; }
+    if (forced || (row.kind === "system" && file.path === "alembic.json")) continue;
     needSettings = true;
     if (file.baseVersion !== null) base.set(file.path, quiet(Promise.resolve().then(() => store.baseText(row.packageId, file.path, file.baseVersion!))));
   }
@@ -325,6 +356,15 @@ function rowCommits(row: QueueRow, recent: Array<{ sha: string; message: string;
   );
 }
 
+/**
+ * Could the trailer scan find anything for this row? Not when the adapter recognises a landing only by planned commits
+ * (`landedByPlanOnly`) and the row has none: an attempt's commits reach the branch only after they were recorded on the
+ * row under its current claim, and every later claim reads them (Invariant P, queue-and-jobs-v3 §3.1).
+ */
+export function scanNeeded(row: Pick<QueueRow, "plannedShas">, repo: Pick<WorkingRepo, "landedByPlanOnly">): boolean {
+  return repo.landedByPlanOnly !== true || (row.plannedShas?.length ?? 0) > 0;
+}
+
 const isHeadMoved = (e: unknown) => e instanceof HeadMoved || (e instanceof Error && e.name === "HeadMovedError");
 
 /**
@@ -336,6 +376,9 @@ const isHeadMoved = (e: unknown) => e instanceof HeadMoved || (e instanceof Erro
  * `deep` (the attempt's first check): the later checks look for a competing holder's landing, which is recent.
  */
 async function alreadyLanded(row: QueueRow, repo: WorkingRepo, deep = true): Promise<RowResult | null> {
+  // Nothing to find (queue-and-jobs-v3 §3.1): with an adapter that never flags `byAlembic`, only planned commits count,
+  // and a row has none until an attempt of it recorded them (fenced, before any move of that attempt).
+  if (!scanNeeded(row, repo)) return null;
   const recent = await repo.recentCommits(TRAILER_SCAN);
   let mine = rowCommits(row, recent);
   const head = recent[0]?.sha;
@@ -542,6 +585,36 @@ async function landedAnyway(repo: WorkingRepo, target: string): Promise<Landed> 
 }
 const UNSURE: RowResult = { status: "retry", error: "GitHub's answer was unclear; checking again shortly", retryAfterSeconds: 60 };
 
+/**
+ * The last gate before a ref moves (G2 r2 HIGH): the attempt's built commits are recorded on the row only while its
+ * claim is current, and the move is stopped otherwise. With a store that records under its own fenced check
+ * (`recordPlannedIfCurrent`, save speed second batch) that one call is the gate, and nothing is asked of the database
+ * before the commits are built (the abort is still looked at); otherwise the claim is checked before building and again
+ * before recording, as before. The commits are kept on the row itself too: a later round or check of this attempt
+ * recognises them (round 4, D1), and makes the scan run (queue-and-jobs-v3 §3.1).
+ */
+function claimGate(row: QueueRow, store: QueueStore, opts: ProcessOptions) {
+  const claim = opts.claim;
+  const fenced = !!(claim && store.recordPlannedIfCurrent);
+  const stillMine = async () => {
+    if (opts.signal?.aborted) return false;
+    if (claim && store.claimCurrent) return store.claimCurrent(row.id, claim.holder, claim.fence, row.attempts);
+    return true;
+  };
+  return {
+    beforeBuild: async () => (fenced ? opts.signal?.aborted !== true : stillMine()),
+    record: async (shas: string[]) => {
+      if (fenced) {
+        if (opts.signal?.aborted || !(await store.recordPlannedIfCurrent!(row.id, claim!.holder, claim!.fence, row.attempts, shas))) throw new AttemptSuperseded();
+      } else {
+        if (!(await stillMine())) throw new AttemptSuperseded();
+        if (claim && store.recordPlanned) await store.recordPlanned(row.id, claim.holder, claim.fence, row.attempts, shas);
+      }
+      row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+    },
+  };
+}
+
 /** A row reclaimed this many times without landing is failed. */
 export const MAX_ABANDONS = 8;
 
@@ -569,19 +642,37 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
     }
     if ((row.abandons ?? 0) >= MAX_ABANDONS) return { status: "failed", error: "abandoned repeatedly while being processed" };
 
-    // 2. Still allowed?
-    const denied = await permitted(row, store);
-    if (denied) return { status: "refused", reason: denied };
+    // 2. Still allowed? Asked while the head and the texts are read (save speed, second batch); its answer still comes
+    // before anything else the row could end on (a waiting line, an unreadable head, a decision), as before.
+    const denied = quiet(permitted(row, store));
+    let allowed = false;
+    const refusedFirst = async (): Promise<RowResult | null> => {
+      if (allowed) return null;
+      const why = await denied;
+      if (why) return { status: "refused", reason: why };
+      allowed = true;
+      return null;
+    };
 
     for (let round = 0; round < MAX_REDECIDE; round++) {
-      const head = await repo.head();
-      const line = await checkLine(row, store, repo, head, opts);
-      if (line && "wait" in line) return line.wait;
+      let head: string;
+      let line: LineCheck;
+      try {
+        head = await repo.head();
+        line = await checkLine(row, store, repo, head, opts);
+      } catch (e) {
+        const refused = await refusedFirst();
+        if (refused) return refused;
+        throw e;
+      }
+      if (line && "wait" in line) return (await refusedFirst()) ?? line.wait;
       const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
       // The course's own type decides how its text files combine (read once, only when a text file is decided).
       const settings = settingsReader(repo, head);
       // The text decisions' reads, asked together (current and base texts, the settings), alongside the tree's.
       const pre = prefetchTexts(row, store, repo, head, settings);
+      const refused = await refusedFirst();
+      if (refused) return refused;
       // Non-text files, moves and deletes (contract v3 §11): decided on the tree, before the text files.
       const special = await decideFilesOnTree(row, store, repo, head, settings);
       if ("refused" in special) return { status: "refused", reason: special.refused };
@@ -706,12 +797,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       // Scan again right before moving the ref: another holder may have landed this row (G2 finding 1).
       const meanwhile = await alreadyLanded(row, repo, false);
       if (meanwhile) return meanwhile;
-      const stillMine = async () => {
-        if (opts.signal?.aborted) return false;
-        if (opts.claim && store.claimCurrent) return store.claimCurrent(row.id, opts.claim.holder, opts.claim.fence, row.attempts);
-        return true;
-      };
-      if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      const gate = claimGate(row, store, opts);
+      if (!(await gate.beforeBuild())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
       let built: string[] | null = null;
       try {
         const out = await repo.commitChain({
@@ -720,10 +807,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           // Last gate before the ref moves: record the built commits, and stop if this attempt is no longer the live one (G2 r2 HIGH).
           ...(opts.signal ? { signal: opts.signal } : {}),
           beforeMove: async (shas) => {
-            if (!(await stillMine())) throw new AttemptSuperseded();
-            if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
-            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
-            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            await gate.record(shas);
             built = shas;
           },
         });
@@ -1143,12 +1227,8 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
       const fileLines = files.map((f) => `Alembic-File: landed ${f.path}`).join("\n");
       const meanwhile = await alreadyLanded(row, repo, false);
       if (meanwhile) return meanwhile;
-      const stillMine = async () => {
-        if (opts.signal?.aborted) return false;
-        if (opts.claim && store.claimCurrent) return store.claimCurrent(row.id, opts.claim.holder, opts.claim.fence, row.attempts);
-        return true;
-      };
-      if (!(await stillMine())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
+      const gate = claimGate(row, store, opts);
+      if (!(await gate.beforeBuild())) return { status: "retry", error: "attempt superseded", retryAfterSeconds: 0 };
       let built: string[] | null = null;
       try {
         const out = await repo.commitChain({
@@ -1156,10 +1236,7 @@ async function processCourseOp(row: QueueRow, store: QueueStore, repo: WorkingRe
           steps: [{ message: `${summary}\n\n${trailers(row)}\n${fileLines}`, files: r.writes }],
           ...(opts.signal ? { signal: opts.signal } : {}),
           beforeMove: async (shas) => {
-            if (!(await stillMine())) throw new AttemptSuperseded();
-            if (opts.claim && store.recordPlanned) await store.recordPlanned(row.id, opts.claim.holder, opts.claim.fence, row.attempts, shas);
-            // Kept current on the row itself: a later round or check of this attempt recognises them (round 4, D1).
-            row.plannedShas = [...(row.plannedShas ?? []), ...shas];
+            await gate.record(shas);
             built = shas;
           },
         });
@@ -1309,33 +1386,82 @@ export function batchable(row: Pick<QueueRow, "kind" | "payload">): boolean {
   return row.kind === "sync" && !isCompactedStub(row.payload) && !row.payload.files.some((f) => f.blob || f.movedFrom);
 }
 
+/** Before the claims are checked and the branch moved, and before a row is recorded: at least this much lease left. */
+export const LEASE_NEED_SHORT_MS = 30_000;
+
+/** A monotonic clock (the wall clock may jump). */
+const monotonic = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+/**
+ * The course's lease as this drain sees it (queue-and-jobs-v3 §3.1, restating write-batching A3). With a store that
+ * declares its lease length (`leaseMs`: every write fenced on a live lease in the database), it is renewed only when
+ * less is left than the next step needs, by a conservative local clock started before the renewal was sent (the
+ * database's `now()` is later, so its lease ends later). Safety never rests on it: a write after a lapse the clock
+ * didn't foresee is refused by the database. Any other store is renewed before every step, as before.
+ */
+class Lease {
+  private until = -Infinity;
+  constructor(private readonly store: QueueStore, private readonly packageId: string, private readonly holder: string, readonly fence: string) {}
+  /** The lease was (re)newed by a call sent at `sentAt` (monotonic ms). */
+  renewedAt(sentAt: number): void {
+    const ms = this.store.leaseMs?.();
+    this.until = typeof ms === "number" && ms > 0 ? sentAt + ms : -Infinity;
+  }
+  /** Still ours, with at least `needMs` left (renewed when less is)? False: taken over (or unreachable): stop. */
+  async renew(needMs: number): Promise<boolean> {
+    if (this.until - monotonic() > needMs) return true;
+    const sentAt = monotonic();
+    if ((await this.store.acquire(this.packageId, this.holder).catch(() => null)) !== this.fence) return false;
+    this.renewedAt(sentAt);
+    return true;
+  }
+}
+
+/** Before a row is decided: its deadline and a margin (50 s with the 45 s deadline: renewed at least every 10 s). */
+const rowNeed = (opts: DrainOptions) => (opts.deadlineMs ?? ROW_DEADLINE_MS) + 5_000;
+
+/**
+ * Renew (or take) the lease and claim the course's next row: one call when the store can (0116 `committer_take`), else
+ * `acquire` then `next`. `fence` null: the first call of a drain; given: nothing is claimed unless it is still the lease.
+ */
+async function takeNext(store: QueueStore, packageId: string, holder: string, fence: string | null): Promise<{ fence: string | null; row?: QueueRow; sentAt: number }> {
+  const sentAt = monotonic();
+  if (store.acquireNext) return { ...(await store.acquireNext(packageId, holder, fence)), sentAt };
+  const f = await store.acquire(packageId, holder);
+  if (f === null || (fence !== null && f !== fence)) return { fence: f, sentAt };
+  const row = await store.next(packageId, holder, f);
+  return { fence: f, ...(row ? { row } : {}), sentAt };
+}
+
 export async function drainCourse(packageId: string, holder: string, store: QueueStore, repo: WorkingRepo, limit = 50, opts: DrainOptions = {}): Promise<number> {
-  const fence = await store.acquire(packageId, holder);
-  if (fence === null) return 0;
+  let lease: Lease | null = null;
   let done = 0;
-  let first = true;
   while (done < limit) {
-    // Renew the lease before every row; stop if it was taken over (G2 finding 1).
-    if (!first && (await store.acquire(packageId, holder)) !== fence) break;
-    first = false;
-    const row = await store.next(packageId, holder, fence);
+    // Renew the lease before every row, with the claim; stop if it was taken over (G2 finding 1).
+    const t = await takeNext(store, packageId, holder, lease?.fence ?? null);
+    if (t.fence === null || (lease && t.fence !== lease.fence)) break;
+    lease ??= new Lease(store, packageId, holder, t.fence);
+    lease.renewedAt(t.sentAt);
+    const fence = lease.fence;
+    const row = t.row;
     if (!row) break;
     if (batchable(row) && !ALONE.has(row.id) && store.nextInBatch && repo.buildChain && repo.moveRef) {
-      const b = await drainBatch(row, packageId, holder, fence, store, repo, Math.min(BATCH_MAX, limit - done), opts);
+      const b = await drainBatch(row, packageId, holder, lease, store, repo, Math.min(BATCH_MAX, limit - done), opts);
       done += b.finished;
       if (b.stop) {
-        if (b.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+        if (b.held) done += await doorCRow(packageId, holder, lease, store, repo, opts);
         break;
       }
       if (!b.carry) continue;
       // A row the store handed the batch that may not join one (an upload): already claimed, it goes next, alone.
-      if ((await store.acquire(packageId, holder)) !== fence) break; // lease lost: the next holder reclaims it
+      if (!(await lease.renew(rowNeed(opts)))) break; // lease lost: the next holder reclaims it
       if (done >= limit) {
         await finishRow(store, b.carry, holder, fence, { status: "retry", error: "waiting for its turn", retryAfterSeconds: 0 });
         break;
       }
       ALONE.delete(b.carry.id);
       const r = await attempt(b.carry, store, repo, opts, { holder, fence });
+      if (!(await lease.renew(LEASE_NEED_SHORT_MS))) break; // the next holder reclaims it (and finds it if it landed)
       await finishRow(store, b.carry, holder, fence, r);
       if (r.status === "retry") break;
       done++;
@@ -1343,9 +1469,11 @@ export async function drainCourse(packageId: string, holder: string, store: Queu
     }
     ALONE.delete(row.id);
     const r = await attempt(row, store, repo, opts, { holder, fence });
+    // Before the record, as a batch does (self-audit M1: the worker reads a combined text before finishing).
+    if (!(await lease.renew(LEASE_NEED_SHORT_MS))) break;
     await finishRow(store, row, holder, fence, r);
     if (r.status === "retry") {
-      if (r.held) done += await doorCRow(packageId, holder, fence, store, repo, opts);
+      if (r.held) done += await doorCRow(packageId, holder, lease, store, repo, opts);
       break; // strict order: the course waits for this row
     }
     done++;
@@ -1357,11 +1485,13 @@ export async function drainCourse(packageId: string, holder: string, store: Queu
  * The front row waits off the line: Door C's own row over the head (what moves the line) runs anyway, out of order,
  * so nothing waits for ever behind a held row (G5 r3). 1 when it finished.
  */
-async function doorCRow(packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, opts: DrainOptions): Promise<number> {
-  if (!store.nextOver || (await store.acquire(packageId, holder)) !== fence) return 0;
+async function doorCRow(packageId: string, holder: string, lease: Lease, store: QueueStore, repo: WorkingRepo, opts: DrainOptions): Promise<number> {
+  const fence = lease.fence;
+  if (!store.nextOver || !(await lease.renew(rowNeed(opts)))) return 0;
   const row = await store.nextOver(packageId, holder, fence);
   if (!row) return 0;
   const r = await attempt(row, store, repo, opts, { holder, fence });
+  if (!(await lease.renew(LEASE_NEED_SHORT_MS))) return 0;
   await finishRow(store, row, holder, fence, r);
   return r.status === "retry" ? 0 : 1;
 }
@@ -1425,6 +1555,9 @@ function batchRepo(real: WorkingRepo, start: string) {
           },
         }
       : {}),
+    // As the real repo: its own commits (flagged below) are a row's only after that row's attempt built them, and
+    // then they are on the row's planned commits too, so a row without planned commits has nothing here either.
+    ...(real.landedByPlanOnly ? { landedByPlanOnly: true } : {}),
     async recentCommits(limit) {
       // The branch's history doesn't change under a batch that will move it from `start`: a change there makes the
       // move fail and the batch is decided again on a fresh view.
@@ -1471,8 +1604,9 @@ function batchRepo(real: WorkingRepo, start: string) {
  * one retry. A head moved by someone else decides the whole batch again.
  */
 async function drainBatch(
-  first: QueueRow, packageId: string, holder: string, fence: string, store: QueueStore, repo: WorkingRepo, max: number, opts: DrainOptions,
+  first: QueueRow, packageId: string, holder: string, lease: Lease, store: QueueStore, repo: WorkingRepo, max: number, opts: DrainOptions,
 ): Promise<{ finished: number; stop: boolean; carry?: QueueRow; held?: boolean }> {
+  const fence = lease.fence;
   const rows: QueueRow[] = [first];
   /** A claimed row that may not join the batch (the store should never hand one over; if it does, it goes next, alone). */
   let carry: QueueRow | undefined;
@@ -1480,8 +1614,13 @@ async function drainBatch(
   const deadline = opts.deadlineMs ?? ROW_DEADLINE_MS;
   const started = Date.now();
   const budget = () => deadline * rows.length - (Date.now() - started);
-  /** The lease is renewed before every row (as one by one), before the claims are checked, and before every finish. */
-  const renew = async () => (await store.acquire(packageId, holder).catch(() => null)) === fence;
+  /**
+   * The lease is renewed before every row (as one by one), before the claims are checked, and before every finish,
+   * when less is left than that step needs (queue-and-jobs-v3 §3.1; every time with a store that doesn't say its
+   * lease length).
+   */
+  const renew = (needMs = LEASE_NEED_SHORT_MS) => lease.renew(needMs);
+  const renewForRow = () => lease.renew(rowNeed(opts));
   /**
    * A claimed row that was not decided (or whose decision rested on commits that did not land) goes back to the
    * queue at once, its claim given back uncounted (not abandoned, no attempt used).
@@ -1562,7 +1701,7 @@ async function drainBatch(
     }
     if (lineWait) {
       // A change made on GitHub not handled yet: the whole batch waits, the front row as one by one, the rest uncounted.
-      if (!(await renew())) return leaseLost;
+      if (!(await renewForRow())) return leaseLost; // the front row may be tried alone below
       let finished = 0;
       let held = lineWait.status === "retry";
       for (let i = 0; i < rows.length; i++) {
@@ -1600,7 +1739,7 @@ async function drainBatch(
       if (i === rows.length) {
         // Later rounds decide again exactly the rows already claimed.
         if (round > 0 || rows.length >= max || carry) break;
-        if (!(await renew())) return leaseLost;
+        if (!(await renewForRow())) return leaseLost;
         const next = await store.nextInBatch!(packageId, holder, fence, rows.map((r) => r.id)).catch(() => undefined);
         if (!next) break;
         if (!batchable(next) || ALONE.has(next.id)) {
@@ -1611,12 +1750,17 @@ async function drainBatch(
         // this one is claimed: so this one counts as waiting through an outage (round 3, C6).
         if (rows.some((r) => r.attempts > 1)) next.afterOutage = true;
         rows.push(next);
-      } else if ((i > 0 || round > 0) && !(await renew())) {
+      } else if ((i > 0 || round > 0) && !(await renewForRow())) {
         return leaseLost;
       }
       before.push(b.state.head);
       // A batch decided again: each row's deep landed check was made in the first round (round 3 LOW).
-      const r = await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true, lineChecked: true } : { ...opts, lineChecked: true }, claim);
+      // A row found already landed in an earlier round stays so (self-audit: deciding it again looked only at the last
+      // page of history, so a landing deeper than that was missed and its change applied a second time).
+      const was = earlier[i];
+      const r = round > 0 && was?.status === "done" && was.result.recovered === true
+        ? was
+        : await attempt(rows[i]!, bstore, b.repo, round > 0 ? { ...opts, landedChecked: true, lineChecked: true } : { ...opts, lineChecked: true }, claim);
       results.push(r);
       if (r.status === "retry") {
         b.state.sealed = true; // an abandoned attempt can't add to the batch any more
@@ -1640,9 +1784,11 @@ async function drainBatch(
     if (target !== start) {
       if (budget() <= 0) return endAll(() => ({ status: "retry", error: "took too long; trying again", retryAfterSeconds: 60 }));
       if (!(await renew())) return leaseLost;
-      // Every row's claim must still be current right before the move (rule 4).
+      // Every row's claim must still be current right before the move (rule 4): one question when the store can.
       let lost = false;
-      if (store.claimCurrent) {
+      if (store.claimsCurrent) {
+        lost = !(await store.claimsCurrent(rows.slice(0, decided).map((r) => ({ id: r.id, attempts: r.attempts })), holder, fence).catch(() => false));
+      } else if (store.claimCurrent) {
         for (const row of rows.slice(0, decided)) {
           if (!(await store.claimCurrent(row.id, holder, fence, row.attempts).catch(() => false))) {
             lost = true;

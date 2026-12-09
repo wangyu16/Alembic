@@ -323,11 +323,15 @@ export class GitHubClient {
   async getBranchHead(
     coords: RepoCoords,
     branch = "main",
+    /** The tree of a commit the caller already knows (a commit never changes): then the commit isn't read. */
+    knownTree?: (commit: string) => string | undefined,
   ): Promise<{ commitSha: string; treeSha: string }> {
     const ref = await this.request<{ object: { sha: string } }>(
       "GET",
       `/repos/${coords.owner}/${coords.repo}/git/ref/${refPath(`heads/${branch}`)}`,
     );
+    const known = knownTree?.(ref.object.sha);
+    if (known) return { commitSha: ref.object.sha, treeSha: known };
     const commit = await this.request<{ tree: { sha: string } }>(
       "GET",
       `/repos/${coords.owner}/${coords.repo}/git/commits/${ref.object.sha}`,

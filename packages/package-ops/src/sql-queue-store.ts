@@ -22,10 +22,76 @@ interface Raw {
   planned_shas: string[] | null;
   created_at: string | Date;
   payload: QueueRow["payload"] | string;
+  /** Returned with the claim (save speed, second batch): the row waited through an outage. */
+  after_outage?: boolean | null;
 }
+
+/** The lease committer_acquire takes or renews (its default, 60 s). */
+export const LEASE_MS = 60_000;
+
+/** Postgres: the function doesn't exist (a migration not applied yet). */
+const undefinedFunction = (e: unknown) => (e as { code?: unknown })?.code === "42883";
+/** Postgres: serialization failure, raised by the committer's fenced functions as "lease lost" / "claim lost". */
+const claimLost = (e: unknown) => (e as { code?: unknown })?.code === "40001";
+
+/**
+ * Whether migration 0116 (committer_take, committer_finish_landed) is applied: learnt at the first call (an undefined
+ * function falls back to the separate calls and is remembered for this process), so applying the migration and
+ * deploying the worker can happen in either order.
+ */
+let has0116: boolean | undefined;
+/** Tests: forget what was learnt. */
+export function forget0116(): void { has0116 = undefined; }
+
+/** A version a landed row recorded: what the course holds of `path` at `commit`. */
+export interface LandedVersion { path: string; version: string; commit: string }
+
+/** The columns a claimed row is read with, and whether it waited through an outage (as `toRow` computes it). */
+const ROW_COLS = `w.id, w.package_id, w.kind, w.actor_id, w.invoker_id, w.attempts, w.abandons, w.planned_shas, w.created_at, w.payload`;
+const AFTER = (claimed: string) => `(coalesce(w.created_at < (select c.last_retry_at from public.course_committer c where c.package_id = w.package_id), false)
+              or exists (select 1 from public.write_queue x where x.id = any(${claimed}::uuid[]) and x.attempts > 1)) as after_outage`;
 
 export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
   constructor(private readonly sql: SqlClient) {}
+
+  /**
+   * Every write here is fenced on a live lease in the database, and committer_acquire takes a lease over only after
+   * it lapsed there: the committer may renew only when less than a step needs is left (queue-and-jobs-v3 §3.1).
+   */
+  leaseMs(): number {
+    return LEASE_MS;
+  }
+
+  /**
+   * Renew (or take) the lease and claim the next row in one call (0116 committer_take). `fence` given: nothing is
+   * claimed unless the lease is still that fence. Before 0116: acquire, then next.
+   */
+  async acquireNext(packageId: string, holder: string, fence: string | null): Promise<{ fence: string | null; row?: QueueRow }> {
+    if (has0116 !== false) {
+      try {
+        const { rows } = await this.sql.query<{
+          o_fence: string | number | null; o_id: string | null; o_package_id: string; o_kind: Raw["kind"]; o_actor_id: string | null; o_invoker_id: string | null;
+          o_attempts: number; o_abandons: number; o_planned_shas: string[] | null; o_created_at: string | Date; o_payload: Raw["payload"]; o_after_outage: boolean | null;
+        }>(`select * from public.committer_take($1, $2, $3::bigint)`, [packageId, holder, fence]);
+        has0116 = true;
+        const r = rows[0];
+        const f = r?.o_fence === null || r?.o_fence === undefined ? null : String(r.o_fence);
+        if (!r || !r.o_id) return { fence: f };
+        return {
+          fence: f,
+          row: this.fromRaw({ id: r.o_id, package_id: r.o_package_id, kind: r.o_kind, actor_id: r.o_actor_id, invoker_id: r.o_invoker_id, attempts: r.o_attempts,
+            abandons: r.o_abandons, planned_shas: r.o_planned_shas, created_at: r.o_created_at, payload: r.o_payload }, r.o_after_outage === true),
+        };
+      } catch (e) {
+        if (!undefinedFunction(e)) throw e;
+        has0116 = false;
+      }
+    }
+    const f = await this.acquire(packageId, holder);
+    if (f === null || (fence !== null && f !== fence)) return { fence: f };
+    const row = await this.next(packageId, holder, f);
+    return { fence: f, ...(row ? { row } : {}) };
+  }
 
   async acquire(packageId: string, holder: string): Promise<string | null> {
     const { rows } = await this.sql.query<{ f: string | number | null }>(`select public.committer_acquire($1, $2) as f`, [packageId, holder]);
@@ -70,11 +136,11 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
         where w.id = cand.id and cand.kind = 'sync' and not cand.upload and cand.depends_on is null
           and (cand.status = 'queued' or (cand.status = 'retry' and cand.next_attempt_at <= now()))
           and public.committer_holds($1, $2, $3::bigint)
-       returning w.id, w.package_id, w.kind, w.actor_id, w.invoker_id, w.attempts, w.abandons, w.planned_shas, w.created_at, w.payload`,
+       returning ${ROW_COLS}, ${AFTER("$4")}`,
       [packageId, holder, fence, claimed],
     );
     const r = rows[0];
-    return r ? this.toRow(r, claimed) : undefined;
+    return r ? this.fromRaw(r, r.after_outage === true) : undefined;
   }
 
   /**
@@ -95,11 +161,11 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
           set status = 'processing', attempts = w.attempts + 1
          from cand
         where w.id = cand.id and public.committer_holds($1, $2, $3::bigint)
-       returning w.id, w.package_id, w.kind, w.actor_id, w.invoker_id, w.attempts, w.abandons, w.planned_shas, w.created_at, w.payload`,
+       returning ${ROW_COLS}, ${AFTER("'{}'")}`,
       [packageId, holder, fence],
     );
     const r = rows[0];
-    return r ? this.toRow(r) : undefined;
+    return r ? this.fromRaw(r, r.after_outage === true) : undefined;
   }
 
   /**
@@ -258,10 +324,15 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
         where q.id = $1`,
       [r.id, claimed],
     );
+    return this.fromRaw(r, c[0]?.after === true);
+  }
+
+  /** A claimed row as the committer takes it, its outage mark already known (returned with the claim). */
+  private fromRaw(r: Raw, afterOutage: boolean): QueueRow {
     return {
       abandons: Number(r.abandons ?? 0),
       plannedShas: r.planned_shas ?? [],
-      afterOutage: c[0]?.after === true,
+      afterOutage,
       id: r.id,
       packageId: r.package_id,
       kind: r.kind,
@@ -272,7 +343,46 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
     };
   }
 
-  async finish(i: { id: string; holder: string; fence: string; status: RowStatus; result?: unknown; error?: string; retryAfterSeconds?: number }): Promise<void> {
+  /**
+   * Finish a row; `versions` (a done row's landed versions, from the worker) are recorded with it, in one call and one
+   * transaction under the same fence (0116 committer_finish_landed). Before 0116: committer_finish, then the wait's
+   * mark and each version, as before.
+   */
+  async finish(i: { id: string; holder: string; fence: string; status: RowStatus; result?: unknown; error?: string; retryAfterSeconds?: number; versions?: LandedVersion[] }): Promise<void> {
+    if (has0116 !== false) {
+      let recorded: boolean;
+      try {
+        const { rows } = await this.sql.query<{ ok: boolean | null }>(`select public.committer_finish_landed($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8::text::jsonb) as ok`, [
+          i.id, i.holder, i.fence, i.status, i.result === undefined ? null : JSON.stringify(i.result), i.error ?? null, i.retryAfterSeconds ?? null,
+          i.status === "done" && i.versions?.length ? JSON.stringify(i.versions) : null,
+        ]);
+        has0116 = true;
+        recorded = rows[0]?.ok !== false;
+      } catch (e) {
+        if (!undefinedFunction(e)) throw e;
+        has0116 = false;
+        recorded = false;
+      }
+      // The row is finished; its versions weren't recorded with it (self-audit M2): one by one, as before 0116.
+      if (has0116 && !recorded) await this.recordVersions(i);
+      if (has0116) return;
+    }
+    await this.finishSeparately(i);
+    await this.recordVersions(i);
+  }
+
+  private async recordVersions(i: { id: string; status: RowStatus; versions?: LandedVersion[] }): Promise<void> {
+    if (i.status !== "done" || !i.versions?.length) return;
+    const packageId = await this.packageOf(i.id);
+    for (const v of i.versions) await recordLandedVersion(this.sql, packageId, v.path, v.version, v.commit);
+  }
+
+  private async packageOf(id: string): Promise<string> {
+    const { rows } = await this.sql.query<{ p: string }>(`select package_id as p from public.write_queue where id = $1`, [id]);
+    return rows[0]?.p ?? "";
+  }
+
+  private async finishSeparately(i: { id: string; holder: string; fence: string; status: RowStatus; result?: unknown; error?: string; retryAfterSeconds?: number }): Promise<void> {
     await this.sql.query(`select public.committer_finish($1, $2, $3, $4, $5::text::jsonb, $6, $7)`, [
       i.id,
       i.holder,
@@ -287,6 +397,31 @@ export class SqlQueueStore implements Omit<QueueStore, "baseText"> {
       await this.sql.query(`update public.write_queue set held_since = null where id = $1 and held_since is not null`, [i.id]).catch((e: unknown) => {
         if ((e as { code?: unknown })?.code !== "42703") throw e; // before migration 0095
       });
+    }
+  }
+
+  /** All these claims current? One statement, each checked by committer_claim_current exactly as `claimCurrent`. */
+  async claimsCurrent(claims: Array<{ id: string; attempts: number }>, holder: string, fence: string): Promise<boolean> {
+    if (claims.length === 0) return true;
+    const { rows } = await this.sql.query<{ ok: boolean | null }>(
+      `select bool_and(public.committer_claim_current(t.id, $1, $2::bigint, t.a)) as ok from unnest($3::uuid[], $4::int[]) as t(id, a)`,
+      [holder, fence, claims.map((c) => c.id), claims.map((c) => c.attempts)],
+    );
+    return rows[0]?.ok === true;
+  }
+
+  /**
+   * committer_record_planned is itself fenced (the claim checked, and again in its UPDATE under the row's lock): its
+   * "claim lost" is the answer false, nothing recorded (queue-and-jobs-v3 §3.1). One statement instead of a check and a
+   * record.
+   */
+  async recordPlannedIfCurrent(rowId: string, holder: string, fence: string, attempts: number, shas: string[]): Promise<boolean> {
+    try {
+      await this.recordPlanned(rowId, holder, fence, attempts, shas);
+      return true;
+    } catch (e) {
+      if (claimLost(e)) return false;
+      throw e;
     }
   }
 

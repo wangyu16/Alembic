@@ -400,6 +400,32 @@ back from GitHub). Nothing below changes what is decided or recorded; only the w
   database statements and their total, the version record, in ms); the save route logs one over 2 s too.
 
 Expected: a save ≈ 4–7 s instead of 13–19 s (wake 0–3 s, GitHub ~1.5–2.5 s, confirmation ~2–3 s saved). Claims SP.2–SP.5
-(`docs/claims/save-speed.toml`). Second batch, not started: the trailer scan per row and the number of database
-statements per row.
+(`docs/claims/save-speed.toml`).
+
+**Second batch (2026-12-09; owner-approved; code + tests, not deployed; migration 0116).** Measured on testing after the
+first: a committer row ~5.5 s = 9–10 GitHub requests one after another (3.2–3.6 s; the move ~950 ms, the commit
+450–1100 ms, the tree ~350 ms, each read 150–400 ms, among them the 100-commit trailer scan) and 12–18 database
+statements one after another at ~140 ms each (1.7–2.9 s); an Undo or Restore read the history page twice. What changes
+(nothing decided or recorded differs; queue-and-jobs-v3 §3.1 has the proof):
+
+- **The trailer scan** (§3.2 step 5) is not asked for a row without planned commits (the GitHub adapter recognises a
+  landed row only by them): both scans, before deciding and right before the move. A row with planned commits is
+  scanned as before. An Undo or Restore (not batched) loses both of its scans.
+- **The head's tree is remembered across passes** per course (a commit's tree never changes): a save right after
+  Alembic's own commit reads only the ref, not the commit.
+- **An Undo or Restore reads the course's settings with its texts** (it always needs them for the page's status), not
+  after its decision.
+- **Database:** the lease is renewed and the next row claimed in one statement (0116 `committer_take`); a row is
+  finished and the versions it landed recorded in one (0116 `committer_finish_landed`); the outage mark comes back with
+  the claim; the planned commits are recorded by the fenced function without a separate claim check before it (and
+  none before building the commits: the gate is the record); all of a batch's claims are checked in one statement;
+  the lease is renewed only when less than the next step needs is left (§3.1); the actor's role is read while the
+  head and texts are read.
+
+Expected: GitHub per one-file save 9 → 7 (6 one after another; 8 the first save of a pass after another writer's
+commit), ≈ -0.5 to -0.8 s; an Undo/Restore 10 → 7; database 20 → 11 statements per one-file save (≈ 9 one after
+another), ≈ -1.2 to -1.5 s. A row ≈ 3–3.5 s instead of ~5.5 s. Claims SP.6–SP.9. One self-audit round (queue-and-jobs-v3
+§3.1): no HIGH; the lease is renewed before a one-by-one row's record too, a combined text's read back waits at most
+10 s before the finish, a failed version insert never undoes a finish, and a batch decided again keeps a row it found
+landed (that last one predates this batch).
 
