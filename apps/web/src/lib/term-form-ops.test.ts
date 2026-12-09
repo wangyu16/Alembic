@@ -4,7 +4,7 @@
  * (the page editor's own harness: SyncScheduler, sendAndConfirm, the course's version rule).
  */
 import { describe, expect, it } from "vitest";
-import { coursePageText, readTermForm, TERM_FORM_STARTERS } from "@alembic/package-contract";
+import { coursePageText, readTermForm, TERM_FORM_STARTERS, termFormLine, writeTermForm } from "@alembic/package-contract";
 import { Course, openEditor } from "@/lib/orz-editor/own-landing.harness";
 import * as ops from "./term-form-ops";
 
@@ -57,10 +57,10 @@ describe("tables, office hours, links", () => {
   it("schedule: a new row takes the next week; a cell is set only while it is what the person saw", () => {
     const two = ok(ops.addRow("schedule", SCHED));
     expect(readTermForm("schedule", two)!.value.rows.map((r) => r[0])).toEqual(["1", "2"]);
-    const set = ok(ops.setCell("schedule", two, 1, 2, "", "Gases | liquids"));
+    const set = ok(ops.setCell("schedule", two, 1, 2, ["2", "", "", "", ""], "Gases | liquids"));
     expect(set).toContain("| 2 |  | Gases \\| liquids |  |  |\n");
     expect(readTermForm("schedule", set)!.value.rows[1]![2]).toBe("Gases | liquids");
-    expect(ops.setCell("schedule", set, 1, 2, "", "Other")).toEqual({ ok: false, why: "changed" });
+    expect(ops.setCell("schedule", set, 1, 2, ["2", "", "", "", ""], "Other")).toEqual({ ok: false, why: "changed" });
     const back = ok(ops.removeRow("schedule", set, 1, readTermForm("schedule", set)!.value.rows[1]!));
     expect(back).toBe(SCHED);
     expect(ok(ops.move("schedule", two, 1, -1, ["2", "", "", "", ""]))).toContain("| 2 |  |  |  |  |\n| 1 |");
@@ -110,5 +110,93 @@ describe("saved through the page editor's own path (the harness its tests use)",
     expect(course.rows[0]!.result?.files[0]?.outcome).toBe("both-changed");
     expect([theirs, mine]).toContain(course.text);
     expect(readTermForm("announcements", course.text)).not.toBeNull();
+  });
+});
+
+// ——— every op changes only its own field (property), and finds the entry the person saw ———
+
+/** A small seeded random source (the same cases every run). */
+function rng(seed: number) {
+  let x = seed >>> 0;
+  return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 2 ** 32; };
+}
+const POOL = ["", "a", "Room 214", "Mon | Wed", "2–4 pm", "**bold**", "back\\slash", "Ünïcode", "x  y", "[1]", "- not a list", "#7", "|", "Ch. 1, 2"];
+
+describe("an op changes only its own field (property, 400 cases a kind)", () => {
+  it("office hours: setField changes that field; the header, the text above and the other fields stay exactly", () => {
+    const r = rng(7);
+    const pick = () => termFormLine(POOL[Math.floor(r() * POOL.length)]);
+    for (let n = 0; n < 400; n++) {
+      const v = { intro: r() < 0.3 ? "Find us here." : "", who: pick(), when: pick(), where: pick(), book: pick() };
+      const text = writeTermForm("office-hours", head("Office hours"), v);
+      const key = (["who", "when", "where", "book"] as const)[Math.floor(r() * 4)]!;
+      const next = pick();
+      const res = ops.setField(text, key, v[key], next);
+      if (!res.ok) { expect(res.why).toBe("unchanged"); expect(next).toBe(v[key]); continue; }
+      expect(res.text.startsWith(head("Office hours"))).toBe(true);
+      expect(readTermForm("office-hours", res.text)!.value).toEqual({ ...v, [key]: next });
+    }
+  });
+  it("tables: setCell changes that one cell, also when a co-author added a row above meanwhile (found where it is now)", () => {
+    const r = rng(11);
+    const pick = () => termFormLine(POOL[Math.floor(r() * POOL.length)]);
+    for (let n = 0; n < 400; n++) {
+      const rows = Array.from({ length: 1 + Math.floor(r() * 5) }, (_, i) => [String(i + 1), pick(), pick(), pick(), pick()]);
+      const seen = writeTermForm("schedule", head("Schedule"), { intro: "", rows });
+      const i = Math.floor(r() * rows.length), k = 1 + Math.floor(r() * 4);
+      const meanwhile = r() < 0.5;
+      const now = meanwhile ? writeTermForm("schedule", head("Schedule"), { intro: "", rows: [["0", "", "", "", ""], ...rows] }) : seen;
+      const next = pick();
+      const res = ops.setCell("schedule", now, i, k, rows[i]!, next);
+      const before = readTermForm("schedule", now)!.value.rows;
+      if (!res.ok) { expect(res.why).toBe("unchanged"); continue; }
+      const after = readTermForm("schedule", res.text)!.value.rows;
+      const at = meanwhile ? i + 1 : i;
+      expect(after).toEqual(before.map((row, j) => (j === at ? row.map((c, m) => (m === k ? next : c)) : row)));
+    }
+  });
+  it("links and announcements: an edit changes that entry only", () => {
+    const r = rng(23);
+    for (let n = 0; n < 400; n++) {
+      const links = Array.from({ length: 1 + Math.floor(r() * 5) }, (_, i) => ({ title: `Link ${i} ${POOL[Math.floor(r() * POOL.length)]}`.trim(), url: `https://x.example/${i}` }));
+      const text = writeTermForm("links", head("Links"), { intro: "", links });
+      const i = Math.floor(r() * links.length);
+      const now = { title: `New ${n}`, url: `https://y.example/${n}` };
+      const res = ops.editLink(text, i, links[i]!, now);
+      expect(readTermForm("links", ok(res))!.value.links).toEqual(links.map((l, j) => (j === i ? now : l)));
+    }
+    const items = readTermForm("announcements", ANN)!.value.items;
+    const t = ok(ops.editAnnouncement(ANN, 1, items[1]!, { ...items[1]!, text: "Changed." }));
+    expect(readTermForm("announcements", t)!.value.items).toEqual([items[0], { ...items[1]!, text: "Changed." }]);
+  });
+});
+
+describe("adversarial: an entry the person saw, after a co-author's change meanwhile", () => {
+  const A = `${head("Assignments")}| Assignment | Due | Notes |\n|---|---|---|\n| Problem set 1 |  | Ch. 1 |\n| Lab report |  |  |\n`;
+  it("a row added above: the cell goes into the row the person typed in, never the new row with the same empty cell", () => {
+    const seen = readTermForm("assignments", A)!.value.rows;
+    // A co-author added an empty row at the top: the row now at the person's place has the same empty Due.
+    const now = A.replace("|---|---|---|\n", "|---|---|---|\n|  |  |  |\n");
+    expect(readTermForm("assignments", now)!.value.rows.map((x) => x[0])).toEqual(["", "Problem set 1", "Lab report"]);
+    const t = ok(ops.setCell("assignments", now, 1, 1, seen[1]!, "Oct 3"));
+    expect(readTermForm("assignments", t)!.value.rows).toEqual([["", "", ""], ["Problem set 1", "", "Ch. 1"], ["Lab report", "Oct 3", ""]]);
+  });
+  it("the row is there twice now (can't tell which): refused, nothing written", () => {
+    const twice = `${head("Assignments")}| Assignment | Due | Notes |\n|---|---|---|\n| Quiz |  |  |\n| Quiz |  |  |\n| Quiz |  |  |\n`;
+    expect(ops.removeRow("assignments", twice, 5, ["Quiz", "", ""])).toEqual({ ok: false, why: "changed" });
+    expect(ops.move("assignments", twice, 7, -1, ["Quiz", "", ""])).toEqual({ ok: false, why: "changed" });
+  });
+  it("another cell of the same row changed meanwhile: this cell is still set (both kept); this cell changed: refused", () => {
+    const seen = readTermForm("assignments", A)!.value.rows[0]!;
+    const notes = ok(ops.setCell("assignments", A, 0, 2, seen, "Ch. 1–2"));
+    expect(readTermForm("assignments", ok(ops.setCell("assignments", notes, 0, 1, seen, "Sep 4")))!.value.rows[0]).toEqual(["Problem set 1", "Sep 4", "Ch. 1–2"]);
+    expect(ops.setCell("assignments", notes, 0, 2, seen, "Ch. 3")).toEqual({ ok: false, why: "changed" });
+  });
+  it("a link removed above the one being edited: the edit still lands on it; one removed: Remove of it is refused", () => {
+    const L = `${head("Links")}- [A](https://a.example)\n- [B](https://b.example)\n- [C](https://c.example)\n`;
+    const noA = ok(ops.removeAt("links", L, 0, { title: "A", url: "https://a.example" }));
+    const t = ok(ops.editLink(noA, 2, { title: "C", url: "https://c.example" }, { title: "C2", url: "https://c.example" }));
+    expect(readTermForm("links", t)!.value.links.map((l) => l.title)).toEqual(["B", "C2"]);
+    expect(ops.removeAt("links", noA, 0, { title: "A", url: "https://a.example" })).toEqual({ ok: false, why: "changed" });
   });
 });

@@ -97,7 +97,7 @@ export const COMMON_TERM_ITEMS: readonly CommonTermItem[] = [
   { kind: "announcements", label: "Announcements", what: "A dated list, newest first.", form: "dated list", body: starter("announcements") },
   { kind: "syllabus", label: "Syllabus", what: "The term’s syllabus: description, goals, materials, grading, policies.", form: "page with sections", body: starter("syllabus") },
   { kind: "schedule", label: "Schedule", what: "Week by week: topics, readings, what is due.", form: "table", body: starter("schedule") },
-  { kind: "assignments", label: "Assignments", what: "Items with due dates, each with a link or a file.", form: "list with due dates", body: starter("assignments") },
+  { kind: "assignments", label: "Assignments", what: "Each assignment with its due date and notes.", form: "list with due dates", body: starter("assignments") },
   { kind: "office-hours", label: "Office hours", what: "When and where you meet students this term.", form: "a few fields", body: starter("office-hours") },
   { kind: "links", label: "Links & resources", what: "Useful links for the term.", form: "list of links", body: TERM_FORM_STARTERS.links },
   { kind: "past-exams", label: "Past exams", what: "Exams you release for students to review: files or a page. (Exams you are preparing, and answer keys, stay in Private → Exams.)", form: "collection of files", body: "Past exams released for review. Add the files below this page in This semester; link them here if you like.\n", files: true },

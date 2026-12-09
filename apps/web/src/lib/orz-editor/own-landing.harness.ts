@@ -7,6 +7,7 @@ import { decideFile, kindForPath, ownLandedVersion } from "@alembic/package-ops"
 import { sha256Hex } from "@alembic/package-contract";
 import { SyncScheduler, type Draft, type SendResult } from "@/lib/device-save/scheduler";
 import { sendAndConfirm, type OwnLanded } from "./own-landing";
+import { adoptOwn, noteSending, noteSent, takeRemote, versionState, type RemoteOutcome } from "./remote-version";
 
 type Row = { syncId: string; path: string; text: string; baseVersion: string | null; status: "queued" | "done"; result: { head: string; files: Array<{ path: string; outcome: string }> } | null };
 
@@ -75,6 +76,58 @@ export async function openEditor(course: Course, opts: { learnsOwnVersion: boole
     type: (text: string) => s.edit({ text, baseVersion: ed.base }),
     /** The idle wait runs out: the autosave. */
     autosave: async () => { const fn = timer; timer = null; fn?.(); await s.syncNow(); },
+    saveNow: () => s.syncNow(),
+    get status() { return s.current.kind; },
+  };
+}
+
+/**
+ * An open editor with its text and its live updates, as `EmbeddedEditor` keeps them: the screen's text, `typeText` (a
+ * form's change or typing: kept and synced), `applyRemote` (a version that came in live, by the version rules of
+ * remote-version.ts: merged into the screen, our own echo only moving the base), and saving as above (the server's wait).
+ * Two of these on one `Course` are two tabs or two devices.
+ */
+export async function openLiveEditor(course: Course) {
+  const vs = versionState(await course.record(course.text), course.text);
+  let text = course.text;
+  let n = 0;
+  const takenAtSend = new WeakMap<object, number>();
+  const tag = Math.random().toString(16).slice(2, 10).padEnd(8, "0");
+  const s: SyncScheduler = new SyncScheduler({
+    now: () => 0,
+    setTimer: () => 1,
+    clearTimer: () => {},
+    newSyncId: () => `${tag}-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+    send: async (d, syncId) => {
+      const sentFrom = d.baseVersion;
+      takenAtSend.set(d, vs.taken);
+      noteSending(vs, d.text, await sha256Hex(d.text));
+      return sendAndConfirm(d, syncId, {
+        send: async () => course.enqueue(d, syncId),
+        waitLanded: async (id: string) => { await course.work(); return { status: course.status(id), own: await course.own(id) }; },
+        sleep: () => course.work(),
+        onOwnVersion: (landed: OwnLanded, t: string) => { if (adoptOwn(vs, landed, t, sentFrom, takenAtSend.get(d))) s.rebase(landed.version); },
+      });
+    },
+    onSynced: (d) => noteSent(vs, d.text, takenAtSend.get(d)),
+  });
+  /** The person's change (typed, or a form's): on screen, kept, synced from the screen's version. */
+  const typed = (t: string) => { text = t; s.edit({ text: t, baseVersion: vs.base }); };
+  return {
+    getText: () => text,
+    typeText: (t: string) => { if (t !== text) typed(t); return true; },
+    /** A version that came in live (its text read from the course). */
+    applyRemote(remote: string, version: string): RemoteOutcome["kind"] {
+      const r = takeRemote(vs, { text: remote, version }, text, false);
+      if (r.kind === "echo") s.rebase(version);
+      if (r.kind === "show" && r.text !== text) {
+        // With nothing of ours unsent, a co-author's text is already in the course (quiet); else ours on top is kept.
+        if (s.hasUnsynced) typed(r.text); else text = r.text;
+      }
+      return r.kind;
+    },
+    /** The course's newest version comes in live, as the page's listener brings it. */
+    async live(): Promise<RemoteOutcome["kind"]> { return this.applyRemote(course.text, await course.record(course.text)); },
     saveNow: () => s.syncNow(),
     get status() { return s.current.kind; },
   };

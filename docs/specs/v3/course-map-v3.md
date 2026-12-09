@@ -364,6 +364,35 @@ announcements: empty). The front page's latest announcement skips the date line.
 below `sm` and on coarse pointers; tables stack as labelled fields in a narrow container (`@container`). Not built: a
 schedule topic linked to a chapter by slug (still plain text in the cell).
 
+*As built (editor fixes after the hands-on check, 2026-12-09; on `phase5/workspace-v3`, not deployed, no migration):*
+**HIGH, data:** a form in a second tab or device showed an older value for 40–110 s after the page changed, and its next
+change of ANOTHER field put the older value back silently. Root cause, two layers: (1) the page's editor never took the
+co-author's version: a live version whose text couldn't be read at once (the course's host busy, a commit just made
+and not yet readable, a failed read) was dropped ("arrives with the next one"), and a tab that missed a live update
+caught up only on re-subscribing; the form, drawn from that editor, showed the older text, and its change was made to
+it and sent from the older version; a term page is one block, so the version rule couldn't combine and, as for typing,
+kept the open editor's whole text on top (the co-author's value only in Needs you); (2) a field kept its own draft while
+focused and took its `was` when left, from the newest render, so a field open when a co-author's version came in wrote
+its older value back over it unchecked. **Fixed structurally:** the form keeps no copy of the page: it is drawn from
+the editor's text on every change (`onText`, a co-author's version included); a field being typed in keeps only what
+was typed and the page's value when typing started (`FieldSession`: an untouched open field follows the page; a typed
+one keeps its start), and its change is made to the editor's text at that moment (`getText`), to that one field or entry
+only, found where it is now (`findEntry`: also after a co-author added or removed one above; never guessed when it is
+there twice), refused if that field changed since typing started. A live version that can't be read at once is read
+again for ~30 s (`lib/orz-editor/live-read.ts`, `readLiveVersionAction`: "skip" for an older commit, null to try again);
+while one is on its way in the form makes no change (its field keeps what was typed and says so); the latest version is
+caught up again when the tab comes back into view or online. Tests: the exact two-tab sequence through the editor
+harness (`openLiveEditor`: two editors on one course, live updates by remote-version's rules), a property test that
+every op changes only its own field (400 cases a kind), adversarial entry-finding tests, `readLive`. **UI:** outcomes
+(Removed … with Undo) show in a toast at the bottom of the view (sticky), never scrolled away; focus follows a moved
+row's arrow and, after Remove, goes to the next row's first control (or Undo); a link's unusable address is said under
+that row's Address field (`aria-invalid`, `aria-describedby`); Enter in Address adds the link; a link's title is the
+link (≥ 24 px) and its address plain text; the page chip "This semester · On" ≥ 24 px (44 coarse); tables get
+`max-w-6xl` with one fixed-width grid for names and rows (names over their fields), cells show whole on hover; row
+names capitalised and quoted like the others (“Week 2” is back.); announcement texts preview as safe Markdown
+(`@alembic/renderer/chat`, the reply renderer); a posted announcement's form resets its date to today; Assignments is
+described as what its editor has (due date and notes).
+
 ## 6. Order of work
 
 Each step is tested, shown on testing, and goes to production only with the owner's go.

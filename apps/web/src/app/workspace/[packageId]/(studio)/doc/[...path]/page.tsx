@@ -136,7 +136,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
             {/* The page by its name, as History and the bar say it ("Gases · Study guide"), never its file (G9 blind run). */}
             <h1 className="sr-only">{unitPartForPath(path) ? pageName(path, await chapterTitles(packageId)) : docTitle(text) ?? pageName(path)}</h1>
             {termItem ? (<>
-              <a className={`badge shrink-0 ${termItem.on ? "badge-ok" : ""}`} href={semesterHref(packageId, termItem.current ? null : termItem.term, undefined, "catalogue")} data-testid="term-item-status"
+              <a className={`badge min-h-6 shrink-0 pointer-coarse:min-h-11 ${termItem.on ? "badge-ok" : ""}`} href={semesterHref(packageId, termItem.current ? null : termItem.term, undefined, "catalogue")} data-testid="term-item-status"
                 title="A semester item is switched on or off on This semester. While it is on, its page goes out when completed; a draft keeps its last published version.">
                 {termItem.current ? "This semester" : termItem.title} · {termItem.on ? "On" : "Off: not published"}
               </a>

@@ -6,7 +6,8 @@ import type { OrzKind, SaveStatus } from "@/lib/orz-editor/kit";
 import { readTermForm, type TermFormKind } from "@alembic/package-contract";
 import { CHANGED_SHAPE, formStart, TermItemForm } from "./term-item-form";
 import { browserSupabase } from "@/lib/supabase/browser";
-import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
+import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readLiveVersionAction } from "./actions";
+import { readLive } from "@/lib/orz-editor/live-read";
 import { sendSync, waitSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
@@ -53,12 +54,26 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
     return () => { window.removeEventListener(ASSISTANT_KEPT_EVENT, on); if (keptTimer.current) clearTimeout(keptTimer.current); };
   }, [p.packageId, p.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Versions of others on their way into the editor (being read): a form makes no change from the older text meanwhile.
+  const reading = useRef(0);
+  // The newest version of others asked for: an older one still being read again gives way to it.
+  const asked = useRef(0);
   const take = (row: { version: string; commit_sha: string }) => {
     // This editor's own latest save coming back (nothing of anyone else's came in since it was sent): its text is the
     // one sent, so it isn't read from the course again (save speed, 2026-12-08); `applyRemote`'s echo rule decides as
-    // before (§22.7). Any other version is read, with its older-commit check.
+    // before (§22.7). Any other version is read, with its older-commit check, and read again for a while when it can't
+    // be had at once (live-read.ts: it was dropped, and the screen stayed on the older text, 2026-12-08).
     const own = ed.current?.ownEcho(row.version) ?? null;
-    const read = own !== null ? Promise.resolve(own) : readVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current);
+    let read: Promise<string | null>;
+    if (own !== null) read = Promise.resolve(own);
+    else {
+      const mine = ++asked.current;
+      reading.current += 1;
+      read = readLive(() => readLiveVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current), {
+        sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+        superseded: () => asked.current !== mine,
+      }).finally(() => { reading.current -= 1; });
+    }
     return read.then((text) => {
       if (text === null) return;
       have.current = row.commit_sha;
@@ -96,18 +111,31 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
         .on("postgres_changes", { event: "UPDATE", schema: "public", table: "doc_versions", filter }, onVersion)
         .subscribe((state: string) => {
           if (state !== "SUBSCRIBED" || gone) return;
-          // Catch up (audit r5 MEDIUM-2): a version recorded after this page was made, before we listened.
-          void sb.from("doc_versions").select("version, commit_sha").eq("package_id", p.packageId).eq("path", p.path)
-            .gt("recorded_at", p.renderedAt).order("recorded_at", { ascending: false }).limit(1)
-            .then(({ data: rows }: { data: unknown[] | null }) => {
-              const row = rows?.[0] as { version: string; commit_sha: string } | undefined;
-              if (!row || row.version === p.version) return;
-              if (row.commit_sha === have.current) return;
-              void take(row);
-            });
+          catchUp(true);
         });
     })();
-    return () => { gone = true; if (channel) void sb.removeChannel(channel); };
+    // Catch up (audit r5 MEDIUM-2): a version recorded after this page was made, before we listened; and again when the
+    // tab comes back into view or online (a tab in the background can miss live updates: 2026-12-08, a second tab's form
+    // showed the older text for 40–110 s).
+    const catchUp = (first: boolean) => {
+      void sb.from("doc_versions").select("version, commit_sha").eq("package_id", p.packageId).eq("path", p.path)
+        .gt("recorded_at", p.renderedAt).order("recorded_at", { ascending: false }).limit(1)
+        .then(({ data: rows }: { data: unknown[] | null }) => {
+          const row = rows?.[0] as { version: string; commit_sha: string } | undefined;
+          if (gone || !row || (first && row.version === p.version)) return;
+          if (row.commit_sha === have.current) return;
+          void take(row);
+        });
+    };
+    const onShown = () => { if (document.visibilityState === "visible" && channel) catchUp(false); };
+    document.addEventListener("visibilitychange", onShown);
+    window.addEventListener("online", onShown);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", onShown);
+      window.removeEventListener("online", onShown);
+      if (channel) void sb.removeChannel(channel);
+    };
   }, [p.packageId, p.path]);
 
   return (
@@ -163,7 +191,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       sessionUser={async () => keepingSessionUser()}
       {...(p.form ? { onText: form.onText, onSaveWords: form.onWords } : {})}
       {...(form.on ? { view: (
-        <TermItemForm kind={p.form!} text={form.text} ready={form.ready} current={() => ed.current?.getText() ?? null} type={(t) => ed.current?.typeText(t) ?? false}
+        <TermItemForm kind={p.form!} text={form.text} ready={form.ready} current={() => ed.current?.getText() ?? null} type={(t) => ed.current?.typeText(t) ?? false} incoming={() => reading.current > 0}
           saveWords={form.words} saveNow={() => ed.current?.saveNow() ?? Promise.resolve()} onEditAsText={form.asText} />
       ) } : {})}
     />

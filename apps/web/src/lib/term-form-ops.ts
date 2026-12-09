@@ -39,24 +39,26 @@ export const postAnnouncement = (text: string, a: Announcement) =>
   edit("announcements", text, (v) => ({ ...v, items: placeAnnouncement(v.items, a) }));
 
 /**
- * Change the one at `index` (still the one the person opened, else refused as changed meanwhile).
+ * Change the one the person opened (`was`, seen at `index`; else refused as changed meanwhile).
  * A new date moves it to that date's place; the same date keeps its place.
  */
 export function editAnnouncement(text: string, index: number, was: Announcement, now: Announcement): FormEdit {
   return edit("announcements", text, (v) => {
-    if (!sameEntry(v.items[index], was)) return CHANGED;
-    if (now.date === was.date) { v.items[index] = now; return v; }
-    const rest = v.items.filter((_, k) => k !== index);
+    const at = findEntry(v.items, index, was);
+    if (at < 0) return CHANGED;
+    if (now.date === was.date) { v.items[at] = now; return v; }
+    const rest = v.items.filter((_, k) => k !== at);
     return { ...v, items: placeAnnouncement(rest, now) };
   });
 }
 
-/** Remove the one at `index` (only while it is still `was`). */
+/** Remove the one the person saw at `index` (only while it is still `was`). */
 export function removeAt<K extends "announcements" | "links">(kind: K, text: string, index: number, was: K extends "announcements" ? Announcement : TermLink): FormEdit {
   return edit(kind, text, (v) => {
     const list = (kind === "announcements" ? (v as TermFormValues["announcements"]).items : (v as TermFormValues["links"]).links) as Array<Announcement | TermLink>;
-    if (!sameEntry(list[index], was)) return CHANGED;
-    list.splice(index, 1);
+    const at = findEntry(list, index, was);
+    if (at < 0) return CHANGED;
+    list.splice(at, 1);
     return v;
   });
 }
@@ -72,6 +74,17 @@ export function restoreAt<K extends "announcements" | "links">(kind: K, text: st
 
 const sameEntry = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * Where the entry the person saw (`was`, at `index` then) is now: at `index` still, or the one place it moved to (a
+ * co-author added or removed one above it meanwhile); -1 when it was changed or removed, or is there more than once
+ * elsewhere (then which one the person meant can't be told: refused, never guessed).
+ */
+export function findEntry(list: readonly unknown[], index: number, was: unknown): number {
+  if (sameEntry(list[index], was)) return index;
+  const at = list.flatMap((x, k) => (sameEntry(x, was) ? [k] : []));
+  return at.length === 1 ? at[0]! : -1;
+}
+
 // ——— tables (schedule, assignments) ———
 
 /** The next row: a schedule's next week number when the last row's week is a number; else empty. */
@@ -85,18 +98,27 @@ export function newRow(kind: TermTableKind, rows: readonly string[][]): string[]
 
 export const addRow = (kind: TermTableKind, text: string) => edit(kind, text, (v) => ({ ...v, rows: [...v.rows, newRow(kind, v.rows)] }));
 
-/** Set one cell (the row still has `was` there, else nothing changes: someone else changed it meanwhile). */
-export function setCell(kind: TermTableKind, text: string, row: number, col: number, was: string, value: string): FormEdit {
+/**
+ * Set one cell of the row the person saw (`was`, at `row` then), changing nothing else: refused when that cell is no
+ * longer what they saw (someone else changed it meanwhile), or the row can't be found. The row is found as it was, or
+ * at `row` with the same first cell (week, assignment) when a co-author changed another of its cells meanwhile (kept).
+ */
+export function setCell(kind: TermTableKind, text: string, row: number, col: number, was: readonly string[], value: string): FormEdit {
   return edit(kind, text, (v) => {
-    if (v.rows[row]?.[col] !== was) return CHANGED;
-    v.rows[row]![col] = value;
+    let at = findEntry(v.rows, row, was);
+    if (at < 0 && was[0] && v.rows[row]?.[0] === was[0]) at = row;
+    if (at < 0 || v.rows[at]?.[col] !== was[col]) return CHANGED;
+    v.rows[at]![col] = value;
     return v;
   });
 }
 
 /** Remove a row (only while it is still `was`). */
 export function removeRow(kind: TermTableKind, text: string, row: number, was: readonly string[]): FormEdit {
-  return edit(kind, text, (v) => (sameEntry(v.rows[row], was) ? { ...v, rows: v.rows.filter((_, k) => k !== row) } : CHANGED));
+  return edit(kind, text, (v) => {
+    const at = findEntry(v.rows, row, was);
+    return at < 0 ? CHANGED : { ...v, rows: v.rows.filter((_, k) => k !== at) };
+  });
 }
 
 /** Put a removed row back (Undo). */
@@ -107,9 +129,10 @@ export const restoreRow = (kind: TermTableKind, text: string, row: number, cells
 export function move<K extends TermTableKind | "links">(kind: K, text: string, index: number, by: -1 | 1, was: unknown): FormEdit {
   return edit(kind, text, (v) => {
     const list = (kind === "links" ? (v as TermFormValues["links"]).links : (v as TermFormValues["schedule"]).rows) as unknown[];
-    const to = index + by;
-    if (!sameEntry(list[index], was) || to < 0 || to >= list.length) return CHANGED;
-    [list[index], list[to]] = [list[to], list[index]];
+    const at = findEntry(list, index, was);
+    const to = at + by;
+    if (at < 0 || to < 0 || to >= list.length) return CHANGED;
+    [list[at], list[to]] = [list[to], list[at]];
     return v;
   });
 }
@@ -124,11 +147,33 @@ export const addLink = (text: string, l: TermLink) => edit("links", text, (v) =>
 
 export function editLink(text: string, index: number, was: TermLink, now: TermLink): FormEdit {
   return edit("links", text, (v) => {
-    if (!sameEntry(v.links[index], was)) return CHANGED;
-    v.links[index] = now;
+    const at = findEntry(v.links, index, was);
+    if (at < 0) return CHANGED;
+    v.links[at] = now;
     return v;
   });
 }
 
 /** Set the text above (still `was`). */
 export const setIntro = (kind: TermFormKind, text: string, was: string, intro: string) => edit(kind, text, (v) => (v.intro === was ? { ...v, intro } : CHANGED));
+
+// ——— a field being typed in ———
+
+/**
+ * A field the person is typing in: the page's value when they started (`was`, what their change is checked against) and
+ * what they typed (`draft`). The form keeps no other copy of the page: everything else is drawn from the editor's text.
+ */
+export interface FieldSession { was: string; draft: string }
+
+/**
+ * The page's value changed while the field is open (a co-author's version came in): a field not typed in yet follows it
+ * (and starts from it); one typed in keeps what was typed and its start, so its change is refused if that field changed.
+ */
+export function followPage(s: FieldSession | null, value: string): FieldSession | null {
+  return s && s.draft === s.was && s.was !== value ? { was: value, draft: value } : s;
+}
+
+/** What leaving the field asks for: nothing when it still says what it started with (`same`), else this change from that start. */
+export function leaveField(s: FieldSession, same: (a: string, b: string) => boolean): { was: string; next: string } | null {
+  return same(s.draft, s.was) ? null : { was: s.was, next: s.draft };
+}
