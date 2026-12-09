@@ -239,7 +239,7 @@ alembic.json `terms[]` gains `items: [{ id, kind, title, on }]` (`title` only a 
 `title` for the spec's `id` and `name`; a common item's id is its kind; `files` is reserved; ≤ 60 items, unique ids).
 **Kinds** (the add-on's, like its starters before): announcements, syllabus, schedule, assignments, office-hours, links,
 past-exams, page; each common item starts from a plain documented Markdown form (the editors are the ordinary page
-editor; dedicated per-kind editors are not built). Past exams is a common item that takes files. **Files:**
+editor; dedicated per-kind editors are not built; superseded 2026-12-09: the forms, below). Past exams is a common item that takes files. **Files:**
 `current/<term>/files/<id>/<name>` (one level; PDF, Office/OpenDocument, text, CSV, ZIP, pictures, sound, video; no
 HTML/JS/SVG; ≤ 10 MB, the website build's per-file limit being 15 MB), uploaded through the upload ledger like Private →
 Files (`/api/term-files/<course>/upload`; the committer takes a ledger blob only at such a place, `isTermFilePath`).
@@ -337,6 +337,32 @@ item's own page that is public with no status reads as completed (`termStatusRea
 completed and sets alembic.json `options.termPagesStatus: true` (never public), after which statuses read as stored. A
 public manifest term without `items` (written before step 4) is left as it is by a removal-only Publish; a term moved
 back out of Private lands before the current term; a new term's name can't hold `{{`/`}}`.
+
+*As built (dedicated editors, owner approved 2026-12-09; on `phase5/workspace-v3`, not deployed, no database migration):*
+**This semester's common items open as forms**: Announcements (a dated list: post with title, date and text; edit,
+remove with Undo; a new or re-dated one goes to its date's place, newest first, the others never reordered), Schedule
+(a table: Week, Dates, Topics, Readings, Due; rows added, moved, removed with Undo, cells edited in place), Assignments
+(a table: Assignment, Due, Notes), Office hours (fields: Who, When, Where, How to book) and Links & resources (title and
+address, added, edited, moved, removed with Undo); each has optional text above (Markdown). Syllabus, own pages and Past
+exams (files) keep the page editor. **The file stays plain orz-markdown** (the website and the assistant read it as
+text): each kind's page is in one documented shape, defined once in package-contract `site-type/term-forms.ts` (pure
+`parseTermForm`/`serializeTermForm`, `readTermForm`/`writeTermForm` keeping the page's header and title exactly;
+round-trip property tests both ways; e.g. an announcement is `## <title>`, a blank line, `*YYYY-MM-DD*`, then its
+text). **In the shape** means exactly what the form writes (but for the newlines ending the file); anything else (edited
+by hand or by the assistant, a prose page, an escape the shape doesn't write) opens in the page editor with one line
+saying why and is never rewritten; a blank page or an untouched starter of before the forms (the office-hours table,
+"Newest first. ## Welcome") opens as the empty form and the first change replaces it. **One write path:** the form is a
+view inside the page's own editor (`EmbeddedEditor` `view`): the editor stays mounted, hidden, and each change is read
+from its current text and typed into it (`typeText`, one undoable edit), so it is kept on the device, saved, synced,
+merged by the page's rule (a term page is one block: a concurrent change keeps both, as typing does), versioned, in
+History and live for co-authors exactly as typing is; nothing else writes. A co-author's update re-reads the form; one
+that leaves the shape switches to the text with its line. "Edit as text" shows the editor; "Use the form" comes back
+while the text is in the shape. A field takes its change when left (or Enter; Escape puts it back); an entry changed
+meanwhile by someone else is refused with a line, never overwritten; a change that would leave only text above a list
+is refused (it would open as text). The starters of these kinds now write their shape (office hours: the four fields;
+announcements: empty). The front page's latest announcement skips the date line. Mobile: every button and field ≥ 44 px
+below `sm` and on coarse pointers; tables stack as labelled fields in a narrow container (`@container`). Not built: a
+schedule topic linked to a chapter by slug (still plain text in the cell).
 
 ## 6. Order of work
 

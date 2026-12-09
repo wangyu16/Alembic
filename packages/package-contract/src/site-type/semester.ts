@@ -34,6 +34,7 @@
 import { TERM_ROOT, TERM_STARTERS, termOfPath } from "./addon-course-website";
 import { isPage, statusOf, type StatusMap } from "./status";
 import { titleLine } from "./title-text";
+import { TERM_FORM_STARTERS } from "./term-forms";
 
 export const TERM_ITEM_KINDS = ["announcements", "syllabus", "schedule", "assignments", "office-hours", "links", "past-exams", "page"] as const;
 export type TermItemKind = (typeof TERM_ITEM_KINDS)[number];
@@ -81,7 +82,7 @@ export interface CommonTermItem {
   label: string;
   /** What it is, in a line. */
   what: string;
-  /** Its form, as the catalogue names it. */
+  /** Its form, as the catalogue names it (the structured kinds' shapes and their editors: term-forms.ts). */
   form: string;
   /** Its page's starting body (after the header and title): a plain, documented Markdown form. */
   body: string;
@@ -98,7 +99,7 @@ export const COMMON_TERM_ITEMS: readonly CommonTermItem[] = [
   { kind: "schedule", label: "Schedule", what: "Week by week: topics, readings, what is due.", form: "table", body: starter("schedule") },
   { kind: "assignments", label: "Assignments", what: "Items with due dates, each with a link or a file.", form: "list with due dates", body: starter("assignments") },
   { kind: "office-hours", label: "Office hours", what: "When and where you meet students this term.", form: "a few fields", body: starter("office-hours") },
-  { kind: "links", label: "Links & resources", what: "Useful links for the term.", form: "list of links", body: "- [A useful site](https://example.org)\n" },
+  { kind: "links", label: "Links & resources", what: "Useful links for the term.", form: "list of links", body: TERM_FORM_STARTERS.links },
   { kind: "past-exams", label: "Past exams", what: "Exams you release for students to review: files or a page. (Exams you are preparing, and answer keys, stay in Private → Exams.)", form: "collection of files", body: "Past exams released for review. Add the files below this page in This semester; link them here if you like.\n", files: true },
 ];
 

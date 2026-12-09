@@ -4,6 +4,7 @@
  * within Alembic (owner, 2026-10-30), kept as data: its row in the add-on registry is `addons.ts`. Pure.
  */
 import { breakBraces } from "./title-text";
+import { TERM_FORM_STARTERS } from "./term-forms";
 
 export const COURSE_WEBSITE = "course-website";
 
@@ -19,10 +20,11 @@ export const PAST_EXAMS_FOLDER = "past-exams";
 /** The recommended term pages, offered as one-click starters (nothing is required). */
 export const TERM_STARTERS: ReadonlyArray<{ id: string; label: string; file: string; body: string }> = [
   { id: "syllabus", label: "Syllabus", file: "syllabus.md", body: "## Course description\n\n## Learning goals\n\n## Materials\n\n## Grading\n\n## Policies\n" },
-  { id: "schedule", label: "Schedule", file: "schedule.md", body: "| Week | Dates | Topics | Readings | Due |\n|---|---|---|---|---|\n| 1 |  |  |  |  |\n" },
-  { id: "announcements", label: "Announcements", file: "announcements.md", body: "Newest first.\n\n## Welcome\n\n" },
-  { id: "assignments", label: "Assignments", file: "assignments.md", body: "| Assignment | Due | Notes |\n|---|---|---|\n|  |  |  |\n" },
-  { id: "office-hours", label: "Office hours", file: "office-hours.md", body: "| Who | When | Where |\n|---|---|---|\n|  |  |  |\n" },
+  // The structured kinds start in their documented shape (term-forms.ts, owner 2026-12-09), so their form opens them.
+  { id: "schedule", label: "Schedule", file: "schedule.md", body: TERM_FORM_STARTERS.schedule },
+  { id: "announcements", label: "Announcements", file: "announcements.md", body: TERM_FORM_STARTERS.announcements },
+  { id: "assignments", label: "Assignments", file: "assignments.md", body: TERM_FORM_STARTERS.assignments },
+  { id: "office-hours", label: "Office hours", file: "office-hours.md", body: TERM_FORM_STARTERS["office-hours"] },
 ];
 
 const oneLine = (t: string) => breakBraces(t.replace(/[\r\n]+/g, " ")).trim().slice(0, 200);

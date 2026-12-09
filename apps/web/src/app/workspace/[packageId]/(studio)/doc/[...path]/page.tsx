@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPagesStatusWritten, termPlace, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
+import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPagesStatusWritten, termPlace, isTermFormKind, type TermFormKind, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
 import { semesterHref } from "@/lib/semester-view";
 import { pageName } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
@@ -72,7 +72,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
   let courseThemes: Record<string, unknown> | undefined;
   // A term item's page (course-map-v3 §5): its item is on (public at the next Publish) or off; while on, the page's own
   // status decides what goes out (closed-loop round 1, O-H1: a draft keeps its last published version).
-  let termItem: { term: string; title: string; on: boolean; current: boolean } | null = null;
+  let termItem: { term: string; title: string; on: boolean; current: boolean; kind: string } | null = null;
   // The one-time rule for items switched on before term pages kept a status (closed-loop round 2, L5).
   let termRuleReads = false;
   try {
@@ -83,7 +83,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     if (at?.id && at.how === "page" && addonOn(m, COURSE_WEBSITE)) {
       const t = termsWithItems(m, tree.entries.filter((e) => e.type === "blob").map((e) => e.path)).find((x) => x.slug === at.term);
       const item = t?.items.find((i) => i.id === at.id);
-      if (t && item) termItem = { term: t.slug, title: t.title, on: item.on, current: t.slug === m.currentTerm };
+      if (t && item) termItem = { term: t.slug, title: t.title, on: item.on, current: t.slug === m.currentTerm, kind: item.kind };
     }
     statusMap = m.status;
     typeKey = siteTypeKeyOf(m); // the course's own type, for its related pages
@@ -119,6 +119,8 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
       id: active.get(`${x.path}#${x.anchor ?? ""}`) ?? null,
     }));
   }
+  // A common item with a form (owner 2026-12-09): its page opens as the form, for those who may change it (term-forms.ts).
+  const form: TermFormKind | undefined = termItem && kind === "md" && isTermFormKind(termItem.kind) && canWritePath(role as Role, path) ? termItem.kind : undefined;
   const secret = assetSecret();
   const assets = secret ? assetUrlMap(packageId, tree.entries.filter((e) => e.type === "blob"), can(role as Role, "edit.private"), secret) : new Map<string, string>();
 
@@ -127,7 +129,7 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
       {message ? <p className="notice mx-3 mt-2 text-sm" role="status" data-testid="doc-message">{message}</p> : null}
       <div className="min-h-0 flex-1">
         <DocEditor kind={kind} packageId={packageId} path={path} text={text} version={version} userId={user.id} commit={head} renderedAt={renderedAt} isPrivate={path.startsWith("private/")} plain={plain} {...(front ? { front } : {})} assets={[...assets]} nonce={(await headers()).get("x-nonce") ?? undefined}
-          savedAt={savedAt}
+          savedAt={savedAt} {...(form ? { form } : {})}
           historyHref={`/workspace/${packageId}/history/${path.split("/").map(encodeURIComponent).join("/")}`}
           bar={<>
             {/* The page's own controls: in the studio they sit in its bar, after where the page is. */}

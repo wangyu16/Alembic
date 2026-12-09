@@ -254,6 +254,9 @@ describe("the website build's front page config (FP.3)", () => {
     expect(readCitation('title: "{{title}}"\nauthors:\n  - name: "{{authors}}"\n')).toEqual({ authors: [] });
     expect(latestAnnouncement("Newest first.\n\n## Lab closed\n")).toBe("Lab closed");
     expect(latestAnnouncement("No entries.")).toBeUndefined();
+    // The announcements form's shape: the date line is not the words (term-forms.ts).
+    expect(latestAnnouncement("## Exam moved\n\n*2026-12-05*\n\nIt is on Friday.\n\n## Older\n\n*2026-11-01*\n")).toBe("Exam moved: It is on Friday.");
+    expect(latestAnnouncement("## Exam moved\n\n*2026-12-05*\n")).toBe("Exam moved");
   });
 });
 

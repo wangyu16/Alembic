@@ -13,6 +13,7 @@ export * from "./addons";
 export * from "./course-pages";
 export * from "./title-text";
 export * from "./semester";
+export * from "./term-forms";
 export { fillCitation, siteStartFiles, type SiteStart } from "./start";
 export { starterTemplateFor, stillStarter } from "./starter-check";
 export { isPageOfKind, pageKindOf, pagesOfKind, themePagesOf, websiteTheme } from "./page-kinds";

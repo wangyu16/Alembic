@@ -252,7 +252,8 @@ export function latestAnnouncement(text: string | null | undefined): string | un
   if (!m) return undefined;
   const heading = inlineText(m[1]!.replace(/\{\{attrs\[[^\]]*\]\}\}/g, "")).trim();
   const after = body(text).slice(m.index + m[0].length).split(/\n##[ \t]/)[0]!;
-  const first = after.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).map((p) => p.trim()).find((p) => p && !/^(#|\||<|:::|\{\{)/.test(p));
+  // The form's date line (`*YYYY-MM-DD*`, term-forms.ts) is the entry's date, not its words.
+  const first = after.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).map((p) => p.trim()).find((p) => p && !/^(#|\||<|:::|\{\{)/.test(p) && !/^\*\d{4}-\d{2}-\d{2}\*$/.test(p));
   const words = first ? plainLine(inlineText(first), LIMIT.announcement) : undefined;
   return plainLine(words ? `${heading}: ${words}` : heading, LIMIT.announcement);
 }

@@ -20,6 +20,7 @@ import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/
 import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arrivalToCheck, claimDraft, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { draftLockName } from "@/lib/offline/flush";
 import { EDITOR_WORDS, saveWords } from "./device-status";
+import type { SaveStatus } from "./kit";
 import { sectionRange } from "@/lib/headings";
 import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
@@ -98,6 +99,16 @@ export interface EmbeddedEditorProps {
    */
   sync(a: { packageId: string; path: string; text: string; baseVersion: string | null; syncId: string; ownerId: string; fromOpenEditor: boolean }): Promise<SendResult>;
   store?: DraftStore;
+  /**
+   * A structured view shown instead of the text (This semester's forms, term-forms.ts): the editor stays mounted, hidden,
+   * and is the one place the text lives, so the view's changes (`typeText`) are kept, saved, synced and merged exactly
+   * as typing is. The editor's notices (a co-author's change, signed out) still show above it.
+   */
+  view?: React.ReactNode;
+  /** The editor's text, once it is open and after every change (typed, a co-author's, a form's). */
+  onText?(text: string): void;
+  /** The save words (as the editor's own bar says them), for a view shown instead of the text. */
+  onSaveWords?(words: SaveStatus): void;
 }
 
 export interface EmbeddedEditorHandle {
@@ -114,6 +125,16 @@ export interface EmbeddedEditorHandle {
    * so nobody types into text about to be replaced; `false` takes typing again (never for a stranger's session).
    */
   hold(on: boolean): void;
+  /** The text on screen (null before the editor is open). */
+  getText(): string | null;
+  /**
+   * Put this text in as the person's own edit (one undoable step, the smallest change): kept on this device and synced
+   * as typing is. False when nothing can be typed now (not open yet, read-only, signed in as someone else, a kept
+   * change on its way).
+   */
+  typeText(text: string): boolean;
+  /** The editor's own Save now (what it shows is kept here first, then sent; done once the course has it). */
+  saveNow(): Promise<void>;
 }
 
 /** A page-menu entry that needs a connection, while there is none. */
@@ -350,6 +371,22 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       const e = editor.current;
       if (!e) return; // applied once the editor is open
       try { e.setReadOnly(on || stranger.current); } catch { /* the editor refuses: the notice still says so */ }
+    },
+    getText: () => editor.current?.getText() ?? null,
+    async saveNow() {
+      const e = editor.current;
+      if (!e) return;
+      await e.save().catch(() => undefined); // its words (kept here, offline, refused) say how it went
+    },
+    typeText(text: string) {
+      const e = editor.current;
+      if (!e || stranger.current || keptHold.current) return false;
+      try { if (e.isReadOnly()) return false; } catch { /* an older editor: it refuses the edit itself */ }
+      const edit = diffEdit(e.getText(), text);
+      if (!edit) return true;
+      // Not quiet: the change handler keeps and syncs it as the person's typing.
+      if (!e.applyEdits([edit], { label: "form" })) e.setText(text);
+      return e.getText() === text;
     },
   }), []);
 
@@ -598,7 +635,9 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         e.setWords(EDITOR_WORDS); // the toast after Save now in Alembic's words (D-144), not the editor's "Saved."
         if (stranger.current || keptHold.current) { try { e.setReadOnly(true); } catch { /* nothing is kept anyway */ } }
         setReady(true);
+        props.current.onText?.(e.getText());
         e.on("change", ({ text }) => {
+          props.current.onText?.(text);
           if (quiet.current) { e.markSaved(); return; } // a remote update with nothing of ours on top: already synced
           live.current = true; // typed in this session
           // Kept on the device at once; the editor's bar says Saved only when the course has it (onSynced).
@@ -727,7 +766,10 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
   const tip = label;
   // The editor's own save words, from the same rule (device-status.ts), for the screen reader and the Page menu.
-  const words = saveWords({ sync: status, offline, dirty: false, saving: false, failing }).text;
+  const wordsNow = saveWords({ sync: status, offline, dirty: false, saving: false, failing });
+  const words = wordsNow.text;
+  // A view shown instead of the text (a form) says the same words.
+  useEffect(() => { props.current.onSaveWords?.(wordsNow); }, [wordsNow.text, wordsNow.tone]); // eslint-disable-line react-hooks/exhaustive-deps
   const controls = (
     <>
       {p.bar}
@@ -758,7 +800,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           {conflict} <button type="button" className="underline" onClick={() => setConflict(null)}>OK</button>
         </p>
       ) : null}
-      <div ref={host} className="min-h-0 flex-1" data-testid="orz-editor-host" />
+      {p.view ?? null}
+      <div ref={host} className={`min-h-0 flex-1 ${p.view ? "hidden" : ""}`} data-testid="orz-editor-host" />
     </div>
   );
 });

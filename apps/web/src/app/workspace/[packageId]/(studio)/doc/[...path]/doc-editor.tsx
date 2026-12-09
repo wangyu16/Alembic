@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmbeddedEditor, type EmbeddedEditorHandle } from "@/lib/orz-editor/embedded-editor";
-import type { OrzKind } from "@/lib/orz-editor/kit";
+import type { OrzKind, SaveStatus } from "@/lib/orz-editor/kit";
+import { readTermForm, type TermFormKind } from "@alembic/package-contract";
+import { CHANGED_SHAPE, formStart, TermItemForm } from "./term-item-form";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readVersionAction } from "./actions";
 import { sendSync, waitSync } from "@/lib/device-save/send-sync";
@@ -10,8 +12,11 @@ import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
 import { ASSISTANT_KEPT_EVENT, KEPT_HOLD_MS, keptConcerns, keptNotice, type KeptState } from "@/lib/assistant-live";
 
-export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; front?: { theme: string | null }; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string }) {
+export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; text: string; version: string; renderedAt: string; isPrivate: boolean; plain?: boolean; front?: { theme: string | null }; nonce?: string; assets?: Array<[string, string]>; bar?: React.ReactNode; historyHref?: string; savedAt?: number | null; userId?: string; commit?: string;
+  /** A This semester item with a form (term-forms.ts): shown as its form over the same editor, while its text is in the shape. */
+  form?: TermFormKind }) {
   const ed = useRef<EmbeddedEditorHandle>(null);
+  const form = useTermForm(p.form, p.text);
   const others = usePresence(p.packageId, p.path);
   const assetMap = useMemo(() => new Map(p.assets ?? []), [p.assets]);
 
@@ -123,6 +128,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
           Also here: {others.join(", ")}
         </div>
       ) : null}
+      {form.bar}
       <div className="min-h-0 flex-1">
     <EmbeddedEditor
       ref={ed}
@@ -155,10 +161,45 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
         if (own?.commit && !own.behind) { have.current = own.commit; haveFromOthers.current = false; }
       }}
       sessionUser={async () => keepingSessionUser()}
+      {...(p.form ? { onText: form.onText, onSaveWords: form.onWords } : {})}
+      {...(form.on ? { view: (
+        <TermItemForm kind={p.form!} text={form.text} ready={form.ready} current={() => ed.current?.getText() ?? null} type={(t) => ed.current?.typeText(t) ?? false}
+          saveWords={form.words} saveNow={() => ed.current?.saveNow() ?? Promise.resolve()} onEditAsText={form.asText} />
+      ) } : {})}
     />
       </div>
     </div>
   );
+}
+
+/**
+ * A This semester item's form over its editor (owner 2026-12-09): the form shows while the page's text is in its shape;
+ * "Edit as text" shows the editor, and "Use the form" goes back while the text is (still) in the shape. Text that isn't
+ * (edited by hand or by the assistant) opens as text with one line saying why; it is never rewritten to fit.
+ */
+function useTermForm(kind: TermFormKind | undefined, start: string) {
+  const [text, setText] = useState(start);
+  const [ready, setReady] = useState(false);
+  const [words, setWords] = useState<SaveStatus | null>(null);
+  const inShape = useMemo(() => (kind ? readTermForm(kind, text) !== null : false), [kind, text]);
+  const [mode, setMode] = useState<"form" | "text">(() => formStart(kind, start).mode);
+  // Why the page shows as text although it has a form: its text isn't in the form's shape (at opening, or it changed so).
+  const [why, setWhy] = useState<string | null>(() => formStart(kind, start).why);
+  // The text left the shape while the form showed (a co-author's change): the text, with its line (set while rendering).
+  if (mode === "form" && !inShape) { setMode("text"); setWhy(CHANGED_SHAPE); }
+  const on = !!kind && mode === "form" && inShape;
+  const bar = !kind || on ? null : (
+    <div className="notice flex flex-wrap items-center gap-x-3 gap-y-1 rounded-none border-x-0 border-t-0 px-3 py-1.5 text-sm" role="status" data-testid="term-form-text-bar">
+      <span className="min-w-0 flex-1">{why ?? "Editing as text."}{!inShape && !why ? " (The form opens again once the text is in its layout.)" : ""}</span>
+      {inShape ? <button type="button" className="btn btn-sm max-sm:min-h-11 pointer-coarse:min-h-11" onClick={() => { setWhy(null); setMode("form"); }} data-testid="use-the-form">Use the form</button> : null}
+    </div>
+  );
+  return {
+    on, text, ready, words, bar,
+    asText: () => { setWhy(null); setMode("text"); },
+    onText: (t: string) => { setText(t); setReady(true); },
+    onWords: (w: SaveStatus) => setWords(w),
+  };
 }
 
 /**
