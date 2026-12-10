@@ -15,7 +15,9 @@ import { readLive } from "@/lib/orz-editor/live-read";
 import * as ops from "./term-form-ops";
 
 const path = "current/fall-2026/office-hours.md";
-const PAGE = `${coursePageText("Office hours — Fall 2026", "doc-abc123")}- **Who:** Dr. Lee only\n- **When:** Mon and Wed, 2–4 pm\n- **Where:** Room 401\n- **How to book:** Drop in\n`;
+const PAGE = `${coursePageText("Office hours — Fall 2026", "doc-abc123")}**Who:** Dr. Lee only\n\n**When:** Mon and Wed, 2–4 pm\n\n**Where:** Room 401\n\n**How to book:** Drop in\n`;
+/** The same page in the shape of before 2026-12-10 (one list: the four fields one block). */
+const LEGACY = `${coursePageText("Office hours — Fall 2026", "doc-abc123")}- **Who:** Dr. Lee only\n- **When:** Mon and Wed, 2–4 pm\n- **Where:** Room 401\n- **How to book:** Drop in\n`;
 const ok = (r: ops.FormEdit) => { if (!r.ok) throw new Error(`refused: ${r.why}`); return r.text; };
 const fields = (t: string) => readTermForm("office-hours", t)!.value;
 
@@ -85,8 +87,20 @@ describe("two tabs, one office-hours page", () => {
     expect(ops.followPage({ was: "Room 401", draft: "Room 4" }, "Room 512")).toEqual({ was: "Room 401", draft: "Room 4" });
   });
 
-  it("why the editor must be in step first: the same change made from the older text (the live update not in) put the older When on top", async () => {
+  it("each field its own block (2026-12-10): the same change made from the older text (the live update not in) is combined, both kept", async () => {
     const course = new Course(path, PAGE);
+    const a = await openLiveEditor(course);
+    const b = await openLiveEditor(course);
+    b.typeText(ok(ops.setField(b.getText(), "when", "Mon and Wed, 2–4 pm", "Tue 10–11 am")));
+    await b.saveNow();
+    a.typeText(ok(ops.setField(a.getText(), "where", "Room 401", "Room 512")));
+    await a.saveNow();
+    expect(course.bothChanged).toBe(0);
+    expect(fields(course.text)).toMatchObject({ when: "Tue 10–11 am", where: "Room 512" });
+  });
+
+  it("the shape of before (the four fields one list, one block): the same change from the older text kept two versions, the older When on top (why the editor must be in step, and why the shape changed)", async () => {
+    const course = new Course(path, LEGACY);
     const a = await openLiveEditor(course);
     const b = await openLiveEditor(course);
     b.typeText(ok(ops.setField(b.getText(), "when", "Mon and Wed, 2–4 pm", "Tue 10–11 am")));

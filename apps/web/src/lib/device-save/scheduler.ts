@@ -60,9 +60,11 @@ export class SyncScheduler {
   get hasUnsynced(): boolean { return this.draft !== null; }
 
   /** The course now holds our own earlier text as `baseVersion`: unsent typing is based on it from now on (RC.17). */
-  rebase(baseVersion: string): void {
-    // In place: a draft that is being sent stays the same draft (audit r3 MEDIUM-3).
-    if (this.draft) this.draft.baseVersion = baseVersion;
+  rebase(baseVersion: string, onlyText?: string): void {
+    // In place: a draft that is being sent stays the same draft (audit r3 MEDIUM-3). `onlyText`: only when the waiting
+    // text is that one (a version brought into the screen left it as it was: it is edited from that version now,
+    // 2026-12-10 re-check).
+    if (this.draft && (onlyText === undefined || this.draft.text === onlyText)) this.draft.baseVersion = baseVersion;
   }
 
   /** The person typed: `text` is already on the device. */

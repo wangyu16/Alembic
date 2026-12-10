@@ -67,12 +67,25 @@ describe("tables, office hours, links", () => {
   });
   it("office hours: a field set; the starter of before the forms becomes the fields", () => {
     const old = `${head("Office hours")}| Who | When | Where |\n|---|---|---|\n|  |  |  |\n`;
-    expect(ok(ops.setField(old, "where", "", "Room 214"))).toBe(`${head("Office hours")}- **Who:**\n- **When:**\n- **Where:** Room 214\n- **How to book:**\n`);
+    expect(ok(ops.setField(old, "where", "", "Room 214"))).toBe(`${head("Office hours")}**Who:**\n\n**When:**\n\n**Where:** Room 214\n\n**How to book:**\n`);
+  });
+  it("office hours and links in the shape of before 2026-12-10 (lists) still open as the form; the next real change writes each field and link as its own paragraph, nothing else changed", () => {
+    const oh = `${head("Office hours")}Come by.\n\n- **Who:** Dr. Lee\n- **When:** Mon 2–4 pm\n- **Where:** Room 401\n- **How to book:** Drop in\n`;
+    expect(readTermForm("office-hours", oh)).toMatchObject({ start: "shape", legacy: true, value: { intro: "Come by.", where: "Room 401" } });
+    // Not a change: never rewritten.
+    expect(ops.setField(oh, "where", "Room 401", "Room 401")).toEqual({ ok: false, why: "unchanged" });
+    const next = ok(ops.setField(oh, "where", "Room 401", "Room 512"));
+    expect(next).toBe(`${head("Office hours")}Come by.\n\n**Who:** Dr. Lee\n\n**When:** Mon 2–4 pm\n\n**Where:** Room 512\n\n**How to book:** Drop in\n`);
+    expect(readTermForm("office-hours", next)).toMatchObject({ start: "shape", value: { who: "Dr. Lee", when: "Mon 2–4 pm", where: "Room 512", book: "Drop in" } });
+    expect(readTermForm("office-hours", next)!.legacy).toBeUndefined();
+    const ln = `${head("Links")}- [A](https://a.example)\n- [B \\[2\\]](https://b.example)\n`;
+    expect(readTermForm("links", ln)).toMatchObject({ legacy: true, value: { links: [{ title: "A" }, { title: "B [2]" }] } });
+    expect(ok(ops.addLink(ln, { title: "C", url: "https://c.example" }))).toBe(`${head("Links")}[A](https://a.example)\n\n[B \\[2\\]](https://b.example)\n\n[C](https://c.example)\n`);
   });
   it("links: added, edited, moved; a title's brackets are written so they read back", () => {
     const L = `${head("Links")}${TERM_FORM_STARTERS.links}`;
     const two = ok(ops.addLink(L, { title: "Text [2nd ed.]", url: "https://book.example/x" }));
-    expect(two).toContain("- [Text \\[2nd ed.\\]](https://book.example/x)\n");
+    expect(two).toContain("\n\n[Text \\[2nd ed.\\]](https://book.example/x)\n");
     expect(readTermForm("links", two)!.value.links[1]).toEqual({ title: "Text [2nd ed.]", url: "https://book.example/x" });
     const moved = ok(ops.move("links", two, 1, -1, { title: "Text [2nd ed.]", url: "https://book.example/x" }));
     expect(readTermForm("links", moved)!.value.links.map((l) => l.title)).toEqual(["Text [2nd ed.]", "A useful site"]);
@@ -96,7 +109,7 @@ describe("saved through the page editor's own path (the harness its tests use)",
     expect(course.bothChanged).toBe(0);
     expect(course.rows.map((r) => r.result?.files[0]?.outcome)).toEqual(["landed", "landed"]);
   });
-  it("a co-author's change meanwhile follows the page's own rule (a term page is one block: both versions kept, as when typing); the course's text still opens as the form", async () => {
+  it("a co-author's change meanwhile follows the page's own rule (a form's page combines entry by entry: a new announcement above and an edit of another are both kept); the course's text still opens as the form", async () => {
     const course = new Course(path, ANN);
     const ed = await openEditor(course, { learnsOwnVersion: true, waits: true });
     // A co-author's save lands first: a new announcement at the top.
@@ -107,9 +120,11 @@ describe("saved through the page editor's own path (the harness its tests use)",
     const mine = ok(ops.editAnnouncement(ANN, 1, { date: "2026-08-20", title: "Welcome", text: "" }, { date: "2026-08-20", title: "Welcome", text: "Glad you're here." }));
     ed.type(mine);
     await ed.saveNow();
-    expect(course.rows[0]!.result?.files[0]?.outcome).toBe("both-changed");
-    expect([theirs, mine]).toContain(course.text);
-    expect(readTermForm("announcements", course.text)).not.toBeNull();
+    expect(course.rows[0]!.result?.files[0]?.outcome).toBe("combined");
+    expect(readTermForm("announcements", course.text)!.value.items).toEqual([
+      { date: "2026-12-08", title: "Office hours moved", text: "" },
+      ...readTermForm("announcements", mine)!.value.items,
+    ]);
   });
 });
 

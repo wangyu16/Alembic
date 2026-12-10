@@ -166,6 +166,12 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   `sections`, slides and the README `whole`; a type adopting `blocks` for
   more of its documents is the type owner's decision. (Before A5, `sections`
   cut at `##` lines outside backtick/tilde fences, by Alembic's own scan.)
+  **This semester's form pages** (`current/<term>/<kind>.md` of the five form
+  kinds, the course-website add-on's, `termFormPathKind`; 2026-12-10) are
+  `constructs`: one block per top-level construct (orz-markdown `unit:
+  'block'`: each paragraph, list, table, heading), so the forms' fields and
+  entries, each its own block (course-map-v3 §5), combine one by one; a table
+  stays one block.
 - **Keys.** A block's merge key is the fingerprint of its canonical form
   (`canonicalize` per block, cached): line endings, blank-line runs,
   trailing spaces, table padding, bullet and emphasis markers never make

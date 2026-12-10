@@ -37,6 +37,12 @@ export interface ConfirmDeps {
   sleep(ms: number): Promise<void>;
   /** The course holds exactly `text` as `landed`: edit on from it. Called before the scheduler hears the result. */
   onOwnVersion?(landed: OwnLanded, text: string): void;
+  /**
+   * The sync was written into the course (whatever became of it: landed, combined with a co-author's change, or kept
+   * beside another version), after `onOwnVersion` when that was learnt. Awaited before the scheduler hears the result,
+   * so the editor can bring in the course's newest version before it sends anything more (2026-12-10 re-check F2).
+   */
+  onWritten?(): Promise<void> | void;
   /** How long to wait for the worker before counting an accepted sync as sent (default 60 s). */
   maxWaitMs?: number;
 }
@@ -59,6 +65,7 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
       if (w.status === "done") {
         const landed = w.own !== undefined ? w.own : x.ownLanded ? await x.ownLanded(syncId).catch(() => null) : null;
         if (landed) x.onOwnVersion?.(landed, d.text);
+        await x.onWritten?.();
       }
       return r;
     }
@@ -75,6 +82,7 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
     const landed = await x.ownLanded(syncId).catch(() => null);
     if (landed) x.onOwnVersion?.(landed, d.text);
   }
+  if (at === "done") await x.onWritten?.();
   return r;
 }
 

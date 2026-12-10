@@ -11,6 +11,11 @@
  * drawn from the editor's text on every change (`text`, also a co-author's version brought in); a field being typed in
  * keeps only what was typed and the page's value when typing started (`FieldSession`), and its change is made to the
  * editor's text as it is at that moment, to that one field only, refused if that field changed meanwhile.
+ *
+ * A change that can't be made at once (a co-author's newer version is still on its way into the editor) waits, shown
+ * "Waiting to save…", and is made as soon as that version is in, then saved (`FormQueue`, 2026-12-10 re-check F1); the
+ * form never says "Saved to the course" while a change waits or a field holds text not yet taken (F3). A field someone
+ * else changed meanwhile keeps the person's text and asks: replace theirs, or discard mine (F4).
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
@@ -23,6 +28,8 @@ import { dateText } from "@/lib/course-time";
 import type { SaveStatus } from "@/lib/orz-editor/kit";
 import * as ops from "@/lib/term-form-ops";
 import type { FieldSession, FormEdit } from "@/lib/term-form-ops";
+import { IN_COURSE } from "@/lib/orz-editor/device-status";
+import { flushQueue, FormQueue, formSaveWords, type FormOp, type OpResult } from "@/lib/term-form-queue";
 
 /** Targets a finger can hit (≥ 44 px) on a phone and any coarse pointer. */
 const TAP = "max-sm:min-h-11 pointer-coarse:min-h-11";
@@ -43,6 +50,8 @@ export interface TermItemFormProps {
   type(text: string): boolean;
   /** A newer version of the page is on its way into the editor (a co-author's): changes wait until it is in. */
   incoming?(): boolean;
+  /** The same, as state: the form looks again at its waiting changes when it ends. */
+  incomingNow?: boolean;
   saveWords: SaveStatus | null;
   saveNow(): Promise<void>;
   onEditAsText(): void;
@@ -62,8 +71,10 @@ const WHY: Record<Exclude<FormEdit, { ok: true }>["why"], string> = {
   changed: "Someone else changed this meanwhile: it shows as it is now. Make your change again if you still want it.",
   "would-leave-shape": "That would leave only the text above the list. Clear the text above first, or use Edit as text.",
 };
-const CANT_TYPE = "This page can't take changes right now (it is still opening, or a change is on its way into it). Try again in a moment.";
-export const INCOMING = "A newer version of this page (someone else's change) is coming in. Your change is still in its field: try again in a moment. If this stays, reload the page.";
+/** A change kept for a moment (F1): it is made by itself, never dropped. */
+export const WAITING = "Waiting to save: a newer version of this page (someone else's change) is coming in first. Your change goes in as soon as it is here.";
+/** The same field changed by someone else meanwhile (F4): the person's text stays in the field until they choose. */
+export const changedMeanwhile = (field: string) => `Someone else changed ${field} meanwhile: your text is still here. Save yours to replace theirs, or Discard yours.`;
 
 export const NOT_SHAPE = "This page's text isn't in the form's layout (it was edited as text), so it opens as text. Nothing in it was changed.";
 export const CHANGED_SHAPE = "This page's text changed into something the form can't show (edited as text, or by someone else), so it shows as text. Nothing in it was changed.";
@@ -74,25 +85,135 @@ export function formStart(kind: TermFormKind | undefined, text: string): { mode:
   return readTermForm(kind, text) ? { mode: "form", why: null } : { mode: "text", why: NOT_SHAPE };
 }
 
-/** What became of a change: made; refused (the form shows the page as it is); or not now (what was typed stays). */
-export type RunResult = "done" | "refused" | "later";
-type Outcome = { text: string; undo?: () => void; tone?: "warn" } | null;
+/**
+ * What became of a change: made; refused (the form shows the page as it is); waiting (made by itself in a moment, what
+ * was typed stays); or its field was changed by someone else meanwhile (what was typed stays; the person chooses).
+ */
+export type RunResult = "done" | "refused" | "waiting" | "conflict";
+type Outcome = {
+  text: string; undo?: () => void; tone?: "warn";
+  /** Says a change is kept here and goes to the course: cleared once the course has it (F3). */
+  kept?: true;
+  /** The person's choice when their field was changed meanwhile (F4). */
+  choose?: { replace: () => Promise<void>; discard: () => void };
+} | null;
+
+/** A change's options: its field's name (F4), the same change over a co-author's value, and how a waiting one ended. */
+export interface RunOpts {
+  key?: string;
+  label?: string;
+  force?: (text: string) => FormEdit;
+  /** A waiting change ended (made, refused, or its field changed meanwhile) or the person discarded it. */
+  settled?: (r: RunResult | "discarded") => void;
+  /** The done line says the change is kept here and goes to the course in a moment (cleared once it has). */
+  kept?: boolean;
+}
+
+let opSeq = 0;
 
 export function TermItemForm(p: TermItemFormProps) {
   const read = readTermForm(p.kind, p.text);
-  const [outcome, setOutcome] = useState<Outcome>(null);
+  const [outcome, setOutcomeState] = useState<Outcome>(null);
   const root = useRef<HTMLDivElement>(null);
+  const props = useRef(p);
+  props.current = p;
+  const [, setTick] = useState(0);
+  const bump = () => setTick((n) => n + 1);
+  // Changes that wait (F1), made from the editor's text once no newer version is on its way into it.
+  const queue = useRef<FormQueue | null>(null);
+  queue.current ??= new FormQueue({
+    current: () => props.current.current(),
+    type: (t) => props.current.type(t),
+    canApply: () => props.current.ready && !props.current.incoming?.(),
+  });
+  const q = queue.current;
+  // Fields holding text not taken yet (typed, waiting, or met a co-author's change): never "Saved to the course" then.
+  const unsent = useRef(new Set<string>());
+  const markUnsent = (id: string, on: boolean) => {
+    if (on === unsent.current.has(id)) return;
+    if (on) unsent.current.add(id); else unsent.current.delete(id);
+    bump();
+  };
+  // The outcome line said "kept here": it goes once the course has the change (seen saving first, F3).
+  const keptSeenSaving = useRef(false);
+  const setOutcome = (o: Outcome) => { keptSeenSaving.current = false; setOutcomeState(o); };
 
-  /** Make a change from the editor's current text; say what happened at the bottom of the form, in view. */
-  const run = (change: (text: string) => FormEdit, done: string, undo?: () => void): RunResult => {
-    if (p.incoming?.()) { setOutcome({ text: INCOMING, tone: "warn" }); return "later"; }
-    const now = p.current();
-    if (now === null || !p.ready) { setOutcome({ text: CANT_TYPE, tone: "warn" }); return "later"; }
-    const r = change(now);
-    if (!r.ok) { if (WHY[r.why]) setOutcome({ text: WHY[r.why], tone: "warn" }); return r.why === "unchanged" ? "done" : "refused"; }
-    if (!p.type(r.text)) { setOutcome({ text: CANT_TYPE, tone: "warn" }); return "later"; }
-    setOutcome(undo ? { text: done, undo } : { text: done });
-    return "done";
+  /** How a change ended, said at the bottom of the form, in view. */
+  const report = (r: OpResult, op: FormOp, done: string, undo: (() => void) | undefined, o: RunOpts): RunResult => {
+    switch (r.kind) {
+      case "done":
+        setOutcome({ text: done, ...(undo ? { undo } : {}), ...(o.kept ? { kept: true as const } : {}) });
+        return "done";
+      case "unchanged":
+        return "done";
+      case "queued":
+        setOutcome({ text: WAITING });
+        return "waiting";
+      case "conflict":
+        setOutcome({
+          text: changedMeanwhile(o.label ?? "this"), tone: "warn",
+          choose: {
+            replace: async () => {
+              // Mine over theirs, from the page as it is now (or as soon as it can be made).
+              const again = q.replace(op, (x) => settle(x, op, done, undo, o));
+              o.settled?.(report(again, op, done, undo, o));
+              if (again.kind === "done") await props.current.saveNow();
+            },
+            discard: () => { q.drop(op.key); setOutcome(null); o.settled?.("discarded"); },
+          },
+        });
+        return "conflict";
+      case "refused":
+        if (WHY[r.why]) setOutcome({ text: WHY[r.why], tone: "warn" });
+        return "refused";
+    }
+  };
+  const settle = (r: OpResult, op: FormOp, done: string, undo: (() => void) | undefined, o: RunOpts) => {
+    const shown = report(r, op, done, undo, o);
+    o.settled?.(shown);
+  };
+
+  /** Make a change from the editor's current text, or keep it until it can be made (never dropped). */
+  const run = (change: (text: string) => FormEdit, done: string, undo?: () => void, o: RunOpts = {}): RunResult => {
+    const op: FormOp = { key: o.key ?? `op:${++opSeq}`, change, ...(o.force ? { force: o.force } : {}) };
+    const r = q.run(op, (x) => { settle(x, op, done, undo, o); bump(); });
+    bump();
+    return report(r, op, done, undo, o);
+  };
+
+  // Waiting changes are made as soon as they can be (the newer version is in, the editor takes typing), then saved.
+  const drain = (anyway = false) => {
+    if (!q.pending) return;
+    const made = q.drain(anyway);
+    if (made.length) bump();
+    if (made.some((x) => x.kind === "done")) void props.current.saveNow();
+  };
+  useEffect(() => { drain(); });
+  // The editor may take no typing for a moment (a kept change on its way): looked at again every second meanwhile.
+  useEffect(() => {
+    if (!q.pending) return;
+    const t = setInterval(() => drain(), 1000);
+    return () => clearInterval(t);
+  }, [q.pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "… saved on this device; it goes to the course in a moment": gone once the course has it.
+  useEffect(() => {
+    if (!outcome?.kept) return;
+    if (p.saveWords?.text !== IN_COURSE) keptSeenSaving.current = true;
+    else if (keptSeenSaving.current && !q.pending) setOutcomeState(null);
+  }, [p.saveWords?.text, outcome]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Save now (also Cmd/Ctrl+S, leaving the page): a field being typed in takes its change first, waiting changes are
+   * made (after the newer version is in, at most ~35 s; then anyway, combined by the course), then the editor saves.
+   */
+  const flush = async (leaving = false) => {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && root.current?.contains(el)) el.blur();
+    if (q.pending) {
+      await flushQueue(q, { sleep: (ms) => new Promise((done) => setTimeout(done, ms)), now: () => Date.now(), waitMs: leaving ? 0 : 35_000 });
+      bump();
+    }
+    await props.current.saveNow();
   };
 
   // Focus that follows a change (a moved row's same arrow, the next row after a Remove): the first of these selectors
@@ -109,32 +230,43 @@ export function TermItemForm(p: TermItemFormProps) {
     }
   });
 
-  const words = !p.ready ? "Opening…" : p.saveWords?.text ?? "";
-  const saveNow = useRef(p.saveNow);
-  saveNow.current = p.saveNow;
+  const words = !p.ready ? "Opening…" : formSaveWords(p.saveWords, { pending: q.pending, unsent: unsent.current.size > 0 })?.text ?? "";
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  const drainRef = useRef(drain);
+  drainRef.current = drain;
   useEffect(() => {
-    // A field being typed in takes its change before the page is left or hidden, and it goes to the course at once.
-    const leaving = () => {
+    // A field being typed in takes its change before the page is hidden, and it goes to the course at once; leaving the
+    // page makes waiting changes too, even from the older text (the course combines them), never dropping them.
+    const onHide = () => {
+      if (document.visibilityState !== "hidden") return;
       const el = document.activeElement;
       if (el instanceof HTMLElement && root.current?.contains(el)) el.blur();
-      void saveNow.current();
+      drainRef.current();
+      void props.current.saveNow();
     };
-    const onHide = () => { if (document.visibilityState === "hidden") leaving(); };
+    const onLeave = () => { void flushRef.current(true); };
+    // Closing with a change still waiting (or a field's text not taken): it is made now, and the browser asks first.
+    const onBefore = (ev: BeforeUnloadEvent) => {
+      if (!queue.current?.pending && unsent.current.size === 0) return;
+      void flushRef.current(true);
+      ev.preventDefault();
+    };
     document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", leaving);
-    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", leaving); };
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("beforeunload", onBefore);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onLeave); window.removeEventListener("beforeunload", onBefore); };
   }, []);
 
   if (!read) return null; // the editor shows the text instead (DocEditor switches)
-  const ctx: Ctx = { run, ready: p.ready, focus };
+  const ctx: Ctx = { run, ready: p.ready, focus, markUnsent };
   return (
     <div ref={root} className="@container min-h-0 flex-1 overflow-y-auto" data-testid="term-item-form" data-kind={p.kind}
       onKeyDown={(e) => {
         // Cmd/Ctrl+S saves now, as in the page editor (a field being typed in takes its change first).
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();
-          if (e.target instanceof HTMLElement) e.target.blur();
-          void p.saveNow(); // the editor's own Save now: what the blur just put in is kept first, then sent
+          void flush(); // a field's change and the waiting ones first, then the editor's own Save now
         }
       }}>
       {/* Tables get the room their columns need; the other forms read best narrower. */}
@@ -142,7 +274,7 @@ export function TermItemForm(p: TermItemFormProps) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <p className="min-w-0 flex-1 basis-56 text-sm text-muted">{LEAD[p.kind]}</p>
           <span className="text-xs text-muted" aria-live="polite" data-testid="form-save-words">{words}</span>
-          <BusyButton className={BTN} pending="Saving…" disabled={!p.ready} onClick={() => p.saveNow()} testId="form-save-now">Save now</BusyButton>
+          <BusyButton className={BTN} pending="Saving…" disabled={!p.ready} onClick={() => flush()} testId="form-save-now">Save now</BusyButton>
           <button type="button" className={GHOST} onClick={p.onEditAsText} data-testid="edit-as-text">Edit as text</button>
         </div>
         {read.start === "empty" && p.text.trim() !== read.head.trim() ? (
@@ -161,7 +293,12 @@ export function TermItemForm(p: TermItemFormProps) {
           <p className={`notice pointer-events-auto mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-1 text-sm shadow-lg ${outcome.tone === "warn" ? "notice-warn" : ""}`} role="status" data-testid="form-outcome">
             <span className="min-w-0 flex-1">{outcome.text}</span>
             {outcome.undo ? <button type="button" className={GHOST} data-testid="form-undo" onClick={() => { const u = outcome.undo!; setOutcome(null); u(); }}>Undo</button> : null}
-            <button type="button" className={GHOST} aria-label="Close this message" onClick={() => setOutcome(null)}>OK</button>
+            {outcome.choose ? (
+              <>
+                <BusyButton className={`btn btn-primary btn-sm ${TAP}`} pending="Saving…" onClick={() => outcome.choose!.replace()} testId="form-replace">Save mine</BusyButton>
+                <button type="button" className={GHOST} data-testid="form-discard" onClick={() => outcome.choose!.discard()}>Discard mine</button>
+              </>
+            ) : <button type="button" className={GHOST} aria-label="Close this message" onClick={() => setOutcome(null)}>OK</button>}
           </p>
         </div>
       ) : null}
@@ -170,8 +307,10 @@ export function TermItemForm(p: TermItemFormProps) {
 }
 
 interface Ctx {
-  run: (change: (text: string) => FormEdit, done: string, undo?: () => void) => RunResult;
+  run: (change: (text: string) => FormEdit, done: string, undo?: () => void, o?: RunOpts) => RunResult;
   ready: boolean;
+  /** A field holds text not taken yet (or not): the save words never say "Saved to the course" meanwhile. */
+  markUnsent: (id: string, on: boolean) => void;
   /** Focus the first enabled control these selectors find once the change is drawn. */
   focus: (sel: string[]) => void;
 }
@@ -198,15 +337,42 @@ function useFieldSession(value: string) {
   };
 }
 
+/**
+ * A field's text not yet in the page: typed, waiting to go in (F1), or met a co-author's change (F4). Reported to the
+ * form (its save words) while so; `held` keeps the session while the change waits or the person chooses.
+ */
+function useUnsent(ctx: Ctx, f: ReturnType<typeof useFieldSession>, same: (a: string, b: string) => boolean) {
+  const id = useId();
+  const [held, setHeld] = useState<"waiting" | "conflict" | null>(null);
+  const typed = !!f.session && !same(f.session.draft, f.session.was);
+  const on = typed || held !== null;
+  useEffect(() => { ctx.markUnsent(id, on); }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => ctx.markUnsent(id, false), []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** After a change was asked for: made or refused, the field shows the page again; waiting or met: what was typed stays. */
+  const after = (r: RunResult) => {
+    if (r === "waiting" || r === "conflict") setHeld(r);
+    else { setHeld(null); f.drop(); }
+  };
+  const settled = (r: RunResult | "discarded") => {
+    if (r === "conflict" || r === "waiting") { setHeld(r); return; }
+    setHeld(null);
+    f.drop();
+  };
+  return { held, after, settled, key: id };
+}
+
 /** A one-line field that takes its change when left (or on Enter); Escape puts the value back. Follows the page while not being typed in. */
-function LineField<T = undefined>({ label, value, onCommit, start, disabled, placeholder, showLabel = true, type = "text", testId }: {
+function LineField<T = undefined>({ label, value, onCommit, start, disabled, placeholder, showLabel = true, type = "text", testId, ctx }: {
   label: string; value: string;
   /** The change, from the value when typing started (`was`) and what `start` noted then (e.g. the row as it was seen). */
-  onCommit: (next: string, was: string, started: T) => RunResult;
+  onCommit: (next: string, was: string, started: T, o: RunOpts) => RunResult;
   start?: () => T;
   disabled: boolean; placeholder?: string; showLabel?: boolean | "narrow"; type?: string; testId?: string;
+  ctx: Ctx;
 }) {
   const f = useFieldSession(value);
+  const same = (a: string, b: string) => termFormLine(a) === termFormLine(b);
+  const u = useUnsent(ctx, f, same);
   const dropped = useRef(false); // Escape: the blur that follows takes nothing
   const started = useRef<T>(undefined as T);
   return (
@@ -216,16 +382,20 @@ function LineField<T = undefined>({ label, value, onCommit, start, disabled, pla
         onFocus={() => { if (!f.session && start) started.current = start(); f.start(); }}
         onChange={(e) => f.type(e.currentTarget.value)}
         onBlur={() => {
-          if (dropped.current) { dropped.current = false; f.drop(); return; }
+          // Escape: the value back (a waiting change of this field stays: it was asked for before).
+          if (dropped.current) { dropped.current = false; if (u.held === null) f.drop(); return; }
           const s = f.session;
-          const change = s && ops.leaveField(s, (a, b) => termFormLine(a) === termFormLine(b));
-          // Made, or refused (the field shows the page's value again); not now: what was typed stays for another try.
-          if (!change || onCommit(change.next, change.was, started.current) !== "later") f.drop();
+          const change = s && ops.leaveField(s, same);
+          if (!change) { if (u.held === null) f.drop(); return; }
+          // Made, or refused: the field shows the page's value again; waiting, or met a co-author's change: what was
+          // typed stays (it goes in by itself, or the person chooses).
+          u.after(onCommit(change.next, change.was, started.current, { key: u.key, label, settled: u.settled, kept: true }));
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
           if (e.key === "Escape") { dropped.current = true; e.currentTarget.blur(); }
         }} />
+      {u.held === "waiting" ? <span className="text-xs text-muted" data-testid="field-waiting">Waiting to save…</span> : null}
     </label>
   );
 }
@@ -233,6 +403,7 @@ function LineField<T = undefined>({ label, value, onCommit, start, disabled, pla
 /** The optional text above the list (any Markdown), folded while empty. */
 function Intro({ kind, value, ctx }: { kind: TermFormKind; value: string; ctx: Ctx }) {
   const f = useFieldSession(value);
+  const u = useUnsent(ctx, f, (a, b) => a === b);
   const label = kind === "office-hours" ? "Text above the fields" : kind === "links" || kind === "announcements" ? "Text above the list" : "Text above the table";
   return (
     <details className="rounded-lg border border-edge px-3 py-2" open={value !== "" || undefined} data-testid="form-intro">
@@ -243,8 +414,11 @@ function Intro({ kind, value, ctx }: { kind: TermFormKind; value: string; ctx: C
         onBlur={() => {
           const s = f.session;
           const change = s && ops.leaveField(s, (a, b) => a === b);
-          if (!change || ctx.run((t) => ops.setIntro(kind, t, change.was, change.next), "Text above saved on this device; it goes to the course in a moment.") !== "later") f.drop();
+          if (!change) { if (u.held === null) f.drop(); return; }
+          u.after(ctx.run((t) => ops.setIntro(kind, t, change.was, change.next), "Text above saved on this device; it goes to the course in a moment.", undefined,
+            { key: u.key, label: "the text above", force: (t) => ops.setIntroOver(kind, t, change.next), settled: u.settled, kept: true }));
         }} />
+      {u.held === "waiting" ? <span className="text-xs text-muted" data-testid="field-waiting">Waiting to save…</span> : null}
       <p className="mt-1 text-xs text-muted">Taken when you leave the box.</p>
     </details>
   );
@@ -297,7 +471,9 @@ function Announcements({ value, ctx }: { value: TermFormValues["announcements"];
   const post = () => {
     const a = { ...draft, date: draft.date || todayTermDate() };
     // Posted: the next one starts empty, dated today again (a date picked for this one isn't carried over).
-    if (ctx.run((t) => ops.postAnnouncement(t, a), `Posted “${termFormLine(a.title)}”. It goes to the course in a moment.`) === "done") setDraft({ ...blank, date: todayTermDate() });
+    // Made, or waiting to go in by itself: the next one starts empty either way (this one is never dropped).
+    const r = ctx.run((t) => ops.postAnnouncement(t, a), `Posted “${termFormLine(a.title)}”. It goes to the course in a moment.`, undefined, { kept: true });
+    if (r === "done" || r === "waiting") setDraft({ ...blank, date: todayTermDate() });
   };
   return (
     <>
@@ -315,7 +491,7 @@ function Announcements({ value, ctx }: { value: TermFormValues["announcements"];
                 <AnnouncementFields draft={editing.draft} set={(d) => setEditing({ ...editing, draft: d })} idPrefix="edit" />
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={`btn btn-primary btn-sm ${TAP}`} disabled={!ctx.ready || !termFormLine(editing.draft.title)}
-                    onClick={() => { if (ctx.run((t) => ops.editAnnouncement(t, editing.index, editing.was, { ...editing.draft, date: editing.draft.date || editing.was.date }), "Saved on this device; it goes to the course in a moment.") !== "later") setEditing(null); }}>Save</button>
+                    onClick={() => { ctx.run((t) => ops.editAnnouncement(t, editing.index, editing.was, { ...editing.draft, date: editing.draft.date || editing.was.date }), "Saved on this device; it goes to the course in a moment.", undefined, { kept: true }); setEditing(null); }}>Save</button>
                   <button type="button" className={GHOST} onClick={() => setEditing(null)}>Cancel</button>
                 </div>
               </li>
@@ -376,11 +552,15 @@ function Table({ kind, value, ctx }: { kind: TermTableKind; value: TermFormValue
             return (
               <li key={i} className={`grid gap-2 p-3 ${GRID[kind]}`} data-testid="table-row" data-row={i}>
                 {cols.map((c, k) => (
-                  <LineField key={c} label={c} value={r[k] ?? ""} showLabel="narrow" disabled={!ctx.ready} testId={`cell-${i}-${k}`}
+                  <LineField key={c} label={c} value={r[k] ?? ""} showLabel="narrow" disabled={!ctx.ready} testId={`cell-${i}-${k}`} ctx={ctx}
                     // The row as the person saw it when they started typing in this cell (found where it is now, even if a
                     // co-author added a row above meanwhile): only this cell changes.
                     start={() => [...r]}
-                    onCommit={(next, was, row) => ctx.run((t) => ops.setCell(kind, t, i, k, (row ?? r).map((x, j) => (j === k ? was : x)), next), `${c} saved on this device; it goes to the course in a moment.`)} />
+                    onCommit={(next, was, row, o) => {
+                      const seen = (row ?? r).map((x, j) => (j === k ? was : x));
+                      return ctx.run((t) => ops.setCell(kind, t, i, k, seen, next), `${c} saved on this device; it goes to the course in a moment.`, undefined,
+                        { ...o, label: `${c} of ${ROW_NAME[kind](seen, i)}`, force: (t) => ops.setCellOver(kind, t, i, k, seen, next) });
+                    }} />
                 ))}
                 <span className="flex items-end gap-1 @3xl:items-center @3xl:justify-end">
                   <button type="button" className={`${GHOST} ${ICON}`} data-move="up" disabled={!ctx.ready || i === 0} aria-label={`Move ${name} up`} title="Up"
@@ -412,8 +592,9 @@ function OfficeHours({ value, ctx }: { value: TermFormValues["office-hours"]; ct
   return (
     <section className="grid gap-3 @xl:grid-cols-2" aria-label="Office hours">
       {OFFICE_HOURS_FIELDS.map(([key, name]) => (
-        <LineField key={key} label={name} value={value[key]} disabled={!ctx.ready} placeholder={FIELD_HINT[key]} testId={`field-${key}`}
-          onCommit={(next, was) => ctx.run((t) => ops.setField(t, key, was, next), `${name} saved on this device; it goes to the course in a moment.`)} />
+        <LineField key={key} label={name} value={value[key]} disabled={!ctx.ready} placeholder={FIELD_HINT[key]} testId={`field-${key}`} ctx={ctx}
+          onCommit={(next, was, _s, o) => ctx.run((t) => ops.setField(t, key, was, next), `${name} saved on this device; it goes to the course in a moment.`, undefined,
+            { ...o, force: (t) => ops.setFieldOver(t, key, next) })} />
       ))}
     </section>
   );
@@ -456,12 +637,15 @@ function Links({ value, ctx }: { value: TermFormValues["links"]; ctx: Ctx }) {
     if (!ctx.ready || !termFormLine(draft.title) || !termFormLine(draft.url)) return;
     const url = address(draft.url, "add");
     if (!url) return;
-    if (ctx.run((t) => ops.addLink(t, { title: draft.title, url }), `Added “${termFormLine(draft.title)}”.`) === "done") setDraft({ title: "", url: "" });
+    const r = ctx.run((t) => ops.addLink(t, { title: draft.title, url }), `Added “${termFormLine(draft.title)}”.`, undefined, { kept: true });
+    if (r === "done" || r === "waiting") setDraft({ title: "", url: "" });
   };
   const saveEdit = () => {
     if (!editing || !ctx.ready || !termFormLine(editing.draft.title) || !termFormLine(editing.draft.url)) return;
     const url = editing.draft.url === editing.was.url ? editing.was.url : address(editing.draft.url, "edit");
-    if (url && ctx.run((t) => ops.editLink(t, editing.index, editing.was, { title: editing.draft.title, url }), "Saved on this device; it goes to the course in a moment.") !== "later") setEditing(null);
+    if (!url) return;
+    ctx.run((t) => ops.editLink(t, editing.index, editing.was, { title: editing.draft.title, url }), "Saved on this device; it goes to the course in a moment.", undefined, { kept: true });
+    setEditing(null);
   };
   return (
     <>

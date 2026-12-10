@@ -11,7 +11,8 @@
  * combines by the block orz-markdown sees for the file's kind (slides per
  * slide, other Markdown per `##` section); `whole` is one block, so a
  * concurrent change keeps both versions; `keep-both` never combines; `binary`
- * (figures) never combines.
+ * (figures) never combines; `constructs` (This semester's form pages, `termFormPathKind`) combines by top-level
+ * construct: each paragraph, list, table and heading its own block, so the forms' fields and entries combine one by one.
  */
 
 import { blockFingerprint, canonicalize, kindFromFilename, readHeader, splitBlocks as orzSplitBlocks, withoutHeader, type Kind } from "orz-markdown/carrier";
@@ -21,8 +22,11 @@ import { isRecordsPath, sha256Hex } from "@alembic/package-contract";
  * Blocks
  * -------------------------------------------------------------------------- */
 
-/** How a file combines: the definition's `edits`, or `binary` for a figure. */
-export type FileKind = "sections" | "blocks" | "whole" | "keep-both" | "binary";
+/**
+ * How a file combines: the definition's `edits`, `binary` for a figure, or `constructs` for a page of This semester's
+ * forms (one block per top-level construct: 2026-12-10 re-check F2, two people's changes to different fields combine).
+ */
+export type FileKind = "sections" | "blocks" | "whole" | "keep-both" | "binary" | "constructs";
 
 /**
  * The orz kind a file's text is split as (A5), or null when it combines as one
@@ -31,7 +35,7 @@ export type FileKind = "sections" | "blocks" | "whole" | "keep-both" | "binary";
  * `whole`, `keep-both` and `binary` never split.
  */
 export function blockKind(path: string, kind: FileKind): Kind | null {
-  if (kind === "sections") return "md";
+  if (kind === "sections" || kind === "constructs") return "md";
   if (kind === "blocks" && /\.md$/i.test(path)) return kindFromFilename(path) ?? "md";
   return null;
 }
@@ -45,8 +49,11 @@ export interface TextPart {
   duplicate: boolean;
 }
 
-/** How a kind is cut: `##` sections (md, paged; a preamble before the first), one block per slide. */
-const splitOptions = (kind: Kind) => ({ kind, unit: "section" as const, depth: 2 });
+/** How a text is cut: `##` sections (md, paged; a preamble before the first) or one block per slide; `block`: one per top-level construct. */
+export type BlockUnit = "section" | "block";
+const splitOptions = (kind: Kind, unit: BlockUnit = "section") => (unit === "block" ? { kind, unit } : { kind, unit, depth: 2 });
+/** The unit a file kind is cut by (`constructs`: one block per top-level construct). */
+export const blockUnit = (kind: FileKind): BlockUnit => (kind === "constructs" ? "block" : "section");
 
 /** The canonical fingerprint of a block's text (cached: most blocks are the same in all three versions). */
 function keyOf(text: string, kind: Kind, cache: Map<string, string>): string {
@@ -64,10 +71,10 @@ function keyOf(text: string, kind: Kind, cache: Map<string, string>): string {
 }
 
 /** The blocks of a text as orz-markdown splits it; one block (or none) when it has no orz kind. */
-export function textParts(text: string, kind: Kind | null, cache = new Map<string, string>()): TextPart[] {
+export function textParts(text: string, kind: Kind | null, cache = new Map<string, string>(), unit: BlockUnit = "section"): TextPart[] {
   if (text === "") return [];
   if (kind === null) return [{ text, key: `raw:${text}`, id: null, duplicate: false }];
-  return orzSplitBlocks(text, splitOptions(kind)).map((b) => {
+  return orzSplitBlocks(text, splitOptions(kind, unit)).map((b) => {
     const t = text.slice(b.start, b.end);
     return { text: t, key: keyOf(t, kind, cache), id: b.id, duplicate: b.duplicate === true };
   });
@@ -75,7 +82,7 @@ export function textParts(text: string, kind: Kind | null, cache = new Map<strin
 
 /** Split into segments that concatenate back to the exact input (`path` names the kind; see `blockKind`). */
 export function splitBlocks(text: string, kind: FileKind, path = "document.md"): string[] {
-  return textParts(text, blockKind(path, kind)).map((p) => p.text);
+  return textParts(text, blockKind(path, kind), undefined, blockUnit(kind)).map((p) => p.text);
 }
 
 /* -------------------------------------------------------------------------- *
@@ -270,11 +277,11 @@ export type MergeResult = { ok: true; text: string } | { ok: false; reason: "sam
  * twice that neither side carries twice, is a conflict (FC-02 stability limits,
  * CLAIMS B.3), never a silent merge.
  */
-export function mergeText(baseText: string, currentText: string, incomingText: string, kind: Kind | null): MergeResult {
+export function mergeText(baseText: string, currentText: string, incomingText: string, kind: Kind | null, unit: BlockUnit = "section"): MergeResult {
   const cache = new Map<string, string>();
-  const b = textParts(baseText, kind, cache);
-  const c = textParts(currentText, kind, cache);
-  const i = textParts(incomingText, kind, cache);
+  const b = textParts(baseText, kind, cache, unit);
+  const c = textParts(currentText, kind, cache, unit);
+  const i = textParts(incomingText, kind, cache, unit);
   const keys = (ps: TextPart[]) => ps.map((p) => p.key);
   const texts = (ps: TextPart[]) => ps.map((p) => p.text);
   const refs = mergeKeys(keys(b), keys(c), keys(i), { base: texts(b), current: texts(c), incoming: texts(i) });
@@ -289,7 +296,7 @@ export function mergeText(baseText: string, currentText: string, incomingText: s
   const text = written.join("");
   if (kind === null) return { ok: true, text };
   // Re-split: the merged text must have exactly the blocks written, else boundaries moved (B.3).
-  const again = orzSplitBlocks(text, splitOptions(kind));
+  const again = orzSplitBlocks(text, splitOptions(kind, unit));
   if (again.length !== written.length || again.some((blk, k) => blk.fingerprint !== blockFingerprint(written[k]!))) {
     return { ok: false, reason: "block-boundaries" };
   }
@@ -425,7 +432,7 @@ export async function decideFile(c: FileChangeInput): Promise<FileDecision> {
   if (c.baseText === undefined || c.baseText === null || (await sha256Hex(c.baseText)) !== c.baseVersion) return both("base-unavailable");
 
   // Rule 5: combine at block level (§4.1).
-  const merged = mergeText(c.baseText, c.currentText, c.incomingText, blockKind(c.path, c.kind));
+  const merged = mergeText(c.baseText, c.currentText, c.incomingText, blockKind(c.path, c.kind), blockUnit(c.kind));
   if (!merged.ok) return both(merged.reason);
   const text = merged.text;
   if (c.validate && !c.validate(text)) return both("invalid-combination");

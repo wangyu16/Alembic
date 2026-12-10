@@ -8,7 +8,7 @@
  * so it is tested with fakes and runs unchanged on the worker.
  */
 
-import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, legacyOnPages, setStatuses, termPagesStatusWritten, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
+import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, termFormPathKind, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, legacyOnPages, setStatuses, termPagesStatusWritten, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, CHAPTER_OPS, TERM_ITEM_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
 import { relicenceCheck } from "./upstream-v3";
@@ -269,6 +269,8 @@ export function kindForPath(path: string, def?: SiteType): FileKind {
   const k = fileKind(path);
   if (k !== null && k !== "text" && !/\.svg$/i.test(path)) return "binary";
   if (/\.(pdf|zip|mp4|mp3|woff2?)$/i.test(path)) return "binary";
+  // A page of This semester's forms (the course-website add-on's, not the type's): field by field, entry by entry.
+  if (termFormPathKind(path)) return "constructs";
   return def ? editsFor(def, path) : editsForPath(path);
 }
 

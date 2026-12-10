@@ -8,15 +8,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { commonTermItem, coursePageText, TERM_FORM_KINDS, TERM_FORM_STARTERS, type TermFormKind } from "@alembic/package-contract";
 import { renderChatMarkdown } from "@alembic/renderer/chat";
-import { formStart, LinkFields, NOT_SHAPE, TermItemForm } from "./term-item-form";
+import { changedMeanwhile, formStart, LinkFields, NOT_SHAPE, TermItemForm, WAITING } from "./term-item-form";
+import { termFormFor } from "@/lib/term-form-gate";
 
 const head = coursePageText("Item — Fall 2026", "doc-abc123");
 const FILLED: Record<TermFormKind, string> = {
   announcements: "## Midterm moved\n\n*2026-12-05*\n\nIt is on **Friday** now.\n",
   schedule: "| Week | Dates | Topics | Readings | Due |\n|---|---|---|---|---|\n| 1 | Aug 24–28 | Atoms | Ch. 1 | PS 1 |\n",
   assignments: "| Assignment | Due | Notes |\n|---|---|---|\n| Problem set 1 | Sep 4 | Ch. 1 |\n",
-  "office-hours": "- **Who:** Dr. Lee\n- **When:** Mon 2–4 pm\n- **Where:** Room 214\n- **How to book:** Drop in\n",
-  links: "- [Textbook](https://book.example)\n",
+  "office-hours": "**Who:** Dr. Lee\n\n**When:** Mon 2–4 pm\n\n**Where:** Room 214\n\n**How to book:** Drop in\n",
+  links: "[Textbook](https://book.example)\n",
 };
 const render = (kind: TermFormKind, body: string, ready = true) => renderToStaticMarkup(
   <TermItemForm kind={kind} text={`${head}${body}`} ready={ready} current={() => `${head}${body}`} type={() => true} saveWords={{ text: "Saved to the course" }}
@@ -31,6 +32,28 @@ describe("how a page opens", () => {
       expect(formStart(kind, `${head}Something written by hand.\n\n- a list\n`)).toEqual({ mode: "text", why: NOT_SHAPE });
     }
     expect(formStart(undefined, `${head}x`)).toEqual({ mode: "text", why: null });
+  });
+});
+
+describe("ALEMBIC_TERM_FORMS (2026-12-10): off, the page editor exactly as before the forms", () => {
+  const item = { kind: "office-hours" };
+  it("off: no form for any kind (the page opens in the editor); on: the form kinds' pages, for those who may change them", () => {
+    for (const kind of TERM_FORM_KINDS) expect(termFormFor({ item: { kind }, kind: "md", mayWrite: true, enabled: false })).toBeUndefined();
+    expect(termFormFor({ item, kind: "md", mayWrite: true, enabled: true })).toBe("office-hours");
+    expect(termFormFor({ item, kind: "md", mayWrite: false, enabled: true })).toBeUndefined();
+    expect(termFormFor({ item: { kind: "syllabus" }, kind: "md", mayWrite: true, enabled: true })).toBeUndefined();
+    expect(termFormFor({ item: null, kind: "md", mayWrite: true, enabled: true })).toBeUndefined();
+    expect(termFormFor({ item, kind: "slides", mayWrite: true, enabled: true })).toBeUndefined();
+  });
+  it("the switch is read on the server like the assistant's, and the page asks it", () => {
+    const db = readFileSync(new URL("../../../../../../lib/db.ts", import.meta.url), "utf8");
+    expect(db).toMatch(/export const termFormsEnabled = \(\): boolean => process\.env\["ALEMBIC_TERM_FORMS"\] === "1" && v3Enabled\(\);/);
+    const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+    expect(page).toMatch(/termFormFor\(\{[^}]*enabled: termFormsEnabled\(\) \}\)/);
+  });
+  it("off, the starters are plain Markdown the editor shows as text (and the form-less page has no form bar)", () => {
+    expect(formStart(undefined, `${head}${TERM_FORM_STARTERS["office-hours"]}`)).toEqual({ mode: "text", why: null });
+    for (const kind of TERM_FORM_KINDS) expect(TERM_FORM_STARTERS[kind]).not.toMatch(/\{\{|<[a-z]/i);
   });
 });
 
@@ -109,5 +132,16 @@ describe("2026-12-08 hands-on fixes", () => {
   it("the page's This semester chip is at least 24 px (44 on a coarse pointer)", () => {
     const src = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
     expect(src).toMatch(/className=\{`badge min-h-6 shrink-0 pointer-coarse:min-h-11[^`]*`\}[^>]*data-testid="term-item-status"/);
+  });
+});
+
+describe("2026-12-10 re-check: the form's words", () => {
+  it("a change that waits says so and goes in by itself (no 'try again'); the same field changed meanwhile offers both ways", () => {
+    expect(WAITING).not.toMatch(/try again/i);
+    expect(WAITING).toMatch(/goes in as soon as/);
+    expect(changedMeanwhile("When")).toBe("Someone else changed When meanwhile: your text is still here. Save yours to replace theirs, or Discard yours.");
+  });
+  it("the page's office hours in the shape of before still open as the form", () => {
+    expect(render("office-hours", "- **Who:** Dr. Lee\n- **When:** Mon\n- **Where:** Room 214\n- **How to book:** Drop in\n")).toContain('value="Room 214"');
   });
 });

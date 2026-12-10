@@ -26,3 +26,11 @@ export const v3Enabled = (): boolean => process.env["ALEMBIC_V3_COURSES"] === "1
  * deployment without the sandbox's relay (phase 2) is unchanged. The testing VM sets ALEMBIC_ASSISTANT_CONVERSATIONS=1.
  */
 export const assistantConversationsEnabled = (): boolean => process.env["ALEMBIC_ASSISTANT_CONVERSATIONS"] === "1" && v3Enabled();
+
+/**
+ * This semester's forms (course-map-v3 §5: announcements, schedule, assignments, office hours and links edited as forms
+ * over their pages) are switched on per deployment (2026-12-10, after the live re-check found edits lost under
+ * concurrency): off, those pages open in the page editor exactly as before the forms (their starters stay plain
+ * Markdown in the forms' shapes, which the editor shows as text). The testing VM sets ALEMBIC_TERM_FORMS=1.
+ */
+export const termFormsEnabled = (): boolean => process.env["ALEMBIC_TERM_FORMS"] === "1" && v3Enabled();

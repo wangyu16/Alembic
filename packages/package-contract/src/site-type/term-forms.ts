@@ -22,11 +22,18 @@
  * - **schedule** (a table): `| Week | Dates | Topics | Readings | Due |`, `|---|---|---|---|---|`, then one row a week.
  * - **assignments** (a list with due dates): `| Assignment | Due | Notes |`, `|---|---|---|`, then one row each.
  *   Table cells: one line, trimmed, `|` written `\|`; an empty cell is `|  |`.
- * - **office-hours** (fields): `- **Who:** …`, `- **When:** …`, `- **Where:** …`, `- **How to book:** …` (an empty
- *   field is `- **Who:**`).
- * - **links** (a list): `- [<title>](<address>)` a line each; in the title `\`, `[` and `]` are written `\\`, `\[`,
- *   `\]`; the address has no spaces, parentheses, angle brackets or backslashes (nor a script or data address). The
- *   text above holds no list item.
+ * - **office-hours** (fields): `**Who:** …`, `**When:** …`, `**Where:** …`, `**How to book:** …`, each its own
+ *   paragraph (a blank line between; an empty field is `**Who:**`).
+ * - **links** (a list): `[<title>](<address>)`, each its own paragraph (a blank line between); in the title `\`, `[`
+ *   and `]` are written `\\`, `\[`, `\]`; the address has no spaces, parentheses, angle brackets or backslashes (nor
+ *   a script or data address). The text above holds no list item and no line that is a link alone.
+ *
+ * **Each field and entry is its own block** (2026-12-10 re-check, F2): the course combines two people's changes to
+ * these pages block by block (`termFormPathKind`: one block per top-level paragraph, list, table or heading), so a
+ * change to When and one to Where made at the same time are both kept. A table is one block: two changes to a schedule
+ * or the assignments at the same time keep both versions (Needs you asks which to keep). **The shapes before** (office
+ * hours as a list `- **Who:** …`, links as a list `- [title](address)`) are still read (`legacy`); the form's next
+ * change writes the page in the shape above.
  */
 
 export const TERM_FORM_KINDS = ["announcements", "schedule", "assignments", "office-hours", "links"] as const;
@@ -83,6 +90,10 @@ export function joinPage(head: string, body: string): string {
 const ANNOUNCEMENT_HEADING = /^## /;
 const DATE_LINE = /^\*(\d{4}-\d{2}-\d{2})\*$/;
 const LINK_LINE = /^- \[((?:[^\\[\]\n]|\\[\\[\]])+)\]\(([^\s()<>\\]+)\)$/;
+/** A link alone on its line (the shape's entry, its own paragraph). */
+const LINK_PARA = /^\[((?:[^\\[\]\n]|\\[\\[\]])+)\]\(([^\s()<>\\]+)\)$/;
+/** An office-hours field's paragraph (any field's name). */
+const FIELD_PARA = /^\*\*(?:Who|When|Where|How to book):\*\*/;
 const blank = (l: string) => /^\s*$/.test(l);
 
 /** A real calendar date written `YYYY-MM-DD`. */
@@ -108,7 +119,8 @@ const unescLinkTitle = (t: string) => t.replace(/\\([\\[\]])/g, "$1");
 const tableHeader = (cols: readonly string[]) => `| ${cols.join(" | ")} |`;
 const tableRule = (cols: readonly string[]) => `|${cols.map(() => "---").join("|")}|`;
 const tableRow = (cells: readonly string[]) => `|${cells.map((c) => ` ${escCell(c)} `).join("|")}|`;
-const fieldLine = (name: string, v: string) => `- **${name}:**${v ? ` ${v}` : ""}`;
+const fieldLine = (name: string, v: string) => `**${name}:**${v ? ` ${v}` : ""}`;
+const legacyFieldLine = (name: string, v: string) => `- ${fieldLine(name, v)}`;
 
 /** A row's cells (null: not a row of this many cells). Pipes preceded by a backslash are the cell's own. */
 function rowCells(line: string, n: number): string[] | null {
@@ -163,22 +175,33 @@ function parseTable(kind: TermTableKind, lines: string[]): TableValue | null {
   return { intro, rows };
 }
 
-function parseOfficeHours(lines: string[]): OfficeHoursValue | null {
+/** Office hours: the four fields as their own paragraphs (`legacy`: as the list written before 2026-12-10). */
+function parseOfficeHours(lines: string[], legacy = false): OfficeHoursValue | null {
   const n = OFFICE_HOURS_FIELDS.length;
-  if (lines.length < n) return null;
-  const fields = lines.slice(lines.length - n);
-  const v: OfficeHoursValue = { intro: trimLines(lines.slice(0, lines.length - n)).join("\n"), who: "", when: "", where: "", book: "" };
+  const span = legacy ? n : 2 * n - 1; // a blank line between paragraphs
+  if (lines.length < span) return null;
+  const at = lines.length - span;
+  const v: OfficeHoursValue = { intro: trimLines(lines.slice(0, at)).join("\n"), who: "", when: "", where: "", book: "" };
   for (let k = 0; k < n; k++) {
     const [key, name] = OFFICE_HOURS_FIELDS[k]!;
-    const prefix = `- **${name}:**`;
-    const line = fields[k]!;
-    if (!line.startsWith(prefix)) return null;
+    const prefix = legacy ? `- **${name}:**` : `**${name}:**`;
+    const line = lines[at + (legacy ? k : 2 * k)]!;
+    if (!line.startsWith(prefix) || (!legacy && k > 0 && lines[at + 2 * k - 1] !== "")) return null;
     v[key] = line.slice(prefix.length).trim();
   }
   return v;
 }
 
-function parseLinks(lines: string[]): LinksValue | null {
+/** Links: each its own paragraph, the last ones of the page (`legacy`: the list written before 2026-12-10). */
+function parseLinks(lines: string[], legacy = false): LinksValue | null {
+  if (!legacy) {
+    // From the end: a link alone on its line, a blank line, a link …; what is above is the text above.
+    let k = lines.length - 1;
+    if (k < 0 || !LINK_PARA.test(lines[k]!)) return { intro: trimLines(lines).join("\n"), links: [] };
+    while (k >= 2 && lines[k - 1] === "" && LINK_PARA.test(lines[k - 2]!)) k -= 2;
+    const links = lines.slice(k).filter((l) => l !== "").map((l) => { const m = LINK_PARA.exec(l)!; return { title: unescLinkTitle(m[1]!), url: m[2]! }; });
+    return { intro: trimLines(lines.slice(0, k)).join("\n"), links };
+  }
   const { intro, rest } = introAnd(lines, (l) => LINK_LINE.test(l));
   const links: TermLink[] = [];
   for (const line of rest) {
@@ -189,23 +212,33 @@ function parseLinks(lines: string[]): LinksValue | null {
   return { intro, links };
 }
 
-/** A body read as the kind's form, loosely (null: not even near the shape). Use `readTermForm` to know it is in the shape. */
-export function parseTermForm<K extends TermFormKind>(kind: K, body: string): TermFormValues[K] | null {
+/** The kinds whose shape changed (2026-12-10): their earlier shape is still read, and written over at the next change. */
+const HAS_LEGACY: readonly TermFormKind[] = ["office-hours", "links"];
+
+/**
+ * A body read as the kind's form, loosely (null: not even near the shape). Use `readTermForm` to know it is in the shape.
+ * `legacy`: read it as the shape written before 2026-12-10 (office hours and links as lists).
+ */
+export function parseTermForm<K extends TermFormKind>(kind: K, body: string, legacy = false): TermFormValues[K] | null {
   const lines = bodyLines(body);
   if (!lines) return null;
+  if (legacy && !HAS_LEGACY.includes(kind)) return null;
   switch (kind) {
     case "announcements": return parseAnnouncements(lines) as TermFormValues[K] | null;
     case "schedule": case "assignments": return parseTable(kind as TermTableKind, lines) as TermFormValues[K] | null;
-    case "office-hours": return parseOfficeHours(lines) as TermFormValues[K] | null;
-    case "links": return parseLinks(lines) as TermFormValues[K] | null;
+    case "office-hours": return parseOfficeHours(lines, legacy) as TermFormValues[K] | null;
+    case "links": return parseLinks(lines, legacy) as TermFormValues[K] | null;
   }
   return null;
 }
 
 // ——— serialize ———
 
-/** The body the form writes (ends with one newline; "" for an empty announcements or links list). */
-export function serializeTermForm<K extends TermFormKind>(kind: K, value: TermFormValues[K]): string {
+/**
+ * The body the form writes (ends with one newline; "" for an empty announcements or links list). `legacy`: as written
+ * before 2026-12-10 (office hours and links as lists; only to tell that shape when reading).
+ */
+export function serializeTermForm<K extends TermFormKind>(kind: K, value: TermFormValues[K], legacy = false): string {
   const blocks: string[] = [];
   const v = value as TermFormValue;
   if (v.intro) blocks.push(v.intro);
@@ -219,10 +252,14 @@ export function serializeTermForm<K extends TermFormKind>(kind: K, value: TermFo
       break;
     }
     case "office-hours":
-      blocks.push(OFFICE_HOURS_FIELDS.map(([key, name]) => fieldLine(name, (v as OfficeHoursValue)[key])).join("\n"));
+      // Each field its own paragraph (block): two people's changes to different fields combine.
+      if (legacy) blocks.push(OFFICE_HOURS_FIELDS.map(([key, name]) => legacyFieldLine(name, (v as OfficeHoursValue)[key])).join("\n"));
+      else for (const [key, name] of OFFICE_HOURS_FIELDS) blocks.push(fieldLine(name, (v as OfficeHoursValue)[key]));
       break;
     case "links":
-      if ((v as LinksValue).links.length) blocks.push((v as LinksValue).links.map((l) => `- [${escLinkTitle(l.title)}](${l.url})`).join("\n"));
+      // Each link its own paragraph (block): two people's changes to different links combine.
+      if (legacy) { if ((v as LinksValue).links.length) blocks.push((v as LinksValue).links.map((l) => `- [${escLinkTitle(l.title)}](${l.url})`).join("\n")); }
+      else for (const l of (v as LinksValue).links) blocks.push(`[${escLinkTitle(l.title)}](${l.url})`);
       break;
   }
   return blocks.length ? `${blocks.join("\n\n")}\n` : "";
@@ -241,8 +278,8 @@ export const TERM_FORM_STARTERS: Readonly<Record<TermFormKind, string>> = {
   announcements: "",
   schedule: `${tableHeader(TERM_TABLE_COLUMNS.schedule)}\n${tableRule(TERM_TABLE_COLUMNS.schedule)}\n${tableRow(["1", "", "", "", ""])}\n`,
   assignments: `${tableHeader(TERM_TABLE_COLUMNS.assignments)}\n${tableRule(TERM_TABLE_COLUMNS.assignments)}\n${tableRow(["", "", ""])}\n`,
-  "office-hours": `${OFFICE_HOURS_FIELDS.map(([, name]) => fieldLine(name, "")).join("\n")}\n`,
-  links: "- [A useful site](https://example.org)\n",
+  "office-hours": `${OFFICE_HOURS_FIELDS.map(([, name]) => fieldLine(name, "")).join("\n\n")}\n`,
+  links: "[A useful site](https://example.org)\n",
 };
 
 /** The kind's empty value (no entries, no intro). */
@@ -261,6 +298,8 @@ export interface TermFormRead<K extends TermFormKind> {
   value: TermFormValues[K];
   /** "shape": the body is in the shape; "empty": blank, or an untouched starter of before the forms (the first change replaces it). */
   start: "shape" | "empty";
+  /** In the shape written before 2026-12-10 (office hours, links as lists): the next change writes the current shape. */
+  legacy?: true;
 }
 
 const endless = (t: string) => t.replace(/\n+$/, "");
@@ -276,11 +315,24 @@ export function readTermForm<K extends TermFormKind>(kind: K, text: string): Ter
   if (blank(body) || (LEGACY_TERM_STARTERS[kind] ?? []).some((s) => endless(s) === endless(body))) {
     return { head, value: emptyTermForm(kind), start: "empty" };
   }
-  const value = parseTermForm(kind, body);
-  if (!value || !isTermFormValue(kind, value)) return null;
-  // A dated list or a list of links with text but no entry is a page of prose, not the list (opened as text).
-  if (value.intro && ((kind === "announcements" && !(value as AnnouncementsValue).items.length) || (kind === "links" && !(value as LinksValue).links.length))) return null;
-  return endless(serializeTermForm(kind, value)) === endless(body) ? { head, value, start: "shape" } : null;
+  for (const legacy of HAS_LEGACY.includes(kind) ? [false, true] : [false]) {
+    const value = parseTermForm(kind, body, legacy);
+    if (!value || !isTermFormValue(kind, value)) continue;
+    // A dated list or a list of links with text but no entry is a page of prose, not the list (opened as text).
+    if (value.intro && ((kind === "announcements" && !(value as AnnouncementsValue).items.length) || (kind === "links" && !(value as LinksValue).links.length))) continue;
+    if (endless(serializeTermForm(kind, value, legacy)) === endless(body)) return { head, value, start: "shape", ...(legacy ? { legacy: true as const } : {}) };
+  }
+  return null;
+}
+
+/**
+ * The form's page a course path is (`current/<term>/<kind>.md`: a common item's page, its id being its kind), or null.
+ * The course combines two people's changes to such a page block by block, one block per top-level paragraph, list,
+ * table or heading (write-path-v3 §4.1, `constructs`), so each field and entry of its shape is combined on its own.
+ */
+export function termFormPathKind(path: string): TermFormKind | null {
+  const m = /^current\/[a-z0-9]+(?:-[a-z0-9]+)*\/([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/.exec(path);
+  return m && isTermFormKind(m[1]) ? m[1] : null;
 }
 
 /** The page with the form's value written in (its head kept). */
@@ -298,9 +350,9 @@ const introBad: Record<TermFormKind, (l: string) => boolean> = {
   announcements: (l) => /^#{1,2} /.test(l),
   schedule: (l) => /^#{1,2} /.test(l) || l.startsWith("|"),
   assignments: (l) => /^#{1,2} /.test(l) || l.startsWith("|"),
-  "office-hours": (l) => /^#{1,2} /.test(l) || /^- \*\*/.test(l),
-  // No list item at all: a line near a link's (a note after it, another marker) is never taken as text above.
-  links: (l) => /^#{1,2} /.test(l) || /^[-*+] /.test(l),
+  "office-hours": (l) => /^#{1,2} /.test(l) || /^- \*\*/.test(l) || FIELD_PARA.test(l),
+  // No list item at all (a line near a link's, another marker) and no link alone on its line (an entry's own).
+  links: (l) => /^#{1,2} /.test(l) || /^[-*+] /.test(l) || LINK_PARA.test(l),
 };
 
 /** A link's address the shape can hold. */

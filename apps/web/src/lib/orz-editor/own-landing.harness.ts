@@ -7,7 +7,7 @@ import { decideFile, kindForPath, ownLandedVersion } from "@alembic/package-ops"
 import { sha256Hex } from "@alembic/package-contract";
 import { SyncScheduler, type Draft, type SendResult } from "@/lib/device-save/scheduler";
 import { sendAndConfirm, type OwnLanded } from "./own-landing";
-import { adoptOwn, noteSending, noteSent, takeRemote, versionState, type RemoteOutcome } from "./remote-version";
+import { adoptOwn, honestBase, noteSending, noteSent, noteUnadopted, takeRemote, versionState, type RemoteOutcome } from "./remote-version";
 
 type Row = { syncId: string; path: string; text: string; baseVersion: string | null; status: "queued" | "done"; result: { head: string; files: Array<{ path: string; outcome: string }> } | null };
 
@@ -24,8 +24,24 @@ export class Course {
     if (!this.rows.some((r) => r.syncId === syncId)) this.rows.push({ syncId, path: this.path, text: d.text, baseVersion: d.baseVersion, status: "queued", result: null });
     return { ok: true };
   }
-  /** One turn of the worker. */
-  async work() {
+  private gate: Promise<void> | null = null;
+  private turns: Promise<void> = Promise.resolve();
+  /**
+   * The worker is busy elsewhere: queued syncs wait (a save "in flight") until the returned release is called. Lets a
+   * test send a second save while the first is still on its way (2026-12-10 re-check, r5).
+   */
+  hold(): () => Promise<void> {
+    let open: () => void = () => {};
+    this.gate = new Promise<void>((done) => { open = done; });
+    return async () => { open(); this.gate = null; await this.work(); };
+  }
+  /** One turn of the worker (one at a time, in the queue's order). */
+  work(): Promise<void> {
+    this.turns = this.turns.then(() => this.workOnce());
+    return this.turns;
+  }
+  private async workOnce() {
+    if (this.gate) await this.gate;
     for (const r of this.rows.filter((x) => x.status === "queued")) {
       const d = await decideFile({
         path: r.path, kind: kindForPath(r.path), baseVersion: r.baseVersion,
@@ -87,9 +103,13 @@ export async function openEditor(course: Course, opts: { learnsOwnVersion: boole
  * remote-version.ts: merged into the screen, our own echo only moving the base), and saving as above (the server's wait).
  * Two of these on one `Course` are two tabs or two devices.
  */
-export async function openLiveEditor(course: Course) {
+export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = {}) {
   const vs = versionState(await course.record(course.text), course.text);
   let text = course.text;
+  let offline = false;
+  // After a save the course combined, the editor reads the newest version before anything more is sent (as the page's
+  // `catchUp`); false: that read failed (the live update brings it later).
+  let catchUp = o.catchUp !== false;
   let n = 0;
   const takenAtSend = new WeakMap<object, number>();
   const tag = Math.random().toString(16).slice(2, 10).padEnd(8, "0");
@@ -99,36 +119,63 @@ export async function openLiveEditor(course: Course) {
     clearTimer: () => {},
     newSyncId: () => `${tag}-0000-4000-8000-${String(++n).padStart(12, "0")}`,
     send: async (d, syncId) => {
-      const sentFrom = d.baseVersion;
+      if (offline) return { ok: false, retryable: true, reason: "offline" };
+      // As the editor: never a base whose text the screen wasn't in step with (F2b).
+      const baseVersion = honestBase(vs, d.baseVersion);
+      const sentFrom = baseVersion;
+      const sentFromText = baseVersion === vs.base ? vs.baseText : null;
       takenAtSend.set(d, vs.taken);
       noteSending(vs, d.text, await sha256Hex(d.text));
-      return sendAndConfirm(d, syncId, {
-        send: async () => course.enqueue(d, syncId),
+      let adopted = false;
+      const r = await sendAndConfirm(d, syncId, {
+        send: async () => course.enqueue({ text: d.text, baseVersion }, syncId),
         waitLanded: async (id: string) => { await course.work(); return { status: course.status(id), own: await course.own(id) }; },
         sleep: () => course.work(),
-        onOwnVersion: (landed: OwnLanded, t: string) => { if (adoptOwn(vs, landed, t, sentFrom, takenAtSend.get(d))) s.rebase(landed.version); },
+        onOwnVersion: (landed: OwnLanded, t: string) => { if (adoptOwn(vs, landed, t, sentFrom, takenAtSend.get(d))) { adopted = true; s.rebase(landed.version); } },
+        // Written, but the course holds another text because of it (combined): the newest version is read and put in
+        // now, before anything more is sent from the version before (as the editor does).
+        onWritten: async () => {
+          if (adopted) return;
+          noteUnadopted(vs, d.text, sentFromText);
+          if (catchUp) apply(course.text, await course.record(course.text), d.text);
+        },
       });
+      return r;
     },
     onSynced: (d) => noteSent(vs, d.text, takenAtSend.get(d)),
   });
   /** The person's change (typed, or a form's): on screen, kept, synced from the screen's version. */
   const typed = (t: string) => { text = t; s.edit({ text: t, baseVersion: vs.base }); };
+  /** A version put in (`sending`: the text of a save still finishing; nothing typed since, the screen just follows). */
+  function apply(remote: string, version: string, sending?: string): RemoteOutcome["kind"] {
+    const r = takeRemote(vs, { text: remote, version }, text, false);
+    if (r.kind === "echo") s.rebase(version);
+    // The screen already holds the merged text: what waits to be sent is edited from this version now.
+    if (r.kind === "show" && r.text === text) s.rebase(version, text);
+    if (r.kind === "show" && r.text !== text) {
+      // With nothing of ours unsent, a co-author's text is already in the course (quiet); else ours on top is kept.
+      if (s.hasUnsynced && text !== sending) typed(r.text); else text = r.text;
+    }
+    return r.kind;
+  }
   return {
     getText: () => text,
     typeText: (t: string) => { if (t !== text) typed(t); return true; },
     /** A version that came in live (its text read from the course). */
-    applyRemote(remote: string, version: string): RemoteOutcome["kind"] {
-      const r = takeRemote(vs, { text: remote, version }, text, false);
-      if (r.kind === "echo") s.rebase(version);
-      if (r.kind === "show" && r.text !== text) {
-        // With nothing of ours unsent, a co-author's text is already in the course (quiet); else ours on top is kept.
-        if (s.hasUnsynced) typed(r.text); else text = r.text;
-      }
-      return r.kind;
-    },
+    applyRemote(remote: string, version: string): RemoteOutcome["kind"] { return apply(remote, version); },
     /** The course's newest version comes in live, as the page's listener brings it. */
     async live(): Promise<RemoteOutcome["kind"]> { return this.applyRemote(course.text, await course.record(course.text)); },
     saveNow: () => s.syncNow(),
     get status() { return s.current.kind; },
+    /** Something of this editor's is still to reach the course. */
+    get unsynced() { return s.hasUnsynced; },
+    /** The connection drops (sends fail and are tried again) or comes back. */
+    setOffline(on: boolean) { offline = on; },
+    /** The editor's read of the newest version after a combined save fails (true) or works again (false). */
+    setCatchUpFails(on: boolean) { catchUp = !on; },
+    /** The version the screen is edited from (the next save's base). */
+    get base() { return vs.base; },
+    /** For a test that breaks the rule on purpose: the draft names a version it wasn't edited from. */
+    typeClaiming(t: string, version: string) { text = t; s.edit({ text: t, baseVersion: version }); },
   };
 }

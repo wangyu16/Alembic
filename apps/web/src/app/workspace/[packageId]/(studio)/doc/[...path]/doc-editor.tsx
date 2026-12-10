@@ -54,8 +54,11 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
     return () => { window.removeEventListener(ASSISTANT_KEPT_EVENT, on); if (keptTimer.current) clearTimeout(keptTimer.current); };
   }, [p.packageId, p.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Versions of others on their way into the editor (being read): a form makes no change from the older text meanwhile.
+  // Versions of others on their way into the editor (being read): a form makes no change from the older text meanwhile;
+  // its waiting changes are made once none is (`incomingNow`, state, so the form looks again then).
   const reading = useRef(0);
+  const [incomingNow, setIncomingNow] = useState(false);
+  const readingBy = (n: number) => { reading.current += n; setIncomingNow(reading.current > 0); };
   // The newest version of others asked for: an older one still being read again gives way to it.
   const asked = useRef(0);
   const take = (row: { version: string; commit_sha: string }) => {
@@ -65,15 +68,17 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
     // be had at once (live-read.ts: it was dropped, and the screen stayed on the older text, 2026-12-08).
     const own = ed.current?.ownEcho(row.version) ?? null;
     let read: Promise<string | null>;
+    const counted = own === null;
     if (own !== null) read = Promise.resolve(own);
     else {
       const mine = ++asked.current;
-      reading.current += 1;
+      readingBy(1);
       read = readLive(() => readLiveVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current), {
         sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
         superseded: () => asked.current !== mine,
-      }).finally(() => { reading.current -= 1; });
+      });
     }
+    // Counted as on its way until it is IN the editor (not just read): a form's waiting change goes from it.
     return read.then((text) => {
       if (text === null) return;
       have.current = row.commit_sha;
@@ -83,8 +88,12 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       noteKeptVersion(p.packageId, p.path, text, row.version);
       // A kept change on its way: this is it (or a newer version over it); typing again.
       if (keptRef.current && keptRef.current !== "arrived") releaseKept("arrived");
-    });
+    }).finally(() => { if (counted) readingBy(-1); });
   };
+
+  // The course's newest version of this page, brought in now (the editor asks after a save the course combined with a
+  // co-author's change, so nothing more is sent from the version before: 2026-12-10 re-check F2).
+  const catchUpNow = useRef<() => Promise<void>>(async () => {});
 
   // Live updates (A8): a new version of this document (a co-author's sync, an edit on GitHub) comes in while it is open.
   useEffect(() => {
@@ -126,6 +135,13 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
           if (row.commit_sha === have.current) return;
           void take(row);
         });
+    };
+    catchUpNow.current = async () => {
+      const { data: rows } = await sb.from("doc_versions").select("version, commit_sha").eq("package_id", p.packageId).eq("path", p.path)
+        .order("recorded_at", { ascending: false }).limit(1) as { data: Array<{ version: string; commit_sha: string }> | null };
+      const row = rows?.[0];
+      if (gone || !row || row.commit_sha === have.current) return;
+      await take(row);
     };
     const onShown = () => { if (document.visibilityState === "visible" && channel) catchUp(false); };
     document.addEventListener("visibilitychange", onShown);
@@ -177,6 +193,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       syncStatus={(id) => syncStatusAction(p.packageId, id)}
       ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
       waitLanded={(id) => waitSync(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
+      catchUp={() => catchUpNow.current()}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}
@@ -191,7 +208,7 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       sessionUser={async () => keepingSessionUser()}
       {...(p.form ? { onText: form.onText, onSaveWords: form.onWords } : {})}
       {...(form.on ? { view: (
-        <TermItemForm kind={p.form!} text={form.text} ready={form.ready} current={() => ed.current?.getText() ?? null} type={(t) => ed.current?.typeText(t) ?? false} incoming={() => reading.current > 0}
+        <TermItemForm kind={p.form!} text={form.text} ready={form.ready} current={() => ed.current?.getText() ?? null} type={(t) => ed.current?.typeText(t) ?? false} incoming={() => reading.current > 0} incomingNow={incomingNow}
           saveWords={form.words} saveNow={() => ed.current?.saveNow() ?? Promise.resolve()} onEditAsText={form.asText} />
       ) } : {})}
     />

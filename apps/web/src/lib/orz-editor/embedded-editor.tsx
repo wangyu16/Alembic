@@ -26,7 +26,7 @@ import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
 import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
-import { adoptOwn, noteSending, noteSent, ownEchoText, takeRemote, versionState, type VersionState } from "./remote-version";
+import { adoptOwn, honestBase, noteApplied, noteSending, noteSent, noteUnadopted, ownEchoText, takeRemote, versionState, type VersionState } from "./remote-version";
 import { BOTH_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
@@ -92,6 +92,11 @@ export interface EmbeddedEditorProps {
    * instead of polling `syncStatus` and then asking `ownLanded`, which stay as its fallback).
    */
   waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null }>;
+  /**
+   * Bring the course's newest version of this page into the editor now (resolves once it is in, or can't be had): after
+   * a save the course combined with a co-author's change, before anything more is sent (2026-12-10 re-check F2).
+   */
+  catchUp?(): Promise<void>;
   mintUid(): Promise<string>;
   /**
    * Send the text to the course (the sync entry); idempotent per syncId. `ownerId`: whose text (the course refuses it
@@ -163,8 +168,15 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // The version the screen is edited from, its text (the merge base for others' changes), and our own text the course
   // accepted last while nothing of anyone else's came in after it (its echo is not someone else's change): remote-version.ts.
   const vs = useRef<VersionState>(versionState(p.baseVersion, p.text));
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [conflict, setConflictShown] = useState<string | null>(null);
+  // A line that waits on the next save (a co-author's change met ours, a resumed text): cleared once a save lands without
+  // both versions kept, so "Needs you asks which to keep" shows only when Needs you got an item (2026-12-10, F3).
+  const conflictUntilSaved = useRef(false);
+  const setConflict = (t: string | null, untilSaved = false) => { conflictUntilSaved.current = t !== null && untilSaved; setConflictShown(t); };
   const quiet = useRef(false); // the next change event is a remote update, not typing
+  // The text of a save the course has just written as another text (combined): while its newest version is brought in,
+  // a screen still showing exactly that text just follows it (nothing typed since: nothing more to keep or send).
+  const catchingUpFrom = useRef<string | null>(null);
   const resuming = useRef(false); // a resumed text not yet in the course: others' versions don't merge into it (audit r4 M-1)
   const early = useRef<{ text: string; version: string } | null>(null); // another person's version that came before the editor opened (audit r5 MEDIUM-2)
   const stranger = useRef(false); // someone else is signed in in this browser now
@@ -345,18 +357,19 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       if (r.kind === "echo") { scheduler.current?.rebase(version); return; }
       if (r.kind === "same") return;
       if (r.kind === "waiting") {
-        setConflict("This document changed elsewhere while your earlier text was waiting to be sent. Your text is kept; when it reaches the course, both are kept.");
+        setConflict("This document changed elsewhere while your earlier text was waiting to be sent. Your text is kept; when it reaches the course, the two are combined, or both are kept and Needs you asks which to keep.", true);
         return;
       }
       if (r.kind === "conflict") {
         // Same place changed on both sides: leave the screen alone; the next sync keeps both versions.
-        setConflict("Someone else also changed the part you are editing. When your text is saved to the course, both versions are kept.");
+        setConflict("Someone else also changed the part you are editing. Your text stays here; when it is saved, the two are combined, or both are kept and Needs you asks which to keep.", true);
         return;
       }
       const m = r;
       const edit = diffEdit(local, m.text);
-      if (!edit) return;
-      quiet.current = !scheduler.current?.hasUnsynced;
+      // The screen already holds it (merged): what waits to be sent is edited from this version now, never the one before.
+      if (!edit) { scheduler.current?.rebase(version, local); return; }
+      quiet.current = !scheduler.current?.hasUnsynced || local === catchingUpFrom.current;
       if (e.applyEdits([edit], { label: "update from a co-author" })) {
         e.flash([{ from: edit.from, to: edit.from + edit.insert.length }]);
       } else {
@@ -415,19 +428,25 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
         const noted = store.update(key, (cur) => (cur && cur.text === d.text && cur.sentId !== syncId ? { ...cur, sentId: syncId } : undefined)).catch(() => {});
         if (!(await stillMine())) return { ok: false, retryable: false, reason: STRANGER };
         // Typed now only once the person has typed in this session, and never on the offline page (audit round 2 M3).
-        const sentFrom = d.baseVersion;
+        // Never claim a version whose text the screen wasn't in step with (2026-12-10 re-check, F2b): the course would
+        // take this text as an edit of that one and put it over it whole (`honestBase`).
+        const baseVersion = honestBase(vs.current, d.baseVersion);
+        if (baseVersion !== d.baseVersion) console.warn("[alembic] a save named a version its text wasn't edited from; sent from the screen's own", { claimed: d.baseVersion, base: baseVersion });
+        const sentFrom = baseVersion;
+        const sentFromText = baseVersion === vs.current.base ? vs.current.baseText : null;
         // Its version, so its own live update needs no read from the course (`ownEcho`, save speed 2026-12-08); noted
         // with the same count of others' versions as `takenAtSend` (nothing awaited between the two).
         const sentVersion = await sha256Hex(d.text);
         takenAtSend.set(d, vs.current.taken);
         noteSending(vs.current, d.text, sentVersion);
         let adopted: OwnLanded | undefined;
+        let both = false; // the course kept two versions, this one on top (Needs you got an item)
         // Accepted is not yet saved: the worker puts it into the course a few seconds later. "Saved to the course"
         // (and letting the device copy go) waits until it is there, so a reload never shows the text before it
         // (studio round 4). A slow worker never holds the person: after a while it counts as sent, as before.
         const r = await sendAndConfirm(d, syncId, {
           send: async () => {
-            const sent = props.current.sync({ packageId: c.packageId, path: c.docPath, text: d.text, baseVersion: d.baseVersion, syncId, ownerId: c.userId ?? "", fromOpenEditor: live.current && !c.fromDevice });
+            const sent = props.current.sync({ packageId: c.packageId, path: c.docPath, text: d.text, baseVersion, syncId, ownerId: c.userId ?? "", fromOpenEditor: live.current && !c.fromDevice });
             await noted;
             return sent;
           },
@@ -438,8 +457,21 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // The course holds this very text: typing since is based on it from now on, also a Save now right after
           // (2026-11-12: it went from the version before, and the course kept both). Only while nothing newer came in
           // meanwhile (a co-author's version brought into the editor is then the base, and its live update follows).
+          // Written, but not as sent (combined with a co-author's change made meanwhile): the newest version comes in now,
+          // merged from the text sent, before anything more is sent from the version before (a later change of the same
+          // field would otherwise meet this one's own result as someone else's). At most a few seconds; else the live
+          // update brings it.
+          onWritten: async () => {
+            if (adopted || disposed) return;
+            noteUnadopted(vs.current, d.text, sentFromText);
+            const catchUp = props.current.catchUp;
+            if (!catchUp) return;
+            catchingUpFrom.current = d.text;
+            try { await Promise.race([catchUp().catch(() => undefined), new Promise((done) => setTimeout(done, 8000))]); }
+            finally { catchingUpFrom.current = null; }
+          },
           onOwnVersion: (landed, text) => {
-            if (landed.both && !disposed) setConflict(BOTH_KEPT_ON_TOP);
+            if (landed.both) { both = true; if (!disposed) setConflict(BOTH_KEPT_ON_TOP); }
             if (!adoptOwn(vs.current, landed, text, sentFrom, takenAtSend.get(d))) return;
             adopted = landed;
             s.rebase(landed.version);
@@ -449,6 +481,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           },
         });
         if (r.ok) props.current.onLanded?.(d.text, adopted);
+        // Landed without two versions kept: a line that waited on this save no longer holds (F3).
+        if (r.ok && !both && conflictUntilSaved.current && !disposed) setConflict(null);
         return r;
       },
       onStatus: (x) => {
@@ -561,6 +595,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           vs.current.base = kept.baseVersion;
           vs.current.baseText = kept.text;
           vs.current.lastSent = kept.text;
+          noteApplied(vs.current, kept.baseVersion);
         }
         const startText = landing && kept ? kept.text : resume.text;
         // This device sent this very text later than the course's record says (it may not have landed when this page
@@ -649,6 +684,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // what changed meanwhile; the merged echo then diffs cleanly against this text.
           vs.current.base = resume.pending.baseVersion;
           vs.current.baseText = resume.text;
+          noteApplied(vs.current, resume.pending.baseVersion);
           resuming.current = true;
           s.edit(resume.pending);
           void s.syncNow();

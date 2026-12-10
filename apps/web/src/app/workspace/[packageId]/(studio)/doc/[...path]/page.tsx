@@ -1,7 +1,7 @@
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPagesStatusWritten, termPlace, isTermFormKind, type TermFormKind, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
+import { addonOn, canWritePath, COURSE_WEBSITE, isOnWebsite, isPage, normalizePath, pageKindOf, SITE_TYPES, termPagesStatusWritten, termPlace, type TermFormKind, termsWithItems, websiteTheme, siteTypeKeyOf, statusOf, unitPartForPath, type AddonEntry, type StatusMap, type TermEntry } from "@alembic/package-contract";
 import { semesterHref } from "@/lib/semester-view";
 import { pageName } from "@alembic/package-ops";
 import { chapterTitles } from "@/lib/chapter-titles";
@@ -10,7 +10,8 @@ import { pendingStatus } from "@/lib/pending-status";
 import { relatedDocs } from "@/lib/related-docs";
 import { BesideMenu } from "./beside-menu";
 import { directDb } from "@/lib/db";
-import { v3Enabled } from "@/lib/db";
+import { termFormsEnabled, v3Enabled } from "@/lib/db";
+import { termFormFor } from "@/lib/term-form-gate";
 import { courseRepo, freshHead, recordDocVersion } from "@/lib/course-v3";
 import { assetSecret, assetUrlMap } from "@/lib/course-assets";
 import { can, type Role } from "@alembic/package-contract";
@@ -120,7 +121,8 @@ async function DocPageInner({ params, searchParams }: { params: Promise<{ packag
     }));
   }
   // A common item with a form (owner 2026-12-09): its page opens as the form, for those who may change it (term-forms.ts).
-  const form: TermFormKind | undefined = termItem && kind === "md" && isTermFormKind(termItem.kind) && canWritePath(role as Role, path) ? termItem.kind : undefined;
+  // Only where the forms are switched on (ALEMBIC_TERM_FORMS): else the page editor, as before the forms.
+  const form: TermFormKind | undefined = termFormFor({ item: termItem, kind, mayWrite: canWritePath(role as Role, path), enabled: termFormsEnabled() });
   const secret = assetSecret();
   const assets = secret ? assetUrlMap(packageId, tree.entries.filter((e) => e.type === "blob"), can(role as Role, "edit.private"), secret) : new Map<string, string>();
 

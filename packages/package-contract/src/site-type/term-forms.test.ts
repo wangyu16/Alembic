@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   COMMON_TERM_ITEMS, coursePageText, emptyTermForm, isTermFormValue, LEGACY_TERM_STARTERS, normalizeTermForm, parseTermForm, placeAnnouncement,
-  readTermForm, serializeTermForm, splitPage, TERM_FORM_KINDS, TERM_FORM_STARTERS, TERM_STARTERS, TERM_TABLE_COLUMNS, termLinkUrl, writeTermForm,
+  readTermForm, serializeTermForm, splitPage, TERM_FORM_KINDS, termFormPathKind, TERM_FORM_STARTERS, TERM_STARTERS, TERM_TABLE_COLUMNS, termLinkUrl, writeTermForm,
   type TermFormKind, type TermFormValues,
 } from "../index";
 
@@ -144,6 +144,37 @@ describe("term forms: starters and empty pages", () => {
   });
   it("splitPage keeps the header and title apart from the body", () => {
     expect(splitPage(`${HEAD}## A\n`)).toEqual({ head: HEAD, body: "## A\n" });
+  });
+});
+
+describe("term forms: each field and entry its own paragraph (2026-12-10); the lists of before still read", () => {
+  it("office hours and links are written one paragraph per field / link", () => {
+    expect(serializeTermForm("office-hours", { intro: "", who: "A", when: "", where: "R", book: "B" })).toBe("**Who:** A\n\n**When:**\n\n**Where:** R\n\n**How to book:** B\n");
+    expect(serializeTermForm("links", { intro: "Read these.", links: [{ title: "A", url: "https://a.b" }, { title: "B [2]", url: "https://c.d" }] })).toBe("Read these.\n\n[A](https://a.b)\n\n[B \\[2\\]](https://c.d)\n");
+  });
+  it("the shape of before reads as the form, marked legacy (the next change writes the new one); out-of-shape still isn't", () => {
+    const oh = readTermForm("office-hours", `${HEAD}Intro.\n\n- **Who:** A\n- **When:** M\n- **Where:** R\n- **How to book:** B\n`);
+    expect(oh).toMatchObject({ start: "shape", legacy: true, value: { intro: "Intro.", who: "A", when: "M", where: "R", book: "B" } });
+    expect(readTermForm("links", `${HEAD}- [A](https://a.b)\n- [B](https://c.d)\n`)).toMatchObject({ legacy: true, value: { links: [{ title: "A" }, { title: "B" }] } });
+    expect(readTermForm("office-hours", `${HEAD}**Who:** A\n\n**When:** M\n\n**Where:** R\n\n**How to book:** B\n`)!.legacy).toBeUndefined();
+    // Mixed, or not one blank line between: not the shape (opened as text).
+    expect(readTermForm("office-hours", `${HEAD}**Who:** A\n**When:** M\n\n**Where:** R\n\n**How to book:** B\n`)).toBeNull();
+    expect(readTermForm("links", `${HEAD}[A](https://a.b)\n[B](https://c.d)\n`)).toBeNull();
+    expect(readTermForm("links", `${HEAD}- [A](https://a.b)\n\n[B](https://c.d)\n`)).toBeNull();
+  });
+  it("text above can't hold what the shape reads as its own (a link alone, a field's label): escaped", () => {
+    const l = normalizeTermForm("links", { intro: "[Not an entry](https://x.y)", links: [{ title: "A", url: "https://a.b" }] });
+    expect(l.intro).toBe("\\[Not an entry](https://x.y)");
+    expect(parseTermForm("links", serializeTermForm("links", l))).toEqual(l);
+    const o = normalizeTermForm("office-hours", { intro: "**When:** later", who: "", when: "", where: "", book: "" });
+    expect(o.intro).toBe("\\**When:** later");
+    expect(readTermForm("office-hours", writeTermForm("office-hours", HEAD, o))?.value).toEqual(o);
+  });
+  it("termFormPathKind: a common item's page of a form kind under a term", () => {
+    expect(termFormPathKind("current/fall-2026/office-hours.md")).toBe("office-hours");
+    expect(termFormPathKind("current/fall-2026/syllabus.md")).toBeNull();
+    expect(termFormPathKind("current/fall-2026/files/links/a.md")).toBeNull();
+    expect(termFormPathKind("study-guide/links.md")).toBeNull();
   });
 });
 

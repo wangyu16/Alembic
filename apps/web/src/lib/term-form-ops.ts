@@ -26,7 +26,11 @@ export function edit<K extends TermFormKind>(kind: K, text: string, change: (v: 
   if (!read) return { ok: false, why: "not-shape" };
   const v = change(structuredClone(read.value));
   if (v === CHANGED) return { ok: false, why: "changed" };
-  const next = writeTermForm(kind, read.head, normalizeTermForm(kind, v));
+  const value = normalizeTermForm(kind, v);
+  // Nothing changed: never rewritten (a page in the earlier shape stays as it is until a real change).
+  if (JSON.stringify(value) === JSON.stringify(read.value) && read.start === "shape") return { ok: false, why: "unchanged" };
+  // A real change writes the current shape (a page in the earlier one is written over in it: term-forms.ts).
+  const next = writeTermForm(kind, read.head, value);
   if (next === text) return { ok: false, why: "unchanged" };
   // Never write what the form couldn't open again (it would open as text next time).
   return readTermForm(kind, next) ? { ok: true, text: next } : { ok: false, why: "would-leave-shape" };
@@ -113,6 +117,21 @@ export function setCell(kind: TermTableKind, text: string, row: number, col: num
   });
 }
 
+/**
+ * Set one cell over whatever it holds now (the person chose to replace a co-author's value, F4): the row found as
+ * `setCell` finds it, or at `row` when only this cell differs from what the person saw.
+ */
+export function setCellOver(kind: TermTableKind, text: string, row: number, col: number, was: readonly string[], value: string): FormEdit {
+  return edit(kind, text, (v) => {
+    let at = findEntry(v.rows, row, was);
+    const sameElse = (r: readonly string[] | undefined) => !!r && r.length === was.length && r.every((x, j) => j === col || x === was[j]);
+    if (at < 0 && ((was[0] && v.rows[row]?.[0] === was[0]) || sameElse(v.rows[row]))) at = row;
+    if (at < 0 || !v.rows[at]) return CHANGED;
+    v.rows[at]![col] = value;
+    return v;
+  });
+}
+
 /** Remove a row (only while it is still `was`). */
 export function removeRow(kind: TermTableKind, text: string, row: number, was: readonly string[]): FormEdit {
   return edit(kind, text, (v) => {
@@ -143,6 +162,10 @@ export function move<K extends TermTableKind | "links">(kind: K, text: string, i
 export const setField = (text: string, key: "who" | "when" | "where" | "book", was: string, value: string) =>
   edit("office-hours", text, (v) => (v[key] === was ? { ...v, [key]: value } : CHANGED));
 
+/** Set an office-hours field over whatever it holds now (the person chose to replace a co-author's value, F4). */
+export const setFieldOver = (text: string, key: "who" | "when" | "where" | "book", value: string) =>
+  edit("office-hours", text, (v) => ({ ...v, [key]: value }));
+
 export const addLink = (text: string, l: TermLink) => edit("links", text, (v) => ({ ...v, links: [...v.links, l] }));
 
 export function editLink(text: string, index: number, was: TermLink, now: TermLink): FormEdit {
@@ -156,6 +179,8 @@ export function editLink(text: string, index: number, was: TermLink, now: TermLi
 
 /** Set the text above (still `was`). */
 export const setIntro = (kind: TermFormKind, text: string, was: string, intro: string) => edit(kind, text, (v) => (v.intro === was ? { ...v, intro } : CHANGED));
+/** Set the text above over whatever it holds now (F4). */
+export const setIntroOver = (kind: TermFormKind, text: string, intro: string) => edit(kind, text, (v) => ({ ...v, intro }));
 
 // ——— a field being typed in ———
 

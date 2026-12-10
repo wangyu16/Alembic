@@ -393,6 +393,40 @@ names capitalised and quoted like the others (“Week 2” is back.); announceme
 (`@alembic/renderer/chat`, the reply renderer); a posted announcement's form resets its date to today; Assignments is
 described as what its editor has (due date and notes).
 
+*As built (concurrency fixes after the live re-check of 2026-12-10 on testing, Alembic 50d55e9a, rounds r1–r7; on
+`phase5/workspace-v3`, not deployed, no migration):* **Switch:** the forms open only where **`ALEMBIC_TERM_FORMS=1`**
+(web, with v3 courses on; `termFormsEnabled()` next to `assistantConversationsEnabled()`, gate `lib/term-form-gate.ts`);
+off, these pages open in the page editor exactly as before the forms (their starters are plain Markdown in the shapes).
+**F2, root cause (r5, last writer wins):** not an editor claiming a version it hadn't applied, but the merge unit: B's
+save was still in the queue when A saved (A's editor could not have B's text yet; A's base was honest), and a term page
+combined as `whole`, one block, so the version rule found both sides changed and, for an open editor, kept A's whole
+page on top: B's newer When was replaced by the When A's page still had (B's in Needs you). Offline (r4) and a missed or
+late live update (r3/r6) reach the same place. **Fixed:** (a) the course combines a form page (`current/<term>/<kind>.md`
+of the five kinds, `termFormPathKind`) block by block with orz-markdown's `unit: 'block'` (version-rule `constructs`:
+one block per top-level paragraph, list, table or heading), and the shapes put each field and entry in its own block:
+office hours `**Who:** …` one paragraph per field, links `[title](address)` one paragraph each (announcements already
+were: heading, date, text). Office hours and links in the lists of before still open (`readTermForm` `legacy`); the
+form's next real change writes the new shape (an unchanged value never rewrites the page). Tables (schedule,
+assignments) stay one block: simultaneous changes to one table keep both versions (Needs you), never silently.
+(b) The editor never sends a base it wasn't in step with (`honestBase`: else the screen's own version); after a save the
+course *combined* (not kept as sent) it brings the newest version in before anything more is sent (`onWritten` →
+DocEditor `catchUp`), merging from the text it sent (`unadopted`: its own change is not taken for a co-author's); a
+version that leaves the screen as it is moves the waiting text to it (`rebase(version, text)`); and the editor's merge of
+a co-author's version is line by line (`mergeRemote`: the same change on both sides counted once, two additions at the
+same place a conflict, never both kept doubled; the one-region rule only for texts too large to compare). **F1 (r1/r4/r6,
+"Later" dropped the change):** a change that can't be made now (a version on its way in, the editor not taking typing)
+is queued (`lib/term-form-queue.ts`), shown "Waiting to save…" on its field, made as soon as the version is in and then
+saved; Save now (and Cmd/Ctrl+S) makes waiting changes first (after the version, ≤ 35 s, then anyway); leaving the page
+makes them anyway; offline they stay and go when back. **F3:** the form's words are never "Saved to the course" while a
+change waits ("Waiting to save…") or a field holds text not taken ("Not saved yet"); "… saved on this device" clears once
+the course has it; the line "Needs you asks which to keep" shows only for a save the course kept beside another version
+(the lines that waited on a save clear when it lands combined). **F4:** a field someone else changed meanwhile keeps the
+person's text and says "Someone else changed When meanwhile: your text is still here. Save yours to replace theirs, or
+Discard yours." (Save mine / Discard mine). Tests: every round r1–r7 through two `openLiveEditor`s with the form queue
+(`term-form-ops.rounds.test.ts`: B in flight while A saves, A offline, A idle, reads delayed/failed then succeeding,
+the same field), property tests over random interleavings of two tabs (office hours 60 seeds; links and announcements
+20; checked once at 800), `version-rule.term-forms.test.ts`, merge and queue tests.
+
 ## 6. Order of work
 
 Each step is tested, shown on testing, and goes to production only with the owner's go.

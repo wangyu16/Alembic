@@ -29,6 +29,65 @@ export interface VersionState {
   taken: number;
   /** The text this editor sent last, its version, and `taken` when it was sent (`ownEchoText`); null before any. */
   sending?: { text: string; version: string; taken: number } | null;
+  /**
+   * The versions whose text the screen was in step with (its base now and the latest before it; `honestBase`): a save
+   * may only claim one of these as what it was edited from.
+   */
+  applied?: string[];
+  /**
+   * The text of our last save when the course didn't keep it as sent (it COMBINED it with a co-author's change, or kept
+   * it beside another version): the next version that holds all of it is merged into the screen from it (`takeRemote`).
+   */
+  unadopted?: { text: string; from: string } | null;
+}
+
+/**
+ * Our save went through but the course holds another text because of it (combined with a co-author's change made
+ * meanwhile, 2026-12-10 re-check F2): the screen is still edited from the version before; the version that comes in next
+ * holds this text and the co-author's (`takeRemote` merges from this text then, so our own change is not taken for
+ * theirs, and typing since stays).
+ */
+export function noteUnadopted(s: VersionState, text: string, from: string | null): void {
+  s.unadopted = from === null ? null : { text, from };
+}
+
+/**
+ * The text to merge a version that came in from: our last save's change put on the screen's base (it may have moved
+ * while the save was on its way), when that version holds it all (the course combined it); else the base.
+ */
+function mergeBase(s: VersionState, remote: string): string {
+  const u = s.unadopted;
+  if (!u) return s.baseText;
+  const own = mergeRemote(u.from, u.text, s.baseText);
+  return own.applied && holdsOwn(s.baseText, own.text, remote) ? own.text : s.baseText;
+}
+
+/** Does `remote` hold everything `sent` changed from `base` (our save, combined into it)? */
+function holdsOwn(base: string, sent: string, remote: string): boolean {
+  const m = mergeRemote(base, sent, remote);
+  return m.applied && m.text === remote;
+}
+
+/** How many earlier bases are remembered (a save is sent within moments of its text being kept). */
+const APPLIED_KEPT = 16;
+
+/** The screen is now edited from `version` (its text on screen or merged into it). */
+export function noteApplied(s: VersionState, version: string | null): void {
+  if (version === null) return;
+  const a = (s.applied ??= []);
+  if (a[a.length - 1] === version) return;
+  a.push(version);
+  if (a.length > APPLIED_KEPT) a.splice(0, a.length - APPLIED_KEPT);
+}
+
+/**
+ * The version a save may say it was edited from (2026-12-10 re-check, F2b): the draft's own, when the screen was in
+ * step with it; else (never expected: a base named without its text applied would make the course take the save as an
+ * edit of a text this person never saw, and put it over that text whole) the version the screen is edited from now.
+ */
+export function honestBase(s: VersionState, claimed: string | null): string | null {
+  if (claimed === null || claimed === s.base || (s.applied ?? []).includes(claimed)) return claimed;
+  return s.base;
 }
 
 export type RemoteOutcome =
@@ -44,7 +103,7 @@ export type RemoteOutcome =
   | { kind: "show"; text: string };
 
 export function versionState(base: string | null, text: string): VersionState {
-  return { base, baseText: text, lastSent: null, taken: 0, sending: null };
+  return { base, baseText: text, lastSent: null, taken: 0, sending: null, applied: base === null ? [] : [base] };
 }
 
 /** A save is being sent: its text and version (sha256 of the text), as of the versions of others brought in so far. */
@@ -70,13 +129,17 @@ export function takeRemote(s: VersionState, remote: { text: string; version: str
   if (s.lastSent !== null && remote.text === s.lastSent) {
     s.base = remote.version;
     s.baseText = remote.text;
+    noteApplied(s, remote.version);
     return { kind: "echo" };
   }
   if (resumingUnsynced) return { kind: "waiting" };
-  const m = mergeRemote(s.baseText, local, remote.text);
+  // A version holding our last save as the course combined it: merged from the text we sent (our change is in both).
+  const m = mergeRemote(mergeBase(s, remote.text), local, remote.text);
   if (!m.applied) return { kind: "conflict" };
+  s.unadopted = null;
   s.base = remote.version;
   s.baseText = remote.text;
+  noteApplied(s, remote.version);
   // From here on our earlier text coming back is someone else bringing it back, never our echo.
   s.lastSent = null;
   s.taken += 1;
@@ -102,5 +165,7 @@ export function adoptOwn(s: VersionState, landed: { version: string }, text: str
   s.base = landed.version;
   s.baseText = text;
   s.lastSent = text;
+  s.unadopted = null;
+  noteApplied(s, landed.version);
   return true;
 }
