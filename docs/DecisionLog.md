@@ -6,6 +6,26 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-10 — The file drive: one way to keep files, nested private folders
+
+Owner request 2026-12-10 ("Private Files is like a mini cloud storage … same in other places where users add multiple
+types of files"); design note `specs/v3/file-drive-v3.md`. Decisions: (1) **One drive, three places:** Private → Files,
+Pictures & media (and the private pages' pictures) and This semester's item files share one pure plan module
+(package-contract `file-drive.ts`) and one client; each place keeps its own upload route, checks and ledger. (2)
+**Private folders nest (≤ 6 levels)**, lifting the one-level rule of 2026-12-05: the web path checks, the upload's folder
+header (a path), `filesScopePath` and `sourceMarks` follow; **a source folder covers its subfolders**, as Coursewerk's
+register already reads it (`startsWith`). Term item folders stay one level (the item binding). (3) **No marker files:**
+a folder is where files are; a new empty folder is kept on the person's device until a file is in it (a marker would
+need publish and Door C exceptions in public places). (4) **One change per operation:** the sync entry takes up to 1000
+entries when at most 50 carry bytes, so 500 moves are one commit and one History line, rather than chunking (which
+would split History and could half-land). (5) **The kind rule's one exception:** a move between two kinds kept as they
+are (a private/term `file` and a picture) passes when the committer checks the bytes as the new kind, as an upload's;
+text never changes kind; the ending never changes. (6) **Rename to a taken name is refused; a move gives "(2)"**; folders
+are never merged. (7) **A file a page uses is never deleted from the drive** (as Pictures & media's remove), and never
+moved into Private while a public page uses it (V6); otherwise links follow in the same change. A folder holding pages
+Alembic edits can't be deleted from the drive (the pages are Pages'). (8) Left out on purpose: copy, merge, a trash
+apart from History, drag between Private and a public place, uploading whole folders, previews of private files.
+
 ## 2026-12-08 — Save speed, low-risk batch: how the worker is woken, and what the editor may skip
 
 Owner-approved batch (write-path-v3 §13, queue-and-jobs-v3 §11, assistant-sessions-v3 §22.8). Decisions: (1) **The

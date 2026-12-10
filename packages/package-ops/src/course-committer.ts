@@ -941,7 +941,16 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
       if ((f.baseBlob ?? null) !== src.sha) return { refused: `${from}: it changed meanwhile; try again` };
       // Same extension, not just the same kind: a text file moved to an SVG name would skip the SVG check (audit r3 LOW-2).
       const ext = (p: string) => (p.split("/").pop() ?? "").toLowerCase().replace(/^[^.]*/, "");
-      if (fileKind(from) !== fileKind(f.path) || ext(from) !== ext(f.path)) return { refused: `${f.path}: a move can't change the kind of file` };
+      const kindFrom = fileKind(from);
+      const kindTo = fileKind(f.path);
+      if (ext(from) !== ext(f.path)) return { refused: `${f.path}: a move can't change the kind of file` };
+      if (kindFrom !== kindTo) {
+        // Between two kinds kept as they are (a private or term file and a picture; file-drive-v3 D2), never text: the
+        // bytes must pass the new kind's check, as an upload's do. Anything else keeps its kind.
+        if (!kindFrom || !kindTo || kindFrom === "text" || kindTo === "text" || !repo.readBlob) return { refused: `${f.path}: a move can't change the kind of file` };
+        const problems = mediaProblems(kindTo, await repo.readBlob(src.sha));
+        if (problems.length) return { refused: `${f.path}: ${problems[0]}` };
+      }
       if (tree.has(f.path)) return { refused: `${f.path}: a file is already there` };
       if (!mayWrite(from)) return { refused: `not allowed to change ${from}` };
       const why = await mayDelete(from);

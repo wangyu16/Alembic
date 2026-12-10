@@ -6,16 +6,16 @@
  *
  * The register's shape (additive; unknown keys ignored here):
  * `{ "format": 1, "sources": [{ "path": "private/files/Textbooks/" | "private/files/Textbooks/chem.pdf", "since": "…" }] }`.
- * A path ending in "/" is a folder: every file in it, now and later.
+ * A path ending in "/" is a folder: every file in it and its subfolders, now and later.
  */
 import { filesScopePath } from "./tasks";
-import { PRIVATE_FILES_FOLDER, privateFileFolder } from "../private-files";
+import { PRIVATE_FILES_FOLDER } from "../private-files";
 
 /** The most entries Alembic reads from a register (the rest are ignored). */
 export const MAX_REGISTER_ENTRIES = 2000;
 
 /**
- * The paths a register names (each a private file or a `private/files/<folder>/` folder, in order, without repeats),
+ * The paths a register names (each a private file or a `private/files/<folder>/` folder, nested or not, in order, without repeats),
  * or null when the text isn't a register Alembic can read (not JSON, not an object, no `sources` list). An entry whose
  * path isn't a private file or folder is skipped, never guessed at.
  */
@@ -37,9 +37,9 @@ export function registeredSourcePaths(text: string | null | undefined): string[]
 
 /** What the Private tab marks: each file named or in a named folder, the folders named, the named paths gone. */
 export interface SourceMarks {
-  /** Each private file that is a source: "file" (named itself) or "folder" (in a named folder). Named itself wins. */
+  /** Each private file that is a source: "file" (named itself) or "folder" (in a named folder, any depth). Named itself wins. */
   files: Record<string, "file" | "folder">;
-  /** The folders named (their names, as listed under private/files/). */
+  /** The folders named that hold a file (their paths under private/files/, e.g. "Textbooks" or "Textbooks/2025"). */
   folders: string[];
   /** Named paths the course no longer has (a file gone, or a folder with no file left in it): shown, never removed. */
   missing: string[];
@@ -47,21 +47,21 @@ export interface SourceMarks {
 
 /**
  * The marks for the course's private files now (`files`: their paths) from what the register names. A folder covers
- * every file whose folder (the first part under private/files/) it is, including files added after it was named.
+ * every file under it, in its subfolders too (file-drive-v3 D8, as Coursewerk's register reads it: `startsWith`),
+ * including files added after it was named.
  */
 export function sourceMarks(registered: readonly string[], files: readonly string[]): SourceMarks {
   const have = new Set(files);
   const named = new Set(registered.filter((p) => !p.endsWith("/")));
-  const folderNames = registered.filter((p) => p.endsWith("/")).map((p) => p.slice(PRIVATE_FILES_FOLDER.length + 1, -1));
-  const folderSet = new Set(folderNames);
+  const folderPaths = registered.filter((p) => p.endsWith("/"));
   const marks: Record<string, "file" | "folder"> = {};
   const filled = new Set<string>();
   for (const f of files) {
-    const folder = privateFileFolder(f);
-    if (folder !== null && folderSet.has(folder)) filled.add(folder);
+    const under = folderPaths.filter((p) => f.startsWith(p));
+    for (const p of under) filled.add(p);
     if (named.has(f)) marks[f] = "file";
-    else if (folder !== null && folderSet.has(folder)) marks[f] = "folder";
+    else if (under.length) marks[f] = "folder";
   }
-  const missing = registered.filter((p) => (p.endsWith("/") ? !filled.has(p.slice(PRIVATE_FILES_FOLDER.length + 1, -1)) : !have.has(p)));
-  return { files: marks, folders: folderNames.filter((f) => filled.has(f)), missing };
+  const missing = registered.filter((p) => (p.endsWith("/") ? !filled.has(p) : !have.has(p)));
+  return { files: marks, folders: folderPaths.filter((p) => filled.has(p)).map((p) => p.slice(PRIVATE_FILES_FOLDER.length + 1, -1)), missing };
 }

@@ -5,7 +5,7 @@
  * blob — never into the database or a storage bucket — the upload ledger records it (kind "file"), and the queued
  * change carries only the blob's id, so the committer accepts it and puts it in the course's private repo.
  */
-import { canWritePath, isPrivateFilesPath, normalizePath, privateFileFolder, privateFileName, privateFilePath, PRIVATE_FILES_FOLDER, resolvePrivateFolder, uniquePrivateFileName, type Role } from "@alembic/package-contract";
+import { canWritePath, checkDriveName, DRIVE_MAX_DEPTH, isPrivateFilesPath, normalizePath, privateFileName, privateFilePath, privateFolderName, PRIVATE_FILES_FOLDER, uniquePrivateFileName, type Role } from "@alembic/package-contract";
 import { sizeLabel } from "./size-label";
 import { COURSE_MAX_BYTES, UPLOADS_PER_COURSE_HOUR, UPLOADS_PER_PERSON_HOUR, type UploadCounts } from "./upload";
 
@@ -13,73 +13,62 @@ export { sizeLabel };
 
 export type PrivateFileCheck = { ok: true; path: string } | { ok: false; status: number; message: string };
 
-/** The folders among the paths under private/files/ (relative to it): each file's first part, when it has one. */
+/** The folders among the paths under private/files/ (relative to it), nested: every folder that holds a file. */
 export function foldersOf(taken: Iterable<string>): string[] {
   const out = new Set<string>();
-  for (const t of taken) { const f = privateFileFolder(`${PRIVATE_FILES_FOLDER}/${t}`); if (f) out.add(f); }
+  for (const t of taken) { const parts = t.split("/"); for (let k = 1; k < parts.length; k++) out.add(parts.slice(0, k).join("/")); }
   return [...out];
 }
 
 /**
- * A private file's place: directly in private/files/ ("Unsorted"), or in exactly one folder whose name is already a
- * safe folder name. Anything else (deeper, `..`, another private area, a folder name Alembic wouldn't make) is not a
- * place Alembic writes a private file to.
+ * A private file's place: directly in private/files/ or in folders below it (file-drive-v3: nested, at most 6 levels),
+ * each folder's name one a person could give it (`checkDriveName`, D3). Anything else (deeper, `..`, another private
+ * area, a name Alembic wouldn't make) is not a place Alembic writes a private file to.
  */
 export function isPrivateFilePlace(path: string): boolean {
   if (!isPrivateFilesPath(path)) return false;
   try { normalizePath(path); } catch { return false; }
   const parts = path.slice(PRIVATE_FILES_FOLDER.length + 1).split("/");
-  if (parts.length === 1) return true;
-  return parts.length === 2 && resolvePrivateFolder(parts[0], []) === parts[0];
+  if (parts.length - 1 > DRIVE_MAX_DEPTH) return false;
+  return parts.slice(0, -1).every((p) => { const c = checkDriveName(p, "folder"); return c.ok && c.name === p; });
 }
 
 /**
- * Where a new file goes in a folder (null: Unsorted) among the paths already there, under a safe, free name; null when
- * it can't (the folder's name is a file's). `taken`: paths relative to private/files/.
+ * Where a new file goes in a folder (a path of folders under private/files/, "a/b"; empty or "Unsorted": directly in
+ * it) among the paths already there, under a safe, free name. An existing folder at each level is used whatever its
+ * letter case; a new one must be a name (D3), never where a file of that name is, never deeper than 6 levels.
+ * `taken`: paths relative to private/files/. A string: the path; else why not.
  */
-export function privateTarget(i: { name: string; folder: unknown; taken: Iterable<string> }): string | null {
+export function privateTarget(i: { name: string; folder: unknown; taken: Iterable<string> }): string | { refused: string } {
   const taken = [...i.taken];
-  const folder = resolvePrivateFolder(i.folder, foldersOf(taken));
-  // A folder can't share its name with a file directly in private/files/ (the course couldn't hold both).
-  if (folder !== null && taken.some((t) => t.toLowerCase() === folder.toLowerCase())) return null;
-  const inFolder = taken.filter((t) => privateFileFolder(`${PRIVATE_FILES_FOLDER}/${t}`) === folder && (folder === null ? !t.includes("/") : t.split("/").length === 2))
-    .map((t) => t.split("/").pop()!);
-  // Directly in private/files/, a file can't take a folder's name either.
-  if (folder === null) inFolder.push(...foldersOf(taken));
-  const name = uniquePrivateFileName(privateFileName(i.name), inFolder);
-  return privateFilePath(folder, name);
-}
-
-/**
- * Where a private file moves to (owner 2026-12-05): the folder chosen or typed (empty: Unsorted), under its own name
- * made safe, or "Name (2).ext" when a file there already has it; only from the version the person saw (`sha`, at `from`
- * in `tree`: the course's files now). Never outside private/files/, never deeper than one folder.
- */
-export function planPrivateMove(i: { from: string; sha: string; folder: unknown; tree: ReadonlyArray<{ path: string; sha: string }> }):
-  { ok: true; to: string } | { ok: false; message: string } {
-  let from: string;
-  try { from = normalizePath(i.from); } catch { return { ok: false, message: "That file can't be found." }; }
-  if (!isPrivateFilesPath(from)) return { ok: false, message: "That file can't be moved here." };
-  const src = i.tree.find((e) => e.path === from);
-  if (!src) return { ok: false, message: "That file is no longer there (moved or deleted meanwhile); nothing was moved." };
-  if (src.sha !== i.sha) return { ok: false, message: "That file changed meanwhile; look at it again, then move it." };
-  const taken = i.tree.filter((e) => e.path !== from && isPrivateFilesPath(e.path)).map((e) => e.path.slice(PRIVATE_FILES_FOLDER.length + 1));
-  const to = privateTarget({ name: from.split("/").pop()!, folder: i.folder, taken });
-  if (to === null) return { ok: false, message: "A file already has that folder's name. Choose another folder name." };
-  if (!isPrivateFilePlace(to)) return { ok: false, message: "That folder name can't be used. Choose another one." };
-  const ext = (p: string) => (p.split("/").pop() ?? "").toLowerCase().replace(/^[^.]*/, "");
-  if (ext(to) !== ext(from)) return { ok: false, message: "This file's name can't be kept as it is in a folder. Download it, rename it, and add it again." };
-  if (to === from) {
-    const f = privateFileFolder(from);
-    return { ok: false, message: f ? `It is already in “${f}”.` : "It is already in Unsorted." };
+  const raw = String(i.folder ?? "").normalize("NFC").trim();
+  const legacy = !raw.includes("/") && privateFolderName(raw) === null; // "" or "Unsorted": directly in private/files/
+  const parts = legacy ? [] : raw.split("/").map((p) => p.trim());
+  if (parts.length > DRIVE_MAX_DEPTH) return { refused: `Folders go at most ${DRIVE_MAX_DEPTH} levels deep.` };
+  const folders = foldersOf(taken);
+  let at = "";
+  for (const part of parts) {
+    const here = folders.filter((f) => f.split("/").length === (at ? at.split("/").length + 1 : 1) && (at === "" || f.startsWith(`${at}/`)));
+    const hit = here.find((f) => f.split("/").pop()!.toLowerCase() === part.toLowerCase());
+    if (hit) { at = hit; continue; }
+    const named = checkDriveName(part, "folder");
+    if (!named.ok) return { refused: named.message };
+    const next = at ? `${at}/${named.name}` : named.name;
+    // A folder can't share its name with a file in the same folder (the course couldn't hold both).
+    if (taken.some((t) => t.toLowerCase() === next.toLowerCase())) return { refused: "A file already has that folder's name. Choose another folder name." };
+    at = next;
   }
-  return { ok: true, to };
+  const inFolder = taken.filter((t) => (at === "" ? !t.includes("/") : t.startsWith(`${at}/`) && !t.slice(at.length + 1).includes("/"))).map((t) => t.split("/").pop()!);
+  // A file can't take a folder's name either.
+  inFolder.push(...folders.filter((f) => (at === "" ? !f.includes("/") : f.startsWith(`${at}/`) && !f.slice(at.length + 1).includes("/"))).map((f) => f.split("/").pop()!));
+  const name = uniquePrivateFileName(privateFileName(i.name), inFolder);
+  return at === "" ? privateFilePath(name) : `${PRIVATE_FILES_FOLDER}/${at}/${name}`;
 }
 
 /**
  * Where an upload goes and whether it may: a new file gets a safe name from the one it had (taken: "name (2).ext") in
  * the folder chosen (none: Unsorted), a replacement keeps the path of the file it replaces (which must be a private
- * file in a place Alembic writes). Never outside `private/files/`, never deeper than one folder: the name and folder
+ * file in a place Alembic writes). Never outside `private/files/`, never deeper than 6 folders: the name and folder
  * are made safe first, the path is checked again by the contract's rules, and a path that isn't such a private file is
  * refused whatever was asked.
  */
@@ -103,10 +92,10 @@ export function checkPrivateUpload(i: {
     if (!isPrivateFilePlace(path)) return { ok: false, status: 400, message: "That file can't be replaced here." };
   } else {
     const target = privateTarget({ name: i.name, folder: i.folder, taken: i.taken });
-    if (target === null) return { ok: false, status: 409, message: "A file already has that folder's name. Choose another folder name." };
+    if (typeof target !== "string") return { ok: false, status: 409, message: target.refused };
     try { path = normalizePath(target); } catch { return { ok: false, status: 400, message: "That file name can't be used. Rename the file and add it again." }; }
   }
-  // Fail closed: whatever the name and folder were, the result is one file in private/files/ or one folder in it.
+  // Fail closed: whatever the name and folder were, the result is one file in private/files/ or its folders.
   if (!isPrivateFilePlace(path)) return { ok: false, status: 400, message: "That file name can't be used. Rename the file and add it again." };
   if (!canWritePath(i.role, path)) return { ok: false, status: 403, message: "You can't add files to this course's private part." };
   if (i.size <= 0) return { ok: false, status: 400, message: "The file is empty." };

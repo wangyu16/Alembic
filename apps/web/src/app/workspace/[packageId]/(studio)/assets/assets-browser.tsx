@@ -1,91 +1,72 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { RefreshWhile } from "../publish/refresh-while";
-import { ImageOff, Lock, Search, X } from "lucide-react";
-import type { About } from "@alembic/package-contract";
+import { ImageOff, X } from "lucide-react";
+import { MAX_UPLOAD_BYTES, type About } from "@alembic/package-contract";
+import { FileDrive } from "@/components/file-drive/file-drive";
+import type { DriveEntry, DriveOp, DrivePlaceView, DriveResult } from "@/lib/file-drive-types";
 import { docHref } from "@/lib/studio";
 import { removeAssetAction, saveAboutAction } from "./actions";
 
 /**
- * The Assets view (workspace UI v3 §6): every asset in its chapter, what it shows, where it is used; describe one in
- * place (title, what it shows, subject, topic, and where it comes from). Search reads the descriptions too.
+ * Pictures & media as a drive (docs/specs/v3/file-drive-v3.md, owner 2026-12-10; workspace UI v3 §6): every picture in
+ * its folder with its preview, where it is used, and its description (title, what it shows, subject, topic, where it
+ * comes from), described in place; upload, select, move (drag or Move to…), rename, delete and download as every place
+ * that holds files. Moving or renaming a picture a page shows updates that page's link in the same change; the filter
+ * reads the descriptions too. A picture's description travels with it.
  */
-type Item = {
-  path: string; url: string | null; private: boolean; group: string; groupOrder: number; file: string;
+export type Item = {
+  path: string; url: string | null; private: boolean; file: string;
   about: About | null; unreadable: boolean; usedBy: Array<{ path: string; name: string }>; alt: string | null;
   /** A description on its way into the course (saved, not landed yet): shown as it will be, marked Saving… */
   saving?: boolean;
 };
 
 const described = (a: About | null) => Boolean(a?.title || a?.shows);
+const TAP = "min-h-11 sm:min-h-9 pointer-coarse:min-h-11";
 
-export function AssetsBrowser({ packageId, items: initial, canEdit }: { packageId: string; items: Item[]; canEdit: boolean }) {
+export function MediaDrive({ packageId, place, files, others, items: initial, canEdit, mayAdd, mayChange, action, testId, emptyText }: {
+  packageId: string; place: DrivePlaceView; files: DriveEntry[]; others: DrivePlaceView[]; items: Item[]; canEdit: boolean; mayAdd: boolean; mayChange: boolean;
+  action: (op: DriveOp) => Promise<DriveResult>; testId: string; emptyText: string;
+}) {
+  const router = useRouter();
   const [items, setItems] = useState(initial);
-  // The page read again (while a description is saving): what the course has now wins.
+  // The page read again (while a description is saving, after a move): what the course has now wins.
   useEffect(() => setItems(initial), [initial]);
   const anySaving = items.some((i) => i.saving);
-  const [q, setQ] = useState("");
-  const [missingOnly, setMissingOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const shown = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return items.filter((i) => (!missingOnly || !described(i.about)) && words.every((w) =>
-      [i.file, i.group, i.about?.title, i.about?.shows, i.about?.subject, i.about?.topic, i.alt].join(" ").toLowerCase().includes(w)));
-  }, [items, q, missingOnly]);
-  const groups = useMemo(() => {
-    const m = new Map<string, { order: number; list: Item[] }>();
-    for (const i of shown) { const g = m.get(i.group) ?? { order: i.groupOrder, list: [] }; g.list.push(i); m.set(i.group, g); }
-    return [...m].sort((a, b) => a[1].order - b[1].order || a[0].localeCompare(b[0]));
-  }, [shown]);
-  const count = items.length, done = items.filter((i) => described(i.about)).length;
-  const current = items.find((i) => i.path === open) ?? null;
-
+  const byPath = useMemo(() => new Map(items.map((i) => [i.path, i])), [items]);
+  // The filter reads what a picture is described as (and the words a page gives it), as well as its name.
+  const entries = useMemo(() => files.map((f) => {
+    const i = byPath.get(f.path);
+    if (!i) return f;
+    const words = [i.about?.title, i.about?.shows, i.about?.subject, i.about?.topic, i.alt].filter(Boolean).join(" ");
+    return { ...f, thumb: i.url, words, note: [i.about?.title ?? null, i.saving ? "Saving…" : null, i.usedBy.length ? `On ${i.usedBy.length} page${i.usedBy.length === 1 ? "" : "s"}` : "Not on any page"].filter(Boolean).join(" · ") };
+  }), [files, byPath]);
+  const count = files.length, done = files.filter((f) => described(byPath.get(f.path)?.about ?? null)).length;
+  const current = open ? byPath.get(open) ?? null : null;
   return (
-    <div className="mt-4">
+    <div data-testid={`${testId}-wrap`}>
       {/* A description still on its way in (also after a reload): read again until it has landed (G9 blind run). */}
       <RefreshWhile active={anySaving} everyMs={4000} />
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex min-w-0 flex-1 basis-64 items-center gap-2 rounded-md border border-edge bg-surface px-3">
-          <Search aria-hidden className="size-4 shrink-0 text-muted" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find by what it shows, its topic or its name…" className="min-w-0 flex-1 bg-transparent py-2 text-sm text-ink outline-none placeholder:text-faint" aria-label="Find an asset" />
-        </label>
-        <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} /> Without a description</label>
-        <span className="text-sm text-muted" data-testid="assets-count">{done} of {count} described</span>
-      </div>
-      {groups.length === 0 ? <p className="mt-6 text-sm text-muted">{count ? "Nothing matches." : "No assets yet. Pictures added to a page appear here."}</p> : null}
-      {groups.map(([g, { list }]) => (
-        <section key={g} className="mt-6">
-          <h2 className="font-medium text-ink">{g} <span className="text-sm font-normal text-muted">({list.length})</span></h2>
-          <ul className="mt-2 grid grid-cols-2 items-start gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" data-testid="asset-grid">
-            {list.map((i) => (
-              <li key={i.path}>
-                <button type="button" onClick={() => setOpen(i.path)} className="panel flex w-full flex-col overflow-hidden text-left hover:border-accent focus-visible:border-accent" data-testid="asset-card">
-                  <span className="flex aspect-[4/3] w-full items-center justify-center bg-white">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {i.url ? <img src={i.url} alt={i.about?.shows ?? i.about?.title ?? ""} loading="lazy" className="max-h-full max-w-full object-contain" /> : <ImageOff aria-hidden className="size-6 text-faint" />}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 p-2.5 text-sm">
-                    <span className="flex items-center gap-1.5">
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{i.about?.title ?? i.file}</span>
-                      {i.private ? <Lock aria-label="private" className="size-3 shrink-0 text-muted" /> : null}
-                      {i.saving ? <span className="shrink-0 text-[11px] text-muted" role="status">Saving…</span> : null}
-                    </span>
-                    {described(i.about) ? <span className="line-clamp-2 text-xs text-muted">{i.about?.shows ?? i.about?.topic ?? ""}</span>
-                      : i.alt ? <span className="line-clamp-2 text-xs text-muted"><span className="text-accent">{canEdit ? "Describe it" : "Not described yet"}</span> · {i.alt}</span>
-                      : <span className="text-xs text-accent">{i.unreadable ? "Description can't be read" : canEdit ? "Describe it" : "Not described yet"}</span>}
-                    <span className="mt-auto pt-1 text-[11px] text-faint">{i.usedBy.length ? `On ${i.usedBy.length} page${i.usedBy.length === 1 ? "" : "s"}` : "Not on any page"}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      <p className="mt-2 text-sm text-muted" data-testid="assets-count">{done} of {count} described</p>
+      <FileDrive packageId={packageId} place={place} files={entries} others={others} mayAdd={mayAdd} mayChange={mayChange} action={action} testId={testId} emptyText={emptyText}
+        upload={mayAdd ? { kind: "media", limitBytes: MAX_UPLOAD_BYTES, hint: "Pictures (PNG, JPEG, GIF, WebP, SVG)" } : null}
+        fileExtras={(f) => {
+          const i = byPath.get(f.path);
+          if (!i) return null;
+          return (
+            <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} onClick={() => setOpen(f.path)} data-testid="asset-describe">
+              {described(i.about) ? "Description" : i.unreadable ? "Description can't be read" : canEdit ? "Describe it" : "Not described yet"}
+            </button>
+          );
+        }} />
       {current ? (
         <AssetDetails key={current.path} packageId={packageId} item={current} canEdit={canEdit} onClose={() => setOpen(null)}
           onSaved={(about, saving) => setItems((all) => all.map((x) => (x.path === current.path ? { ...x, about, unreadable: false, saving } : x)))}
-          onRemoved={() => { setItems((all) => all.filter((x) => x.path !== current.path)); setOpen(null); }} />
+          onRemoved={() => { setItems((all) => all.filter((x) => x.path !== current.path)); setOpen(null); router.refresh(); }} />
       ) : null}
     </div>
   );
@@ -101,7 +82,7 @@ const FIELDS: Array<{ k: keyof About; label: string; hint: string; long?: boolea
   { k: "licence", label: "Licence", hint: "Leave empty for the course's licence" },
 ];
 
-function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About, saving: boolean) => void; onRemoved: () => void }) {
+export function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRemoved }: { packageId: string; item: Item; canEdit: boolean; onClose: () => void; onSaved: (a: About, saving: boolean) => void; onRemoved: () => void }) {
   const [form, setForm] = useState<About>(item.about ?? {});
   const [note, setNote] = useState<string | null>(null);
   const [pending, start] = useTransition();

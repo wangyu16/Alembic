@@ -14,7 +14,9 @@ import { Outcome, PublicNote, SectionHead, SectionMain, Unreachable } from "../s
 import { addTermItemAction, completeTermPageAction, forgetPrivateTermAction, moveTermItemAction, moveTermOutOfPrivateAction, moveTermToPrivateAction, removeTermFileAction, removeTermItemAction, renameTermAction, renameTermItemAction, setCurrentTermAction, setTermItemAction, startTermAction } from "./actions";
 import { AskFirst, RenameButton, RowActions } from "./term-controls";
 import { StartTermForm } from "./start-term-form";
-import { TermFileUpload } from "./term-file-upload";
+import { FileDrive } from "@/components/file-drive/file-drive";
+import { moveTargets, placeFiles, placeView, readingPlaces, type DriveReading } from "@/lib/file-drive-views";
+import { driveAction } from "../../drive-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +73,18 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
   const busy = ctx.queued;
   const here = term?.slug ?? null;
   const fileName = (p: string) => p.split("/").pop() ?? p;
+  // The item files as a drive: the term's place, its files (each saying whether its item is on), and Move to… Private.
+  const reading: DriveReading = { packageId, role, tree, settings: (ctx.manifest ?? {}) as Record<string, unknown>, def: ctx.def, pageTitles: ctx.pageTitles, isPage: (p) => /\.md$/i.test(p), privateLimitBytes: 25 * 1024 * 1024 };
+  const places = term ? readingPlaces(reading) : null;
+  const termPlaceOf = term ? places?.get(`term:${term.slug}`) : undefined;
+  const itemOf = (p: string) => listed.find((r) => p.startsWith(`current/${term?.slug}/files/${r.id}/`));
+  const drive = term && termPlaceOf && places ? {
+    view: placeView(reading, termPlaceOf),
+    files: placeFiles(reading, termPlaceOf).map((f) => { const r = itemOf(f.path); return { ...f, note: r ? (r.on ? "public" : "not published (item off)") : "not published (no item)" }; }),
+    others: moveTargets(reading, places, termPlaceOf.key, site.current),
+  } : null;
+  // An item's other files (pictures in its own folder that its pages show): listed as before, outside the drive.
+  const itemOther = listed.flatMap((r) => r.files.filter((p) => !p.startsWith(`current/${term?.slug}/files/`)).map((p) => ({ p, r })));
   sw.done();
 
   if (!site.on) {
@@ -194,9 +208,17 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
         <section id="files" className="mt-5 scroll-mt-20" data-testid="term-files">
           <h2 className="text-sm font-medium">Files for students: Past exams (public), assignments and more</h2>
           {said("files", "mt-2 mb-2")}
-          {listed.some((r) => r.files.length) || loose.length ? (
-            <ul className="mt-1 space-y-1 text-sm">
-              {listed.flatMap((r) => r.files.map((p) => (
+          {/* The item files as a drive (file-drive-v3): a folder per item (the item binding), files uploaded, moved
+              between items, renamed, deleted, downloaded; Move to… Private asks first (D6). */}
+          {drive ? (
+            <FileDrive packageId={packageId} place={drive.view} files={drive.files} others={drive.others} mayAdd={mayUpload} mayChange={mayUpload}
+              upload={{ kind: "term", limitBytes: TERM_FILE_MAX_BYTES, hint: "PDF, Word, Excel, PowerPoint, OpenDocument, text, CSV, ZIP, pictures, sound and video" }}
+              action={driveAction.bind(null, packageId)} testId="term-drive" emptyText="No files yet. Open an item’s folder and add files to it."
+              labelNote="Each item’s files are on the website while the item is on." />
+          ) : null}
+          {itemOther.length || loose.length ? (
+            <ul className="mt-3 space-y-1 text-sm">
+              {itemOther.map(({ p, r }) => (
                 <li key={p} className="flex flex-wrap items-center gap-2" data-testid="term-file">
                   <span className="[overflow-wrap:anywhere]">{fileName(p)}</span>
                   <span className="text-xs text-muted">{r.title} · {sizeLabel(sizes.get(p) ?? 0)}{r.on ? " · public" : " · not published (item off)"}</span>
@@ -206,7 +228,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
                       lines={["It goes from the course for everyone; if it is on the website, it comes off at your next Publish.", "Earlier published versions stay in your course’s public history on GitHub."]} />
                   ) : null}
                 </li>
-              )))}
+              ))}
               {loose.map((p) => (
                 <li key={p} className="flex flex-wrap items-center gap-2 text-muted" data-testid="term-loose-file">
                   <span className="[overflow-wrap:anywhere]">{p.slice(`current/${term.slug}/`.length)}</span>
@@ -214,8 +236,7 @@ async function SemesterSectionInner({ params, searchParams }: { params: Promise<
                 </li>
               ))}
             </ul>
-          ) : <p className="mt-1 text-xs text-muted">No files yet.</p>}
-          {mayUpload ? <TermFileUpload packageId={packageId} term={term.slug} items={listed.map((r) => ({ id: r.id, title: r.title }))} maxLabel={sizeLabel(TERM_FILE_MAX_BYTES)} folderLabel={`current/${term.slug}/files/`} /> : null}
+          ) : null}
           <p className="mt-2 text-xs text-muted">Exams you’re preparing, and answer keys, are private: they’re under <Link prefetch={false} className="underline" href={sectionHref(packageId, "private/exams")}>Private → Exams</Link>, never published.</p>
         </section>
 

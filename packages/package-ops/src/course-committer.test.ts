@@ -976,6 +976,77 @@ describe("the course's private files (owner 2026-12-03): any kind, only in priva
     expect(repo.file("private/files/Exams/old.pdf")).toBeNull();
     expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(1)}`);
   });
+
+  describe("the file drive (file-drive-v3 D1, D2)", () => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const move = (to: string, from: string, seen: string): RowFile => ({ path: to, baseVersion: null, text: null, movedFrom: from, baseBlob: seen });
+    const reason = (q: MemQueue, id: string) => (q.rows.find((r) => r.id === id)!.result as { reason?: string } | undefined)?.reason;
+    const many = (id: string, actor: string, files: RowFile[], summary: string): Omit<QueueRow, "attempts"> => ({ id, packageId: P, kind: "sync", actorId: actor, invokerId: null, payload: { files, fromOpenEditor: false, summary } });
+
+    it("[D1] a batch of moves into nested folders lands as ONE commit with ONE History line; a stale file refuses the whole change", async () => {
+      const { repo, q } = files();
+      repo.push({ "private/files/a.pdf": `blob:${SHA(2)}`, "private/files/b.docx": `blob:${SHA(3)}`, "private/files/Notes/c.txt": `blob:${SHA(5)}` });
+      const before = repo.commits.length;
+      q.add(many("stale", "owner", [move("private/files/Exams/2025/a.pdf", "private/files/a.pdf", SHA(2)), move("private/files/Exams/2025/b.docx", "private/files/b.docx", SHA(9))], "Moved 2 files to Exams/2025"));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("stale")).toBe("refused");
+      expect(repo.file("private/files/a.pdf")).toBe(`blob:${SHA(2)}`); // nothing of it landed
+      q.add(many("b", "owner", [
+        move("private/files/Exams/2025/a.pdf", "private/files/a.pdf", SHA(2)),
+        move("private/files/Exams/2025/b.docx", "private/files/b.docx", SHA(3)),
+        move("private/files/Exams/2025/Notes/c.txt", "private/files/Notes/c.txt", SHA(5)),
+      ], "Moved 3 files to Exams/2025"));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("b")).toBe("done");
+      expect(repo.commits.length).toBe(before + 1);
+      expect(repo.commits.at(-1)!.message.split("\n")[0]).toBe("Moved 3 files to Exams/2025");
+      expect(repo.file("private/files/Exams/2025/a.pdf")).toBe(`blob:${SHA(2)}`);
+      expect(repo.file("private/files/Exams/2025/Notes/c.txt")).toBe(`blob:${SHA(5)}`);
+      for (const p of ["private/files/a.pdf", "private/files/b.docx", "private/files/Notes/c.txt"]) expect(repo.file(p)).toBeNull();
+    });
+
+    it("[D1] 500 moves and deletes in one change are one commit (the write path's tree-entry bound)", async () => {
+      const { repo, q } = files();
+      const add: Record<string, string> = {};
+      for (let k = 0; k < 500; k++) add[`private/files/Big/f${k}.pdf`] = `blob:${SHA(2)}`;
+      repo.push(add);
+      const before = repo.commits.length;
+      q.add(many("big", "owner", Object.keys(add).map((p) => move(p.replace("/Big/", "/Moved/"), p, SHA(2))), "Renamed the folder Big to Moved (500 files)"));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("big")).toBe("done");
+      expect(repo.commits.length).toBe(before + 1);
+      expect(repo.file("private/files/Moved/f499.pdf")).toBe(`blob:${SHA(2)}`);
+      expect(repo.file("private/files/Big/f0.pdf")).toBeNull();
+    });
+
+    it("[D2] a private picture moves into Pictures & media only when its bytes are the picture its name says; text never changes kind", async () => {
+      const { repo, q } = files();
+      const real = "8".repeat(40), fake = "6".repeat(40);
+      repo.blobs.set(real, PNG);
+      repo.blobs.set(fake, new TextEncoder().encode("<html>not a png</html>"));
+      repo.push({ "private/files/real.png": `blob:${real}`, "private/files/fake.png": `blob:${fake}`, "private/files/notes.csv": "a,b\n" });
+      q.add(row("ok", "owner", move("assets/gases/real.png", "private/files/real.png", real)));
+      q.add(row("bad", "owner", move("assets/gases/fake.png", "private/files/fake.png", fake)));
+      q.add(row("txt", "owner", move("current/fall-2026/files/hw/notes.png", "private/files/notes.csv", createHash("sha1").update("a,b\n").digest("hex"))));
+      await drainCourse(P, "w", q, repo);
+      expect([q.status("ok"), q.status("bad"), q.status("txt")]).toEqual(["done", "refused", "refused"]);
+      expect(repo.file("assets/gases/real.png")).toBe(`blob:${real}`);
+      expect(reason(q, "bad")).toMatch(/isn't a PNG picture/);
+      expect(repo.file("private/files/fake.png")).toBe(`blob:${fake}`);
+      // Back into Private: any bytes are a private file.
+      q.add(row("back", "owner", move("private/files/Pics/real.png", "assets/gases/real.png", real)));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("back")).toBe("done");
+    });
+
+    it("[D6] out of Private only for the owner or deputy (a co-author can't remove a private file from where it was)", async () => {
+      const { repo, q } = files();
+      q.add(row("co", "co", move("current/fall-2026/files/hw/old.pdf", "private/files/old.pdf", SHA(1))));
+      await drainCourse(P, "w", q, repo);
+      expect(q.status("co")).toBe("refused");
+      expect(repo.file("private/files/old.pdf")).toBe(`blob:${SHA(1)}`);
+    });
+  });
 });
 
 describe("[R3] This semester's one-time rule in the committer (closed-loop round 3 on course map v3)", () => {

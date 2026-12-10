@@ -102,6 +102,12 @@ working-repo writes are ordinary queue rows (`queue-and-jobs-v3.md` §5).
      as a kept version, and an Edited elsewhere item offers to restore it;
    - move: treated as delete-old + create-new under the same rules; a
      create on a path that now exists → both-changed.
+   - a move by blob (`movedFrom` + `baseBlob`, the file drive's and the page
+     move's) keeps the file's ending and its kind, or — between two kinds kept
+     as they are, never text — the committer checks its bytes as the new kind
+     (file-drive-v3 D2). A change may hold up to 1000 entries when at most 50
+     carry bytes (`MAX_SYNC_TREE_ENTRIES`, D7), so a folder of 500 files moves
+     as one commit with one History line.
 3b. **Only the settings changed meanwhile** (2026-11-26, a course theme applied
    while the page was open): the current text differs from `base` only in its
    header (the leading `{{nyml}}` settings, read by the kit) and the incoming

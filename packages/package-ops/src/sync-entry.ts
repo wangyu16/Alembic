@@ -12,7 +12,16 @@ import type { SqlClient } from "./sql-queue-store";
 import { isCompactedStub } from "./queue-retention";
 
 export const MAX_SYNC_FILES = 50;
+/**
+ * A change may hold more entries when the rest carry no bytes (file-drive-v3 D7): moves by blob and deletes, so moving
+ * or deleting a folder of up to 500 files is ONE change (one commit, one History entry). At most `MAX_SYNC_FILES` of
+ * them carry text or a new file.
+ */
+export const MAX_SYNC_TREE_ENTRIES = 1000;
 export const MAX_SYNC_BYTES = 2_000_000;
+
+/** Does this entry carry bytes (text, or a new file)? A move without new text and a delete carry none. */
+export const carriesBytes = (f: RowFile): boolean => f.text !== null || !!f.blob;
 
 export class SyncRefused extends Error {
   constructor(readonly reason: string) {
@@ -43,7 +52,7 @@ export const syncQueueKey = (syncId: string): string => `sync:${syncId}`;
 
 export async function enqueueSync(sql: SqlClient, i: SyncInput): Promise<{ writeId: string; status: "queued" }> {
   if (!UUID.test(i.syncId)) throw new SyncRefused("bad sync id");
-  if (i.files.length === 0 || i.files.length > MAX_SYNC_FILES) throw new SyncRefused("too many or no files");
+  if (i.files.length === 0 || i.files.length > MAX_SYNC_TREE_ENTRIES || i.files.filter(carriesBytes).length > MAX_SYNC_FILES) throw new SyncRefused("too many or no files");
   const bytes = i.files.reduce((n, f) => n + (f.text?.length ?? 0), 0);
   if (bytes > MAX_SYNC_BYTES) throw new SyncRefused("change too large");
   const { rows } = await sql.query<{ r: string | null }>(`select public.course_role_of($1, $2) as r`, [i.packageId, i.actorId]);

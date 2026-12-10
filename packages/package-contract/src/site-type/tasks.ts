@@ -7,6 +7,7 @@
 import { DEFAULT_SITE_TYPE, siteType } from "./index";
 import { normalizePath } from "../path-hygiene";
 import { isPrivateFilesPath, PRIVATE_FILES_FOLDER } from "../private-files";
+import { DRIVE_MAX_DEPTH } from "../file-drive";
 import type { AssistantRelease } from "./assistant-releases";
 import type { SiteType, TaskDefinition } from "./schema";
 
@@ -66,10 +67,11 @@ export function fileTasksFor(role: string, def: SiteType = def0()): TaskDefiniti
 }
 
 /**
- * The path a `files` scope may name, or null: a private file (`private/files/<name>`, or deeper, as a file made outside
- * Alembic may be) or one folder of them written with its trailing slash (`private/files/<folder>/`). By the path's
- * shape only (whether it exists is the caller's to check). Refused: anything outside `private/files/`, `..` or `.`
- * segments, empty segments, `private/files/` itself, a deeper folder, control characters, a path not in NFC.
+ * The path a `files` scope may name, or null: a private file (`private/files/<name>`, in folders or not) or a folder of
+ * them written with its trailing slash (`private/files/<folder>/`, nested up to 6 levels since the file drive,
+ * file-drive-v3 D8: a folder covers its subfolders, as Coursewerk's register reads it). By the path's shape only
+ * (whether it exists is the caller's to check). Refused: anything outside `private/files/`, `..` or `.` segments, empty
+ * segments, `private/files/` itself, a folder deeper than 6 levels, control characters, a path not in NFC.
  */
 export function filesScopePath(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 400) return null;
@@ -77,7 +79,7 @@ export function filesScopePath(raw: unknown): string | null {
   const bare = folder ? raw.slice(0, -1) : raw;
   try { normalizePath(bare); } catch { return null; }
   if (!isPrivateFilesPath(bare)) return null;
-  if (folder && bare.slice(PRIVATE_FILES_FOLDER.length + 1).includes("/")) return null; // one folder level only
+  if (folder && bare.slice(PRIVATE_FILES_FOLDER.length + 1).split("/").length > DRIVE_MAX_DEPTH) return null; // the drive's deepest folder
   return raw;
 }
 

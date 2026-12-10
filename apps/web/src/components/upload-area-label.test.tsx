@@ -31,23 +31,24 @@ describe("the upload area label (V7)", () => {
 });
 
 describe("each named upload area carries its label", () => {
-  it("Pictures & media: Public", () => {
-    expect(read(`${STUDIO}/assets/page.tsx`)).toMatch(/<UploadAreaLabel variant="public"/);
+  it("Pictures & media: Public (a drive of the public pictures' place, file-drive-v3; it labels itself by its place)", () => {
+    expect(read(`${STUDIO}/assets/page.tsx`)).toMatch(/<MediaDrive [^>]*place=\{media\.view\}/);
+    expect(read(`${STUDIO}/assets/assets-browser.tsx`)).toMatch(/<FileDrive /);
   });
 
   it("This semester → Past exams (public): named so, and Public on every term item's upload area (course-map-v3 §5)", () => {
     const src = read(`${STUDIO}/s/semester/page.tsx`);
     expect(src).toContain("Past exams (public)");
     expect(src).toContain('r.kind === "past-exams" ? " (public)"');
-    expect(src).toMatch(/<TermFileUpload /);
-    const upload = read(`${STUDIO}/s/semester/term-file-upload.tsx`);
-    expect(upload).toMatch(/<UploadAreaLabel variant="public"/);
+    // The item files are a drive (file-drive-v3) whose place is public: the drive labels itself by its place.
+    expect(src).toMatch(/<FileDrive [^>]*testId="term-drive"/);
+    expect(read("components/file-drive/file-drive.tsx")).toMatch(/<UploadAreaLabel variant=\{place\.visibility\}/);
   });
 
-  it("Private → Files (the drop area) and Private → Exams: Private: never published.", () => {
+  it("Private → Files (a drive of the private place) and Private → Exams: Private: never published.", () => {
     const src = read(`${STUDIO}/course/private-panel.tsx`);
-    const drop = src.slice(src.indexOf('data-testid="private-drop"'));
-    expect(drop.slice(0, 200)).toMatch(/<UploadAreaLabel variant="private"/);
+    expect(src).toMatch(/<PrivateFilesDrive /);
+    expect(read(`${STUDIO}/course/private-files-drive.tsx`)).toMatch(/<FileDrive /);
     const exams = src.slice(src.indexOf("const examsBody"));
     expect(exams.slice(0, 200)).toMatch(/<UploadAreaLabel variant="private"/);
     expect(src).not.toMatch(/<UploadAreaLabel variant="public"/);

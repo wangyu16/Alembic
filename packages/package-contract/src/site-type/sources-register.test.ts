@@ -37,17 +37,20 @@ describe("[SRC-1] the schema's sources.registry", () => {
 });
 
 describe("[SRC-2] the task scope files", () => {
-  it("a files path: a private file, or one folder with its trailing slash", () => {
+  it("a files path: a private file, or a folder (nested up to 6 levels, file-drive-v3 D8) with its trailing slash", () => {
     expect(filesScopePath("private/files/chem.pdf")).toBe("private/files/chem.pdf");
     expect(filesScopePath("private/files/Textbooks/chem.pdf")).toBe("private/files/Textbooks/chem.pdf");
     expect(filesScopePath("private/files/Textbooks/")).toBe("private/files/Textbooks/");
-    expect(filesScopePath("private/files/A/B/c.pdf")).toBe("private/files/A/B/c.pdf"); // a deeper file made outside Alembic
+    expect(filesScopePath("private/files/A/B/c.pdf")).toBe("private/files/A/B/c.pdf");
+    expect(filesScopePath("private/files/A/B/")).toBe("private/files/A/B/");
+    expect(filesScopePath("private/files/1/2/3/4/5/6/")).toBe("private/files/1/2/3/4/5/6/");
+    expect(filesScopePath("private/files/1/2/3/4/5/6/7/")).toBeNull();
   });
   it("[adversarial] refuses .., places outside private/files, the instructor's pages, odd folders", () => {
     for (const bad of [
       "private/files/../instructor/key.md", "private/files/Textbooks/../../x", "private/files/./a.pdf", "private/files/", "private/files",
       "private/instructor/key.md", "private/instructor/", "private/coursewerk/sources.json", "units/01/text.md", "/private/files/a.pdf",
-      "private/files//a.pdf", "private/files/A/B/", "private/files\\a.pdf", "private/files/a\npdf", "private/files/a%2e.pdf", "", " ",
+      "private/files//a.pdf", "private/files/A//", "private/files/A/../B/", "private/files\\a.pdf", "private/files/a\npdf", "private/files/a%2e.pdf", "", " ",
       "private/filesX/a.pdf", "Private/files/a.pdf", "private/files/e\u0301.pdf", null, 3, ["private/files/a.pdf"],
     ]) expect(filesScopePath(bad), String(bad)).toBeNull();
   });
@@ -109,5 +112,10 @@ describe("[SRC-3] reading the register (the Source marks)", () => {
     expect(m.folders).toEqual(["Textbooks"]);
     expect(m.missing).toEqual(["private/files/gone.pdf", "private/files/Empty/"]);
     expect(sourceMarks([], files)).toEqual({ files: {}, folders: [], missing: [] });
+    // A nested folder named (file-drive-v3 D8): it covers its own subfolders, not its siblings; "Text" isn't "Textbooks".
+    const n = sourceMarks(["private/files/Textbooks/x/", "private/files/Text/"], files);
+    expect(n.files).toEqual({ "private/files/Textbooks/x/deep.pdf": "folder" });
+    expect(n.folders).toEqual(["Textbooks/x"]);
+    expect(n.missing).toEqual(["private/files/Text/"]);
   });
 });

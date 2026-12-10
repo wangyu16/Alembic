@@ -308,7 +308,12 @@ Alembic checks mechanically:
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
 - **Text means:** a text kind in the registry **and** valid UTF-8 with no
   NUL. Text kinds never take a blob entry, and a move keeps its kind (a blob
-  can't be moved to a `.md` path).
+  can't be moved to a `.md` path) and its ending. The one exception (file
+  drive, 2026-12-10, `file-drive-v3.md` D2): between two kinds kept as they are
+  (a private or term file, `file`, and a picture kind), never text, a move may
+  change the kind when the committer checks the bytes as the new kind
+  (`mediaProblems`), as an upload's: a private `scan.png` moves into Pictures &
+  media only if it is a PNG.
 
 **11.5 The version rule for non-text files (and SVGs).**
 - `baseBlob` equals the current blob → landed.
@@ -367,8 +372,9 @@ private page "Links and books" through the write path, then each row marked remo
 
 **11.7 The course's private files (owner 2026-12-03).** The Private tab takes
 any kind of file (PDF, Word, Excel, PowerPoint, data, archives, pictures …)
-under `private/files/<name>` (Unsorted) or `private/files/<folder>/<name>`
-(one folder level, owner 2026-12-05; see **Folders** below):
+under `private/files/<name>` or in folders below it, `private/files/<folder>/…/<name>`
+(nested up to 6 levels since the file drive, owner 2026-12-10; one level 2026-12-05 to
+2026-12-10; see **Folders** below):
 - **Kind.** `fileKind` is `"file"` for any name there except the text kinds
   (which stay `"text"`; `.md` pages open in the editor). Nowhere else does a
   `"file"` exist: the same name is refused in any other place. Its bytes are
@@ -401,20 +407,26 @@ under `private/files/<name>` (Unsorted) or `private/files/<folder>/<name>`
 - **Replace** is a blob change with `baseBlob` (§11.5: changed meanwhile →
   both kept); **Delete** is by blob, `delete.private` (owner, deputy), with
   History keeping every version.
-- **Folders (owner 2026-12-05).** A folder is only a tag: one optional level,
-  `private/files/<folder>/<name>`; no record of it anywhere but the paths, so
-  it goes with its last file. `privateFolderName` makes a typed name safe
-  (NFC, no control/format characters, `/ \ % < > : " | ? *` → `-`, dot runs
-  → one dot, no leading/trailing dots or spaces, at most 60 bytes; empty,
-  dots only or "Unsorted" → no folder); an existing folder differing only in
-  letter case is reused; a folder can't take a file's name. Upload takes the
-  folder in `x-alembic-folder`; **Move to…** (`delete.private`) is the
-  committer's move (`movedFrom` + `baseBlob`: same blob, old place removed,
-  one commit; a name taken there → "name (2).ext"). Alembic never makes a
-  deeper path; one made outside it is listed under its first folder and can
-  be moved up into one level. History is by path: a moved file's versions
-  before the move stay at its old place (the Private tab links them as
-  "Before the move" when the upload ledger knows that place).
+- **Folders (owner 2026-12-05; nested since the file drive, 2026-12-10,
+  `file-drive-v3.md`).** A folder is where files are: nested up to 6 levels,
+  no record of it anywhere but the paths, so it goes with its last file (a new
+  empty folder is kept on the person's device until a file is in it). A new
+  name (rename, new folder) is checked, never silently changed
+  (`checkDriveName`: NFC, at most 120 characters, no `/ \ : * ? " < > | %`,
+  control or invisible characters, `..` or a leading dot); an existing folder
+  differing only in letter case is reused; a folder and a file never share a
+  name. Upload takes the folder path in `x-alembic-folder` (`a/b`; each
+  existing part reused, each new part a name). **Move, rename and delete**
+  are the file drive's (`delete.private` for anything leaving or changing in
+  Private): every file by the committer's move (`movedFrom` + `baseBlob`) or
+  delete by blob, ONE change and ONE History entry per operation (up to 500
+  files; the sync entry takes 1000 entries when at most 50 carry bytes). A
+  move gives a taken name "name (2).ext"; a rename to a taken name is
+  refused. History is by path: a moved file's versions before the move stay
+  at its old place (linked as "Before the move" when the upload ledger knows
+  that place). The task scope `files` names a nested folder too, and a folder
+  named as a source covers its subfolders (`sourceMarks`, as Coursewerk's
+  register reads it).
 
 ## 12. Instructor-only documents
 

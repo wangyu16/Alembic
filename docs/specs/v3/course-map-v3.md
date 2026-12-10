@@ -7,6 +7,11 @@ behalf, for the owner to confirm, are marked **[confirm]**.
 
 ## 1. The visibility rule (hard rules first)
 
+*File drive (2026-12-10):* Private → Files, Pictures & media and This semester's item files are one drive
+(`file-drive-v3.md`): nested private folders, select, move (drag within a place; **Move to…** also between Private and a
+public place, asked first and naming what becomes public or private, V6), rename, delete, download as a zip. A file a
+public page uses can't be moved into Private; links follow a moved or renamed file.
+
 **Workshop slogan:** "Only Private is private; everything else is public."
 
 **Precisely:**
