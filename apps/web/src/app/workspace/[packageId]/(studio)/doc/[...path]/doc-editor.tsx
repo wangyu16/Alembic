@@ -7,7 +7,7 @@ import { readTermForm, type TermFormKind } from "@alembic/package-contract";
 import { CHANGED_SHAPE, formStart, TermItemForm } from "./term-item-form";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { mintUidAction, ownLandedVersionAction, syncStatusAction, readCourseTextAction, readLiveVersionAction } from "./actions";
-import { readLive } from "@/lib/orz-editor/live-read";
+import { LiveOrder, readLive, type LiveTicket } from "@/lib/orz-editor/live-read";
 import { sendSync, waitSync } from "@/lib/device-save/send-sync";
 import { noteKeptLanded, noteKeptVersion } from "@/lib/offline/browser";
 import { keepingSessionUser } from "@/lib/offline/stored-session";
@@ -61,7 +61,11 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
   const readingBy = (n: number) => { reading.current += n; setIncomingNow(reading.current > 0); };
   // The newest version of others asked for: an older one still being read again gives way to it.
   const asked = useRef(0);
-  const take = (row: { version: string; commit_sha: string }) => {
+  // The order versions are taken in: one announced before a version already in, or read while this person's own save
+  // was learnt to be in the course, is never put over it (BV12 D2, live-read.ts `LiveOrder`).
+  const order = useRef(new LiveOrder());
+  const take = (row: { version: string; commit_sha: string }, ticket?: LiveTicket): Promise<void> => {
+    const t = ticket ?? order.current.announce();
     // This editor's own latest save coming back (nothing of anyone else's came in since it was sent): its text is the
     // one sent, so it isn't read from the course again (save speed, 2026-12-08); `applyRemote`'s echo rule decides as
     // before (§22.7). Any other version is read, with its older-commit check, and read again for a while when it can't
@@ -75,12 +79,18 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       readingBy(1);
       read = readLive(() => readLiveVersionAction(p.packageId, p.path, row.commit_sha, row.version, have.current), {
         sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
-        superseded: () => asked.current !== mine,
+        superseded: () => asked.current !== mine || order.current.verdict(t) === "drop",
       });
     }
     // Counted as on its way until it is IN the editor (not just read): a form's waiting change goes from it.
     return read.then((text) => {
       if (text === null) return;
+      const now = order.current.verdict(t);
+      if (now === "drop") return; // a version announced after it is in already
+      // This person's own save was learnt to be in the course while it was read: asked again (the server skips a commit
+      // older than that save's).
+      if (now === "ask-again" && own === null) return take(row, order.current.again(t));
+      order.current.took(t);
       have.current = row.commit_sha;
       // Only a co-author's commit can be newer than a later save of ours (then that save asks whether it is behind).
       haveFromOthers.current = own === null;
@@ -194,6 +204,11 @@ export function DocEditor(p: { kind: OrzKind; packageId: string; path: string; t
       ownLanded={(id) => ownLandedVersionAction(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
       waitLanded={(id) => waitSync(p.packageId, id, p.path, haveFromOthers.current ? have.current : undefined)}
       catchUp={() => catchUpNow.current()}
+      onOwnVersion={(own) => {
+        order.current.adopted();
+        // Before `onLanded`: a version of others still being read is checked against this commit.
+        if (own.commit && !own.behind) { have.current = own.commit; haveFromOthers.current = false; }
+      }}
       mintUid={() => mintUidAction()}
       sync={(a) => sendSync(a)}
       {...(p.userId ? { userId: p.userId } : {})}

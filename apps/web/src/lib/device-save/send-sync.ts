@@ -53,6 +53,8 @@ export interface SyncWait {
   status: "pending" | "done" | "none";
   /** Undefined: the server couldn't learn it (the editor asks the older way). */
   own?: { version: string; commit: string | null; behind?: boolean; both?: boolean } | null;
+  /** The text was kept beside another version, the other on top (BV12 D2). */
+  kept?: boolean;
 }
 
 /**
@@ -66,5 +68,5 @@ export async function waitSync(packageId: string, syncId: string, path: string, 
   if (!res.ok) throw new Error(`wait ${res.status}`);
   const r = (await res.json()) as Partial<SyncWait>;
   if (r.status !== "pending" && r.status !== "done" && r.status !== "none") throw new Error("wait: no status");
-  return { status: r.status, ...(r.own !== undefined ? { own: r.own } : {}) };
+  return { status: r.status, ...(r.own !== undefined ? { own: r.own } : {}), ...(r.kept === true ? { kept: true } : {}) };
 }

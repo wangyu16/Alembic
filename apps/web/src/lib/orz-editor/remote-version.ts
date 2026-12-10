@@ -38,7 +38,7 @@ export interface VersionState {
    * The text of our last save when the course didn't keep it as sent (it COMBINED it with a co-author's change, or kept
    * it beside another version): the next version that holds all of it is merged into the screen from it (`takeRemote`).
    */
-  unadopted?: { text: string; from: string } | null;
+  unadopted?: { text: string; from: string; kept?: boolean } | null;
 }
 
 /**
@@ -47,19 +47,22 @@ export interface VersionState {
  * holds this text and the co-author's (`takeRemote` merges from this text then, so our own change is not taken for
  * theirs, and typing since stays).
  */
-export function noteUnadopted(s: VersionState, text: string, from: string | null): void {
-  s.unadopted = from === null ? null : { text, from };
+export function noteUnadopted(s: VersionState, text: string, from: string | null, kept = false): void {
+  s.unadopted = from === null ? null : { text, from, ...(kept ? { kept: true } : {}) };
 }
 
 /**
  * The text to merge a version that came in from: our last save's change put on the screen's base (it may have moved
- * while the save was on its way), when that version holds it all (the course combined it); else the base.
+ * while the save was on its way), when that version holds it all (the course combined it), or when the course kept our
+ * text beside it with the other version on top (`kept`, BV12 D2: our text is safe in Needs you, so the screen shows
+ * the course's text, keeping only what was typed since); else the base.
  */
 function mergeBase(s: VersionState, remote: string): string {
   const u = s.unadopted;
   if (!u) return s.baseText;
   const own = mergeRemote(u.from, u.text, s.baseText);
-  return own.applied && holdsOwn(s.baseText, own.text, remote) ? own.text : s.baseText;
+  if (!own.applied) return s.baseText;
+  return u.kept || holdsOwn(s.baseText, own.text, remote) ? own.text : s.baseText;
 }
 
 /** Does `remote` hold everything `sent` changed from `base` (our save, combined into it)? */

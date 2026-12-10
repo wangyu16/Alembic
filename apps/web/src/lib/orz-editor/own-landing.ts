@@ -29,7 +29,7 @@ export interface ConfirmDeps {
    * holds because of it (save speed, 2026-12-08: `GET …/sync`). `own` undefined: not learnt there (`ownLanded` is asked).
    * A call that fails falls back to `syncStatus` polling.
    */
-  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null }>;
+  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null; kept?: boolean }>;
   /** Where the sync is: written (done), still on its way (pending), or not there. */
   syncStatus?(syncId: string): Promise<"pending" | "done" | "none">;
   /** The version the course holds of this page because of this sync, when it holds the text sent; else null. */
@@ -41,8 +41,10 @@ export interface ConfirmDeps {
    * The sync was written into the course (whatever became of it: landed, combined with a co-author's change, or kept
    * beside another version), after `onOwnVersion` when that was learnt. Awaited before the scheduler hears the result,
    * so the editor can bring in the course's newest version before it sends anything more (2026-12-10 re-check F2).
+   * `kept`: the course kept this text beside another version, the other on top (BV12 D2; only learnt by the server's
+   * wait): the screen then shows the course's text, this one being in Needs you.
    */
-  onWritten?(): Promise<void> | void;
+  onWritten?(info: { kept: boolean }): Promise<void> | void;
   /** How long to wait for the worker before counting an accepted sync as sent (default 60 s). */
   maxWaitMs?: number;
 }
@@ -52,6 +54,12 @@ export interface ConfirmDeps {
  * version brought back in History, e.g. an Undo): the course kept both, so it is never just "Saved" (§22.6 #1).
  */
 export const BOTH_KEPT_ON_TOP = "This page changed elsewhere meanwhile (someone's edit, or an earlier version brought back in History). Your text is saved on top and the other version is kept too: Needs you asks which to keep.";
+
+/**
+ * Said beside the page when this person's save met a version made meanwhile and the course kept that one on top (the
+ * page already had a Needs you item with someone): the page now shows the course's text; this person's is kept (BV12 D2).
+ */
+export const OTHER_KEPT_ON_TOP = "This page changed elsewhere meanwhile, and the other version stays in the course for now: the page shows it. Your text is kept too: Needs you asks which to keep.";
 
 /** Send `d`, wait until the course has written it (a slow worker never holds the person), and learn its version. */
 export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): Promise<SendResult> {
@@ -65,7 +73,7 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
       if (w.status === "done") {
         const landed = w.own !== undefined ? w.own : x.ownLanded ? await x.ownLanded(syncId).catch(() => null) : null;
         if (landed) x.onOwnVersion?.(landed, d.text);
-        await x.onWritten?.();
+        await x.onWritten?.({ kept: !landed && w.kept === true });
       }
       return r;
     }
@@ -82,16 +90,16 @@ export async function sendAndConfirm(d: Draft, syncId: string, x: ConfirmDeps): 
     const landed = await x.ownLanded(syncId).catch(() => null);
     if (landed) x.onOwnVersion?.(landed, d.text);
   }
-  if (at === "done") await x.onWritten?.();
+  if (at === "done") await x.onWritten?.({ kept: false });
   return r;
 }
 
 /** The server's wait, repeated until the sync is no longer on its way or `max` has passed; null once a request fails. */
-async function waitOnServer(syncId: string, x: ConfirmDeps, max: number): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null } | null> {
+async function waitOnServer(syncId: string, x: ConfirmDeps, max: number): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null; kept?: boolean } | null> {
   // Each request waits ~10 s on the server; one still on its way after that is asked again, a second apart, so a
   // server that answers at once (never expected) can't make this spin.
   for (let asked = 0; asked * 10_000 < max; asked++) {
-    let w: { status: "pending" | "done" | "none"; own?: OwnLanded | null };
+    let w: { status: "pending" | "done" | "none"; own?: OwnLanded | null; kept?: boolean };
     try {
       w = await x.waitLanded!(syncId);
     } catch {

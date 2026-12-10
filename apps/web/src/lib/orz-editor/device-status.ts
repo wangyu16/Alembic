@@ -53,3 +53,12 @@ export function saveWords(s: SaveWordsState): SaveStatus {
  */
 export const EDITOR_WORDS = { saved: IN_COURSE } as const;
 
+
+/**
+ * The saving status while a change is being kept on this device (the sign-in check before keeping can take a moment):
+ * kept, not yet in the course, never "Saved to the course" in between (BV12: a 50–80 ms flash of it after Save mine and
+ * a link's own Save in This semester's forms).
+ */
+export function keptNow(s: SyncStatus, keeping: boolean): SyncStatus {
+  return keeping && s.kind === "synced" ? { kind: "saved" } : s;
+}

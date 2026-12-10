@@ -172,6 +172,16 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
   'block'`: each paragraph, list, table, heading), so the forms' fields and
   entries, each its own block (course-map-v3 §5), combine one by one; a table
   stays one block.
+- **Inside a section** (2026-12-10, BV12 D1: two people editing neighbouring paragraphs of one study-guide section
+  always got a Needs you item, because a whole `##` section was one block). A block cut by `##` sections (`sections`,
+  and `blocks` for `md` and `paged`; not slides) that both sides changed in place (one-for-one, moved by neither, no
+  other change of either side bordering it) is combined inside, by the same rule at construct level (orz-markdown
+  `unit: 'block'`: each paragraph, list, table, heading its own block, as `constructs`). Combined inside → that block
+  is the combined text, and the whole result is split again as below; otherwise the section is a conflict as before.
+  So a paragraph, a list or a table changed by both, or a paragraph added next to the other's edit, still keeps both
+  versions; neighbouring paragraphs, a heading and a paragraph of its section, combine. A slide both changed keeps both
+  (A5.2). The editor's own merge of a co-author's version (`mergeRemote`) is line by line, so finer than this: two
+  changes to different items of one list or rows of one table combine on screen but keep both versions here.
 - **Keys.** A block's merge key is the fingerprint of its canonical form
   (`canonicalize` per block, cached): line endings, blank-line runs,
   trailing spaces, table padding, bullet and emphasis markers never make
@@ -243,6 +253,7 @@ B.1–B.10). Alembic scans no Markdown itself (RULES §2.4). Code:
 | A5.3 whitespace-only differences (trailing spaces, blank-line runs, CR LF) never conflict with a real edit of the same block; whitespace-only edits of different blocks are both written | `version-rule.a5.test.ts` [A5.3] |
 | A5.4 a change of block boundaries is a conflict: an unclosed fence or a broken heading against an edit of a swallowed or joined block → both kept; an id that would be carried twice → both kept; a non-final block always ends with a blank line before the other side's block | `version-rule.a5.test.ts` [A5.4] |
 | A5.5 never lose text (property, 600 random concurrent edit pairs: edits, deletions, insertions, moves, duplicates, whitespace, broken headings, unclosed fences; every other pair over repeated blocks, empty `## Notes` or "Answer:" sections, filled, copied, deleted, moved): a combined result holds every change either side still has and every base section neither deleted, and per block key has current + incoming − base copies, or deduped identical changes (the same deletion or insertion of a repeated block on both sides counts once): then between that and each side's own count, never more than the most nor fewer than the least; edits only on both sides give as many blocks as the base (no copy comes back); one plain insertion on each side at different places always combines; a move never undoes the other side's deletion, two different moves never write a block twice; a conflict keeps both versions | `version-rule.a5.test.ts` [A5.5], [A5.5][R2-M1], [A5.5][R2-M2] |
+| IN.1–IN.3 a section both changed combines inside, construct by construct (BV12 D1): neighbouring paragraphs, a heading and a paragraph, a paragraph added at the end; the section's id once; paged too. Still both kept: the same paragraph, list or table; an insertion next to the other's edit; a slide; `whole`. Property: 400 random pairs of paragraph edits, insertions, deletions in one section: combined keeps every change, every untouched paragraph once, no deleted one, the same `##` sections | `version-rule.inside.test.ts` [IN.1]–[IN.3]; two open editors: `two-editors.bv12.test.ts` (D1) |
 | A5.6 study-guide sections are the parser's (`##` in a container/list/quote/fence is not one; indented closing fences close; CR LF headings; `{{attrs[id="…"]}}`); titles as before; a heading with two well-formed markers keeps both ids; parsing costs one orz-markdown split (no more than twice its time); a fork re-mints ids on those headings, and its code is the parser's (links after an indented closer are rewritten, markers in a longer fence are not) | `block-source.test.ts`, `block-source.r5.test.ts`, `fork.r5.test.ts`, `fork.r4.test.ts` [A5.6] |
 
 ## 5. Both changed
@@ -435,3 +446,32 @@ another), ≈ -1.2 to -1.5 s. A row ≈ 3–3.5 s instead of ~5.5 s. Claims SP.6
 10 s before the finish, a failed version insert never undoes a finish, and a batch decided again keeps a row it found
 landed (that last one predates this batch).
 
+## 14. Two open tabs after a conflict (BV12, 2026-12-10; code + tests, not deployed)
+
+Found live on testing (5cd956e7); both also on production's code (6953f808), shown by the same replay on both trees.
+
+- **D1** (§4.1 "Inside a section"): neighbouring paragraphs of one section combine.
+- **D2:** after both changed, the tab whose text the course kept on top showed the OTHER tab's text, with "Your text is
+  saved on top…" and "Saved to the course", until reload; its next save put that text back (a new Needs you item each
+  time). Cause: the page takes live versions as their text comes in. Its own version's text is known at once (its echo,
+  or the save's answer adopts it), another person's is read from the course (seconds, tried again). The other tab's
+  version, recorded first and announced first, came back after this tab's newer one and was merged over it as if newer
+  (`takeRemote` merged from the newer base: the screen became the older text, the base its version). Now (`LiveOrder`,
+  live-read.ts): a version is taken only while no version announced after it is in; one whose read was on its way while
+  this tab's own save was adopted is asked again, so the server's older-commit check sees that save's commit
+  (`onOwnVersion` gives it before anything else runs).
+- **The other version on top** (H-5: the page already had a Needs you item with someone): the server's wait now says
+  `kept` (the text was kept beside the version on top). The editor merges the course's version from the text it sent
+  (that text is safe in Needs you), so the page shows the course's text, keeping only what was typed since, says so
+  (`OTHER_KEPT_ON_TOP`), and its next save goes from the course's version: no second item.
+- **Invariant** (tests): once the saves have settled and every announced version is in, each tab shows exactly the
+  course's text; the tab on top says "Your text is saved on top…", a tab kept beside says so, none otherwise.
+- **Save words:** after a form's change (Save mine, a link's own Save) the words said "Saved to the course" for 50–80 ms
+  while the change was being kept (the sign-in check before keeping): a change being kept now reads as kept on this
+  device at once (`keptNow`), and the words reach the form before the screen is drawn.
+
+| Claim | Test |
+|---|---|
+| BV12.1 D1 through two open editors: alternating, simultaneous, 20 seeds × 10 rounds with versions read back late and out of order: never a Needs you item, both show the course's text | `two-editors.bv12.test.ts` (D1) |
+| BV12.2 D2: study guide and Schedule table, alternating and simultaneous, other's read back in order, last, 20 random orders: the tab on top shows its own text with its line, the other shows the course's text; the next save lands; the other version on top: the page shows the course's text with its line, nothing left to send; combined: no line | `two-editors.bv12.test.ts` (D2); `live-read.test.ts` (LiveOrder); `own-landed.sql.test.ts` [BV12 D2] |
+| BV12.3 no "Saved to the course" while a change is being kept | `device-status.test.ts` (keptNow) |

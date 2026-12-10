@@ -167,10 +167,10 @@ function conflicts(a: Hunk, b: Hunk): boolean {
 }
 
 /** Where a merged block comes from: a block of the current or the incoming version. */
-export interface MergedRef {
-  side: "current" | "incoming";
-  index: number;
-}
+export type MergedRef =
+  | { side: "current" | "incoming"; index: number }
+  /** A block both sides changed, combined inside (`inner`): its text, and the block it stands for on each side. */
+  | { side: "merged"; text: string; current: number; incoming: number };
 
 /**
  * Combine two edits of `base` over block keys; null if they touch the same
@@ -182,7 +182,7 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
   base: readonly string[];
   current: readonly string[];
   incoming: readonly string[];
-}): MergedRef[] | null {
+}, inner?: (base: number, current: number, incoming: number) => string | null): MergedRef[] | null {
   const ac = align(base, current);
   const ai = align(base, incoming);
   const keysOf = (h: Hunk, side: readonly string[]) => h.with.map((w) => side[w]);
@@ -220,7 +220,22 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
   };
   // The same change made on both sides (a resent edit) is not a conflict (G2 finding 2), unless it is part of
   // a move that the other side did not make the same way.
-  const hi = ai.hunks.filter((y) => !(hc.some((x) => same(x, y)) && movesIn(y, incoming).every(sameMove)));
+  let hi = ai.hunks.filter((y) => !(hc.some((x) => same(x, y)) && movesIn(y, incoming).every(sameMove)));
+  // One block (a `##` section) changed in place by both sides, moved by neither: combined inside, construct by construct,
+  // when the caller can (`inner`; 2026-12-10, BV12 D1: two people's edits of neighbouring paragraphs of one section).
+  const combinedInside = new Map<Hunk, MergedRef>();
+  if (inner) {
+    const single = (h: Hunk) => h.end === h.start + 1 && h.with.length === 1;
+    for (const a of hc) {
+      if (!single(a) || movedC.has(a.start) || movedI.has(a.start)) continue;
+      const b = hi.find((y) => single(y) && y.start === a.start);
+      if (!b || hc.some((x) => x !== a && conflicts(x, b)) || hi.some((y) => y !== b && conflicts(a, y))) continue;
+      const text = inner(a.start, a.with[0]!, b.with[0]!);
+      if (text === null) continue;
+      combinedInside.set(a, { side: "merged", text, current: a.with[0]!, incoming: b.with[0]! });
+      hi = hi.filter((y) => y !== b);
+    }
+  }
   for (const a of hc) for (const b of hi) if (conflicts(a, b)) return null;
   // An edited block moved to two places (A5 audit M2): both sides delete or replace the same base block and
   // insert the same new block in different places; it would be written twice, so it is a conflict. Plain
@@ -233,7 +248,7 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
     const insertedC = new Set(hc.flatMap((h) => keysOf(h, current)));
     if (hi.some((y) => keysOf(y, incoming).some((k) => insertedC.has(k)))) return null;
   }
-  const all = [...hc.map((h) => ({ ...h, side: "current" as const })), ...hi.map((h) => ({ ...h, side: "incoming" as const }))].sort(
+  const all = [...hc.map((h) => ({ ...h, side: "current" as const, src: h })), ...hi.map((h) => ({ ...h, side: "incoming" as const, src: h }))].sort(
     (x, y) => x.start - y.start || x.end - y.end || (x.side === y.side ? 0 : x.side === "current" ? -1 : 1),
   );
   const out: MergedRef[] = [];
@@ -247,7 +262,9 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
   let pos = 0;
   for (const h of all) {
     while (pos < h.start) unchanged(pos++);
-    for (const w of h.with) out.push({ side: h.side, index: w });
+    const both = combinedInside.get(h.src);
+    if (both) out.push(both);
+    else for (const w of h.with) out.push({ side: h.side, index: w });
     pos = Math.max(pos, h.end);
   }
   while (pos < base.length) unchanged(pos++);
@@ -257,7 +274,7 @@ export function mergeKeys(base: readonly string[], current: readonly string[], i
 /** Combine two edits of `base` (blocks compared by their text); null if they touch the same block. */
 export function mergeBlocks(base: string[], current: string[], incoming: string[]): string[] | null {
   const refs = mergeKeys(base, current, incoming);
-  return refs === null ? null : refs.map((r) => (r.side === "current" ? current : incoming)[r.index]!);
+  return refs === null ? null : refs.map((r) => (r.side === "merged" ? r.text : (r.side === "current" ? current : incoming)[r.index]!));
 }
 
 /** A block followed by one it was not followed by in its own version ends with a blank line (else they would join). */
@@ -284,14 +301,23 @@ export function mergeText(baseText: string, currentText: string, incomingText: s
   const i = textParts(incomingText, kind, cache, unit);
   const keys = (ps: TextPart[]) => ps.map((p) => p.key);
   const texts = (ps: TextPart[]) => ps.map((p) => p.text);
-  const refs = mergeKeys(keys(b), keys(c), keys(i), { base: texts(b), current: texts(c), incoming: texts(i) });
+  // A `##` section both changed is combined inside, construct by construct (each paragraph, list, table, heading its
+  // own block), so two people's edits of neighbouring paragraphs combine (2026-12-10, BV12 D1). Not slides: a slide
+  // both changed keeps both versions (A5.2).
+  const inner = kind !== null && kind !== "slides" && unit === "section"
+    ? (p: number, ci: number, ii: number) => { const r = mergeText(b[p]!.text, c[ci]!.text, i[ii]!.text, kind, "block"); return r.ok ? r.text : null; }
+    : undefined;
+  const refs = mergeKeys(keys(b), keys(c), keys(i), { base: texts(b), current: texts(c), incoming: texts(i) }, inner);
   if (refs === null) return { ok: false, reason: "same-block" };
-  const part = (r: MergedRef) => (r.side === "current" ? c : i)[r.index]!;
+  const textOf = (r: MergedRef) => (r.side === "merged" ? r.text : (r.side === "current" ? c : i)[r.index]!.text);
+  /** The block's index in one side's version (a combined block stands for one block of each side). */
+  const at = (r: MergedRef, side: "current" | "incoming") => (r.side === "merged" ? r[side] : r.side === side ? r.index : undefined);
+  const follows = (r: MergedRef, next: MergedRef) =>
+    (["current", "incoming"] as const).some((side) => { const x = at(r, side); const y = at(next, side); return x !== undefined && y === x + 1; });
   const written = refs.map((r, k) => {
     const next = refs[k + 1];
-    const t = part(r).text;
-    const followsInItsVersion = next !== undefined && next.side === r.side && next.index === r.index + 1;
-    return next === undefined || followsInItsVersion ? t : withBlankLineAfter(t);
+    const t = textOf(r);
+    return next === undefined || follows(r, next) ? t : withBlankLineAfter(t);
   });
   const text = written.join("");
   if (kind === null) return { ok: true, text };

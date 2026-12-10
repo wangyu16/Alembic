@@ -33,3 +33,30 @@ describe("readLive", () => {
     expect(LIVE_READ_DELAYS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(35_000);
   });
 });
+
+describe("LiveOrder (BV12 D2: an older version read back late never goes over a newer one)", () => {
+  it("a version announced before one already taken is dropped; in order, each is taken", async () => {
+    const { LiveOrder } = await import("./live-read");
+    const o = new LiveOrder();
+    const a = o.announce(); // the other tab's version, read slowly
+    const b = o.announce(); // our own echo, taken at once
+    expect(o.verdict(b)).toBe("take");
+    o.took(b);
+    expect(o.verdict(a)).toBe("drop");
+    const c = o.announce();
+    expect(o.verdict(c)).toBe("take");
+  });
+  it("one being read while our own save was adopted is asked again, keeping its place", async () => {
+    const { LiveOrder } = await import("./live-read");
+    const o = new LiveOrder();
+    const a = o.announce();
+    o.adopted();
+    expect(o.verdict(a)).toBe("ask-again");
+    const again = o.again(a);
+    expect(again.n).toBe(a.n);
+    expect(o.verdict(again)).toBe("take");
+    const later = o.announce();
+    o.took(later);
+    expect(o.verdict(again)).toBe("drop");
+  });
+});

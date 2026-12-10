@@ -108,4 +108,11 @@ describe("the wait for a save, on the server", () => {
       .toEqual({ status: "done", own: { version: h("Top.\n"), commit: "f".repeat(40), both: true } });
     expect(github.asked).toBe(0);
   });
+
+  it("[BV12 D2] both changed with the OTHER version on top: done, no version of its own, and kept (the editor shows the course's text and says this one is kept)", async () => {
+    const pkg = await course();
+    const id = await queued(pkg, owner, "Kept.\n");
+    await land(pkg, id, "both-changed", "9".repeat(40)); // the version at that commit is the other one (none recorded for this text)
+    expect(await waitForOwnSync(sql, { packageId: pkg, userId: owner, syncId: id, path: PATH })).toEqual({ status: "done", own: null, kept: true });
+  });
 });

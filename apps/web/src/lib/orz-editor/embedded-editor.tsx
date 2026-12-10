@@ -11,7 +11,7 @@ import { clockText, timeText } from "@/lib/course-time";
  * - `applyRemote(text)` brings in another person's synced change as one
  *   edit, keeping the cursor and the undo history, with a brief highlight.
  */
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ensurePersistentStorage, type PersistAnswer } from "@/lib/persist-storage";
 import Link from "next/link";
@@ -19,7 +19,7 @@ import { ChevronDown, FileText } from "lucide-react";
 import { SyncScheduler, statusLabel, type SendResult, type SyncStatus } from "@/lib/device-save/scheduler";
 import { devicePerson, devicePersonSince, mayKeepAs, IndexedDbDraftStore, arrivalToCheck, claimDraft, draftKey, landingToCheck, resumeFrom, type DraftStore } from "@/lib/device-save/store";
 import { draftLockName } from "@/lib/offline/flush";
-import { EDITOR_WORDS, saveWords } from "./device-status";
+import { EDITOR_WORDS, keptNow, saveWords } from "./device-status";
 import type { SaveStatus } from "./kit";
 import { sectionRange } from "@/lib/headings";
 import { noteLivePage, noteSavedPage } from "@/lib/goto-live";
@@ -27,7 +27,7 @@ import { SEND_NOW_EVENT, reloadingSafely } from "@/lib/device-save/send-sync";
 import { SIGNED_OUT_FLAG } from "@/lib/offline/stored-session";
 import { diffEdit, loadKit, type OrzEditor, type OrzKind } from "./kit";
 import { adoptOwn, honestBase, noteApplied, noteSending, noteSent, noteUnadopted, ownEchoText, takeRemote, versionState, type VersionState } from "./remote-version";
-import { BOTH_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
+import { BOTH_KEPT_ON_TOP, OTHER_KEPT_ON_TOP, rebasedKept, sendAndConfirm, type OwnLanded } from "./own-landing";
 import { makeHooks, resolveCoursePath } from "./hooks";
 import { assembleDownload, embedFigures, linkFigures } from "./download";
 import { activeProfile, MAX_UPLOAD_BYTES, sha256Hex } from "@alembic/package-contract";
@@ -91,7 +91,12 @@ export interface EmbeddedEditorProps {
    * Wait on the server until the sync is written and learn its version with it (save speed, 2026-12-08: one request
    * instead of polling `syncStatus` and then asking `ownLanded`, which stay as its fallback).
    */
-  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null }>;
+  waitLanded?(syncId: string): Promise<{ status: "pending" | "done" | "none"; own?: OwnLanded | null; kept?: boolean }>;
+  /**
+   * This person's save is in the course as sent and the editor now edits from its version (adopted from the save's
+   * answer, before `onLanded`): versions of others still being read are checked against it (BV12 D2).
+   */
+  onOwnVersion?(landed: OwnLanded): void;
   /**
    * Bring the course's newest version of this page into the editor now (resolves once it is in, or can't be had): after
    * a save the course combined with a co-author's change, before anything more is sent (2026-12-10 re-check F2).
@@ -164,6 +169,20 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // A send failed and none has reached the course since (hands-on re-check 2026-11-12): new edits say "Not saved yet".
   const failingRef = useRef(false);
   const [failing, setFailing] = useState(false);
+  // A change is being kept (the sign-in check before keeping can take a moment): the words say so at once, never
+  // "Saved to the course" in between (BV12: a 50–80 ms flash after Save mine and a link's own Save).
+  const keepingRef = useRef(0);
+  const [keeping, setKeeping] = useState(false);
+  const keepingOn = () => { keepingRef.current++; setKeeping(true); editor.current?.refreshSaveStatus(); };
+  const keepingOff = () => {
+    if (--keepingRef.current > 0) return;
+    keepingRef.current = 0;
+    setKeeping(false);
+    editor.current?.refreshSaveStatus();
+  };
+  // A form's change (`typeText`) counts as being kept from the moment it is made until the editor's change is kept.
+  const typedHold = useRef(false);
+  const releaseTyped = () => { if (!typedHold.current) return; typedHold.current = false; keepingOff(); };
   const [failed, setFailed] = useState<string | null>(null);
   // The version the screen is edited from, its text (the merge base for others' changes), and our own text the course
   // accepted last while nothing of anyone else's came in after it (its echo is not someone else's change): remote-version.ts.
@@ -397,7 +416,8 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
       try { if (e.isReadOnly()) return false; } catch { /* an older editor: it refuses the edit itself */ }
       const edit = diffEdit(e.getText(), text);
       if (!edit) return true;
-      // Not quiet: the change handler keeps and syncs it as the person's typing.
+      // Not quiet: the change handler keeps and syncs it as the person's typing. Said as kept at once (BV12).
+      if (!typedHold.current) { typedHold.current = true; keepingOn(); setTimeout(releaseTyped, 1000); }
       if (!e.applyEdits([edit], { label: "form" })) e.setText(text);
       return e.getText() === text;
     },
@@ -461,9 +481,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           // merged from the text sent, before anything more is sent from the version before (a later change of the same
           // field would otherwise meet this one's own result as someone else's). At most a few seconds; else the live
           // update brings it.
-          onWritten: async () => {
+          onWritten: async ({ kept }) => {
             if (adopted || disposed) return;
-            noteUnadopted(vs.current, d.text, sentFromText);
+            noteUnadopted(vs.current, d.text, sentFromText, kept);
+            // Kept beside the version on top (BV12 D2): the page follows the course's text; this one is in Needs you.
+            if (kept) { both = true; setConflict(OTHER_KEPT_ON_TOP); }
             const catchUp = props.current.catchUp;
             if (!catchUp) return;
             catchingUpFrom.current = d.text;
@@ -475,6 +497,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             if (!adoptOwn(vs.current, landed, text, sentFrom, takenAtSend.get(d))) return;
             adopted = landed;
             s.rebase(landed.version);
+            props.current.onOwnVersion?.(landed);
             // Text this tab kept on this device since (not yet sent) is based on it too, also after a reload; another
             // tab's text in the page's one record keeps its own base (audit 1 MEDIUM-1).
             void store.update(key, (cur) => rebasedKept(cur, { sentText: text, sentFrom, lastKeptHere, userId: c.userId, version: landed.version })).catch(() => {});
@@ -663,7 +686,7 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
             // The editor's own save words (FC-19 2.7.0, D-131), from this page's saving: kept on this device, saving,
             // in the course, offline, refused. Its Save button then reads "Save now". The bar above stays quiet while
             // all is well (S9).
-            saveStatus: ({ dirty, saving }) => saveWords({ sync: syncRef.current, offline: !navigator.onLine, dirty, saving, failing: failingRef.current }),
+            saveStatus: ({ dirty, saving }) => saveWords({ sync: keptNow(syncRef.current, keepingRef.current > 0), offline: !navigator.onLine, dirty, saving, failing: failingRef.current }),
           }) as never,
         });
         editor.current = e;
@@ -675,8 +698,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
           props.current.onText?.(text);
           if (quiet.current) { e.markSaved(); return; } // a remote update with nothing of ours on top: already synced
           live.current = true; // typed in this session
-          // Kept on the device at once; the editor's bar says Saved only when the course has it (onSynced).
-          void keep(text);
+          // Kept on the device at once; the editor's bar says Saved only when the course has it (onSynced). The words
+          // follow at once, before the keeping's sign-in check answers.
+          keepingOn();
+          releaseTyped();
+          void keep(text).finally(() => { if (!disposed) keepingOff(); });
         });
         if (resume.pending) {
           // The resumed text is edited from ITS base, not the course's current version (audit r3 HIGH-1): the
@@ -802,10 +828,11 @@ export const EmbeddedEditor = forwardRef<EmbeddedEditorHandle, EmbeddedEditorPro
   // The full words on hover (and for screen readers): why "for now", when the browser won't keep it for good.
   const tip = label;
   // The editor's own save words, from the same rule (device-status.ts), for the screen reader and the Page menu.
-  const wordsNow = saveWords({ sync: status, offline, dirty: false, saving: false, failing });
+  const wordsNow = saveWords({ sync: keptNow(status, keeping), offline, dirty: false, saving: false, failing });
   const words = wordsNow.text;
-  // A view shown instead of the text (a form) says the same words.
-  useEffect(() => { props.current.onSaveWords?.(wordsNow); }, [wordsNow.text, wordsNow.tone]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A view shown instead of the text (a form) says the same words, before the screen is drawn (never a frame of the
+  // older words after a change: BV12).
+  useLayoutEffect(() => { props.current.onSaveWords?.(wordsNow); }, [wordsNow.text, wordsNow.tone]); // eslint-disable-line react-hooks/exhaustive-deps
   const controls = (
     <>
       {p.bar}

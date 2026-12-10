@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EDITOR_WORDS, IN_COURSE, KEPT_HERE, OFFLINE_KEPT, REFUSED, RETRYING, SAVING, saveWords, type SaveWordsState } from "./device-status";
+import { EDITOR_WORDS, IN_COURSE, KEPT_HERE, keptNow, OFFLINE_KEPT, REFUSED, RETRYING, SAVING, saveWords, type SaveWordsState } from "./device-status";
 import { makeHooks } from "./hooks";
 
 const at = (over: Partial<SaveWordsState>): SaveWordsState => ({ sync: { kind: "synced", at: null }, offline: false, dirty: false, saving: false, ...over });
@@ -62,5 +62,15 @@ describe("[family D-144] the toast after Save now", () => {
   it("the workspace editor gives them through the kit's setWords right after mounting", () => {
     const src = readFileSync(join(__dirname, "embedded-editor.tsx"), "utf8");
     expect(src).toMatch(/editor\.current = e;\s*\n\s*e\.setWords\(EDITOR_WORDS\)/);
+  });
+});
+
+describe("keptNow (BV12: no flash of 'Saved to the course' while a change is being kept)", () => {
+  it("while a change is being kept, a synced status reads as kept on this device; anything else is unchanged", () => {
+    const synced = { kind: "synced" as const, at: 1 };
+    expect(saveWords({ sync: keptNow(synced, true), offline: false, dirty: false, saving: false }).text).toBe(KEPT_HERE);
+    expect(saveWords({ sync: keptNow(synced, false), offline: false, dirty: false, saving: false }).text).toBe(IN_COURSE);
+    expect(keptNow({ kind: "syncing" }, true)).toEqual({ kind: "syncing" });
+    expect(keptNow({ kind: "refused", reason: "x" }, true)).toEqual({ kind: "refused", reason: "x" });
   });
 });

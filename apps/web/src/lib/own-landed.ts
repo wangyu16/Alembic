@@ -67,6 +67,13 @@ export async function ownLandedOf(sql: SqlClient, packageId: string, row: Row, p
   return behind ? { ...own, behind: true } : own;
 }
 
+/** The row's text for this page was kept beside another version (both changed): on top or not, `ownLandedOf` says. */
+export function keptBeside(row: Pick<Row, "result">, path: string): boolean {
+  let p: string;
+  try { p = normalizePath(path); } catch { return false; }
+  return row.result?.files?.find((f) => f.path === p)?.outcome === "both-changed";
+}
+
 /** Waiting for a save: at most this long per request, asking the database this often. */
 export const WAIT_MAX_MS = 10_000;
 export const WAIT_EVERY_MS = 250;
@@ -80,7 +87,7 @@ export async function waitForOwnSync(
   sql: SqlClient,
   i: { packageId: string; userId: string; syncId: string; path: string; haveCommit?: string },
   o: { maxMs?: number; everyMs?: number; aborted?: () => boolean; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
-): Promise<{ status: SyncWhere; own?: OwnLanded | null }> {
+): Promise<{ status: SyncWhere; own?: OwnLanded | null; kept?: true }> {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const until = now() + (o.maxMs ?? WAIT_MAX_MS);
@@ -89,7 +96,10 @@ export async function waitForOwnSync(
     const status = whereOf(row?.status);
     if (status === "done" && row) {
       const own = await ownLandedOf(sql, i.packageId, row, i.path, i.haveCommit).catch(() => undefined);
-      return own === undefined ? { status } : { status, own };
+      if (own === undefined) return { status };
+      // Kept beside another version, the other on top (BV12 D2): the editor shows the course's text, this one in Needs you.
+      const kept = own === null && keptBeside(row, i.path);
+      return kept ? { status, own, kept: true } : { status, own };
     }
     if (status !== "pending" || now() >= until || o.aborted?.()) return { status };
     await sleep(Math.min(o.everyMs ?? WAIT_EVERY_MS, Math.max(0, until - now())));

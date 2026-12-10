@@ -6,8 +6,9 @@
 import { decideFile, kindForPath, ownLandedVersion } from "@alembic/package-ops";
 import { sha256Hex } from "@alembic/package-contract";
 import { SyncScheduler, type Draft, type SendResult } from "@/lib/device-save/scheduler";
-import { sendAndConfirm, type OwnLanded } from "./own-landing";
-import { adoptOwn, honestBase, noteSending, noteSent, noteUnadopted, takeRemote, versionState, type RemoteOutcome } from "./remote-version";
+import { BOTH_KEPT_ON_TOP, OTHER_KEPT_ON_TOP, sendAndConfirm, type OwnLanded } from "./own-landing";
+import { LiveOrder, type LiveTicket } from "./live-read";
+import { adoptOwn, honestBase, noteSending, noteSent, noteUnadopted, ownEchoText, takeRemote, versionState, type RemoteOutcome } from "./remote-version";
 
 type Row = { syncId: string; path: string; text: string; baseVersion: string | null; status: "queued" | "done"; result: { head: string; files: Array<{ path: string; outcome: string }> } | null };
 
@@ -17,7 +18,18 @@ export class Course {
   commits = 0;
   versions = new Map<string, string>(); // version → text (doc_versions)
   rows: Row[] = [];
+  /** The page's version at each commit (doc_versions rows, in the order recorded: what open pages hear announced). */
+  recorded: Array<{ version: string; commit: string }> = [];
+  private listeners: Array<(row: { version: string; commit: string }) => void> = [];
+  /** Called as each version is recorded (an open page's live listener). */
+  onRecorded(fn: (row: { version: string; commit: string }) => void) { this.listeners.push(fn); }
+  /** The page already has an open Both changed item with someone (H-5): the current text stays on top. */
+  openItemWithOther = false;
   constructor(readonly path: string, public text: string) { this.head = this.commit(); }
+  /** The version the page had at `commit`. */
+  versionAt(commit: string): string | undefined { return [...this.recorded].reverse().find((r) => r.commit === commit)?.version; }
+  /** `commit` is older than `than` (the server's older-commit check). */
+  older(commit: string, than: string | null): boolean { return than !== null && Number(commit) < Number(than); }
   private commit() { return String(++this.commits).padStart(40, "0"); }
   async record(text: string) { const v = await sha256Hex(text); this.versions.set(v, text); return v; }
   enqueue(d: Draft, syncId: string): SendResult {
@@ -46,17 +58,33 @@ export class Course {
       const d = await decideFile({
         path: r.path, kind: kindForPath(r.path), baseVersion: r.baseVersion,
         baseText: r.baseVersion === null ? null : this.versions.get(r.baseVersion), currentText: this.text, incomingText: r.text, fromOpenEditor: true,
+        openItemWithOther: this.openItemWithOther,
       });
       if (d.outcome === "landed" || d.outcome === "combined") this.text = d.write ?? this.text;
       if (d.outcome === "both-changed") this.text = d.top ?? this.text;
       this.head = this.commit();
-      await this.record(this.text);
+      const row = { version: await this.record(this.text), commit: this.head };
+      this.recorded.push(row);
+      for (const fn of this.listeners) fn(row);
       r.status = "done";
       r.result = { head: this.head, files: [{ path: r.path, outcome: d.outcome }] };
     }
   }
   status(id: string): "pending" | "done" | "none" { const r = this.rows.find((x) => x.syncId === id); return !r ? "none" : r.status === "done" ? "done" : "pending"; }
-  async own(id: string) { const r = this.rows.find((x) => x.syncId === id); return r ? ownLandedVersion({ status: r.status, payload: { files: [{ path: r.path, text: r.text }] }, result: r.result }, r.path) : null; }
+  /** As the server (own-landed.ts): exactly the text sent, landed or kept on top (the version recorded at its commit). */
+  async own(id: string) {
+    const r = this.rows.find((x) => x.syncId === id);
+    return r ? ownLandedVersion({ status: r.status, payload: { files: [{ path: r.path, text: r.text }] }, result: r.result }, r.path, async (v, c) => this.versionAt(c) === v) : null;
+  }
+  /** The server's wait: written or not, the version because of it, and whether it was kept beside the version on top. */
+  async wait(id: string) {
+    await this.work();
+    const status = this.status(id);
+    if (status !== "done") return { status };
+    const own = await this.own(id);
+    const kept = own === null && this.rows.find((x) => x.syncId === id)?.result?.files[0]?.outcome === "both-changed";
+    return kept ? { status, own, kept: true } : { status, own };
+  }
   get bothChanged() { return this.rows.filter((r) => r.result?.files.some((f) => f.outcome === "both-changed")).length; }
 }
 
@@ -98,9 +126,11 @@ export async function openEditor(course: Course, opts: { learnsOwnVersion: boole
 }
 
 /**
- * An open editor with its text and its live updates, as `EmbeddedEditor` keeps them: the screen's text, `typeText` (a
- * form's change or typing: kept and synced), `applyRemote` (a version that came in live, by the version rules of
- * remote-version.ts: merged into the screen, our own echo only moving the base), and saving as above (the server's wait).
+ * An open editor with its text and its live updates, as `EmbeddedEditor` and the page (doc-editor) keep them: the
+ * screen's text, `typeText` (a form's change or typing: kept and synced), `applyRemote` (a version that came in live, by
+ * the version rules of remote-version.ts: merged into the screen, our own echo only moving the base), `announce` (a
+ * version announced live, taken as the page's `take` does: our own echo at once, another's when its read is back, in
+ * the order announced, `LiveOrder`), the line beside the page (`banner`), and saving as above (the server's wait).
  * Two of these on one `Course` are two tabs or two devices.
  */
 export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = {}) {
@@ -113,6 +143,13 @@ export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = 
   let n = 0;
   const takenAtSend = new WeakMap<object, number>();
   const tag = Math.random().toString(16).slice(2, 10).padEnd(8, "0");
+  // The page's side (doc-editor): the newest commit it holds, and the order versions are taken in.
+  let have: string | null = course.head;
+  const order = new LiveOrder();
+  // The line beside the page (embedded-editor's setConflict); `untilSaved`: cleared by a save that lands without both.
+  let banner: string | null = null;
+  let untilSaved = false;
+  const setBanner = (t: string | null, until = false) => { banner = t; untilSaved = t !== null && until; };
   const s: SyncScheduler = new SyncScheduler({
     now: () => 0,
     setTimer: () => 1,
@@ -127,19 +164,30 @@ export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = 
       takenAtSend.set(d, vs.taken);
       noteSending(vs, d.text, await sha256Hex(d.text));
       let adopted = false;
+      let both = false;
       const r = await sendAndConfirm(d, syncId, {
         send: async () => course.enqueue({ text: d.text, baseVersion }, syncId),
-        waitLanded: async (id: string) => { await course.work(); return { status: course.status(id), own: await course.own(id) }; },
+        waitLanded: (id: string) => course.wait(id),
         sleep: () => course.work(),
-        onOwnVersion: (landed: OwnLanded, t: string) => { if (adoptOwn(vs, landed, t, sentFrom, takenAtSend.get(d))) { adopted = true; s.rebase(landed.version); } },
-        // Written, but the course holds another text because of it (combined): the newest version is read and put in
-        // now, before anything more is sent from the version before (as the editor does).
-        onWritten: async () => {
+        onOwnVersion: (landed: OwnLanded, t: string) => {
+          if (landed.both) { both = true; setBanner(BOTH_KEPT_ON_TOP); }
+          if (adoptOwn(vs, landed, t, sentFrom, takenAtSend.get(d))) {
+            adopted = true;
+            s.rebase(landed.version);
+            order.adopted();
+            if (landed.commit && !landed.behind) have = landed.commit;
+          }
+        },
+        // Written, but the course holds another text because of it (combined, or kept beside the version on top): the
+        // newest version is read and put in now, before anything more is sent from the version before (as the editor does).
+        onWritten: async ({ kept }) => {
           if (adopted) return;
-          noteUnadopted(vs, d.text, sentFromText);
-          if (catchUp) apply(course.text, await course.record(course.text), d.text);
+          noteUnadopted(vs, d.text, sentFromText, kept);
+          if (kept) { both = true; setBanner(OTHER_KEPT_ON_TOP); }
+          if (catchUp) { const t = order.announce(); order.took(t); have = course.head; apply(course.text, await course.record(course.text), d.text); }
         },
       });
+      if (r.ok && !both && untilSaved) setBanner(null);
       return r;
     },
     onSynced: (d) => noteSent(vs, d.text, takenAtSend.get(d)),
@@ -150,6 +198,7 @@ export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = 
   function apply(remote: string, version: string, sending?: string): RemoteOutcome["kind"] {
     const r = takeRemote(vs, { text: remote, version }, text, false);
     if (r.kind === "echo") s.rebase(version);
+    if (r.kind === "conflict") setBanner("Someone else also changed the part you are editing.", true);
     // The screen already holds the merged text: what waits to be sent is edited from this version now.
     if (r.kind === "show" && r.text === text) s.rebase(version, text);
     if (r.kind === "show" && r.text !== text) {
@@ -158,6 +207,32 @@ export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = 
     }
     return r.kind;
   }
+  /**
+   * The page's `take`: a version announced live. Our own echo is put in at once; another's is read (the server skips a
+   * commit older than the one the page holds, at the time it is asked), and put in when `finish` is called.
+   */
+  function announce(row: { version: string; commit: string }, ticket?: LiveTicket) {
+    const t = ticket ?? order.announce();
+    const own = ownEchoText(vs, row.version);
+    let open: () => void = () => {};
+    const gate = own !== null || ticket ? Promise.resolve() : new Promise<void>((done) => { open = done; });
+    const read = own !== null ? Promise.resolve(own) : (async () => {
+      const skip = course.older(row.commit, have) || course.versionAt(row.commit) !== row.version;
+      const t2 = course.versions.get(row.version)!;
+      await gate;
+      return skip ? null : t2;
+    })();
+    const done: Promise<RemoteOutcome["kind"] | "dropped" | null> = read.then((txt) => {
+      if (txt === null) return null;
+      const now = order.verdict(t);
+      if (now === "drop") return "dropped";
+      if (now === "ask-again" && own === null) return announce(row, order.again(t)).done;
+      order.took(t);
+      have = row.commit;
+      return apply(txt, row.version);
+    });
+    return { done, finish: () => open() };
+  }
   return {
     getText: () => text,
     typeText: (t: string) => { if (t !== text) typed(t); return true; },
@@ -165,8 +240,11 @@ export async function openLiveEditor(course: Course, o: { catchUp?: boolean } = 
     applyRemote(remote: string, version: string): RemoteOutcome["kind"] { return apply(remote, version); },
     /** The course's newest version comes in live, as the page's listener brings it. */
     async live(): Promise<RemoteOutcome["kind"]> { return this.applyRemote(course.text, await course.record(course.text)); },
+    announce,
     saveNow: () => s.syncNow(),
     get status() { return s.current.kind; },
+    /** The line beside the page (null: none). */
+    get banner() { return banner; },
     /** Something of this editor's is still to reach the course. */
     get unsynced() { return s.hasUnsynced; },
     /** The connection drops (sends fail and are tried again) or comes back. */
