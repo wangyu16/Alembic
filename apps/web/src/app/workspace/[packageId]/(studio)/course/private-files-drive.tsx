@@ -6,9 +6,9 @@
  * register names (a folder named covers its subfolders, D8). Files are only ever downloaded, never shown (PF.6).
  */
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { PRIVATE_FILES_FOLDER, type SourceMarks } from "@alembic/package-contract";
 import { FileDrive } from "@/components/file-drive/file-drive";
+import { useLanding } from "@/components/file-drive/use-landing";
 import type { DriveEntry, DriveOp, DrivePlaceView, DriveResult } from "@/lib/file-drive-types";
 import { FilesTaskMenu, type FileTask } from "./files-task-menu";
 
@@ -26,7 +26,7 @@ export function PrivateFilesDrive({ packageId, place, files, others, mayAdd, may
   fileTasks: FileTask[];
   marks: SourceMarks | null;
 }) {
-  const router = useRouter();
+  const watch = useLanding(packageId);
   /** The computer's file chooser for one file (made when asked: the drive's own area carries the Private label, V7). */
   const choose = (f: DriveEntry) => {
     const input = document.createElement("input");
@@ -50,12 +50,13 @@ export function PrivateFilesDrive({ packageId, place, files, others, mayAdd, may
     x.setRequestHeader("x-alembic-base-blob", f.sha);
     x.setRequestHeader("content-type", "application/octet-stream");
     x.onload = () => {
-      let body: { ok?: boolean; message?: string } = {};
+      let body: { ok?: boolean; message?: string; syncId?: string | null } = {};
       try { body = JSON.parse(x.responseText) as typeof body; } catch { /* said below */ }
       const ok = x.status === 200 && !!body.ok;
-      setSaid({ path: f.path, ok, message: ok ? "Replaced; the new version shows in a few seconds." : body.message ?? "It couldn't be replaced. Try again." });
+      setSaid({ path: f.path, ok, message: ok ? (body.syncId ? "Replacing…" : "It is the same file; nothing changed.") : body.message ?? "It couldn't be replaced. Try again." });
       setReplacing(null);
-      if (ok) router.refresh();
+      // The page is read again the moment the new version is kept (never before it, so it never shows the old one).
+      if (ok && body.syncId) watch(`sync:${body.syncId}`, (st) => setSaid({ path: f.path, ok: st === "done", message: st === "done" ? "Replaced." : "The course didn't take the new version; nothing changed. Try again." }));
     };
     x.onerror = () => { setSaid({ path: f.path, ok: false, message: "The connection dropped; nothing was replaced. Try again." }); setReplacing(null); };
     x.send(file);

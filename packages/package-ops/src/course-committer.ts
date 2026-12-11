@@ -45,6 +45,12 @@ export interface RowFile {
   text: string | null;
   /** Restores (history-v3 §3): the commit the old version is taken from. */
   restoreOf?: string;
+  /**
+   * A non-text restore brought back under a free name (file-drive-v3, "Bring them back": "name (2)" when its name is
+   * taken now): the path the blob had at `restoreOf`. Only in the same folder and with the same ending as `path`, so a
+   * restore never carries a file to another place (never across Private and public).
+   */
+  restoreFrom?: string;
   /** A non-text file (contract v3 §11.2): a blob the upload route created and recorded in the ledger. */
   blob?: { sha: string; size: number };
   /** For `blob` and `movedFrom` entries: the blob id the change was made from (null = a new file). */
@@ -915,8 +921,15 @@ async function decideFilesOnTree(row: QueueRow, store: QueueStore, repo: Working
         // The second source of blobs (history-v3 §3): this path's own blob at the commit restored from, and its
         // bytes pass the same checks as an upload (G0r1 B1).
         if (!f.restoreOf || !repo.readBlob) return { refused: `${f.path}: nothing to restore from` };
+        let from = f.path;
+        if (f.restoreFrom !== undefined && f.restoreFrom !== f.path) {
+          try { from = normalizePath(f.restoreFrom); } catch { return { refused: `invalid path ${JSON.stringify(f.restoreFrom)}` }; }
+          const dir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+          const end = (p: string) => /(\.[^./]+)$/.exec(p.slice(p.lastIndexOf("/") + 1))?.[1]?.toLowerCase() ?? "";
+          if (dir(from) !== dir(f.path) || end(from) !== end(f.path)) return { refused: `${f.path}: a file comes back only in its own folder, as its own kind` };
+        }
         const then = await repo.treeAt(f.restoreOf).catch(() => null);
-        if (then?.get(f.path)?.sha !== f.blob.sha) return { refused: `${f.path}: that version isn't in this course's history` };
+        if (then?.get(from)?.sha !== f.blob.sha) return { refused: `${f.path}: that version isn't in this course's history` };
         const problems = mediaProblems(kind, await repo.readBlob(f.blob.sha));
         if (problems.length) return { refused: `${f.path}: ${problems[0]}` };
       } else if (!store.blobKnown || !(await store.blobKnown(row.packageId, f.blob.sha, kind))) return { refused: `${f.path}: that file wasn't uploaded to this course` };

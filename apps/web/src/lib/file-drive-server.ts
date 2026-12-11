@@ -7,17 +7,17 @@ import "server-only";
  */
 import { randomUUID } from "node:crypto";
 import {
-  can, canWritePath, driveBaseName, driveCrossing, driveTargetFolder, fileKind, isPrivateFilesPath, isTermFilePath, planDriveDelete, planDriveMove, planDriveRename,
-  registeredSourcePaths, SITE_TYPES, siteTypeKeyOf, siteTypeOf, type DriveItem, type DriveTree, type Role, type SiteType,
+  can, canWritePath, driveBaseName, driveCrossing, driveTargetFolder, fileKind, isPrivateFilesPath, isTermFilePath, MAX_UPLOAD_BYTES, planDriveBringBack, planDriveDelete,
+  planDriveMove, planDriveRename, registeredSourcePaths, SITE_TYPES, siteTypeKeyOf, siteTypeOf, TERM_FILE_MAX_BYTES, type DriveItem, type DriveTree, type Role, type SiteType,
 } from "@alembic/package-contract";
-import { enqueueSync, pageName, privateFileLimitBytes, syncQueueKey, SyncRefused, type RowFile } from "@alembic/package-ops";
+import { enqueueSync, pageName, privateFileLimitBytes, SqlQueueStore, syncQueueKey, SyncRefused, type RowFile } from "@alembic/package-ops";
 import { courseRepo, freshHead, recordDocVersion } from "./course-v3";
 import { directDb } from "./db";
 import { githubBusy } from "./github-busy";
 import { othersLinks } from "./page-move-server";
 import { kindOfPath } from "./orz-editor/kit";
 import { retargetLinks, rewriteLinksForMove } from "./page-move";
-import { drivePlaces, driveSummary, folderWords, linkDecision, pagesList, sourcesMoved, type LabeledPlace } from "./file-drive-plan";
+import { deletesOfRow, drivePlaces, driveSummary, folderWords, linkDecision, pagesList, plainRefusal, sourcesMoved, type LabeledPlace } from "./file-drive-plan";
 import type { DriveOp, DriveResult } from "./file-drive-types";
 
 /** The course at its newest version, as the drive needs it. */
@@ -51,18 +51,48 @@ export async function driveCourse(packageId: string): Promise<DriveCourse | null
   };
 }
 
-/** Wait (up to `ms`) for a queued change to land: "done", "refused" (with why) or "waiting". */
-async function landed(packageId: string, syncId: string, ms: number): Promise<{ state: "done" | "refused" | "waiting"; why?: string }> {
+/** How often a wait on the queue looks again (ms). */
+export const DRIVE_POLL_MS = 350;
+
+/**
+ * Wait (up to `ms`) for a queued change to land: "done", "refused" (with the committer's reason: a refusal's is in
+ * `result.reason`, a failure's in `last_error`; it was read from `last_error` only, so every refusal said "the course
+ * didn't take it") or "waiting".
+ */
+export async function landed(packageId: string, syncId: string, ms: number): Promise<{ state: "done" | "refused" | "waiting"; why?: string }> {
   const sql = directDb();
   if (!sql) return { state: "waiting" };
-  for (let waited = 0; waited < ms; waited += 700) {
-    await new Promise((r) => setTimeout(r, 700));
-    const { rows } = await sql.query<{ status: string; last_error: string | null }>(`select status, last_error from public.write_queue where package_id = $1 and idem_key = $2`, [packageId, syncQueueKey(syncId)]);
+  for (let waited = 0; waited < ms; waited += DRIVE_POLL_MS) {
+    await new Promise((r) => setTimeout(r, DRIVE_POLL_MS));
+    const { rows } = await sql.query<{ status: string; reason: string | null }>(
+      `select status, coalesce(result->>'reason', last_error) as reason from public.write_queue where package_id = $1 and idem_key = $2`, [packageId, syncQueueKey(syncId)]);
     const st = rows[0]?.status;
     if (st === "done") return { state: "done" };
-    if (st === "failed" || st === "refused" || st === "bounced") return { state: "refused", ...(rows[0]?.last_error ? { why: rows[0].last_error } : {}) };
+    if (st === "failed" || st === "refused" || st === "bounced") return { state: "refused", ...(rows[0]?.reason ? { why: rows[0].reason } : {}) };
   }
   return { state: "waiting" };
+}
+
+/**
+ * Wait (up to `ms`) until no earlier change of this course that adds, moves or deletes files is still on its way: a
+ * plan is made on the course as it is, and a change still queued (a move just made, an upload, a delete) would
+ * otherwise be planned around and refused when it lands ("moved or deleted meanwhile": the intermittent rename refusal,
+ * 2026-12-10). A page's save (text) never holds it up. True: none left.
+ */
+export async function earlierLanded(packageId: string, ms: number): Promise<boolean> {
+  const sql = directDb();
+  if (!sql) return true;
+  for (let waited = 0; ; waited += DRIVE_POLL_MS) {
+    const { rows } = await sql.query<{ n: number }>(
+      `select count(*)::int as n from public.write_queue w
+        where w.package_id = $1 and w.kind in ('sync', 'restore') and w.status in ('queued', 'processing', 'retry')
+          and exists (select 1 from jsonb_array_elements(case when jsonb_typeof(w.payload->'files') = 'array' then w.payload->'files' else '[]'::jsonb end) f
+                       where f ? 'blob' or f ? 'movedFrom' or coalesce(jsonb_typeof(f->'text'), 'null') = 'null')`,
+      [packageId]);
+    if (!rows[0]?.n) return true;
+    if (waited >= ms) return false;
+    await new Promise((r) => setTimeout(r, DRIVE_POLL_MS));
+  }
 }
 
 /** Items as sent: plain shapes only (anything else is dropped, never trusted). */
@@ -88,6 +118,8 @@ const no = (message: string): DriveResult => ({ ok: false, message });
 export async function runDriveOp(packageId: string, actor: { id: string; role: Role }, op: DriveOp): Promise<DriveResult> {
   const sql = directDb();
   if (!sql) return no("That can't be done right now; try again in a few minutes.");
+  // An earlier change to the course's files still on its way lands first, so the plan is made on the course as it will be.
+  if (op?.op !== "delete" || op.check !== true) await earlierLanded(packageId, 12_000);
   const course = await driveCourse(packageId);
   if (!course) return no("This course can't be reached right now; try again in a few minutes.");
   const place = course.places.get(String(op?.place ?? ""));
@@ -137,31 +169,35 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
   if (decision.usedByDeleted.length) return no(`${decision.usedByDeleted.length === 1 ? "A page uses" : "Pages use"} ${plan.files === 1 ? "it" : "some of them"}: ${named(decision.usedByDeleted)}. Take ${plan.files === 1 ? "it" : "them"} out of ${decision.usedByDeleted.length === 1 ? "that page" : "those pages"} first; nothing was deleted.`);
   if (decision.publicLinkers.length) return no(`Public pages use ${plan.files === 1 ? "it" : "some of them"}: ${named(decision.publicLinkers)}. ${plan.files === 1 ? "It" : "They"} can't go into Private while they do (those links would stop working on the website); take ${plan.files === 1 ? "it" : "them"} out of those pages first. Nothing was moved.`);
   if (decision.notYours.length) return no(`Pages you can't change use ${plan.files === 1 ? "it" : "some of them"}: ${named(decision.notYours)}. Ask the owner or deputy to move ${plan.files === 1 ? "it" : "them"}. Nothing was moved.`);
+  // Asked before the confirm dialog (D5): it may be deleted; nothing is queued.
+  if (op.op === "delete" && op.check === true) return { ok: true, message: "" };
 
   // Between Private and a public place: asked first, naming what changes (D6), once nothing refuses it.
   if (op.op === "move" && crossing && op.confirmed !== true) {
     const names = plan.moves.filter((m) => !m.from.endsWith(".about.json")).map((m) => driveBaseName(m.from));
     const list = `${names.slice(0, 10).map((n) => `“${n}”`).join(", ")}${names.length > 10 ? ` and ${names.length - 10} more` : ""}`;
+    const one = names.length === 1;
+    const it = one ? "it" : "them";
     return {
       ok: false, message: "",
       ask: crossing === "to-public"
         ? {
-          title: names.length === 1 ? `Make “${names[0]}” public?` : `Make ${names.length} files public?`,
+          title: one ? `Make “${names[0]}” public?` : `Make ${names.length} files public?`,
           lines: [
-            `Moving to ${folderWords(to, targetFolder)} makes ${names.length === 1 ? "it" : "them"} public: anyone can download ${names.length === 1 ? "it" : "them"} from your course’s public GitHub repository once it is published${to.fixedFolders ? ", and students see them on the website while their item is on" : ""}.`,
-            `Public now: ${list}.`,
-            "The Publish dialog marks them “came out of Private”.",
+            `Moving to ${folderWords(to, targetFolder)} makes ${it} public: anyone can download ${it} from your course’s public GitHub repository once it is published${to.fixedFolders ? `, and students see ${it} on the website while ${one ? "its" : "their"} item is on` : ""}.`,
+            `Will become public: ${list}.`,
+            `The Publish dialog marks ${it} “came out of Private”.`,
           ],
-          confirm: names.length === 1 ? "Move it and make it public" : "Move them and make them public",
+          confirm: one ? "Move it and make it public" : "Move them and make them public",
         }
         : {
-          title: names.length === 1 ? `Make “${names[0]}” private?` : `Make ${names.length} files private?`,
+          title: one ? `Make “${names[0]}” private?` : `Make ${names.length} files private?`,
           lines: [
-            `Moving to ${folderWords(to, targetFolder)} makes ${names.length === 1 ? "it" : "them"} private: never published.`,
-            `Private now: ${list}.`,
-            "If they are on the website now, they leave it at your next Publish.",
+            `Moving to ${folderWords(to, targetFolder)} makes ${it} private: never published.`,
+            `Will become private: ${list}.`,
+            one ? "If it is on the website now, it leaves at your next Publish." : "If they are on the website now, they leave it at your next Publish.",
           ],
-          confirm: names.length === 1 ? "Move it into Private" : "Move them into Private",
+          confirm: one ? "Move it into Private" : "Move them into Private",
         },
     };
   }
@@ -205,7 +241,7 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
   const summary = op.op === "move"
     ? driveSummary({ op: "move", from: place, to, folder: targetFolder, items: items.length, files: plan.files, only: plan.files === 1 && visible[0] ? visible[0].from : null, links: followed })
     : op.op === "rename"
-      ? driveSummary({ op: "rename", place, was: item0!.path, now: String(op.name).normalize("NFC").replace(/[ \t]+/g, " ").trim(), folder: item0!.kind === "folder", files: plan.files, links: followed })
+      ? driveSummary({ op: "rename", place, was: item0!.path, now: plan.name ?? String(op.name).normalize("NFC").replace(/[ \t]+/g, " ").trim(), folder: item0!.kind === "folder", files: plan.files, links: followed })
       : driveSummary({ op: "delete", place, files: plan.files, only: plan.files === 1 && !folderItem ? plan.deletes[0]!.path : null, folder: folderItem });
 
   const syncId = randomUUID();
@@ -216,29 +252,115 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
     throw e;
   }
 
-  // What the person is told (UI-3), and anything they should know.
+  // What the person is told (UI-3), and anything they should know. (The links followed are said once, in the line.)
   const notes: string[] = [];
-  for (const r of plan.renamed.slice(0, 3)) notes.push(`“${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a file there already had its name).`);
-  if (followed) notes.push(`Links to ${plan.files === 1 ? "it" : "them"} were updated in ${followed === 1 ? "1 page" : `${followed} pages`}.`);
-  if (course.def?.sources && plan.moves.length) {
+  for (const r of plan.renamed.slice(0, 3)) notes.push(r.folder ? `The folder “${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a folder or file there already had its name; folders are never merged).` : `“${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a file there already had its name).`);
+  if (op.op === "rename" && plan.name && plan.name !== String(op.name ?? "").normalize("NFC").replace(/[ \t]+/g, " ").trim()) notes.push(`Its ending stays: it is “${plan.name}”.`);
+  // Whether a source moved (D8): read while the change lands, never after it.
+  const sourcesNote = course.def?.sources && plan.moves.some((m) => isPrivate(m.from)) ? (async () => {
     let reg: string | null = null;
-    try { const s = course.tree.get(course.def.sources.registry)?.sha; reg = s ? await course.read(s) : null; } catch { reg = null; }
+    try { const s = course.tree.get(course.def!.sources!.registry)?.sha; reg = s ? await course.read(s) : null; } catch { reg = null; }
     const left = sourcesMoved(registeredSourcePaths(reg) ?? [], plan.moves, course.tree.keys());
-    if (left.length) notes.push(`${left.length === 1 ? "It was a source" : "Some were sources"} for the assistant: use “Use as a source” again on the new place (the old one shows as missing until then).`);
-  }
-  const out = await landed(packageId, syncId, 15_000);
-  if (out.state === "refused") return no(`Nothing was changed: ${out.why ?? "the course didn't take it"}.`);
+    return left.length ? `${left.length === 1 ? "It was a source" : "Some were sources"} for the assistant: use “Use as a source” again on the new place (the old one shows as missing until then).` : null;
+  })() : Promise.resolve(null);
+  const [out, sourceWords] = await Promise.all([landed(packageId, syncId, 15_000), sourcesNote]);
+  if (sourceWords) notes.push(sourceWords);
+  if (out.state === "refused") return no(`Nothing was changed: ${plainRefusal(out.why)}.`);
   const done = out.state === "done";
   let head: string;
+  const landedHead = `${summary}.`;
   if (op.op === "delete") {
-    head = done ? `${summary}.` : `${summary.replace(/^Deleted/, "Deleting")}…`;
+    head = done ? landedHead : `${summary.replace(/^Deleted/, "Deleting")}…`;
     notes.push(`Every version stays in History, where ${plan.files === 1 ? "it" : "they"} can be brought back.`);
     if (place.visibility === "public") notes.push("If it is on the website now, it leaves at your next Publish.");
   } else {
-    head = done ? `${summary}.` : `${summary.replace(/^Moved/, "Moving").replace(/^Renamed/, "Renaming")}…`;
+    head = done ? landedHead : `${summary.replace(/^Moved/, "Moving").replace(/^Renamed/, "Renaming")}…`;
     if (crossing === "to-public") notes.push("Public now: on the website and in the public repository from your next Publish.");
     if (crossing === "to-private") notes.push("Private now: never published; if it was on the website, it leaves at your next Publish.");
   }
+  const doneWords = [landedHead, ...notes].join(" ");
   if (!done) notes.push("The list follows in a few seconds.");
-  return { ok: true, pending: !done, message: [head, ...notes].join(" ") };
+  return { ok: true, pending: !done, ...(done ? {} : { syncId: syncQueueKey(syncId), done: doneWords }), message: [head, ...notes].join(" ") };
+}
+
+/** The course's finished changes that deleted something under `root` (newest first, at most `limit`), as queued. */
+export async function deleteRows(packageId: string, root: string, limit = 300): Promise<Array<{ payload: unknown; result: unknown; at: string }>> {
+  const sql = directDb();
+  if (!sql) return [];
+  const { rows } = await sql.query<{ payload: unknown; result: unknown; at: string }>(
+    `select w.payload, w.result, w.finished_at::text as at from public.write_queue w
+      where w.package_id = $1 and w.kind = 'sync' and w.status = 'done'
+        and exists (select 1 from jsonb_array_elements(case when jsonb_typeof(w.payload->'files') = 'array' then w.payload->'files' else '[]'::jsonb end) f
+                     where left(f->>'path', length($2)) = $2 and coalesce(jsonb_typeof(f->'text'), 'null') = 'null' and not (f ? 'blob') and not (f ? 'movedFrom'))
+      order by w.finished_at desc limit $3`, [packageId, `${root}/`, limit]).catch(() => ({ rows: [] as Array<{ payload: unknown; result: unknown; at: string }> }));
+  return rows;
+}
+
+/**
+ * The drive deletes among some of the course's commits (History's lines): commit → the files it deleted in a drive
+ * place, for "Bring them back". Only Alembic's own finished changes; never a page.
+ */
+export async function driveDeletesByCommit(packageId: string, commits: readonly string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const sql = directDb();
+  if (!sql || !commits.length) return out;
+  const { rows } = await sql.query<{ sha: string; payload: unknown; result: unknown }>(
+    `select x.sha, w.payload, w.result from public.write_queue w
+      cross join lateral jsonb_array_elements_text(case when jsonb_typeof(w.result->'commits') = 'array' then w.result->'commits' else '[]'::jsonb end) x(sha)
+      where w.package_id = $1 and w.kind = 'sync' and w.status = 'done' and x.sha = any($2::text[])`, [packageId, [...commits]]).catch(() => ({ rows: [] as Array<{ sha: string; payload: unknown; result: unknown }> }));
+  for (const r of rows) {
+    const paths = deletesOfRow(r.payload, r.result).map((d) => d.path).filter((p) => !kindOfPath(p) && !p.endsWith(".about.json") && (p.startsWith("private/") ? isPrivateFilesPath(p) || p.startsWith("private/instructor/figures/") : true));
+    if (paths.length) out.set(r.sha, paths);
+  }
+  return out;
+}
+
+/**
+ * "Bring them back" (History's line of a drive delete): every file that change deleted, back in its folder, as ONE
+ * restore (each the blob it had just before, `restoreOf` its parent commit; a name taken now: "name (2)" by
+ * `restoreFrom`, which the committer allows only in the same folder and of the same kind). A file whose bytes are in the
+ * course now (brought back already, or moved or renamed since) is never made twice. Who may: whoever may change files
+ * there (each path, as any restore; the committer checks again).
+ */
+export async function bringBack(packageId: string, actor: { id: string; role: Role }, commit: string): Promise<DriveResult> {
+  const sql = directDb();
+  if (!sql || !/^[0-9a-f]{40}$/.test(commit)) return no("That change can't be found.");
+  const paths = (await driveDeletesByCommit(packageId, [commit])).get(commit);
+  if (!paths?.length) return no("That change deleted no files that can be brought back here.");
+  const c = await courseRepo(packageId);
+  if (!c) return no("This course can't be reached right now; try again in a few minutes.");
+  const coords = { owner: c.owner, repo: c.name };
+  await earlierLanded(packageId, 12_000);
+  const [log, head] = await Promise.all([c.client.listCommits(coords, { sha: commit, perPage: 2 }), freshHead(packageId, c)]);
+  const parent = log[0]?.sha === commit ? log[1]?.sha : undefined;
+  if (!parent) return no("The version before that change can't be read; nothing was brought back.");
+  const [before, now] = await Promise.all([c.client.listTreeEntries(coords, parent), c.client.listTreeEntries(coords, head)]);
+  const was = new Map(before.entries.filter((e) => e.type === "blob").map((e) => [e.path, e]));
+  const deleted = [...paths, ...paths.map((p) => `${p}.about.json`)].flatMap((p) => { const e = was.get(p); return e ? [{ path: p, sha: e.sha, size: typeof e.size === "number" ? e.size : null }] : []; });
+  const tree = new Map(now.entries.filter((e) => e.type === "blob").map((e) => [e.path, { sha: e.sha, size: typeof e.size === "number" ? e.size : null }]));
+  const plan = planDriveBringBack({ deleted, tree, isPage: (p) => !!kindOfPath(p) });
+  if (!plan.ok) return no(plan.message);
+  const notYours = plan.files.find((f) => !canWritePath(actor.role, f.path) || (f.path.startsWith("private/") && !can(actor.role, "edit.private")));
+  if (notYours) return no(`You can't change files in that place, so nothing was brought back.`);
+  const limit = await privateFileLimitBytes(sql);
+  const big = plan.files.find((f) => (f.size ?? 0) > (isPrivateFilesPath(f.path) ? limit : isTermFilePath(f.path) ? TERM_FILE_MAX_BYTES : MAX_UPLOAD_BYTES));
+  if (big) return no(`“${driveBaseName(big.path)}” is larger than a file there may be now; nothing was brought back.`);
+  const rows: RowFile[] = [];
+  for (const f of plan.files) {
+    const byBlob = isPrivateFilesPath(f.path) || isTermFilePath(f.path) || (fileKind(f.path) !== null && fileKind(f.path) !== "text");
+    if (byBlob) rows.push({ path: f.path, baseVersion: null, text: null, blob: { sha: f.sha, size: f.size ?? 0 }, baseBlob: null, restoreOf: parent, ...(f.from !== f.path ? { restoreFrom: f.from } : {}) });
+    else rows.push({ path: f.path, baseVersion: null, text: Buffer.from(await c.client.getBlob(coords, f.sha)).toString("utf8") });
+  }
+  const shown = plan.files.filter((f) => !f.path.endsWith(".about.json"));
+  const summary = shown.length === 1 ? `Brought back “${driveBaseName(shown[0]!.from)}”` : `Brought back ${shown.length} deleted files`;
+  const id = randomUUID();
+  try {
+    await new SqlQueueStore(sql).insert({ packageId, kind: "restore", idem: id, actorId: actor.id, payload: { files: rows, fromOpenEditor: false, summary } });
+  } catch {
+    return no("That couldn't be done just now; nothing changed. Please try again.");
+  }
+  const notes: string[] = [];
+  for (const r of plan.renamed.slice(0, 3)) notes.push(`“${driveBaseName(r.from)}” is back as “${driveBaseName(r.to)}” (a file there has its name now).`);
+  if (plan.already.length) notes.push(`${plan.already.length === 1 ? "One was" : `${plan.already.length} were`} in the course already (moved or renamed since), so ${plan.already.length === 1 ? "it was" : "they were"} left as ${plan.already.length === 1 ? "it is" : "they are"}.`);
+  return { ok: true, pending: true, syncId: `restore:${id}`, message: [`Bringing back ${shown.length === 1 ? `“${driveBaseName(shown[0]!.from)}”` : `${shown.length} files`}…`, ...notes].join(" ") };
 }

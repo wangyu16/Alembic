@@ -802,6 +802,26 @@ describe("restores (history-v3 §3)", () => {
     expect([q.status("b1"), q.status("b2")]).toEqual(["done", "refused"]);
     expect(repo.file("assets/g/fig.png")).toBe(`blob:${SHA(1)}`);
   });
+  it("[adversarial] a file brought back under a free name (restoreFrom): only its own blob, only in its own folder, only as its own kind; never across Private and public", async () => {
+    const { repo, q } = setup();
+    repo.push({ "assets/g/fig.png": `blob:${SHA(1)}`, "private/files/x/secret.png": `blob:${SHA(3)}` });
+    const then = repo.headSha;
+    repo.blobs.set(SHA(1), PNG);
+    repo.blobs.set(SHA(3), PNG);
+    repo.push({ "assets/g/fig.png": `blob:${SHA(2)}` }); // another picture now has the old name
+    const back = (id: string, path: string, from: string, sha: string) => restore(id, "owner", { path, baseVersion: null, text: null, blob: { sha, size: 9 }, baseBlob: null, restoreOf: then, restoreFrom: from });
+    q.add(back("ok", "assets/g/fig (2).png", "assets/g/fig.png", SHA(1)));
+    q.add(back("leak", "assets/g/secret.png", "private/files/x/secret.png", SHA(3))); // out of Private by a restore
+    q.add(back("other-folder", "assets/h/fig.png", "assets/g/fig.png", SHA(1)));
+    q.add(back("other-kind", "assets/g/fig.gif", "assets/g/fig.png", SHA(1)));
+    q.add(back("not-its-blob", "assets/g/fig (3).png", "assets/g/fig.png", SHA(3)));
+    q.add(back("traversal", "assets/g/z.png", "assets/g/../g/fig.png", SHA(1)));
+    await drainCourse(P, "w", q, repo);
+    expect(["ok", "leak", "other-folder", "other-kind", "not-its-blob", "traversal"].map((id) => q.status(id))).toEqual(["done", "refused", "refused", "refused", "refused", "refused"]);
+    expect(repo.file("assets/g/fig (2).png")).toBe(`blob:${SHA(1)}`);
+    expect(repo.file("assets/g/fig.png")).toBe(`blob:${SHA(2)}`);
+    expect(repo.file("assets/g/secret.png")).toBeNull();
+  });
 });
 
 

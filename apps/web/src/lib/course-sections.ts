@@ -106,3 +106,17 @@ export function settingsReturnHref(packageId: string, tab?: SettingsTab | null, 
   const t = (part ? settingsTabForHash(part) : null) ?? tab ?? "details";
   return `/workspace/${packageId}/course?tab=${t}${message ? `&m=${encodeURIComponent(message)}` : ""}#settings`;
 }
+
+/**
+ * Where a file of the file drive is listed (file-drive-v3 §1), opened at its folder (`?folder=`): Private → Files, This
+ * semester (its item's folder), else Pictures & media. For "back" from a file's History.
+ */
+export function filesPlaceHref(packageId: string, path: string): string {
+  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const at = (base: string, root: string, key = "folder") => (parent.startsWith(`${root}/`) ? `${base}?${key}=${encodeURIComponent(parent.slice(root.length + 1))}` : base);
+  if (path.startsWith("private/files/")) return at(sectionHref(packageId, "private/files"), "private/files");
+  const term = /^current\/([a-z0-9-]+)\/files\//.exec(path);
+  if (term) return at(sectionHref(packageId, "semester"), `current/${term[1]}/files`);
+  if (path.startsWith("private/")) return mediaHref(packageId);
+  return at(mediaHref(packageId), path.split("/")[0]!);
+}

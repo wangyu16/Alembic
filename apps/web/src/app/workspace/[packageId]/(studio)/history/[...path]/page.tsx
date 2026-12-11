@@ -10,6 +10,8 @@ import { directDb, v3Enabled } from "@/lib/db";
 import { courseRepo, textVersion } from "@/lib/course-v3";
 import { computerOwners, documentHistory } from "@/lib/history-v3";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
+import { kindOfPath } from "@/lib/orz-editor/kit";
+import { filesPlaceHref } from "@/lib/course-sections";
 import { LocalTime } from "@/lib/local-time";
 import { readRestored } from "@/lib/restored-line";
 import { restoreVersionAction, undoAssistantChangeAction } from "../actions";
@@ -73,7 +75,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
   const twoMet = (met === "1" || met === "whole") && cb !== "current";
   const labels = twoMet
     ? { a: "the version in the page when the two changes met", b: "the other version" }
-    : { a: "the version marked “from”", b: cb === "current" ? "the current text" : "the version marked “to”" };
+    : { a: "the version marked “from”", b: cb === "current" ? (kindOfPath(path) ? "the current text" : "the current version") : "the version marked “to”" };
   // File names in stored History lines are said as page names, with the chapters' titles (blind round 4 T3).
   // Also for the heading: the page's own name, "Introduction · Study guide" (final spot-check 3).
   const chapters = await chapterTitles(packageId);
@@ -92,14 +94,19 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
     : new Map<string, KeptChange>();
   const pageHref = (n: number) => `?${n > 1 ? `page=${n}` : ""}`;
   const first = (page - 1) * 50 + 1;
-  const docHref = `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}`;
+  // A page opens in its editor; any other file (a drive's: Private → Files, Pictures & media, This semester) is only
+  // ever kept in its place's list, so "back" goes there, and it is never called "the document" (file-drive-v3).
+  const isPage = !!kindOfPath(path);
+  const docHref = isPage ? `/workspace/${packageId}/doc/${path.split("/").map(encodeURIComponent).join("/")}` : filesPlaceHref(packageId, path);
+  const backWords = isPage ? "← Back to the document" : "← Back to the files";
+  const currentWords = isPage ? "the current text" : "the current version";
   const who = (w: (typeof h.entries)[number]["who"]) =>
     w.kind === "member" ? w.name : w.kind === "assistant" ? `the assistant, for ${w.forName}` : w.kind === "github" ? `edited on GitHub${w.login ? ` (${w.login})` : ""}` : "Alembic";
 
   return (
     <main className="mx-auto max-w-4xl p-6">
       {/* The bar's trail links the page from a tablet up (G9 blind run: the same link twice); a phone shows only "History" there. */}
-      <p className="text-sm sm:hidden"><a className="underline" href={docHref}>← Back to the document</a></p>
+      <p className={`text-sm ${isPage ? "sm:hidden" : ""}`}><a className="underline" href={docHref} data-testid="history-back">{backWords}</a></p>
       <h1 className="page-title mt-2">History</h1>
       <p className="mt-1 text-sm text-muted">{unitPartForPath(path) ? pageName(path, chapters) : pageTitle(current, path)}: {page > 1
         ? `versions ${first} to ${first + h.entries.length - 1}, newest first`
@@ -112,7 +119,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-medium">This version, <LocalTime at={viewed.entry.date} /></h2>
             <span className="flex gap-3 text-sm">
-              <a className="link-action" href={`?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), a: viewed.entry.sha, b: "current" })}`}>Compare with the current text</a>
+              <a className="link-action" href={`?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), a: viewed.entry.sha, b: "current" })}`}>Compare with {currentWords}</a>
               <a className="link-action" href={pageHref(page)}>Close</a>
             </span>
           </div>
@@ -146,7 +153,7 @@ async function HistoryInner({ params, searchParams }: { params: Promise<{ packag
               <tr className="hidden align-middle sm:table-row">
                 <td className="py-2 pr-2 text-muted">Now</td>
                 <td className="py-2 pr-2" />
-                <td className="py-2 pr-2 text-muted">The current text</td>
+                <td className="py-2 pr-2 text-muted">{isPage ? "The current text" : "The current version"}</td>
                 <td className="py-2 pr-2 whitespace-nowrap"><span className="invisible mr-2 inline-flex items-center gap-1" aria-hidden><input type="radio" disabled tabIndex={-1} /> from</span><label className="inline-flex items-center gap-1"><input type="radio" form="history-compare" name="b" value="current" defaultChecked={cb === "current"} /> to</label></td>
                 <td />
               </tr>
@@ -214,8 +221,12 @@ export default async function HistoryPage(props: Parameters<typeof HistoryInner>
   }
 }
 
-/** The page's own name for people: its title (FC-18 header or first heading), else its file name in words. */
+/**
+ * The page's own name for people: its title (FC-18 header or first heading), else its file name in words. Any other
+ * file (a drive's) by its own name, exactly as it is (file-drive-v3: never re-cased, never a space for a hyphen).
+ */
 function pageTitle(text: string | null, path: string): string {
+  if (!kindOfPath(path)) return path.split("/").pop() ?? path;
   const t = text ? (/^\{\{nyml[\s\S]*?\ntitle:\s*(.+)\r?\n[\s\S]*?\}\}/.exec(text)?.[1] ?? /^#\s+(.+)$/m.exec(text)?.[1]) : undefined;
   if (t) return t.replace(/^["']|["']$/g, "").trim();
   const f = path.split("/").pop() ?? path;

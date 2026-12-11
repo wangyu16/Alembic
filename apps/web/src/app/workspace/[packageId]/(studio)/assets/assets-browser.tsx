@@ -43,7 +43,7 @@ export function MediaDrive({ packageId, place, files, others, items: initial, ca
     const i = byPath.get(f.path);
     if (!i) return f;
     const words = [i.about?.title, i.about?.shows, i.about?.subject, i.about?.topic, i.alt].filter(Boolean).join(" ");
-    return { ...f, thumb: i.url, words, note: [i.about?.title ?? null, i.saving ? "Saving…" : null, i.usedBy.length ? `On ${i.usedBy.length} page${i.usedBy.length === 1 ? "" : "s"}` : "Not on any page"].filter(Boolean).join(" · ") };
+    return { ...f, thumb: i.url, words, usedBy: i.usedBy.map((u) => u.name), note: [i.about?.title ?? null, i.saving ? "Saving…" : null, i.usedBy.length ? `On ${i.usedBy.length} page${i.usedBy.length === 1 ? "" : "s"}` : "Not on any page"].filter(Boolean).join(" · ") };
   }), [files, byPath]);
   const count = files.length, done = files.filter((f) => described(byPath.get(f.path)?.about ?? null)).length;
   const current = open ? byPath.get(open) ?? null : null;

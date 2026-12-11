@@ -51,8 +51,10 @@ export type DrivePlan =
     ok: true;
     moves: DriveMove[];
     deletes: Array<{ path: string; sha: string }>;
-    /** Files given another name because theirs was taken where they went ("name (2)"). */
-    renamed: Array<{ from: string; to: string }>;
+    /** Files and folders given another name because theirs was taken where they went ("name (2)"). */
+    renamed: Array<{ from: string; to: string; folder?: true }>;
+    /** A rename's new name as it is kept (its ending added back when it was left out). */
+    name?: string;
     /** Files the person sees (descriptions not counted). */
     files: number;
     /** Items left where they were (already there). */
@@ -102,10 +104,13 @@ export function checkDriveName(raw: unknown, what: "file" | "folder" = "file"): 
   return { ok: true, name };
 }
 
-/** "Report (2).pdf", "Report (3).pdf", … the first free among `taken` (lower-case names), its ending kept. */
-export function freeDriveName(name: string, taken: ReadonlySet<string>): string {
+/**
+ * "Report (2).pdf", "Report (3).pdf", … the first free among `taken` (lower-case names), its ending kept. A folder has
+ * no ending ("Week 1.5" → "Week 1.5 (2)").
+ */
+export function freeDriveName(name: string, taken: ReadonlySet<string>, what: "file" | "folder" = "file"): string {
   if (!taken.has(lower(name))) return name;
-  const ext = driveEnding(name);
+  const ext = what === "folder" ? "" : driveEnding(name);
   const stem = (ext ? name.slice(0, -ext.length) : name).replace(/ \(\d+\)$/, "");
   const keep = ext ? name.slice(name.length - ext.length) : "";
   for (let n = 2; n < 100_000; n++) {
@@ -181,7 +186,7 @@ interface Expanded { from: string; to: string; sha: string; companion: boolean }
 /** The checks every plan ends with: count, the new places' paths, what the target place takes in. */
 function finish(i: {
   tree: DriveTree; from: DrivePlace; to: DrivePlace; moves: Expanded[]; deletes: Array<{ path: string; sha: string }>;
-  renamed: Array<{ from: string; to: string }>; skipped: number;
+  renamed: Array<{ from: string; to: string; folder?: true }>; skipped: number; name?: string;
 }): DrivePlan {
   const visible = i.moves.filter((m) => !m.companion).length + i.deletes.filter((d) => !isDriveCompanion(d.path, i.tree)).length;
   if (visible > DRIVE_MAX_ITEMS) return fail(`That is ${visible} files; one change can take at most ${DRIVE_MAX_ITEMS}. Do it in parts.`);
@@ -206,7 +211,7 @@ function finish(i: {
   }
   const moves = i.moves.filter((m) => m.from !== m.to).map(({ from, to, sha }) => ({ from, to, sha }));
   if (!moves.length && !i.deletes.length) return fail(i.skipped ? "It is already there; nothing was moved." : "Nothing to do.");
-  return { ok: true, moves, deletes: i.deletes, renamed: i.renamed, files: visible, skipped: i.skipped };
+  return { ok: true, moves, deletes: i.deletes, renamed: i.renamed, files: visible, skipped: i.skipped, ...(i.name ? { name: i.name } : {}) };
 }
 
 /** The selected items, checked at the version read: each in the place, each file still the version seen, no repeats. */
@@ -249,8 +254,8 @@ function withCompanion(tree: DriveTree, to: DrivePlace, from: string, dest: stri
 
 /**
  * Move the selected files and folders into `folder` of the place `to` (the same place, or another: the caller asks
- * first, file-drive-v3 D6). A file whose name is taken there gets "name (2)"; a folder where a folder of its name is
- * is refused (no merging), as is a folder into itself or one of its own folders, or deeper than the place allows.
+ * first, file-drive-v3 D6). A file or folder whose name is taken there gets "name (2)" (folders are never merged); a
+ * folder into itself or one of its own folders, or deeper than the place allows, is refused.
  */
 export function planDriveMove(i: { tree: DriveTree; from: DrivePlace; to: DrivePlace; items: readonly DriveItem[]; folder: string }): DrivePlan {
   const checked = checkItems(i.from, i.tree, i.items);
@@ -262,7 +267,7 @@ export function planDriveMove(i: { tree: DriveTree; from: DrivePlace; to: DriveP
   const folderNames = foldersIn(i.tree, T);
   const moves: Expanded[] = [];
   const deletes: Array<{ path: string; sha: string }> = [];
-  const renamed: Array<{ from: string; to: string }> = [];
+  const renamed: Array<{ from: string; to: string; folder?: true }> = [];
   let skipped = 0;
   const folders = checked.items.filter((x) => x.kind === "folder").map((x) => x.path);
   const covered = (p: string) => folders.some((f) => p.startsWith(`${f}/`)) || checked.items.some((x) => x.path === p);
@@ -271,12 +276,13 @@ export function planDriveMove(i: { tree: DriveTree; from: DrivePlace; to: DriveP
     if (driveParent(it.path) === T) { skipped++; continue; }
     if (it.kind === "folder") {
       if (T === it.path || T.startsWith(`${it.path}/`)) return fail(`The folder “${name}” can't go into itself or one of its own folders.`);
-      const there = folderNames.get(lower(name));
-      if (there && there !== it.path) return fail(`A folder named “${name}” is already there. Rename one of them first; folders are never merged.`);
-      if (taken.has(lower(name)) && !there) return fail(`A file named “${name}” is already there; a folder can't share its name.`);
-      taken.add(lower(name));
-      folderNames.set(lower(name), it.path);
-      const dest = `${T}/${name}`;
+      // A name taken there (a folder or a file of that name): the folder goes as "name (2)", as a file would; folders
+      // are never merged.
+      const fresh = freeDriveName(name, taken, "folder");
+      taken.add(lower(fresh));
+      folderNames.set(lower(fresh), it.path);
+      const dest = `${T}/${fresh}`;
+      if (fresh !== name) renamed.push({ from: it.path, to: dest, folder: true });
       for (const p of driveFilesUnder(i.tree, it.path).sort()) {
         const to = `${dest}${p.slice(it.path.length)}`;
         if (p.endsWith(COMPANION_SUFFIX) && !i.to.companions && isDriveCompanion(p, i.tree)) { deletes.push({ path: p, sha: i.tree.get(p)!.sha }); continue; }
@@ -295,16 +301,20 @@ export function planDriveMove(i: { tree: DriveTree; from: DrivePlace; to: DriveP
 }
 
 /**
- * Rename one file or folder in its folder. A file keeps its ending (its kind); a name taken there is refused (never a
- * silent "(2)" on a name the person typed); a folder's rename moves every file in it.
+ * Rename one file or folder in its folder. A file keeps its ending (its kind: left out, it is added back; another one is
+ * refused); a name taken there is refused (never a silent "(2)" on a name the person typed); a folder's rename moves
+ * every file in it.
  */
 export function planDriveRename(i: { tree: DriveTree; place: DrivePlace; item: DriveItem; name: string }): DrivePlan {
   const checked = checkItems(i.place, i.tree, [i.item]);
   if (!checked.ok) return checked;
   const named = checkDriveName(i.name, i.item.kind);
   if (!named.ok) return named;
-  const name = named.name;
   const old = driveBaseName(i.item.path);
+  // A file's ending is its kind: left out, it is kept for the person ("beta" → "beta.txt"); only another ending is refused.
+  const was = i.item.kind === "file" ? driveEnding(old) : "";
+  const name = was && !driveEnding(named.name) ? `${named.name}${old.slice(old.length - was.length)}` : named.name;
+  if ([...name].length > DRIVE_NAME_MAX) return fail(`A file's name may be at most ${DRIVE_NAME_MAX} characters.`);
   if (name === old) return fail("That is its name already.");
   const parent = driveParent(i.item.path);
   const siblings = namesIn(i.tree, parent);
@@ -314,7 +324,6 @@ export function planDriveRename(i: { tree: DriveTree; place: DrivePlace; item: D
   const deletes: Array<{ path: string; sha: string }> = [];
   const dest = `${parent}/${name}`;
   if (i.item.kind === "file") {
-    const was = driveEnding(old);
     if (driveEnding(name) !== was) return fail(was ? `Keep its ending “${was}” (it says what kind of file it is): for example “${name.replace(/\.[^.]*$/, "")}${was}”.` : "This file has no ending; its new name can't add one.");
     if (i.place.refuses) { const why = i.place.refuses(name, i.tree.get(i.item.path)?.size ?? null); if (why) return fail(why); }
     moves.push({ from: i.item.path, to: dest, sha: i.item.sha, companion: false });
@@ -325,7 +334,7 @@ export function planDriveRename(i: { tree: DriveTree; place: DrivePlace; item: D
   // A rename only in letter case: the new places differ from the old only so (the tree still has the old ones).
   const caseOnly = lower(name) === lower(old);
   const tree = caseOnly ? new Map([...i.tree].filter(([p]) => !moves.some((m) => m.from === p))) : i.tree;
-  return finish({ tree, from: i.place, to: i.place, moves, deletes, renamed: [], skipped: 0 });
+  return finish({ tree, from: i.place, to: i.place, moves, deletes, renamed: [], skipped: 0, name });
 }
 
 /** Delete the selected files and folders (a folder: every file in it; a file: its description too). */
@@ -368,4 +377,42 @@ export function driveZipSelection(place: DrivePlace, tree: DriveTree, paths: rea
   let common = driveParent(files[0]!);
   while (common && !files.every((f) => f.startsWith(`${common}/`))) common = driveParent(common);
   return { ok: true, bytes, files: files.map((f) => ({ path: f, name: common ? f.slice(common.length + 1) : f, sha: out.get(f)!.sha, size: out.get(f)!.size ?? null })) };
+}
+
+/** A file a change deleted, as it was just before (its path and blob then). */
+export interface DriveDeleted { path: string; sha: string; size: number | null }
+
+/**
+ * "Bring them back" (History's line of a drive delete, file-drive-v3 D9): the files one change deleted, each back in
+ * its folder, in ONE change. A file whose very bytes are in the course now (brought back already, or moved or renamed
+ * since: the course has it under another name) is left out, never made twice; a name taken now gets "name (2)", as a
+ * move's, and is said. A picture's description comes back beside it, under its new name. Never a page (Pages' own).
+ */
+export function planDriveBringBack(i: { deleted: readonly DriveDeleted[]; tree: DriveTree; isPage?: (path: string) => boolean }):
+  { ok: true; files: Array<{ path: string; from: string; sha: string; size: number | null }>; renamed: Array<{ from: string; to: string }>; already: string[] } | { ok: false; message: string } {
+  const there = new Map<string, string>();
+  for (const [p, f] of i.tree) if (!there.has(f.sha)) there.set(f.sha, p);
+  const byPath = new Map(i.deleted.map((d) => [d.path, d]));
+  const files: Array<{ path: string; from: string; sha: string; size: number | null }> = [];
+  const renamed: Array<{ from: string; to: string }> = [];
+  const already: string[] = [];
+  const takenIn = new Map<string, Set<string>>();
+  const taken = (folder: string) => { let s = takenIn.get(folder); if (!s) { s = namesIn(i.tree, folder); takenIn.set(folder, s); } return s; };
+  const mains = i.deleted.filter((d) => !(d.path.endsWith(COMPANION_SUFFIX) && byPath.has(d.path.slice(0, -COMPANION_SUFFIX.length))));
+  if (mains.length > DRIVE_MAX_ITEMS) return { ok: false, message: `That is ${mains.length} files; one change can bring back at most ${DRIVE_MAX_ITEMS}.` };
+  for (const d of [...mains].sort((a, b) => (a.path < b.path ? -1 : 1))) {
+    try { normalizePath(d.path); } catch { continue; }
+    if (i.isPage?.(d.path)) continue;
+    if (i.tree.get(d.path)?.sha === d.sha || there.has(d.sha)) { already.push(i.tree.get(d.path)?.sha === d.sha ? d.path : there.get(d.sha)!); continue; }
+    const folder = driveParent(d.path);
+    const name = freeDriveName(driveBaseName(d.path), taken(folder));
+    taken(folder).add(lower(name));
+    const to = `${folder}/${name}`;
+    if (to !== d.path) renamed.push({ from: d.path, to });
+    files.push({ path: to, from: d.path, sha: d.sha, size: d.size });
+    const c = byPath.get(`${d.path}${COMPANION_SUFFIX}`);
+    if (c && !i.tree.has(`${to}${COMPANION_SUFFIX}`)) files.push({ path: `${to}${COMPANION_SUFFIX}`, from: c.path, sha: c.sha, size: c.size });
+  }
+  if (!files.length) return already.length ? { ok: false, message: already.length === 1 ? "It is in the course already; nothing to bring back." : "They are in the course already; nothing to bring back." } : { ok: false, message: "Nothing to bring back." };
+  return { ok: true, files, renamed, already };
 }

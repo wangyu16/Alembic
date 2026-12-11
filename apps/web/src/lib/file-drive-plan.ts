@@ -159,3 +159,67 @@ export function driveRequestPath(raw: unknown): string | null {
 
 /** A drive file's download address. */
 export const driveFileHref = (packageId: string, path: string) => `/api/drive/${encodeURIComponent(packageId)}/file/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+/**
+ * A refusal the committer gave a queued change ("<path>: <why>", or a sentence of its own), said for people: the file by
+ * its name, never its path, and what to do. Never empty: a change refused without a reason says so.
+ */
+export function plainRefusal(reason: string | null | undefined): string {
+  const r = (reason ?? "").replace(/\s+/g, " ").trim();
+  if (!r) return "the course didn't take it and gave no reason; look again, then try";
+  const name = (p: string) => `“${driveBaseName(p)}”`;
+  const allowed = /^not allowed to change (.+)$/.exec(r);
+  if (allowed) return `you may not change ${name(allowed[1]!)}`;
+  // A course path never holds ":" (D3), so the first ": " after one ends it.
+  const m = /^([^:\s][^:]*\/[^:]*|[^:\s/]+\.[^:\s/]+): (.+)$/.exec(r);
+  if (!m) return r.replace(/\.$/, "");
+  const [, path, why] = m as unknown as [string, string, string];
+  if (/no longer there/.test(why)) return `${name(path)} was moved or deleted meanwhile; look again, then try`;
+  if (/changed meanwhile/.test(why)) return `${name(path)} changed meanwhile; look again, then try`;
+  if (/a file is already there/.test(why)) return `a file named ${name(path)} is there now; look again, then try`;
+  return `${name(path)}: ${why.replace(/\.$/, "")}`;
+}
+
+/**
+ * The files a change deleted, from its queue row (its payload as sent, or the stub a finished row is compacted to, and
+ * its result): an entry with no text, no blob and no `movedFrom` whose outcome isn't a move. A move or rename is never
+ * a deletion (its old place goes with `movedFrom`); a folder's delete lists every file in it. With the version deleted
+ * when the payload still has it (`baseBlob`).
+ */
+export function deletesOfRow(payload: unknown, result: unknown): Array<{ path: string; sha: string | null }> {
+  const files = (payload as { files?: unknown } | null)?.files;
+  if (!Array.isArray(files)) return [];
+  const outcomes = (result as { files?: unknown } | null)?.files;
+  const movedTo = new Set(Array.isArray(outcomes) ? outcomes.filter((o) => o && typeof o === "object" && typeof (o as { movedFrom?: unknown }).movedFrom === "string").map((o) => String((o as { path?: unknown }).path)) : []);
+  const out: Array<{ path: string; sha: string | null }> = [];
+  for (const f of files) {
+    if (!f || typeof f !== "object") continue;
+    const x = f as { path?: unknown; text?: unknown; blob?: unknown; movedFrom?: unknown; baseBlob?: unknown; version?: unknown };
+    if (typeof x.path !== "string" || (x.text !== undefined && x.text !== null) || (x.blob !== undefined && x.blob !== null) || x.movedFrom || x.version || movedTo.has(x.path)) continue;
+    out.push({ path: x.path, sha: typeof x.baseBlob === "string" && /^[0-9a-f]{40}$/.test(x.baseBlob) ? x.baseBlob : null });
+  }
+  return out;
+}
+
+/**
+ * Private → Files' "Deleted files": what the course's own changes really deleted there (`deletesOfRow`, newest first),
+ * each path once, not in the course now, and not brought back under another name (its version deleted is nowhere in
+ * the course now). A file deleted with its folder is listed; a file moved or renamed is not.
+ */
+export function deletedList(i: {
+  rows: ReadonlyArray<{ payload: unknown; result: unknown; at: string }>; root: string; tree: ReadonlyMap<string, string>; isPage: (path: string) => boolean;
+}): Array<{ path: string; at: string; sha: string | null }> {
+  const shas = new Set(i.tree.values());
+  const seen = new Set<string>();
+  const out: Array<{ path: string; at: string; sha: string | null }> = [];
+  for (const r of i.rows) {
+    for (const d of deletesOfRow(r.payload, r.result)) {
+      if (seen.has(d.path)) continue;
+      seen.add(d.path);
+      if (!d.path.startsWith(`${i.root}/`) || d.path.endsWith(".about.json") || i.isPage(d.path)) continue;
+      if (i.tree.has(d.path) || (d.sha && shas.has(d.sha))) continue;
+      out.push({ path: d.path, at: r.at, sha: d.sha });
+    }
+  }
+  return out;
+}

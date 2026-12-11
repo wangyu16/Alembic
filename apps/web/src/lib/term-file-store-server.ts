@@ -5,6 +5,7 @@ import { termsWithItems, WorkingManifestV3Schema, type Role } from "@alembic/pac
 import { SqlQueueStore, type SqlClient } from "@alembic/package-ops";
 import { courseRepo, freshHead } from "@/lib/course-v3";
 import { githubBusy } from "@/lib/github-busy";
+import { namesTakenNow, queuedPathChanges } from "@/lib/queued-paths";
 import { checkPackageRateLimit, checkUserRateLimit } from "@/lib/rate-limit-server";
 import { checkTermUpload } from "@/lib/term-file-store";
 
@@ -29,10 +30,8 @@ export async function storeTermFile(i: { sql: SqlClient; packageId: string; uplo
     const { paths } = await c.client.listTree({ owner: c.owner, repo: c.name }, head);
     const m = WorkingManifestV3Schema.parse(JSON.parse((await c.repo.readFile(head, "alembic.json")) ?? "null"));
     itemKnown = termsWithItems(m, paths).some((t) => t.slug === i.term && t.items.some((x) => x.id === i.item));
-    // Names taken: the files there now and those added in the last hour that may not have landed yet.
-    const { rows: recent } = await sql.query<{ path: string }>(
-      `select path from public.course_blobs where package_id = $1 and kind = 'file' and created_at > now() - interval '1 hour'`, [packageId]);
-    taken = new Set([...paths, ...recent.map((r) => r.path)]);
+    // Names taken: the files there now, as the changes still on their way leave them (never the ledger's old paths).
+    taken = new Set(namesTakenNow(paths, await queuedPathChanges(sql, packageId)));
   } catch (e) {
     return { ok: false, status: 503, message: githubBusy(e) ? "GitHub is busy right now. Try again in a few minutes." : "Couldn't add the file now. Try again in a few minutes." };
   }

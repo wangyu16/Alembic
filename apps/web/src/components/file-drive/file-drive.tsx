@@ -8,16 +8,17 @@
  * server, as one change through the one write path; each control answers at once (UI-1…4) and the outcome is said next
  * to the bar. The place says Public or Private on itself, every time (V7).
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, FileText, Folder, FolderPlus, Upload } from "lucide-react";
 import { driveBaseName, driveParent, privateFileName } from "@alembic/package-contract";
 import { LocalDate } from "@/lib/local-time";
 import { sizeLabel } from "@/lib/size-label";
 import { UploadAreaLabel } from "@/components/upload-area-label";
 import type { DriveEntry, DriveItem, DriveOp, DrivePlaceView, DriveResult } from "@/lib/file-drive-types";
-import { allFolders, blockedTargets, crumbs, folderLabel, freeUploadName, newFolderPath, rangeKeys, rowsOf, selectedItems, type Row, type SortBy } from "./drive-view";
+import { allFolders, blockedTargets, crumbs, deleteRefusal, dropTargetOf, filesHere, folderLabel, folderParam, freeUploadName, newFolderPath, rangeKeys, readSort, relOf, rowsOf, selectedItems, type Row, type SortBy } from "./drive-view";
+import { useLanding, type QueueLook } from "./use-landing";
 
 /** A target big enough for a finger on a phone (44 px), smaller with a mouse. */
 const TAP = "min-h-11 sm:min-h-9 pointer-coarse:min-h-11";
@@ -31,7 +32,9 @@ export interface DriveUpload {
   hint: string;
 }
 
-type Upload = { id: number; name: string; state: "waiting" | "sending" | "added" | "failed"; pct: number; message?: string };
+type Upload = { id: number; name: string; state: "waiting" | "sending" | "added" | "failed"; pct: number; message?: string; path?: string };
+/** A file sent and on its way into the course: listed at once as "Adding…" until the course has it. */
+type Arriving = { path: string; size: number; upload: number };
 type Dialog =
   | { kind: "move" }
   | { kind: "rename"; item: DriveItem; name: string }
@@ -39,7 +42,7 @@ type Dialog =
   | { kind: "new-folder" }
   | { kind: "ask"; op: DriveOp; ask: NonNullable<DriveResult["ask"]> };
 
-export function FileDrive({ packageId, place, files, others = [], mayAdd, mayChange, upload, action, labelNote, fileExtras, folderExtras, emptyText = "No files yet.", testId = "file-drive" }: {
+export function FileDrive({ packageId, place, files, others = [], mayAdd, mayChange, upload, action, labelNote, fileExtras, folderExtras, emptyText = "No files yet.", testId = "file-drive", look }: {
   packageId: string;
   place: DrivePlaceView;
   files: DriveEntry[];
@@ -54,11 +57,18 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
   folderExtras?: (path: string) => ReactNode;
   emptyText?: string;
   testId?: string;
+  /** How a change on its way is watched (tests give their own). */
+  look?: QueueLook;
 }) {
   const router = useRouter();
+  const watch = useLanding(packageId, look);
   const madeKey = `alembic.drive-folders.${packageId}.${place.key}`;
   const [made, setMade] = useState<string[]>([]);
-  useEffect(() => { try { const v = JSON.parse(window.localStorage.getItem(madeKey) ?? "[]") as unknown; if (Array.isArray(v)) setMade(v.filter((x): x is string => typeof x === "string")); } catch { /* none kept */ } }, [madeKey]);
+  const [madeRead, setMadeRead] = useState(false);
+  useEffect(() => {
+    try { const v = JSON.parse(window.localStorage.getItem(madeKey) ?? "[]") as unknown; if (Array.isArray(v)) setMade(v.filter((x): x is string => typeof x === "string")); } catch { /* none kept */ }
+    setMadeRead(true);
+  }, [madeKey]);
   const keepMade = useCallback((next: string[]) => { setMade(next); try { window.localStorage.setItem(madeKey, JSON.stringify(next)); } catch { /* private browsing: this visit only */ } }, [madeKey]);
   // A new folder is kept on this device only until a file is in it (then the course has it).
   useEffect(() => {
@@ -66,31 +76,83 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
     if (still.length !== made.length) keepMade(still);
   }, [files, made, keepMade]);
   const folders = useMemo(() => allFolders(place, files, made), [place, files, made]);
-  const [cwd, setCwd] = useState(place.root);
-  // The folder open has gone (moved, renamed, its last file deleted): up to the nearest that is still there.
+  // The open folder is in the address (?folder=Exams/2025): a reload keeps it, and the browser's Back goes up a level
+  // (each folder opened is a step in the browser's history; the page is never read again for it).
+  const param = folderParam(place);
+  /** A folder change the drive made itself (the open folder went away): what was just said stays. */
+  const quietMove = useRef<string | null>(null);
+  const search = useSearchParams();
+  const cwd = relOf(place, search?.get(param) ?? null);
+  const setCwd = useCallback((path: string, how: "push" | "replace" = "push") => {
+    const url = new URL(window.location.href);
+    if (path === place.root) url.searchParams.delete(param);
+    else url.searchParams.set(param, path.slice(place.root.length + 1));
+    if (url.href === window.location.href) return;
+    if (how === "push") window.history.pushState({ driveSteps: true }, "", url);
+    else { quietMove.current = path; window.history.replaceState({ ...(window.history.state ?? {}), driveSteps: true }, "", url); }
+  }, [param, place.root]);
+  // Opened at a folder (a link, a reload of an address from elsewhere): its parents become the steps Back goes through.
   useEffect(() => {
-    if (cwd === place.root || folders.includes(cwd)) return;
+    if (cwd === place.root || (window.history.state as { driveSteps?: boolean } | null)?.driveSteps) return;
+    const chain: string[] = [];
+    for (let up = driveParent(cwd); up.length > place.root.length; up = driveParent(up)) chain.unshift(up);
+    setCwd(place.root, "replace");
+    for (const f of chain) setCwd(f);
+    setCwd(cwd);
+    // Once, for the address the page was opened at.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The folder open has gone (moved, renamed, its last file deleted): up to the nearest that is still there.
+  // (Only once this device's new folders are read: an address that opens one is kept.)
+  useEffect(() => {
+    if (!madeRead || cwd === place.root || folders.includes(cwd)) return;
     let up = driveParent(cwd);
     while (up.length > place.root.length && !folders.includes(up)) up = driveParent(up);
-    setCwd(up.length > place.root.length ? up : place.root);
-  }, [cwd, folders, place.root]);
+    setCwd(up.length > place.root.length ? up : place.root, "replace");
+  }, [madeRead, cwd, folders, place.root, setCwd]);
   const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState<SortBy>("name");
-  const [desc, setDesc] = useState(false);
-  const rows = useMemo(() => rowsOf({ place, files, folders, cwd, filter, sort, desc }), [place, files, folders, cwd, filter, sort, desc]);
+  // The sort chosen is kept for this place, on this device.
+  const sortKey = `alembic.drive-sort.${packageId}.${place.key}`;
+  const [{ sort, desc }, setSortBy] = useState<{ sort: SortBy; desc: boolean }>({ sort: "name", desc: false });
+  useEffect(() => { try { setSortBy(readSort(window.localStorage.getItem(sortKey))); } catch { /* the default */ } }, [sortKey]);
+  const chooseSort = (v: string) => { const next = readSort(v); setSortBy(next); try { window.localStorage.setItem(sortKey, `${next.sort}:${next.desc ? "desc" : "asc"}`); } catch { /* this visit only */ } };
+  const [arriving, setArriving] = useState<Arriving[]>([]);
+  const arrivingNow = useRef(arriving);
+  arrivingNow.current = arriving;
+  // A file the course has now is no longer "on its way".
+  useEffect(() => { setArriving((a) => { const keep = a.filter((x) => !files.some((f) => f.path === x.path)); return keep.length === a.length ? a : keep; }); }, [files]);
+  const rows = useMemo(() => rowsOf({ place, files, folders, cwd, filter, sort, desc, arriving: arriving.map((a) => ({ path: a.path, size: a.size })) }), [place, files, folders, cwd, filter, sort, desc, arriving]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   // What is selected stays only while it is listed.
   useEffect(() => { setSelected((s) => { const keep = new Set([...s].filter((k) => rows.some((r) => r.key === k))); return keep.size === s.size ? s : keep; }); }, [rows]);
   const items = useMemo(() => selectedItems(selected, files, folders, made), [selected, files, folders, made]);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialogState] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
+  // A refusal said inside the dialog that caused it (a name to correct): never carried into the next dialog or kept
+  // after Cancel; the outcome line next to the bar is cleared when a dialog opens and when another folder is opened.
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const setDialog = (d: Dialog | null) => { setDialogError(null); if (d) setOutcome(null); setDialogState(d); };
   const [over, setOver] = useState<string | null>(null);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const nextId = useRef(1);
   const picker = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const uploading = uploads.some((u) => u.state === "waiting" || u.state === "sending");
+  // Another folder opened: what was said about the last one goes (uploads still on their way stay).
+  const shownAt = useRef(cwd);
+  useEffect(() => {
+    if (shownAt.current === cwd) return;
+    shownAt.current = cwd;
+    if (quietMove.current === cwd) { quietMove.current = null; return; }
+    setOutcome(null);
+    setUploads((all) => all.filter((u) => u.state === "waiting" || u.state === "sending" || (u.state === "added" && arriving.some((a) => a.upload === u.id))));
+  }, [cwd, arriving]);
+  // An upload line goes once its file is listed (it says nothing more than the list then).
+  useEffect(() => {
+    setUploads((all) => { const keep = all.filter((u) => !(u.state === "added" && u.path && files.some((f) => f.path === u.path))); return keep.length === all.length ? all : keep; });
+  }, [files]);
 
   const toggle = (key: string, shift: boolean) => {
     setSelected((s) => {
@@ -102,20 +164,28 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
     });
     if (!shift) anchor.current = key;
   };
-  const selectable = rows.filter((r) => !(r.kind === "folder" && r.empty));
+  const selectable = rows.filter((r) => !(r.kind === "folder" && r.empty) && !r.arriving);
   const allOn = selectable.length > 0 && selectable.every((r) => selected.has(r.key));
 
-  /** Run one operation on the server; its words go next to the bar; the list follows (UI-1, UI-3). */
+  /** Run one operation on the server; its words go next to the bar; the list follows as soon as it lands (UI-1, UI-3, UI-4). */
   const run = async (op: DriveOp, words: string) => {
     setBusy(words);
     setOutcome(null);
+    setDialogError(null);
     try {
       const r = await action(op);
       if (r.ask) { setDialog({ kind: "ask", op, ask: r.ask }); return; }
-      // A name refused stays in its box to be corrected; anything else is said next to the bar.
-      if (r.ok || op.op !== "rename") setDialog(null);
+      // A name refused stays in its box to be corrected (said there only); anything else is said next to the bar.
+      if (!r.ok && op.op === "rename") { setDialogError(r.message); return; }
+      setDialog(null);
       setOutcome({ ok: r.ok, message: r.message });
-      if (r.ok) { setSelected(new Set()); router.refresh(); }
+      if (r.ok) {
+        setSelected(new Set());
+        if (r.pending && r.syncId) {
+          const said = r.message;
+          watch(r.syncId, (st) => setOutcome((o) => (o?.message === said ? (st === "done" ? { ok: true, message: r.done ?? said } : { ok: false, message: "The course didn't take that change; nothing was changed. Look again, then try." }) : o)));
+        } else router.refresh(); // landed already: read the page again now
+      }
     } catch {
       setOutcome({ ok: false, message: "Couldn't reach Alembic; nothing was changed. Try again." });
     } finally {
@@ -145,7 +215,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
       x.setRequestHeader("x-alembic-term", encodeURIComponent(place.root.split("/")[1] ?? ""));
       x.setRequestHeader("x-alembic-item", encodeURIComponent(rel));
     } else {
-      const taken = new Set(files.filter((f) => driveParent(f.path) === folder).map((f) => driveBaseName(f.path).toLowerCase()));
+      const taken = new Set([...files.map((f) => f.path), ...arrivingNow.current.map((a) => a.path)].filter((p) => driveParent(p) === folder).map((p) => driveBaseName(p).toLowerCase()));
       x.open("POST", `/workspace/${encodeURIComponent(packageId)}/upload`);
       x.setRequestHeader("x-alembic-path", encodeURIComponent(`${folder}/${freeUploadName(privateFileName(file.name), taken)}`));
       x.setRequestHeader("x-alembic-doc", "");
@@ -153,13 +223,23 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
     x.setRequestHeader("content-type", "application/octet-stream");
     x.upload.onprogress = (e) => { if (e.lengthComputable) patch(u.id, { state: "sending", pct: Math.round((e.loaded / e.total) * 100) }); };
     x.onload = () => {
-      let body: { ok?: boolean; message?: string; path?: string } = {};
+      let body: { ok?: boolean; message?: string; path?: string; syncId?: string } = {};
       try { body = JSON.parse(x.responseText) as typeof body; } catch { /* said below */ }
       const ok = x.status === 200 && !!body.ok;
       const kept = body.path ? driveBaseName(body.path) : file.name;
       patch(u.id, ok
-        ? { state: "added", pct: 100, message: kept !== file.name ? `Added as “${kept}” (a file there already had its name); it shows in a few seconds.` : "Added; it shows in a few seconds." }
+        ? { state: "added", pct: 100, message: kept !== file.name ? `Adding as “${kept}” (a file there already had its name)…` : "Adding…", ...(body.path ? { path: body.path } : {}) }
         : { state: "failed", message: body.message ?? (x.status === 413 ? `It is larger than ${sizeLabel(upload.limitBytes)}, the most a file may be here.` : "It couldn't be added. Try again.") });
+      // Listed at once as "Adding…"; the page is read again the moment the course has it.
+      if (ok && body.path) {
+        const path = body.path;
+        setArriving((a) => [...a.filter((x) => x.path !== path), { path, size: file.size, upload: u.id }]);
+        if (body.syncId) watch(`sync:${body.syncId}`, (st) => {
+          if (st === "done") return;
+          setArriving((a) => a.filter((x) => x.path !== path));
+          patch(u.id, { state: "failed", message: "The course didn't take it; it wasn't added. Try again." });
+        });
+      }
       done(ok);
     };
     x.onerror = () => { patch(u.id, { state: "failed", message: "The connection dropped; it wasn't added. Try again." }); done(false); };
@@ -178,11 +258,10 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
       queued.push({ u, file });
       return u;
     });
-    setUploads((all) => [...all.filter((x) => x.state === "waiting" || x.state === "sending"), ...lines]);
-    let any = false;
-    for (const q of queued) any = (await send(q.u, q.file, folder)) || any;
-    if (any) router.refresh();
+    setUploads((all) => [...all.filter((x) => x.state === "waiting" || x.state === "sending" || (x.state === "added" && arrivingNow.current.some((a) => a.upload === x.id))), ...lines]);
+    for (const q of queued) await send(q.u, q.file, folder);
   };
+
   // While files are being sent, leaving the page would stop them: the browser asks first.
   useEffect(() => {
     if (!uploading) return;
@@ -192,32 +271,47 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
   }, [uploading]);
 
   // ---- Drag: rows onto a folder or a crumb (same place: no question); files from the computer onto the list or a folder.
+  // The target is always the element under the pointer at the drop (its `data-drop`), never a highlight left from
+  // before; a file row is no target for rows (nothing moves). Dragging never changes the selection: the bar would
+  // appear and push the list down under the pointer (2026-12-10: a drop on an empty folder landed on the row above).
   const dragKind = (e: DragEvent) => (e.dataTransfer.types.includes(DRAG_TYPE) ? "rows" : e.dataTransfer.types.includes("Files") ? "files" : null);
-  const dropOn = (target: string) => ({
-    onDragOver: (e: DragEvent) => { const k = dragKind(e); if ((k === "rows" && mayChange) || (k === "files" && mayAdd && upload)) { e.preventDefault(); e.stopPropagation(); if (over !== target) setOver(target); } },
-    onDragLeave: (e: DragEvent) => { if (e.currentTarget === e.target && over === target) setOver(null); },
+  const accepts = (e: DragEvent) => { const k = dragKind(e); return (k === "rows" && mayChange && !busy) || (k === "files" && mayAdd && !!upload) ? k : null; };
+  const dragged = useRef<DriveItem[]>([]);
+  const dropZone = {
+    onDragOver: (e: DragEvent) => {
+      const k = accepts(e);
+      if (!k) return;
+      const t = dropTargetOf(e.target, k, cwd);
+      e.preventDefault();
+      e.dataTransfer.dropEffect = t === null || (k === "rows" && blockedTargets(dragged.current, folders).has(t)) ? "none" : k === "rows" ? "move" : "copy";
+      const show = t !== null && !(k === "rows" && blockedTargets(dragged.current, folders).has(t)) ? t : null;
+      if (over !== show) setOver(show);
+    },
+    onDragLeave: (e: DragEvent) => { if (!(e.currentTarget as Element).contains(e.relatedTarget as Node | null)) setOver(null); },
     onDrop: (e: DragEvent) => {
-      const k = dragKind(e);
+      const k = accepts(e);
+      setOver(null);
       if (!k) return;
       e.preventDefault();
-      e.stopPropagation();
-      setOver(null);
+      const target = dropTargetOf(e.target, k, cwd);
+      if (target === null) return;
       if (k === "files") { void add([...e.dataTransfer.files], target); return; }
-      let dragged: DriveItem[] = [];
-      try { dragged = JSON.parse(e.dataTransfer.getData(DRAG_TYPE)) as DriveItem[]; } catch { dragged = []; }
-      if (busy || !dragged.length || blockedTargets(dragged, folders).has(target)) return;
-      moveTo({ place: place.key, folder: target }, dragged);
+      let list: DriveItem[] = [];
+      try { list = JSON.parse(e.dataTransfer.getData(DRAG_TYPE)) as DriveItem[]; } catch { list = []; }
+      if (busy || !list.length || blockedTargets(list, folders).has(target)) return;
+      moveTo({ place: place.key, folder: target }, list);
     },
-  });
+  };
   const dragRow = (r: Row) => ({
-    draggable: mayChange && !busy && !(r.kind === "folder" && (r.empty || place.fixed)),
+    draggable: mayChange && !busy && !r.arriving && !(r.kind === "folder" && (r.empty || place.fixed)),
     onDragStart: (e: DragEvent) => {
-      // Dragging a row that isn't selected drags that row alone.
+      // Dragging a row that isn't selected drags that row alone (the selection stays as it is).
       const list = selected.has(r.key) ? items : selectedItems(new Set([r.key]), files, folders, made);
-      if (!selected.has(r.key)) setSelected(new Set([r.key]));
+      dragged.current = list;
       e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(list));
       e.dataTransfer.effectAllowed = "move";
     },
+    onDragEnd: () => { dragged.current = []; setOver(null); },
   });
 
   // ---- Download: one file by its link; a selection as one zip, made by the server as it is sent.
@@ -250,6 +344,28 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
     }
   };
 
+  /** Delete: refused at once, before the confirm dialog, when a page uses a file (D5); asked of the server when this place doesn't know. */
+  const askDelete = async () => {
+    const list = items;
+    const n = countFiles(list);
+    const known = deleteRefusal(list, files);
+    if (known.state === "refused") { setOutcome({ ok: false, message: known.message }); return; }
+    if (known.state === "unknown") {
+      setBusy("Checking…");
+      setOutcome(null);
+      try {
+        const r = await action({ op: "delete", place: place.key, items: list, check: true });
+        if (!r.ok) { setOutcome({ ok: false, message: r.message }); return; }
+      } catch {
+        setOutcome({ ok: false, message: "Couldn't reach Alembic; nothing was changed. Try again." });
+        return;
+      } finally {
+        setBusy(null);
+      }
+    }
+    setDialog({ kind: "delete", items: list, files: n });
+  };
+
   const one = items.length === 1 ? items[0]! : null;
   const oneFile = one?.kind === "file" ? files.find((f) => f.path === one.path) ?? null : null;
   const countFiles = (list: DriveItem[]) => list.reduce((n, x) => n + (x.kind === "file" ? 1 : files.filter((f) => f.path.startsWith(`${x.path}/`)).length), 0);
@@ -265,7 +381,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
         {trail.map((c, k) => (
           <span key={c.path} className="flex min-w-0 items-center gap-1">
             {k ? <ChevronRight aria-hidden className="size-3.5 shrink-0 text-faint" /> : null}
-            <button type="button" onClick={() => setCwd(c.path)} {...dropOn(c.path)} aria-current={c.path === cwd ? "location" : undefined}
+            <button type="button" onClick={() => setCwd(c.path)} {...dropZone} data-drop={c.path} aria-current={c.path === cwd ? "location" : undefined}
               className={`max-w-[16rem] truncate rounded px-1.5 ${TAP} ${c.path === cwd ? "font-medium text-ink" : "text-muted hover:text-accent"} ${over === c.path ? "bg-elevated ring-1 ring-accent" : ""}`}
               data-testid="drive-crumb">{c.label}</button>
           </span>
@@ -289,7 +405,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
           className={`input min-w-0 flex-1 basis-40 py-1 ${TAP}`} data-testid="drive-filter" />
         <label className="flex items-center gap-1 text-muted">
           <span className="sr-only sm:not-sr-only">Sort</span>
-          <select value={`${sort}:${desc ? "desc" : "asc"}`} onChange={(e) => { const [s, d] = e.currentTarget.value.split(":"); setSort(s as SortBy); setDesc(d === "desc"); }}
+          <select value={`${sort}:${desc ? "desc" : "asc"}`} onChange={(e) => chooseSort(e.currentTarget.value)}
             className={`input py-1 ${TAP}`} aria-label="Sort files" data-testid="drive-sort">
             <option value="name:asc">Name (A–Z)</option>
             <option value="name:desc">Name (Z–A)</option>
@@ -313,6 +429,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
             <li key={u.id} className={`rounded-md px-3 py-1.5 ${u.state === "failed" ? "notice notice-danger" : u.state === "added" ? "notice notice-ok" : "border border-edge-soft"}`} data-testid="drive-upload-line">
               <span className="font-medium [overflow-wrap:anywhere]">{u.name}</span>{" "}
               <span className="text-muted">{u.state === "waiting" ? "waiting…" : u.state === "sending" ? (u.pct >= 100 ? "keeping it…" : `sending… ${u.pct}%`) : u.message}</span>
+              {u.state === "failed" ? <button type="button" className={`btn btn-ghost btn-sm ml-2 ${TAP}`} onClick={() => setUploads((all) => all.filter((x) => x.id !== u.id))} aria-label={`Dismiss the message about ${u.name}`}>Dismiss</button> : null}
               {u.state === "sending" ? <progress className="mt-1 block h-1.5 w-full" max={100} value={u.pct} aria-label={`Sending ${u.name}`} /> : null}
             </li>
           ))}
@@ -325,13 +442,13 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
           {items.length ? <span className="font-medium" data-testid="drive-count">{items.length === 1 ? "1 selected" : `${items.length} selected`}</span> : null}
           {items.length && mayChange ? (
             <>
-              <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={disabled} onClick={() => setDialog({ kind: "move" })} data-testid="drive-move">{busy === "Moving…" ? "Moving…" : "Move to…"}</button>
+              <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={disabled} onClick={() => setDialog({ kind: "move" })} data-testid="drive-move" data-return-focus="move">{busy === "Moving…" ? "Moving…" : "Move to…"}</button>
               {one && !(one.kind === "folder" && place.fixed) ? <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={disabled} onClick={() => setDialog({ kind: "rename", item: one, name: driveBaseName(one.path) })} data-testid="drive-rename">{busy === "Renaming…" ? "Renaming…" : "Rename"}</button> : null}
             </>
           ) : null}
           {oneFile ? <a className={`btn btn-ghost btn-sm ${TAP}`} href={oneFile.href} download={driveBaseName(oneFile.path)} data-testid="drive-download">Download</a> : null}
           {items.length && !oneFile ? <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={disabled} onClick={() => void zip()} data-testid="drive-zip">{busy === "Preparing the zip…" ? "Preparing the zip…" : "Download as zip"}</button> : null}
-          {items.length && mayChange && !items.some((x) => x.kind === "folder" && place.fixed) ? <button type="button" className={`btn btn-danger btn-sm ${TAP}`} disabled={disabled} onClick={() => setDialog({ kind: "delete", items, files: countFiles(items) })} data-testid="drive-delete">{busy === "Deleting…" ? "Deleting…" : "Delete"}</button> : null}
+          {items.length && mayChange && !items.some((x) => x.kind === "folder" && place.fixed) ? <button type="button" className={`btn btn-danger btn-sm ${TAP}`} disabled={disabled} onClick={() => void askDelete()} data-testid="drive-delete">{busy === "Deleting…" ? "Deleting…" : busy === "Checking…" ? "Checking…" : "Delete"}</button> : null}
           {items.length ? <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} disabled={disabled} onClick={() => setSelected(new Set())}>Clear</button> : null}
           {busy ? <span className="text-muted" role="status">{busy}</span> : null}
           {outcome && !busy ? <p className={`basis-full text-sm [overflow-wrap:anywhere] ${outcome.ok ? "text-ok" : "text-warn"}`} role="status" data-testid="drive-outcome">{outcome.message}</p> : null}
@@ -339,21 +456,21 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
       ) : null}
 
       {/* The list: the open folder's folders, then its files (or every match of the filter). */}
-      <div {...dropOn(cwd)} className={`mt-3 rounded-lg border ${over === cwd ? "border-accent bg-elevated" : "border-edge-soft"}`} data-testid="drive-list">
+      <div {...dropZone} data-drop={cwd} ref={listRef} tabIndex={-1} className={`mt-3 rounded-lg border outline-none ${over === cwd ? "border-accent bg-elevated" : "border-edge-soft"}`} data-testid="drive-list">
         <div className="flex items-center gap-2 border-b border-edge-soft px-2 py-1 text-xs text-muted">
           <label className={`flex items-center gap-2 px-1 ${TAP}`}>
             <input type="checkbox" checked={allOn} disabled={!selectable.length} onChange={() => setSelected(allOn ? new Set() : new Set(selectable.map((r) => r.key)))} className="size-4" data-testid="drive-select-all" />
             <span>{allOn ? "Clear all" : "Select all"}</span>
           </label>
-          <span className="ml-auto">{filter ? `${rows.length} found in ${place.label}` : `${rows.filter((r) => r.kind === "file").length} files here`}</span>
+          <span className="ml-auto">{filter ? `${rows.length} found in ${place.label}` : filesHere(rows.filter((r) => r.kind === "file" && !r.arriving).length)}</span>
         </div>
         {rows.length ? (
           <ul className="divide-y divide-edge-soft">
             {rows.map((r) => (
-              <li key={r.key} {...dragRow(r)} {...(r.kind === "folder" ? dropOn(r.path) : {})}
-                className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-sm ${selected.has(r.key) ? "bg-[var(--elevated)]" : ""} ${over === r.path ? "ring-1 ring-inset ring-accent" : ""}`}
-                data-testid={r.kind === "folder" ? "drive-folder" : "drive-file"} data-path={r.path}>
-                {r.kind === "folder" && r.empty ? (
+              <li key={r.key} {...dragRow(r)} data-drop={r.kind === "folder" ? r.path : ""}
+                className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-sm ${selected.has(r.key) ? "bg-[var(--elevated)]" : ""} ${r.kind === "folder" && over === r.path ? "ring-1 ring-inset ring-accent" : ""} ${r.arriving ? "opacity-70" : ""}`}
+                data-testid={r.kind === "folder" ? "drive-folder" : r.arriving ? "drive-arriving" : "drive-file"} data-path={r.path}>
+                {(r.kind === "folder" && r.empty) || r.arriving ? (
                   <span className={`flex w-8 items-center justify-center ${TAP}`} aria-hidden />
                 ) : (
                   <label className={`flex w-8 items-center justify-center ${TAP}`}>
@@ -366,7 +483,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
                     <button type="button" onClick={() => { setCwd(r.path); setFilter(""); }} className={`flex min-w-0 flex-1 basis-48 items-center gap-2 text-left hover:text-accent ${TAP}`} data-testid="drive-open">
                       <Folder aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
                       <span className="min-w-0 truncate font-medium" title={r.label}>{r.label}</span>
-                      <span className="shrink-0 text-xs text-muted">{r.empty ? "empty: kept on this device until you add a file" : r.count === 1 ? "1 file" : `${r.count} files`}{r.where ? ` · in ${r.where}` : ""}</span>
+                      <span className="shrink-0 text-xs text-muted">{r.empty ? (made.includes(r.path) ? "empty: kept on this device until you add a file" : "no files yet") : r.count === 1 ? "1 file" : `${r.count} files`}{r.where ? ` · in ${r.where}` : ""}</span>
                     </button>
                     {r.empty && made.includes(r.path) ? <button type="button" className={`btn btn-ghost btn-sm ${TAP}`} onClick={() => keepMade(made.filter((m) => m !== r.path && !m.startsWith(`${r.path}/`)))}>Remove</button> : null}
                     {!r.empty ? folderExtras?.(r.path) : null}
@@ -379,8 +496,11 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
                         ? <img src={r.entry.thumb} alt="" loading="lazy" className="size-10 shrink-0 rounded border border-edge-soft bg-white object-contain" />
                         : <FileText aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />}
                       <span className="min-w-0">
-                        <a href={r.entry.href} download={r.name} className="block truncate font-medium hover:text-accent" title={`Download ${r.name}`} data-testid="drive-file-link">{r.name}</a>
+                        {r.arriving
+                          ? <span className="block min-h-6 truncate font-medium leading-6">{r.name}</span>
+                          : <a href={r.entry.href} download={r.name} className="block min-h-6 truncate font-medium leading-6 hover:text-accent" title={`Download ${r.name}`} data-testid="drive-file-link">{r.name}</a>}
                         <span className="block text-xs text-muted">
+                          {r.arriving ? <span role="status">Adding… </span> : null}
                           {[r.entry.size !== null ? sizeLabel(r.entry.size) : null, r.where ? `in ${r.where}` : null, r.entry.note ?? null].filter(Boolean).join(" · ")}
                           {r.entry.at ? <> · added <LocalDate at={r.entry.at} /></> : null}
                           {r.entry.history ? <> · <a className="underline" href={r.entry.history}>Versions</a></> : null}
@@ -388,7 +508,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
                         </span>
                       </span>
                     </span>
-                    {fileExtras?.(r.entry)}
+                    {r.arriving ? null : fileExtras?.(r.entry)}
                   </>
                 )}
               </li>
@@ -400,19 +520,19 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
       </div>
 
       {dialog?.kind === "move" ? (
-        <MoveDialog place={place} others={others} folders={folders} items={items} busy={busy} onClose={() => setDialog(null)} onMove={(to) => moveTo(to)} />
+        <MoveDialog place={place} others={others} folders={folders} items={items} busy={busy} onClose={() => setDialog(null)} onMove={(to) => moveTo(to)} fallback={listRef} />
       ) : null}
       {dialog?.kind === "rename" ? (
-        <Modal title={`Rename “${driveBaseName(dialog.item.path)}”`} onClose={() => setDialog(null)} testId="drive-rename-dialog">
+        <Modal title={`Rename “${driveBaseName(dialog.item.path)}”`} onClose={() => setDialog(null)} testId="drive-rename-dialog" fallback={listRef}>
           <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void run({ op: "rename", place: place.key, item: dialog.item, name: dialog.name }, "Renaming…"); }}>
             <label className="flex flex-col gap-1">
               <span>New name</span>
-              <input value={dialog.name} onChange={(e) => setDialog({ ...dialog, name: e.currentTarget.value })} maxLength={120} autoFocus required
+              <input value={dialog.name} onChange={(e) => { setDialogState({ ...dialog, name: e.currentTarget.value }); setDialogError(null); }} maxLength={120} autoFocus required
                 onFocus={(e) => { const v = e.currentTarget.value; const dot = dialog.item.kind === "file" ? v.lastIndexOf(".") : -1; e.currentTarget.setSelectionRange(0, dot > 0 ? dot : v.length); }}
                 className={`input py-1 ${TAP}`} data-testid="drive-rename-input" />
             </label>
-            <p className="text-xs text-muted">{dialog.item.kind === "folder" ? "Every file in it moves with it. " : "Its ending stays (it says what kind of file it is). "}Pages that link to {dialog.item.kind === "folder" ? "them" : "it"} are updated in the same change.</p>
-            {outcome && !outcome.ok ? <p className="text-sm text-warn" role="status">{outcome.message}</p> : null}
+            <p className="text-xs text-muted">{dialog.item.kind === "folder" ? "Every file in it moves with it. " : endingHint(dialog.item.path)}Pages that link to {dialog.item.kind === "folder" ? "them" : "it"} are updated in the same change.</p>
+            {dialogError ? <p className="text-sm text-warn" role="status" data-testid="drive-rename-error">{dialogError}</p> : null}
             <div className="flex flex-wrap justify-end gap-2">
               <button type="button" className={`btn btn-ghost ${TAP}`} onClick={() => setDialog(null)}>Cancel</button>
               <button type="submit" disabled={disabled} className={`btn btn-primary ${TAP}`} data-testid="drive-rename-save">{busy === "Renaming…" ? "Renaming…" : "Rename"}</button>
@@ -421,7 +541,7 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
         </Modal>
       ) : null}
       {dialog?.kind === "delete" ? (
-        <Modal title={dialog.files === 1 && dialog.items.length === 1 && dialog.items[0]!.kind === "file" ? `Delete “${driveBaseName(dialog.items[0]!.path)}”?` : `Delete ${dialog.files === 1 ? "1 file" : `${dialog.files} files`}?`} onClose={() => setDialog(null)} testId="drive-delete-dialog">
+        <Modal title={dialog.files === 1 && dialog.items.length === 1 && dialog.items[0]!.kind === "file" ? `Delete “${driveBaseName(dialog.items[0]!.path)}”?` : `Delete ${dialog.files === 1 ? "1 file" : `${dialog.files} files`}?`} onClose={() => setDialog(null)} testId="drive-delete-dialog" fallback={listRef}>
           <p>{dialog.files === 1 ? "It goes" : "They go"} from the course for everyone working on it. Every version is kept: History brings {dialog.files === 1 ? "it" : "them"} back.</p>
           {place.visibility === "public" ? <p className="text-muted">If {dialog.files === 1 ? "it is" : "they are"} on the website now, {dialog.files === 1 ? "it leaves" : "they leave"} at your next Publish.</p> : null}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -432,11 +552,11 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
         </Modal>
       ) : null}
       {dialog?.kind === "new-folder" ? (
-        <NewFolderDialog place={place} cwd={cwd} folders={folders} files={files} onClose={() => setDialog(null)}
-          onMake={(path) => { keepMade([...made, path]); setCwd(path); setDialog(null); setOutcome({ ok: true, message: `“${driveBaseName(path)}” is open: add files to it. An empty folder is kept on this device until a file is in it.` }); }} />
+        <NewFolderDialog place={place} cwd={cwd} folders={folders} files={files} onClose={() => setDialog(null)} fallback={listRef}
+          onMake={(path) => { keepMade([...made, path]); setCwd(path); setDialog(null); shownAt.current = path; setOutcome({ ok: true, message: `“${driveBaseName(path)}” is open: add files to it. An empty folder is kept on this device until a file is in it.` }); }} />
       ) : null}
       {dialog?.kind === "ask" ? (
-        <Modal title={dialog.ask.title} onClose={() => setDialog(null)} testId="drive-ask-dialog">
+        <Modal title={dialog.ask.title} onClose={() => setDialog(null)} testId="drive-ask-dialog" fallback={listRef}>
           {dialog.ask.lines.map((l) => <p key={l} className="[overflow-wrap:anywhere]">{l}</p>)}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <button type="button" className={`btn btn-ghost ${TAP}`} onClick={() => setDialog(null)} autoFocus>Keep them where they are</button>
@@ -448,10 +568,26 @@ export function FileDrive({ packageId, place, files, others = [], mayAdd, mayCha
   );
 }
 
-/** A modal dialog (Escape or Cancel closes it), on top of the page. */
-function Modal({ title, onClose, children, testId }: { title: string; onClose: () => void; children: ReactNode; testId: string }) {
+/**
+ * A modal dialog (Escape or Cancel closes it), on top of the page. When it closes, the focus goes back to the control
+ * that opened it (Move to…, Rename, Delete), or, when that is gone (the selection it acted on is done), to the list.
+ */
+function Modal({ title, onClose, children, testId, fallback }: { title: string; onClose: () => void; children: ReactNode; testId: string; fallback?: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => {
+      // After React has put the page back (the opener may come back disabled, then enabled).
+      setTimeout(() => {
+        const back = opener?.isConnected && !(opener as HTMLButtonElement).disabled ? opener : (opener?.dataset.returnFocus ? document.querySelector<HTMLElement>(`[data-return-focus="${opener.dataset.returnFocus}"]`) : null) ?? fallback?.current ?? null;
+        back?.focus();
+      }, 0);
+    };
+    // Once, for the dialog's life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const id = useId();
   return createPortal(
     <dialog ref={ref} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }} onKeyDown={(e) => { if (e.key === "Escape") e.stopPropagation(); }} aria-labelledby={id}
@@ -466,11 +602,11 @@ function Modal({ title, onClose, children, testId }: { title: string; onClose: (
 }
 
 /** A new folder in the folder open: its name checked here as the server checks it; kept on this device until a file is in it. */
-function NewFolderDialog({ place, cwd, folders, files, onClose, onMake }: { place: DrivePlaceView; cwd: string; folders: string[]; files: DriveEntry[]; onClose: () => void; onMake: (path: string) => void }) {
+function NewFolderDialog({ place, cwd, folders, files, onClose, onMake, fallback }: { place: DrivePlaceView; cwd: string; folders: string[]; files: DriveEntry[]; onClose: () => void; onMake: (path: string) => void; fallback?: RefObject<HTMLElement | null> }) {
   const [name, setName] = useState("");
   const [why, setWhy] = useState<string | null>(null);
   return (
-    <Modal title={`New folder in ${cwd === place.root ? place.label : folderLabel(place, cwd)}`} onClose={onClose} testId="drive-new-folder-dialog">
+    <Modal title={`New folder in ${cwd === place.root ? place.label : folderLabel(place, cwd)}`} onClose={onClose} testId="drive-new-folder-dialog" fallback={fallback}>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = newFolderPath(place, cwd, name, folders, files); if (r.ok) onMake(r.path); else setWhy(r.message); }}>
         <label className="flex flex-col gap-1">
           <span>Name</span>
@@ -490,8 +626,9 @@ function NewFolderDialog({ place, cwd, folders, files, onClose, onMake }: { plac
  * Move to…: a folder of this place (a tree of choices; its own folders and where it is now can't be chosen), or of
  * another place (marked Public or Private; the move then asks first). Everything a drag does, by keyboard or touch.
  */
-function MoveDialog({ place, others, folders, items, busy, onClose, onMove }: {
+function MoveDialog({ place, others, folders, items, busy, onClose, onMove, fallback }: {
   place: DrivePlaceView; others: DrivePlaceView[]; folders: string[]; items: DriveItem[]; busy: string | null; onClose: () => void; onMove: (to: { place: string; folder: string }) => void;
+  fallback?: RefObject<HTMLElement | null>;
 }) {
   const blocked = useMemo(() => blockedTargets(items, folders), [items, folders]);
   const hasFolder = items.some((x) => x.kind === "folder");
@@ -500,12 +637,13 @@ function MoveDialog({ place, others, folders, items, busy, onClose, onMove }: {
     const rest = others.flatMap((o) => [o.root, ...o.folders.map((f) => f.path)].map((f) => ({ place: o, folder: f, label: f === o.root ? o.label : folderLabel(o, f), depth: f === o.root ? 0 : 1, off: (o.fixed && f === o.root) || (hasFolder && o.fixed) })));
     return [...own, ...rest];
   }, [place, others, folders, blocked, hasFolder]);
-  const first = options.find((o) => !o.off);
-  const [pick, setPick] = useState(first ? `${first.place.key}\u0000${first.folder}` : "");
+  // Nothing is chosen for the person: "Move here" waits until a folder is picked (2026-12-10 browser check: the first
+  // folder was picked already, and one press moved the files somewhere nobody chose).
+  const [pick, setPick] = useState("");
   const chosen = options.find((o) => `${o.place.key}\u0000${o.folder}` === pick);
   const name = useId();
   return (
-    <Modal title={items.length === 1 ? `Move “${driveBaseName(items[0]!.path)}” to…` : `Move ${items.length} items to…`} onClose={onClose} testId="drive-move-dialog">
+    <Modal title={items.length === 1 ? `Move “${driveBaseName(items[0]!.path)}” to…` : `Move ${items.length} items to…`} onClose={onClose} testId="drive-move-dialog" fallback={fallback}>
       <fieldset className="flex max-h-[50vh] flex-col overflow-y-auto rounded border border-edge-soft p-1" data-testid="drive-move-choices">
         <legend className="sr-only">Where to</legend>
         {options.map((o, k) => {
@@ -524,6 +662,7 @@ function MoveDialog({ place, others, folders, items, busy, onClose, onMove }: {
           );
         })}
       </fieldset>
+      {!chosen ? <p className="text-xs text-muted" data-testid="drive-move-hint">Choose a folder.</p> : null}
       {chosen && chosen.place.key !== place.key ? (
         <p className="text-xs text-muted">{chosen.place.visibility !== place.visibility ? `That is ${chosen.place.visibility === "public" ? "a public place: they become public" : "Private: they become private"}. You’ll be asked first.` : "Another place of the course."}</p>
       ) : null}
@@ -535,4 +674,11 @@ function MoveDialog({ place, others, folders, items, busy, onClose, onMove }: {
       </div>
     </Modal>
   );
+}
+
+/** What the rename dialog says of a file's ending. */
+function endingHint(path: string): string {
+  const name = driveBaseName(path);
+  const m = /(\.[^./]+)$/.exec(name);
+  return m && m.index > 0 ? `Its ending “${m[1]}” stays (it says what kind of file it is); leave it out and it is kept for you. ` : "";
 }

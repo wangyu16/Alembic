@@ -15,6 +15,8 @@ import { PrivatePanel } from "../../../course/private-panel";
 import { startPrivatePageAction } from "../../../course/private-actions";
 import { driveAction } from "../../../drive-actions";
 import { moveTargets, placeFiles, placeView, readingPlaces, type DriveReading } from "@/lib/file-drive-views";
+import { deletedList } from "@/lib/file-drive-plan";
+import { deleteRows } from "@/lib/file-drive-server";
 import { Outcome, PageRow, RowList, RuleBanner, SectionHead, SectionMain, Unreachable } from "../../section-ui";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +41,6 @@ async function privateFiles(ctx: CourseContext) {
     `select path, sha, created_at::text as at from public.course_blobs where package_id = $1 and kind = 'file' order by created_at desc limit 500`, [packageId]).then((r) => r.rows).catch(() => []) : [];
   const limit = sqlDb ? await privateFileLimitBytes(sqlDb) : 25 * 1024 * 1024;
   const inTree = new Set(paths);
-  const treeShas = new Set(tree.filter((e) => isPrivateFilesPath(e.path)).map((e) => e.sha));
   const reading: DriveReading = { packageId, role, tree, settings: (ctx.manifest ?? {}) as Record<string, unknown>, def, pageTitles: ctx.pageTitles, isPage: (p) => !!kindOfPath(p), privateLimitBytes: limit };
   const places = readingPlaces(reading);
   const place = places.get("private")!;
@@ -53,17 +54,11 @@ async function privateFiles(ctx: CourseContext) {
       before: before ? historyLink(packageId, before.path) : null,
     };
   });
-  const recentCut = Date.now() - 10 * 60_000; // an upload still on its way in isn't "deleted"
-  // Deleted: a place the ledger has, gone from the course, whose versions aren't in the course anywhere now.
-  const gone = new Map<string, { path: string; shas: Set<string>; old: boolean }>();
-  for (const r of ledger) {
-    if (inTree.has(r.path)) continue;
-    const g = gone.get(r.path) ?? { path: r.path, shas: new Set<string>(), old: true };
-    g.shas.add(r.sha);
-    if (!(Date.parse(r.at) < recentCut)) g.old = false;
-    gone.set(r.path, g);
-  }
-  const deleted = [...gone.values()].filter((g) => g.old && ![...g.shas].some((x) => treeShas.has(x)))
+  // Deleted: what the course's own changes really deleted here (a move or rename is never a deletion; a folder's delete
+  // lists each file), not here now and not brought back under another name (2026-12-10 browser check: renamed and moved
+  // files were listed, read from the upload ledger's old paths, and a file deleted with its folder was missed).
+  const shaTree = new Map(tree.map((e) => [e.path, e.sha]));
+  const deleted = deletedList({ rows: await deleteRows(packageId, PRIVATE_FILES_FOLDER), root: PRIVATE_FILES_FOLDER, tree: shaTree, isPage: (p) => !!kindOfPath(p) })
     .slice(0, 30).map((g) => {
       const folder = driveParent(g.path).slice(PRIVATE_FILES_FOLDER.length + 1);
       return { name: g.path.split("/").pop()!, folder: folder || null, history: historyLink(packageId, g.path) };

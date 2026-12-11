@@ -10,7 +10,7 @@ export type { DriveItem };
 export type DriveOp =
   | { op: "move"; place: string; items: DriveItem[]; to: { place: string; folder: string }; confirmed?: boolean }
   | { op: "rename"; place: string; item: DriveItem; name: string }
-  | { op: "delete"; place: string; items: DriveItem[] };
+  | { op: "delete"; place: string; items: DriveItem[]; /** Only ask whether it may be deleted (before the confirm dialog): nothing is queued. */ check?: boolean };
 
 export interface DriveResult {
   ok: boolean;
@@ -18,6 +18,10 @@ export interface DriveResult {
   message: string;
   /** Queued and still on its way: the list follows in a few seconds (UI-4). */
   pending?: boolean;
+  /** The queued change (while `pending`): the page watches it land, then reads the course again. */
+  syncId?: string;
+  /** What to say once it has landed (while `pending`). */
+  done?: string;
   /** A move between Private and a public place asks first (D6): the question; sending it again with `confirmed` does it. */
   ask?: { title: string; lines: string[]; confirm: string };
 }
@@ -41,6 +45,11 @@ export interface DriveEntry {
   before?: string | null;
   /** A short note under its name (e.g. "On 2 pages"). */
   note?: string;
+  /**
+   * The pages that show or link to it, when the place knows (Pictures & media): a delete is refused at once, naming
+   * them, before the confirm dialog (D5). Unknown (undefined): the server checks before the dialog.
+   */
+  usedBy?: string[];
 }
 
 /** A place as the drive shows it, and as a target of Move to… */

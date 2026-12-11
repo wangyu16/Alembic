@@ -116,7 +116,10 @@ export function courseHistory(commits: readonly CommitWithFiles[], opts: CourseH
         continue;
       }
       seen.add(f.path);
-      pages.push({ path: f.path, label: opts.titles?.get(f.path) ?? pageName(f.path, opts.chapters, opts.course), removed, private: isPrivatePlace(f.path) });
+      // A page by its name for people; any other file (a drive's: a PDF, a picture, notes.txt) by its own name, exactly
+      // as it is (file-drive-v3: never re-cased, never a space for a hyphen).
+      const label = /\.md$/i.test(f.path) ? opts.titles?.get(f.path) ?? pageName(f.path, opts.chapters, opts.course) : fileName(f.path);
+      pages.push({ path: f.path, label, removed, private: isPrivatePlace(f.path) });
     }
     // A page moved into Private: removed here and added under private/ with the same file name, in the same change.
     if (opts.mayPrivate) {

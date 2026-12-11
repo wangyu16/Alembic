@@ -22,6 +22,14 @@ describe("pageName", () => {
     expect(namePaths("README.md was changed")).toBe("About this course was changed");
     expect(namePaths("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays")).toBe("Write to bo@site.md or see https://x.org/a.md; version 1.2 stays");
   });
+  it("[file-drive-v3] a file's own name and a name in “…” are kept exactly as they are: never re-cased, never a space for a hyphen", () => {
+    expect(namePaths("Renamed “alpha (2).txt” to “alpha-two.txt”")).toBe("Renamed “alpha (2).txt” to “alpha-two.txt”");
+    expect(namePaths("Moved “week-1_notes.md” to Exams/2025-spring")).toBe("Moved “week-1_notes.md” to Exams/2025-spring");
+    expect(namePaths("Renamed the folder “week-1” to “Week 1” (3 files)")).toBe("Renamed the folder “week-1” to “Week 1” (3 files)");
+    expect(namePaths("Added the private file reading-list.pdf to Course readings")).toBe("Added the private file reading-list.pdf to Course readings");
+    expect(namePaths("Added fig-boyle.png")).toBe("Added fig-boyle.png");
+    expect(namePaths("Saved introduction.md and “introduction.md”")).toBe("Saved Introduction and “introduction.md”");
+  });
   it("[OM.5] [TS-3] the chapter a page belongs to, for starting a task on it from its page", () => {
     const ch = [{ slug: "gases", title: "Gases" }];
     expect(chapterOfPage("study-guide/gases.md", ch)).toBe("gases");

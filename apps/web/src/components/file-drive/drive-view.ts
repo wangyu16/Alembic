@@ -8,8 +8,8 @@ import type { DriveEntry, DrivePlaceView } from "@/lib/file-drive-types";
 
 export type SortBy = "name" | "date" | "size";
 export type Row =
-  | { kind: "folder"; key: string; path: string; name: string; label: string; count: number; empty: boolean; where?: string }
-  | { kind: "file"; key: string; path: string; name: string; entry: DriveEntry; where?: string };
+  | { kind: "folder"; key: string; path: string; name: string; label: string; count: number; empty: boolean; where?: string; arriving?: undefined }
+  | { kind: "file"; key: string; path: string; name: string; entry: DriveEntry; where?: string; /** Sent, on its way into the course: "Adding…" */ arriving?: boolean };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -26,8 +26,11 @@ export function folderLabel(place: DrivePlaceView, path: string): string {
   return place.folders.find((f) => f.path === path)?.label ?? driveBaseName(path);
 }
 
-/** The rows of `cwd`: its folders by name, then its files sorted; with a filter, every match in the place. */
-export function rowsOf(i: { place: DrivePlaceView; files: readonly DriveEntry[]; folders: readonly string[]; cwd: string; filter: string; sort: SortBy; desc: boolean }): Row[] {
+/**
+ * The rows of `cwd`: its folders by name, then its files sorted; with a filter, every match in the place. Files sent and
+ * not in the course yet (`arriving`) are listed in their folder at once, marked, until the course has them.
+ */
+export function rowsOf(i: { place: DrivePlaceView; files: readonly DriveEntry[]; folders: readonly string[]; cwd: string; filter: string; sort: SortBy; desc: boolean; arriving?: ReadonlyArray<{ path: string; size: number }> }): Row[] {
   const words = i.filter.toLowerCase().split(/\s+/).filter(Boolean);
   const countUnder = (folder: string) => i.files.filter((f) => f.path.startsWith(`${folder}/`)).length;
   const rel = (p: string) => driveParent(p) === i.place.root ? undefined : driveParent(p).slice(i.place.root.length + 1);
@@ -42,6 +45,11 @@ export function rowsOf(i: { place: DrivePlaceView; files: readonly DriveEntry[];
   } else {
     folders = i.folders.filter((p) => driveParent(p) === i.cwd).map((p) => folderRow(p));
     files = i.files.filter((f) => driveParent(f.path) === i.cwd).map((f) => fileRow(f));
+  }
+  const have = new Set(i.files.map((f) => f.path));
+  for (const a of i.arriving ?? []) {
+    if (have.has(a.path) || driveParent(a.path) !== i.cwd || words.length) continue;
+    files.push({ kind: "file", key: `a:${a.path}`, path: a.path, name: driveBaseName(a.path), arriving: true, entry: { path: a.path, sha: "", size: a.size, at: null, href: "" } });
   }
   folders.sort((a, b) => collator.compare((a as { label: string }).label, (b as { label: string }).label));
   const dir = i.desc ? -1 : 1;
@@ -113,4 +121,55 @@ export function freeUploadName(name: string, taken: ReadonlySet<string>): string
   const m = /^(.*?)(\.[^.]+)?$/.exec(name)!;
   for (let n = 2; n < 10_000; n++) { const next = `${m[1]} (${n})${m[2] ?? ""}`; if (!taken.has(next.toLowerCase())) return next; }
   return name;
+}
+
+/** "1 file here", "3 files here". */
+export const filesHere = (n: number): string => (n === 1 ? "1 file here" : `${n} files here`);
+
+/** The address's key for a place's open folder (two drives on one page each keep their own). */
+export const folderParam = (place: Pick<DrivePlaceView, "key">): string => (place.key === "media-private" ? "private-folder" : "folder");
+
+/**
+ * The folder the address opens (`?folder=Exams/2025`, below the place's root), or the root: never outside the place, never
+ * a path that isn't one (".." or an empty part read as the root).
+ */
+export function relOf(place: Pick<DrivePlaceView, "root" | "maxDepth">, rel: string | null): string {
+  if (!rel) return place.root;
+  const parts = rel.split("/");
+  if (parts.length > place.maxDepth || parts.some((p) => !p || p === "." || p === ".." || /[\\\u0000-\u001f]/.test(p))) return place.root;
+  return `${place.root}/${parts.join("/")}`;
+}
+
+/** A sort as kept ("date:desc"), or name A–Z. */
+export function readSort(v: string | null | undefined): { sort: SortBy; desc: boolean } {
+  const [s, d] = String(v ?? "").split(":");
+  return s === "name" || s === "date" || s === "size" ? { sort: s, desc: d === "desc" } : { sort: "name", desc: false };
+}
+
+/**
+ * Where a drop goes: the nearest element under the pointer that says (`data-drop`), at the drop, never a highlight left
+ * from before. A folder row or a crumb: that folder; the list: the folder open; a file row ("") is no target for rows
+ * (nothing moves), and for files from the computer means the folder open.
+ */
+export function dropTargetOf(el: EventTarget | null, kind: "rows" | "files", cwd: string): string | null {
+  const hit = el && typeof (el as Element).closest === "function" ? (el as Element).closest("[data-drop]") : null;
+  if (!hit) return null;
+  const t = hit.getAttribute("data-drop") ?? "";
+  if (t) return t;
+  return kind === "files" ? cwd : null;
+}
+
+/**
+ * A delete the page can refuse at once, before the confirm dialog (D5): a file a page uses, when the place knows its
+ * pages (Pictures & media). "unknown": the server is asked first (a place that doesn't list them, a folder of such files).
+ */
+export function deleteRefusal(items: readonly DriveItem[], files: readonly DriveEntry[]): { state: "ok" | "unknown" } | { state: "refused"; message: string } {
+  const affected = items.flatMap((x) => (x.kind === "file" ? files.filter((f) => f.path === x.path) : files.filter((f) => f.path.startsWith(`${x.path}/`))));
+  if (affected.some((f) => f.usedBy === undefined)) return { state: "unknown" };
+  const used = affected.filter((f) => f.usedBy!.length);
+  if (!used.length) return { state: "ok" };
+  const pages = [...new Set(used.flatMap((f) => f.usedBy!))];
+  const one = used.length === 1;
+  const list = `${pages.slice(0, 6).map((p) => `“${p}”`).join(", ")}${pages.length > 6 ? ` and ${pages.length - 6} more` : ""}`;
+  return { state: "refused", message: `${one ? `“${driveBaseName(used[0]!.path)}” is` : `${used.length} of them are`} on ${pages.length === 1 ? "a page" : "pages"}: ${list}. Take ${one ? "it" : "them"} out of ${pages.length === 1 ? "that page" : "those pages"} first; nothing was deleted.` };
 }

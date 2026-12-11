@@ -7,7 +7,10 @@ import { can, canWritePath, fileKind, isPrivateFilesPath, MB, MAX_UPLOAD_BYTES, 
 import { combineThreeWay, pageName, privateFileLimitBytes, SqlQueueStore } from "@alembic/package-ops";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { directDb } from "@/lib/db";
-import { courseRepo, textVersion } from "@/lib/course-v3";
+import { blobsAt, courseRepo, textVersion } from "@/lib/course-v3";
+import { bringBack } from "@/lib/file-drive-server";
+import { githubBusy } from "@/lib/github-busy";
+import { kindOfPath } from "@/lib/orz-editor/kit";
 import { chapterTitles } from "@/lib/chapter-titles";
 import { restoredLine } from "@/lib/restored-line";
 import { inCourseHistory, snapshotSlug } from "@/lib/history-v3";
@@ -53,7 +56,7 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
     const old = await c!.repo.readFile(sha, path);
     if (old === null) back(to, "This document didn't exist at that point.");
     const current = await c!.repo.readFile(head, path);
-    if (current === null) await mayRestoreRemoved(c!, head, path, to);
+    if (current === null) { await mayRestoreRemoved(c!, head, path, to); await neverTwice(c!, head, sha, path, to); }
     file = { path, baseVersion: seen ?? (current === null ? null : textVersion(current)), text: old!, restoreOf: sha };
   } else {
     const [then, now] = await Promise.all([c!.client.listTreeEntries(coords, sha), c!.client.listTreeEntries(coords, head)]);
@@ -64,7 +67,7 @@ export async function restoreVersionAction(packageId: string, rawPath: string, s
     const limit = isPrivateFilesPath(path) ? await privateFileLimitBytes(sql!) : MAX_UPLOAD_BYTES;
     if ((was?.size ?? 0) > limit) back(to, isPrivateFilesPath(path) ? `That version is larger than ${limit / MB} MB, the most a private file may be now.` : "That version is larger than 4 MB, the most a course file may be."); // audit r1 L-2
     const current = now.entries.find((e) => e.path === path)?.sha ?? null;
-    if (current === null) await mayRestoreRemoved(c!, head, path, to);
+    if (current === null) { await mayRestoreRemoved(c!, head, path, to); await neverTwice(c!, head, sha, path, to); }
     file = { path, baseVersion: null, text: null, blob: { sha: blob!, size: 0 }, baseBlob: seen ?? current, restoreOf: sha };
   }
   // "Use the other version": the item is answered only once the restore passed every check, so a refusal leaves it
@@ -128,6 +131,36 @@ async function mayRestoreRemoved(c: NonNullable<Awaited<ReturnType<typeof course
   if (m.success && !SITE_TYPES.has(siteTypeKeyOf(m.data))) back(to, "This course's type isn't one this Alembic has, so nothing can be restored here.");
   const part = unitPartForPath(path, profileFor(m.success ? m.data : null));
   if (part && (!m.success || !m.data.units.some((ch) => ch.slug === part.slug))) back(to, "This page belongs to a removed chapter: the owner or deputy can bring the whole chapter back, on the Chapters page (Removed chapters).");
+}
+
+/**
+ * A removed file (not a page) comes back only when its very bytes aren't in the course now under another name: a file
+ * moved or renamed since (its old place listed as removed) is never made twice (file-drive-v3; 2026-12-10 browser
+ * check: "delta.txt" restored beside "delta-notes.txt", the same file).
+ */
+async function neverTwice(c: NonNullable<Awaited<ReturnType<typeof courseRepo>>>, head: string, sha: string, path: string, to: string): Promise<void> {
+  if (kindOfPath(path)) return;
+  const coords = { owner: c.owner, repo: c.name };
+  const [then, now] = await Promise.all([blobsAt(c.client, coords, sha), blobsAt(c.client, coords, head)]);
+  const blob = then.get(path);
+  if (!blob) return;
+  const there = [...now].find(([p, b]) => b === blob && p !== path)?.[0];
+  if (there) back(to, `That version is in the course already, as “${there.split("/").pop()}”${there.includes("/") ? ` (in ${there.slice(0, there.lastIndexOf("/"))})` : ""}; nothing was restored, so it isn't there twice.`);
+}
+
+/** "Bring them back" on History's line of a drive delete (file-drive-v3): every file it deleted, in one change. */
+export async function bringBackAction(packageId: string, commit: string): Promise<void> {
+  const to = `/workspace/${packageId}/s/history`;
+  const { user, role } = await member(packageId);
+  if (role === "none") back(to, "You can't change this course.");
+  let r: Awaited<ReturnType<typeof bringBack>>;
+  try {
+    r = await bringBack(packageId, { id: user.id, role }, commit);
+  } catch (e) {
+    if (githubBusy(e)) back(to, "GitHub is limiting how often Alembic may read this course right now; nothing was changed. Please try again in a few minutes.");
+    throw e;
+  }
+  back(to, r.ok ? `${r.message} History shows it in a few seconds.` : r.message, r.ok ? r.syncId?.replace(/^restore:/, "") : undefined);
 }
 
 /** Name the course as it is now (history-v3 §5): a tag on the working repo plus a row. */

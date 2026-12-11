@@ -33,7 +33,14 @@ export function pageName(path: string, chapters?: ChapterTitles | null, course?:
  * (blind round 4 T3): "Two changes to introduction.md met" → "Two changes to Introduction met". Pure.
  */
 export function namePaths(text: string, chapters?: ChapterTitles | null, course?: { type?: unknown } | null): string {
-  return text.replace(/(?<![\w@/.-])(?:[\w-]+\/)*[\w-]+\.(?:slides\.md|paged\.md|md|png|jpe?g|gif|svg|webp|pdf)(?![\w/-])/gi, (m) => pageName(m, chapters, course));
+  // A name in “…” is one a person typed or a file's own name (a drive's "Moved “week-1.pdf” to Exams/2025"): kept
+  // exactly as it is (file-drive-v3, 2026-12-10). Only bare file names outside quotes are said as pages.
+  return text.split(/(“[^”]*”)/).map((part) => (part.startsWith("“") && part.endsWith("”") ? part : nameBare(part, chapters, course))).join("");
+}
+
+function nameBare(text: string, chapters?: ChapterTitles | null, course?: { type?: unknown } | null): string {
+  // Pages only: a picture's or any other file's name is its own, never re-cased ("fig.png", not "Fig.png").
+  return text.replace(/(?<![\w@/.-])(?:[\w-]+\/)*[\w-]+\.(?:slides\.md|paged\.md|md)(?![\w/.-])/gi, (m) => pageName(m, chapters, course));
 }
 
 

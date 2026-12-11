@@ -1,6 +1,6 @@
 # File drive (v3) — one way to keep files, in every place that holds them
 
-**Status:** draft 1, 2026-12-10 (owner request 2026-12-10: "Private Files is like a mini cloud storage … essential
+**Status:** draft 2, 2026-12-10 (§5: fixes after the browser check); draft 1, 2026-12-10 (owner request 2026-12-10: "Private Files is like a mini cloud storage … essential
 operations convenient … avoid complex operations, only needed ones; same in other places where users add multiple types
 of files and organize them"). Built on `phase5/workspace-v3`; not deployed. No database migration.
 
@@ -48,7 +48,8 @@ Each place says Public or Private on itself every time (V7, `UploadAreaLabel`).
 - **D3. Names.** A new name (rename, new folder): at most 120 characters; never `/`, `\`, `..`, a control or invisible
   character, a leading dot, or `: * ? " < > | %`. Compared without letter case. A name already taken in the folder:
   a **rename is refused** ("A file named … is already here"); a **move** gives the file "name (2)" and says so; a
-  **folder** moved where a folder of that name is: refused (no merging).
+  **folder** moved where a folder (or file) of that name is goes as "Week 1 (2)", said (never merged; 2026-12-10). A
+  rename that leaves the ending out keeps it ("beta" → "beta.txt"); only another ending is refused.
 - **D4. Folders.** Never moved into itself or one of its own folders; never deeper than 6 folders below the place;
   a folder and a file never share a name in one folder.
 - **D5. Links follow.** A moved or renamed file that pages link to: the links in those pages are rewritten in the same
@@ -78,7 +79,43 @@ incl. adversarial). Committer: the kind rule's byte check (`course-committer.ts`
 queued change), `(studio)/drive-actions.ts`, `/api/drive/<course>/file/…` and `/api/drive/<course>/zip`,
 `components/file-drive/` (the client), used by Private → Files, Pictures & media and This semester.
 
-## 5. Deliberately left out
+## 5. Fixes after the browser check (2026-12-10, of `25153169` on testing)
+
+- **Drop target.** The target is the element under the pointer at the drop (`data-drop`; `dropTargetOf`), never a
+  highlight left from before; empty folders (kept on this device) take drops; a file row is no target for rows (nothing
+  moves). Dragging never changes the selection (the bar appearing pushed the list under the pointer: the root cause).
+- **Deleted files** come from the course's own delete rows (`deletesOfRow`, `deletedList`): a move or rename is never a
+  deletion (its old place goes by `movedFrom`; a compacted row's result says so); a folder's delete lists each file; a
+  file whose bytes are in the course under another name is not listed, and History's Restore of a removed file refuses
+  then. Never the upload ledger's old paths.
+- **Bring them back.** History's line of a drive delete offers "Bring them back" ("Bring it back"): every file it
+  deleted, back in its folder, as ONE restore change (`bringBack`, `planDriveBringBack`): each blob from the commit before
+  the delete (`restoreOf`); **a name taken now gets "name (2)"**, said (the committer's `restoreFrom`, allowed only in the
+  same folder with the same ending, so never across Private and public); a file already in the course under another name
+  is left as it is, said; a picture's description comes back beside it. Who may: whoever may add files there.
+- **Upload names** are checked against the folder as it is now: the tree as the changes still on their way leave it
+  (`queued-paths`), never the ledger's paths of the last hour (a file moved away kept its name taken).
+- **New files appear when they land.** A file sent is listed at once as "Adding…"; the drive watches its queue row
+  (`use-landing.ts`: status only, the columns members may read) and reads the page once when it lands. The same for a
+  change that answers pending, and for Replace.
+- **Rename.** The refusal's reason is the committer's (`result.reason`), said in words (`plainRefusal`). An operation
+  waits (≤ 12 s) for earlier file changes of the course still on their way before it plans (planning around them was
+  the intermittent refusal). The action no longer calls `revalidatePath` (it re-rendered the whole section page inside
+  the answer); the drive refreshes after the change lands. Measured by calls in `file-drive-server.test.ts`.
+- **Messages.** A rename's refusal is said in its dialog only and cleared on every dialog's opening and closing; the
+  outcome line clears on a folder change; an upload's line goes once its file is listed (a failure has Dismiss).
+- **Address.** The open folder is `?folder=…` (Pictures of private pages: `?private-folder=…`): a reload keeps it; each
+  folder opened is a browser step (Back goes up; a deep link builds its parents' steps); never outside the place.
+- **Move to…** opens with nothing chosen; "Move here" waits for a choice. Focus returns to the control that opened a
+  dialog (or the list, when that control is gone).
+- **Delete** a page uses is refused before the confirm dialog: Pictures & media from its usage at once; other places by
+  asking the server first (`check: true`; nothing is queued).
+- **Words.** "1 file here"; "links updated" once; "Will become public:" / "Will become private:" with it/them right; an
+  item folder without files says "no files yet"; History names files exactly as they are (`namePaths` re-names only
+  `.md` pages, never inside “…”); a file's History goes "Back to the files" and says "the current version". The sort is
+  kept per place on the device. File links are at least 24 px tall.
+
+## 6. Deliberately left out
 
 Copy/duplicate; merging folders; undo other than History; trash separate from History; sharing links; previews of
 private files (never shown in the browser, PF.6); version-by-version views inside the drive (History has them); empty

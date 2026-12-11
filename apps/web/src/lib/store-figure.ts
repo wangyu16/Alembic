@@ -2,7 +2,8 @@ import "server-only";
 import { gitBlobSha } from "@alembic/github-bridge";
 import type { Role } from "@alembic/package-contract";
 import type { SqlClient } from "@alembic/package-ops";
-import { courseRepo } from "@/lib/course-v3";
+import { blobsAt, courseRepo, freshHead } from "@/lib/course-v3";
+import { namesTakenNow, queuedPathChanges } from "@/lib/queued-paths";
 import { githubBusy } from "@/lib/github-busy";
 import { checkBytes, checkUpload, COURSE_WARN_BYTES } from "@/lib/upload";
 import { checkPackageRateLimit, checkUserRateLimit } from "@/lib/rate-limit-server";
@@ -33,7 +34,9 @@ export async function storeFigure(i: {
   const sha = gitBlobSha(i.bytes);
   // A different file already has this name (round 1 audit M3): never replace someone's figure by accident.
   const { rows: taken } = await sql.query<{ sha: string }>(`select sha from public.course_blobs where package_id = $1 and path = $2 and sha <> $3 limit 1`, [packageId, check.path, sha]);
-  if (taken.length && !i.baseBlob) return { ok: false, status: 409, message: "A different file already has that name. Rename yours and add it again." };
+  // The ledger only says a file of that name was added once: it is taken only while one is there now (the course, or a
+  // change still on its way), never because a file added then was moved or renamed since (2026-12-10 browser check).
+  if (taken.length && !i.baseBlob && (await stillTaken(sql, packageId, check.path, sha))) return { ok: false, status: 409, message: "A different file already has that name. Rename yours and add it again." };
   // The same bytes already uploaded to this course: no second GitHub call (round 1 audit M1).
   const { rows: known } = await sql.query<{ n: number }>(`select count(*)::int as n from public.course_blobs where package_id = $1 and sha = $2`, [packageId, sha]);
   if (!known[0]?.n) {
@@ -51,4 +54,18 @@ export async function storeFigure(i: {
     `insert into public.course_blobs (package_id, sha, size, kind, path, uploaded_by) values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
     [packageId, sha, i.bytes.length, check.kind, check.path, i.uploader]);
   return { ok: true, path: check.path, sha, size: i.bytes.length, nearLimit: counts.courseBytes + i.bytes.length > COURSE_WARN_BYTES };
+}
+
+/** Is `path` a different file now: in the course at its newest version, or written by a change still on its way? */
+async function stillTaken(sql: SqlClient, packageId: string, path: string, sha: string): Promise<boolean> {
+  const c = await courseRepo(packageId);
+  if (!c) return true; // can't tell: refused, as before
+  try {
+    const head = await freshHead(packageId, c);
+    const now = await blobsAt(c.client, { owner: c.owner, repo: c.name }, head);
+    const there = new Set(namesTakenNow([...now.keys()], await queuedPathChanges(sql, packageId)));
+    return there.has(path) && now.get(path) !== sha;
+  } catch {
+    return true;
+  }
 }

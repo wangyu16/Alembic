@@ -117,13 +117,22 @@ describe("move (D1, D3, D4)", () => {
     }
   });
 
-  it("refuses: merging folders, a folder onto a file's name, deeper than 6, a file changed or gone meanwhile, nothing to do", () => {
+  it("refuses: deeper than 6, a file changed or gone meanwhile, nothing to do", () => {
     const t2 = new Map(T);
     t2.set("private/files/Textbooks/Exams/x.pdf", { sha: S(8) });
-    expect(planDriveMove({ tree: t2, from: PRIVATE, to: PRIVATE, items: [folder("private/files/Exams")], folder: "private/files/Textbooks" })).toMatchObject({ ok: false, message: expect.stringMatching(/already there.*never merged/) });
+    // A folder (or a file) of its name there: the folder goes as "Exams (2)", never merged (as a file gets "name (2)").
+    const merged = planDriveMove({ tree: t2, from: PRIVATE, to: PRIVATE, items: [folder("private/files/Exams")], folder: "private/files/Textbooks" });
+    expect(merged).toMatchObject({ ok: true, renamed: [{ from: "private/files/Exams", to: "private/files/Textbooks/Exams (2)", folder: true }] });
+    expect(merged.ok && merged.moves.map((m) => m.to).sort()).toEqual(["private/files/Textbooks/Exams (2)/2025/Final.pdf", "private/files/Textbooks/Exams (2)/2025/Key.docx", "private/files/Textbooks/Exams (2)/Midterm.pdf"]);
+    expect(merged.ok && merged.moves.some((m) => m.to.startsWith("private/files/Textbooks/Exams/"))).toBe(false);
     const t3 = new Map(T);
     t3.set("private/files/Textbooks/exams", { sha: S(8) });
-    expect(planDriveMove({ tree: t3, from: PRIVATE, to: PRIVATE, items: [folder("private/files/Exams")], folder: "private/files/Textbooks" }).ok).toBe(false);
+    expect(planDriveMove({ tree: t3, from: PRIVATE, to: PRIVATE, items: [folder("private/files/Exams")], folder: "private/files/Textbooks" })).toMatchObject({ ok: true, renamed: [{ to: "private/files/Textbooks/Exams (2)" }] });
+    // A folder whose name looks like it has an ending keeps it whole: "v1.5" → "v1.5 (2)".
+    const t4 = new Map(T);
+    t4.set("private/files/v1.5/a.pdf", { sha: S(8) });
+    t4.set("private/files/Textbooks/v1.5/b.pdf", { sha: S(9) });
+    expect(planDriveMove({ tree: t4, from: PRIVATE, to: PRIVATE, items: [folder("private/files/v1.5")], folder: "private/files/Textbooks" })).toMatchObject({ ok: true, moves: [{ to: "private/files/Textbooks/v1.5 (2)/a.pdf" }] });
     // Exams holds 2025/: moved to depth 5 it would reach 7.
     expect(planDriveMove({ tree: T, from: PRIVATE, to: PRIVATE, items: [folder("private/files/Exams")], folder: "private/files/a/b/c/d/e" })).toMatchObject({ ok: false, message: expect.stringMatching(/6 levels/) });
     expect(planDriveMove({ tree: T, from: PRIVATE, to: PRIVATE, items: [{ kind: "file", path: "private/files/Syllabus.pdf", sha: S(7) }], folder: "private/files/Exams" })).toMatchObject({ ok: false, message: expect.stringMatching(/changed meanwhile/) });
@@ -201,9 +210,14 @@ describe("rename", () => {
   it("a file keeps its ending; a taken name is refused, not given (2); a letter-case change is a rename", () => {
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Course outline.pdf" })).toMatchObject({ ok: true, moves: [{ from: "private/files/Syllabus.pdf", to: "private/files/Course outline.pdf" }] });
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Course outline.PDF" }).ok).toBe(true);
-    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Course outline" })).toMatchObject({ ok: false, message: expect.stringMatching(/Keep its ending “\.pdf”/) });
+    // The ending left out is kept for the person ("beta" → "beta.txt"); only ANOTHER ending is refused.
+    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Course outline" })).toMatchObject({ ok: true, name: "Course outline.pdf", moves: [{ to: "private/files/Course outline.pdf" }] });
+    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Course outline.docx" })).toMatchObject({ ok: false, message: expect.stringMatching(/Keep its ending “\.pdf”/) });
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "x.svg" }).ok).toBe(false);
-    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "exams" })).toMatchObject({ ok: false });
+    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Syllabus" })).toMatchObject({ ok: false, message: "That is its name already." });
+    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "x".repeat(118) }).ok).toBe(false); // with its ending, too long
+    // A file can't take a folder's name (a file without an ending: nothing is added).
+    expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Notes"), name: "exams" })).toMatchObject({ ok: false });
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "notes.pdf" }).ok).toBe(true);
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "syllabus.pdf" })).toMatchObject({ ok: true, moves: [{ to: "private/files/syllabus.pdf" }] });
     expect(planDriveRename({ tree: T, place: PRIVATE, item: file("private/files/Syllabus.pdf"), name: "Syllabus.pdf" })).toMatchObject({ ok: false, message: "That is its name already." });
@@ -241,5 +255,38 @@ describe("zip", () => {
     const big = new Map<string, { sha: string; size: number }>();
     for (let k = 0; k < 3; k++) big.set(`private/files/x${k}.bin`, { sha: S(k), size: 100 * 1024 * 1024 });
     expect(driveZipSelection(PRIVATE, big, ["private/files/x0.bin", "private/files/x1.bin", "private/files/x2.bin"]).ok).toBe(false);
+  });
+});
+
+describe("Bring them back (a delete's History line)", () => {
+  it("each file back in its folder; a name taken now gets (2); the very same bytes in the course now (moved or renamed since) are never made twice; a description comes back beside its picture", async () => {
+    const { planDriveBringBack } = await import("./file-drive");
+    const now = tree(["private/files/Exams/Midterm.pdf", "assets/ch1/fig.png"]); // shas S(1), S(2)
+    const r = planDriveBringBack({
+      tree: now,
+      deleted: [
+        { path: "private/files/Exams/Midterm.pdf", sha: S(7), size: 5 }, // another file has its name now
+        { path: "private/files/Exams/Key.docx", sha: S(8), size: 5 },
+        { path: "private/files/Old/notes.txt", sha: S(1), size: 5 }, // its bytes are the course's Midterm.pdf now: there already
+        { path: "assets/ch1/fig.png", sha: S(9), size: 5 },
+        { path: "assets/ch1/fig.png.about.json", sha: S(6), size: 5 },
+      ],
+    });
+    expect(r).toMatchObject({ ok: true, already: ["private/files/Exams/Midterm.pdf"] });
+    if (!r.ok) return;
+    expect(r.files.map((f) => [f.path, f.from])).toEqual([
+      ["assets/ch1/fig (2).png", "assets/ch1/fig.png"],
+      ["assets/ch1/fig (2).png.about.json", "assets/ch1/fig.png.about.json"],
+      ["private/files/Exams/Key.docx", "private/files/Exams/Key.docx"],
+      ["private/files/Exams/Midterm (2).pdf", "private/files/Exams/Midterm.pdf"],
+    ]);
+    expect(r.renamed).toEqual([{ from: "assets/ch1/fig.png", to: "assets/ch1/fig (2).png" }, { from: "private/files/Exams/Midterm.pdf", to: "private/files/Exams/Midterm (2).pdf" }]);
+  });
+
+  it("[adversarial] all back already: refused in words; a page or a path that isn't one is never brought back here", async () => {
+    const { planDriveBringBack } = await import("./file-drive");
+    const now = tree(["private/files/a.pdf"]);
+    expect(planDriveBringBack({ tree: now, deleted: [{ path: "private/files/b.pdf", sha: S(1), size: 1 }] })).toMatchObject({ ok: false, message: expect.stringMatching(/in the course already/) });
+    expect(planDriveBringBack({ tree: now, deleted: [{ path: "private/files/../instructor/x.pdf", sha: S(5), size: 1 }, { path: "private/files/p.md", sha: S(6), size: 1 }], isPage: (p) => p.endsWith(".md") }).ok).toBe(false);
   });
 });

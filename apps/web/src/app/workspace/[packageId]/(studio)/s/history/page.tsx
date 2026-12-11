@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Lock } from "lucide-react";
-import { can, type Role } from "@alembic/package-contract";
+import { can, canWritePath, type Role } from "@alembic/package-contract";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { v3Enabled } from "@/lib/db";
 import { LocalTime } from "@/lib/local-time";
@@ -14,7 +14,9 @@ import { yourComputer } from "@/lib/computer-owner";
 import { GithubBusy, githubBusy } from "@/lib/github-busy";
 import { stopwatch } from "@/lib/slow-log";
 import { SubmitButton } from "../../../../submit-button";
-import { createSnapshotAction } from "../../history/actions";
+import { bringBackAction, createSnapshotAction } from "../../history/actions";
+import { RefreshWhilePending } from "../../history/restore-ui";
+import { driveDeletesByCommit } from "@/lib/file-drive-server";
 import { Outcome, SectionHead, SectionMain } from "../section-ui";
 
 export const dynamic = "force-dynamic";
@@ -25,10 +27,10 @@ export const dynamic = "force-dynamic";
  * first, 30 at a time, each with when, who, what and the pages it touched (each opening that page's own History).
  * Private pages are listed only for people who may see Private (`lib/course-history`).
  */
-async function HistorySectionInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; page?: string }> }) {
+async function HistorySectionInner({ params, searchParams }: { params: Promise<{ packageId: string }>; searchParams: Promise<{ m?: string; page?: string; w?: string }> }) {
   const sw = stopwatch("section history");
   const { packageId } = await params;
-  const { m: message, page: pageParam } = await searchParams;
+  const { m: message, page: pageParam, w } = await searchParams;
   const page = Math.min(Math.max(1, Number.parseInt(pageParam ?? "1", 10) || 1), 200);
   if (!v3Enabled()) redirect(`/workspace/${packageId}`);
   const supabase = await createSupabaseServerClient();
@@ -42,6 +44,14 @@ async function HistorySectionInner({ params, searchParams }: { params: Promise<{
     readCourseHistory(packageId, page, { mayPrivate }),
   ]);
   sw.mark("read");
+  // "Bring them back" (file-drive-v3): the lines of drive deletes, for people who may change files where they were.
+  const deletes = changes ? await driveDeletesByCommit(packageId, changes.entries.map((e) => e.sha)) : new Map<string, string[]>();
+  const mayBring = (paths: string[]) => paths.every((p) => canWritePath(role as Role, p) && (!p.startsWith("private/") || mayPrivate));
+  // A bring-back on its way: the list reads itself again until it has landed.
+  const waiting = w && /^[0-9a-f-]{36}$/i.test(w)
+    ? ((await supabase.from("write_queue").select("status").eq("package_id", packageId).eq("idem_key", `restore:${w}`).maybeSingle()).data as { status: string } | null)
+    : null;
+  const pending = !!waiting && ["queued", "processing", "retry"].includes(waiting.status);
   const snaps = (snapRows ?? []) as Array<{ slug: string; name: string; created_at: string }>;
   // Whose computer a hand-back's line means, so its owner reads "your computer" (as on a page's own History).
   const owners = changes?.entries.some((e) => /computer/i.test(e.summary)) ? await computerOwners(packageId) : [];
@@ -53,6 +63,7 @@ async function HistorySectionInner({ params, searchParams }: { params: Promise<{
     <SectionMain>
       <SectionHead title="History & snapshots" lead="Every saved change to the course, newest first, and snapshots: name the course as it is now (for example “Fall 2026”), and later see what changed since. Each page’s own History is on that page (its page menu)." />
       <Outcome message={message} />
+      {pending ? <RefreshWhilePending /> : null}
       <section className="panel p-4" data-testid="snapshots" aria-labelledby="snapshots-h">
         <h2 id="snapshots-h" className="font-medium">Snapshots ({snaps.length})</h2>
         <form action={createSnapshotAction.bind(null, packageId)} className="mt-2 flex flex-wrap gap-2">
@@ -89,6 +100,18 @@ async function HistorySectionInner({ params, searchParams }: { params: Promise<{
                   </span>
                 </p>
                 <p className="text-xs text-muted"><LocalTime at={e.date} /> · {whoWords(e.who)}</p>
+                {(() => {
+                  const gone = deletes.get(e.sha);
+                  if (!gone || !mayBring(gone)) return null;
+                  return (
+                    <form action={bringBackAction.bind(null, packageId, e.sha)} className="mt-1" data-testid="bring-back">
+                      <SubmitButton className="btn btn-ghost btn-sm min-h-11 sm:min-h-9 pointer-coarse:min-h-11" pending="Bringing back…"
+                        title={gone.length === 1 ? "Brings the file back where it was, in one change" : "Brings every file of this change back where it was, in one change; a name taken meanwhile gets (2)"}>
+                        {gone.length === 1 ? "Bring it back" : "Bring them back"}
+                      </SubmitButton>
+                    </form>
+                  );
+                })()}
                 {e.pages.length ? (
                   <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="Pages changed">
                     {e.pages.map((p) => (
