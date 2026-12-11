@@ -10,6 +10,8 @@ import {
 } from "@alembic/package-contract";
 import { createPublicClient } from "@/lib/supabase/public";
 import { createServiceClient } from "@/lib/supabase/service";
+import { courseShapeOf, type CourseShape } from "@/lib/course-chapter-links";
+import { fetchCourseOwners, type CardOwner } from "@/lib/course-owners";
 import {
   searchCourses,
   searchElements,
@@ -65,17 +67,24 @@ export function discoveryChanged(): void {
   }
 }
 
-const unavailablePage = <T,>(): SearchPage<T> => ({
+/**
+ * A results page as Discover shows it: for courses, also each listed course's owner (the card's author line), read
+ * for the whole page in one call (`discovery_course_owners`, migration 0106) and cached with the page.
+ */
+export type DiscoverPage = SearchPage<CourseHit | ElementHit> & { owners: Record<string, CardOwner> };
+
+const unavailablePage = (): DiscoverPage => ({
   hits: [],
   next: null,
   facets: { total: 0, values: {} },
   unavailable: true,
+  owners: {},
 });
 
 export async function cachedSearch(
   query: DiscoveryQuery,
   opts: { now?: Date; pageSize?: number } = {},
-): Promise<SearchPage<CourseHit | ElementHit>> {
+): Promise<DiscoverPage> {
   const client = createPublicClient();
   if (!client) return unavailablePage();
   const now = opts.now ?? new Date();
@@ -85,13 +94,17 @@ export async function cachedSearch(
   // for that hour, so the entry is exact for it.
   const key = ["search", JSON.stringify(query), hour.toISOString(), String(opts.pageSize ?? "")];
   try {
-    return await cached(key, async () => {
-      const page: SearchPage<CourseHit | ElementHit> =
-        query.scope === "courses"
-          ? await searchCourses(client, query, { now, pageSize: opts.pageSize })
-          : await searchElements(client, query, { now, pageSize: opts.pageSize });
+    return await cached(key, async (): Promise<DiscoverPage> => {
+      if (query.scope === "courses") {
+        const page = await searchCourses(client, query, { now, pageSize: opts.pageSize });
+        if (page.unavailable) throw new Unavailable();
+        // One more call for the whole page, not one per card; no answer leaves the cards as before.
+        const owners = await fetchCourseOwners(client, page.hits.map((c) => c.package_id));
+        return { ...page, owners };
+      }
+      const page = await searchElements(client, query, { now, pageSize: opts.pageSize });
       if (page.unavailable) throw new Unavailable();
-      return page;
+      return { ...page, owners: {} };
     });
   } catch {
     return unavailablePage();
@@ -111,6 +124,41 @@ export async function cachedCourse(packageId: string): Promise<DiscoveryCourse |
         .limit(1);
       if (error) throw new Unavailable();
       return parseCourseRows(data)[0] ?? null;
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** A listed course's owner as its page shows them (migration 0105): name and the words they wrote about themselves. */
+export interface CourseOwner {
+  display_name: string | null;
+  github_username: string | null;
+  title: string | null;
+  affiliation: string | null;
+  bio: string | null;
+  website: string | null;
+}
+
+/** The owner of a listed course (the function answers nothing for any other course), or null. Never throws. */
+export async function cachedCourseOwner(packageId: string): Promise<CourseOwner | null> {
+  const client = createPublicClient();
+  if (!client) return null;
+  try {
+    return await cached(["course-owner", packageId], async () => {
+      const { data, error } = await client.rpc("discovery_course_owner", { p_package_id: packageId });
+      if (error) throw new Unavailable();
+      const row = (Array.isArray(data) ? data[0] : null) as Record<string, unknown> | null | undefined;
+      if (!row) return null;
+      const text = (k: keyof CourseOwner) => (typeof row[k] === "string" && (row[k] as string).trim() ? (row[k] as string) : null);
+      return {
+        display_name: text("display_name"),
+        github_username: text("github_username"),
+        title: text("title"),
+        affiliation: text("affiliation"),
+        bio: text("bio"),
+        website: text("website"),
+      };
     });
   } catch {
     return null;
@@ -188,29 +236,32 @@ export async function cachedCourseElements(
 }
 
 /**
- * The manifest's chapter list (`chapters[]`: slug + title) of a course the
- * caller has ALREADY confirmed is listed (`cachedCourse` returned it) — the
- * slugs the course page needs to link each chapter to its page on the
- * student site (`lib/course-chapter-links.ts`). The discovery index carries
- * titles only, so this reads `packages.manifest -> chapters` with the service
- * client: one column path of one listed course, public course structure that
- * its student site already shows. Never throws; null when unavailable.
+ * What a listed course page needs from the course itself, beyond the listing
+ * row, read for a course the caller has ALREADY confirmed is listed
+ * (`cachedCourse` returned it):
+ *  - `chapters`: the old model's manifest chapter list (`chapters[]`: slug +
+ *    title), so the page can link each chapter to its page on the student
+ *    site (`lib/course-chapter-links.ts`);
+ *  - `v3`: the course is of the new model. Its listing comes only from what
+ *    its Publish produced (docs/specs/v3/discover-v3.md DV.3), so its working
+ *    manifest is never read for the page: `chapters` is null (titles stay
+ *    plain text) and Adapt goes to the new model's adapt (DV.9).
+ * Service client: one column path of one listed course. Never throws.
  */
-export async function cachedListedCourseChapters(packageId: string): Promise<unknown> {
+export async function cachedListedCourseShape(packageId: string): Promise<CourseShape> {
   const client = createServiceClient();
-  if (!client) return null;
+  if (!client) return { chapters: null, v3: false };
   try {
-    return await cached(["course-chapters", packageId], async () => {
+    return await cached(["course-shape", packageId], async () => {
       const { data, error } = await client
         .from("packages")
-        .select("chapters:manifest->chapters")
+        .select("chapters:manifest->chapters, model:manifest->>schemaVersion")
         .eq("id", packageId)
         .limit(1);
       if (error) throw new Unavailable();
-      const row = (data as Array<{ chapters?: unknown }> | null)?.[0];
-      return row?.chapters ?? null;
+      return courseShapeOf((data as Array<{ chapters?: unknown; model?: unknown }> | null)?.[0]);
     });
   } catch {
-    return null;
+    return { chapters: null, v3: false };
   }
 }

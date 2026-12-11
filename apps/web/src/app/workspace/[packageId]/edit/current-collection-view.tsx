@@ -16,12 +16,14 @@ import {
   type EditorKind,
   type FileTypeDef,
 } from "@alembic/package-contract";
-import {
-  collectionItemPath,
-  type CollectionScopeTree,
-  type FileLeaf,
-  type FolderNode,
-  type TermInfo,
+// The client imports the collections module only: the package index also holds server code (the version rule
+// uses orz-markdown, which must not reach this bundle, A5).
+import { collectionItemPath } from "@alembic/package-ops/collections";
+import type {
+  CollectionScopeTree,
+  FileLeaf,
+  FolderNode,
+  TermInfo,
 } from "@alembic/package-ops";
 import { isBinaryPath } from "@/lib/collection-upload";
 import {
@@ -451,7 +453,7 @@ export function CurrentCollectionView({
       {!editable && (
         <div className="panel flex flex-wrap items-center gap-3 rounded-lg border border-edge p-3">
           <p className="text-sm text-muted">
-            You&rsquo;re viewing an archived term. Switch to the current term to
+            You’re viewing an archived term. Switch to the current term to
             make changes.
           </p>
           <button className="btn btn-primary btn-sm" disabled={pending} onClick={onMakeCurrent}>
@@ -898,7 +900,7 @@ function NewTermForm({
             className="field w-full"
           />
           <span className="mt-1 block text-faint">
-            Lowercase, numbers, hyphens — e.g. 2026-fall. This can&rsquo;t change later.
+            Lowercase, numbers, hyphens — e.g. 2026-fall. This can’t change later.
           </span>
         </label>
         <label className="text-xs">
@@ -925,7 +927,7 @@ function NewTermForm({
               markDirty();
             }}
           />
-          Carry over assignments &amp; materials from the current term
+          Carry over assignments and materials from the current term
         </label>
       )}
       <div className="flex items-center gap-2">

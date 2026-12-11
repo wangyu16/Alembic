@@ -86,6 +86,15 @@ describe("listed courses for harvest (Track A.7)", () => {
     expect(links).toContain(`<${ORIGIN}/feed/courses.jsonld?page=3>; rel="last"`);
   });
 
+  it("the feed's description says what puts a course in it, and counts in proper English", () => {
+    const course = { packageId: "p", title: "T", description: "", keywords: [], discipline: "", license: "CC0-1.0", siteUrl: "https://s/", publicRepoUrl: "", accessibilityStatus: "unknown", registeredAt: "2026-10-01T00:00:00Z" } satisfies ListedCourse;
+    const one = String(buildCourseFeed(1, { items: [course], total: 1 }, ORIGIN).body["description"]);
+    expect(one).toMatch(/^Courses educators published on Alembic with an open licence/);
+    expect(one).toContain("1 course in all");
+    expect(one).not.toMatch(/listed publicly/);
+    expect(String(buildCourseFeed(1, { items: [course, course], total: 2 }, ORIGIN).body["description"])).toContain("2 courses in all");
+  });
+
   it("[P5.A.7.g] the last page has no next link; an empty index is one empty page", () => {
     const course = { packageId: "p", title: "T", description: "", keywords: [], discipline: "", license: "CC0-1.0", siteUrl: "https://s/", publicRepoUrl: "", accessibilityStatus: "unknown", registeredAt: "2026-10-01T00:00:00Z" } satisfies ListedCourse;
     expect(buildCourseFeed(1, { items: [course], total: 1 }, ORIGIN).links.some((l) => l.includes("next"))).toBe(false);

@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { GUIDE_GROUPS, type GuidePage as GuidePageMeta } from "./guide-nav";
+import { listText, SITE, UNIT, unitDocs } from "./_components/course-type";
 
 export const metadata = {
   title: "Guide — Alembic",
   description:
-    "Learn Alembic: the core ideas, what a package holds, how documents and collections are organized, and how to create, publish, share, and adapt.",
+    "Learn Alembic: a quick start for your first hour, a fast path for experienced users, and detailed help on courses and Settings, Private and files, This semester, writing, history, working together, the assistant, publishing, sharing, offline use and formats.",
 };
 
 /* Small two-tone line vignettes: base strokes inherit the muted color from
@@ -173,18 +174,170 @@ function CopySourceVignette() {
   );
 }
 
+
+function LaterVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <circle cx="22" cy="25" r="14" />
+        <path d="M22 17v8l5 3" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M37 9v6m-3-3h6" />
+      </g>
+    </svg>
+  );
+}
+
+function HelpVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <path d="M8 11h24a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H18l-7 6v-6H8a3 3 0 0 1-3-3V14a3 3 0 0 1 3-3z" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M17 17.5a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.5" />
+        <path d="M20 24.5v.1" />
+      </g>
+    </svg>
+  );
+}
+
+function ClockBackVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <path d="M10.5 18A15 15 0 1 1 9 26" />
+        <path d="M24 16v9l6 4" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M6 12v7h7" />
+      </g>
+    </svg>
+  );
+}
+
+function SparkVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="7" y="9" width="22" height="29" rx="2" />
+        <path d="M12 17h12M12 22h12M12 27h7" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M36 14l1.6 4.4L42 20l-4.4 1.6L36 26l-1.6-4.4L30 20l4.4-1.6z" />
+        <path d="M33 31l.8 2.2 2.2.8-2.2.8L33 37l-.8-2.2-2.2-.8 2.2-.8z" />
+      </g>
+    </svg>
+  );
+}
+
+function DiscoverVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="5" y="9" width="16" height="21" rx="1.5" />
+        <path d="M9 15h8M9 20h8" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <circle cx="31" cy="25" r="8" />
+        <path d="M37 31l7 7" />
+      </g>
+    </svg>
+  );
+}
+
+function DropVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="12" y="5" width="24" height="38" rx="4" />
+        <path d="M21 39h6" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M24 13c3.5 4.6 5.5 7.8 5.5 10.6a5.5 5.5 0 0 1-11 0c0-2.8 2-6 5.5-10.6z" />
+      </g>
+    </svg>
+  );
+}
+
+function ComputerVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="7" y="9" width="34" height="22" rx="2" />
+        <path d="M3 37h42l-3-6H6z" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M24 13v12m0 0l-4-4m4 4l4-4" />
+      </g>
+    </svg>
+  );
+}
+
+function ShieldVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <path d="M24 5l15 6v11c0 10-6.5 17-15 21-8.5-4-15-11-15-21V11z" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <path d="M17 24l5 5 9-10" />
+      </g>
+    </svg>
+  );
+}
+
+function FolderLockVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <path d="M6 14a2 2 0 0 1 2-2h9l3 4h20a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <rect x="20" y="25" width="10" height="8" rx="1.5" />
+        <path d="M22.5 25v-2a2.5 2.5 0 0 1 5 0v2" />
+      </g>
+    </svg>
+  );
+}
+
+function CalendarVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="7" y="10" width="34" height="30" rx="2" />
+        <path d="M7 18h34M15 6v8M33 6v8" />
+        <path d="M13 25h4M22 25h4M31 25h4M13 32h4M22 32h4" opacity="0.45" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <rect x="30" y="29" width="6" height="6" rx="1" />
+      </g>
+    </svg>
+  );
+}
+
 /** A small line vignette per guide page, reused as card art on the hub. */
 const CARD_ART: Record<string, React.ReactNode> = {
-  ideas: <TruthVignette />,
-  building: <AssuranceVignette />,
-  anatomy: <PackageVignette />,
-  structure: <StudentCopyVignette />,
-  permalinks: <CopySourceVignette />,
-  start: <PencilVignette />,
-  authoring: <SmallPieceVignette />,
-  offline: <StudentCopyVignette />,
+  start: <AssuranceVignette />,
+  "fast-path": <SmallPieceVignette />,
+  courses: <PackageVignette />,
+  files: <FolderLockVignette />,
+  semester: <CalendarVignette />,
+  writing: <PencilVignette />,
+  history: <ClockBackVignette />,
+  together: <AdaptVignette />,
+  assistant: <SparkVignette />,
   publish: <KeepVignette />,
-  share: <AdaptVignette />,
+  sharing: <DiscoverVignette />,
+  offline: <DropVignette />,
+  computer: <ComputerVignette />,
+  download: <StudentCopyVignette />,
+  github: <ShieldVignette />,
+  formats: <CopySourceVignette />,
+  try: <TruthVignette />,
+  "coming-later": <LaterVignette />,
+  help: <HelpVignette />,
 };
 
 function GuideCard({ page }: { page: GuidePageMeta }) {
@@ -227,22 +380,31 @@ function GuideCard({ page }: { page: GuidePageMeta }) {
   );
 }
 
-/** The guide home — an illustrated hub into the sections. */
+/** The guide home — what Alembic is, then the two layers as card hubs. */
 export default function GuidePage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-14 px-6 py-16">
       <header className="flex flex-col gap-4">
         <h1 className="font-serif text-4xl leading-[1.1] tracking-tight text-ink text-balance sm:text-5xl">
-          <span aria-hidden className="mr-3 font-mono text-[0.7em] text-faint select-none">
-            #
-          </span>
           Learn Alembic.
         </h1>
-        <p className="max-w-2xl text-lg leading-relaxed text-muted text-pretty">
-          Alembic turns your course materials into open, reusable resources. You
-          organize the knowledge; it handles structure, versions, publication,
-          and attribution. Start with the ideas, then walk through the workflow.
-        </p>
+        <div className="flex max-w-2xl flex-col gap-3 text-lg leading-relaxed text-muted text-pretty">
+          <p>
+            Alembic helps you build a {SITE} {UNIT} by {UNIT}, with the documents your
+            course’s type gives each {UNIT}: {listText(unitDocs.map((d) => d.label.toLowerCase()))}.
+            Your course is kept in your own GitHub account; your words are saved to it
+            as you write, every version kept, even when you work offline. Co-authors
+            write with you, and a course assistant works with you in a conversation.
+            Only Private is private: when pages are completed, one Publish puts the rest
+            on an open course website for your students, and on Discover for other
+            teachers to adapt.
+          </p>
+          <p>
+            New here? Start with the <Link href="/guide/start" className="link">Quick start</Link>.
+            Know your course already? Take the <Link href="/guide/fast-path" className="link">fast path</Link>.
+            Everything else is in the detailed pages below.
+          </p>
+        </div>
       </header>
 
       {GUIDE_GROUPS.map((group) => (
@@ -263,22 +425,14 @@ export default function GuidePage() {
 
       <aside className="panel flex items-start gap-4 p-5">
         <span aria-hidden className="mt-0.5 shrink-0 text-faint">
-          <CopySourceVignette />
+          <HelpVignette />
         </span>
         <div className="flex min-w-0 flex-col gap-1.5">
-          <h2 className="font-serif text-xl tracking-tight text-ink">
-            One last bit of magic: copy as source
-          </h2>
+          <h2 className="font-serif text-xl tracking-tight text-ink">Questions?</h2>
           <p className="text-[0.95rem] leading-relaxed text-muted">
-            Every Alembic document is rendered by{" "}
-            <a href="https://markdown.orz.how" target="_blank" rel="noreferrer" className="link">
-              orz-markdown
-            </a>
-            , which comes with a unique trick: when you copy from someone&rsquo;s
-            page, you can copy the <em>markdown source</em> — not just the text
-            but the rich formatting, equations, tables, and chemical structures —
-            ready to paste straight into your own materials, with attribution
-            traveling along.
+            <Link href="/contact" className="link">Write to us</Link>: the people who run
+            Alembic read every message and reply by email. Workshops are planned but not
+            yet scheduled; write to us to hear about them.
           </p>
         </div>
       </aside>
@@ -287,11 +441,11 @@ export default function GuidePage() {
         <Link href="/workspace" className="btn btn-primary">
           Open your workspace
         </Link>
-        <Link href="/portal" className="btn btn-ghost">
-          Browse Discover
+        <Link href="/try" className="btn btn-ghost">
+          Try it without an account
         </Link>
         <span className="text-sm text-faint">
-          Sign in with GitHub — it&rsquo;s where your materials will live.
+          Sign in with GitHub: it’s where your course will live.
         </span>
       </div>
     </main>

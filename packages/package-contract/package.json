@@ -2,16 +2,19 @@
   "name": "@alembic/package-contract",
   "version": "0.1.0",
   "private": true,
-  "description": "Alembic package contract: schema, layers, block identity, two-repo invariant, release gates. Pure TypeScript — no IO.",
+  "description": "Alembic package contract: schema, layers, block identity, two-repo invariant, release gates. Pure TypeScript \u2014 no IO.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./block-parse": "./src/block-parse.ts",
+    "./fetch-policy": "./src/fetch-policy.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "orz-markdown": "^2.10.0",
     "zod": "^4.4.3"
   }
 }

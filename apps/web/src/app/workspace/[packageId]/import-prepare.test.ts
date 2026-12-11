@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { parseStudyGuide } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import { BlockIdIntegrityError } from "@alembic/package-ops";
 import { prepareStudyGuide } from "./import-prepare";
 

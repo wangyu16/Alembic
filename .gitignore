@@ -36,3 +36,4 @@ apps/web/public/vendor/
 
 # The template repo's standalone site build is source, not output.
 !templates/public-repo/.alembic/build/
+.assistant-release.tgz

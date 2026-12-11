@@ -10,13 +10,16 @@ export function rendererVersion(): string {
 }
 
 // The one server-side render: no file access (D-39). See ./markdown.
-export { renderMarkdown } from "./markdown";
+export { definitionAddresses, includeAddresses, linkAddresses, renderMarkdown } from "./markdown";
 
 // The async URL-include pre-pass (`{{md-include https://…}}`), re-exported so
 // hosts resolve web transclusions before the synchronous render. See
 // orz-markdown/prepare-sources.
 export { prepareSources } from "orz-markdown";
 export type { PrepareSourcesOptions } from "orz-markdown";
+
+// The assistant's replies in the conversation panel: an allowlist of plain elements over the one parser's tokens.
+export { chatLinkOk, renderChatMarkdown } from "./chat";
 
 export * from "./theme-css";
 export * from "./learning-resource";

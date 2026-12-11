@@ -10,7 +10,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SupabaseSandboxStore } from "@/lib/sandbox-store";
 import { committerFor } from "@/lib/committer";
 import { prepareEditorSave, saveFailureMessage } from "@/lib/editor-save";
-import { governedProvider, RateLimitError, BudgetExceededError } from "@/lib/ai";
+import { governedProvider, AIPlainError, AICreditError } from "@/lib/ai";
 
 async function requireUser() {
   const supabase = await createSupabaseServerClient();
@@ -99,6 +99,8 @@ export interface ProposeEditResult {
   ok: boolean;
   proposed?: string;
   error?: string;
+  /** The asker is out of credit (or owes a balance): their Credit page, for a one-click "Add credit". */
+  creditHref?: string;
 }
 
 /**
@@ -107,7 +109,7 @@ export interface ProposeEditResult {
  * instruction + model routing) or a free-text `instruction` (custom ask). Both
  * are composed with the platform focus guardrail (`PLATFORM_SCOPE`) so the model
  * stays task-scoped to course-material building, then run through the governed
- * provider (entitlement + budget + logging + the AI seam). Returns the full
+ * provider (entitlement + a hold on the asker's credit + logging + the AI seam). Returns the full
  * proposed content for the client to diff and the educator to approve (then
  * `saveFileAction` applies it as a validated, reviewed edit). Writes nothing.
  */
@@ -142,9 +144,8 @@ export async function proposeEditAction(
     });
     return { ok: true, proposed };
   } catch (e) {
-    if (e instanceof RateLimitError || e instanceof BudgetExceededError) {
-      return { ok: false, error: e.message };
-    }
+    if (e instanceof AICreditError) return { ok: false, error: e.message, creditHref: e.creditHref };
+    if (e instanceof AIPlainError) return { ok: false, error: e.message };
     return { ok: false, error: "Couldn't get an AI suggestion. Please try again." };
   }
 }

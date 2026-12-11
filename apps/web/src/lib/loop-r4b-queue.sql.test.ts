@@ -12,7 +12,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import { asRole, freshDatabase, readMigration, seedDoc, seedPackage, seedUser } from "./discovery-pglite";
+import { MIGRATED_DB_TIMEOUT, asRole, freshDatabase, readMigration, seedDoc, seedPackage, seedUser } from "./discovery-pglite";
 
 vi.mock("./discovery-cache", () => ({ discoveryChanged: () => {} }));
 vi.setConfig({ testTimeout: 180_000 });
@@ -25,7 +25,7 @@ beforeAll(async () => {
   db = await freshDatabase();
   owner = await seedUser(db, "edu");
   attacker = await seedUser(db, "attacker");
-}, 180_000);
+}, MIGRATED_DB_TIMEOUT);
 afterAll(async () => {
   await db?.close();
 });

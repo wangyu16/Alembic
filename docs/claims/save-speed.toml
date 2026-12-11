@@ -1,0 +1,116 @@
+# Save speed, low-risk batch (owner-approved 2026-12-08); second batch SP.6–SP.9 (owner-approved 2026-12-09:
+# queue-and-jobs-v3 §3.1, write-path-v3 §13, migration 0116). Measured on testing before: Save 13–19 s
+# (click → action ~1–1.5 s, the worker's 3 s poll, ~6.5 s in the committer, 3–5 s for the editor to confirm),
+# Keep in another tab ~32 s. Spec notes: write-path-v3 §13, queue-and-jobs-v3 §11, agent-runtime-v3 §4.1,
+# assistant-sessions-v3 §22.8.
+
+[[claim]]
+id = "SP.2"
+claim = "A one-file save costs the committer at most 9 GitHub requests once the installation token is kept (it was ~13): the token source is kept across passes, the head's tree is learnt with the head (the build doesn't read the head commit again), a file at a commit is read once per pass, and a row's current texts, base texts and settings are asked together. The trailer scan is unchanged."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-speed.sql.test.ts :: at most 7 GitHub requests per save once the token is kept: the token is minted once across passes, the head's tree known from the last save, no history scan, the texts read together",
+]
+note = "Second batch (SP.8): 7 once the token is kept and the head is Alembic's own commit; the trailer scan is no longer asked for a row without planned commits."
+
+[[claim]]
+id = "SP.3"
+claim = "A queued change wakes the committer at once: every insert into the write queue notifies alembic_write_queue with its course at commit (migration 0115, a trigger); the worker listens on one connection of its own, opened again when its ping goes unheard or its listen fails (growing pause), with the 3 s poll as the fallback; committer passes never overlap, and a wake during a pass runs one more after it."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-speed.sql.test.ts :: every insert into the write queue notifies alembic_write_queue with its course, at commit; nothing else",
+  "apps/worker/src/queue-wake.test.ts :: never runs two passes together; a wake during a pass runs exactly one more after it",
+  "apps/worker/src/queue-wake.test.ts :: a notification for a course wakes it; a ping does not; connecting wakes once (changes queued meanwhile)",
+  "apps/worker/src/queue-wake.test.ts :: a connection that stops answering the ping is opened again; the poll is the fallback meanwhile",
+  "apps/worker/src/queue-wake.test.ts :: a listen that fails is tried again with a growing pause, and works once the database is back",
+]
+note = "Not verified live: LISTEN through production's session pooler (5432); testing's direct connection."
+
+[[claim]]
+id = "SP.4"
+claim = "The open editor learns that its save is in the course, and the version it holds because of it, from one request that waits on the server (at most ~10 s, every 250 ms), for the signed-in person's own save only; GitHub is asked only for a Both-changed check the database can't answer or past a co-author's commit; a failed wait falls back to the older polls and ownLandedVersionAction. Its own latest save's live update is taken without reading it again, only while no one else's version came in since it was sent, so the §22.7 echo rule (AS.53) decides as before. 'Saved to the course' still comes only once the course has the text (RC.13)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/own-landed.sql.test.ts :: waits while the save is on its way, then answers done with its version in the same answer; GitHub is not asked",
+  "apps/web/src/lib/own-landed.sql.test.ts :: a save still on its way after the wait says pending; someone else's save, or one never sent, says none",
+  "apps/web/src/lib/own-landed.sql.test.ts :: a person removed from the course learns nothing more (audit 1)",
+  "apps/web/src/lib/own-landed.sql.test.ts :: combined: done without a version of its own (the editor then reads the live update); GitHub is asked only past a co-author's commit (LOW-4a)",
+  "apps/web/src/lib/own-landed.sql.test.ts :: both changed with this text on top: the version recorded at that commit says so without GitHub (LOW-4b's database path)",
+  "apps/web/src/app/workspace/[packageId]/sync/route.test.ts :: one request answers where the save is and its version, for the signed-in person's own save only",
+  "apps/web/src/app/workspace/[packageId]/sync/route.test.ts :: another site, a bad id or no path is refused before anything is read",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: ${name}: \"Saved\" only once the course has it, no Two versions item, the newest text",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: one request: done with its version, no polling, no separate ask, no fixed wait first",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: still on its way after one wait: asked again; done without a version of its own (combined): nothing adopted",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: the version not learnt by the wait: asked the older way (ownLandedVersionAction stays the fallback)",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: the wait fails (an older server, the network): polled as before",
+  "apps/web/src/lib/orz-editor/own-landing.test.ts :: a save that never lands stops waiting after the bound and counts as sent (a slow worker never holds the person)",
+]
+
+[[claim]]
+id = "SP.5"
+claim = "A committer row that takes longer than 2 s logs one [slow] line with the token, each GitHub request (by kind, never a file's name), the database statements and their total, and the version record, in ms; quicker rows log nothing. The save route logs a [slow] line over 2 s too."
+oracle = "conformance"
+bound_to = [
+  "apps/worker/src/slow-log.test.ts :: names a GitHub request by its kind only: no repository, file path, commit id or query",
+  "apps/worker/src/slow-log.test.ts :: a row over 2 s is one line with each phase in ms; a quick one logs nothing; the clock starts again per row",
+  "apps/web/src/lib/committer-speed.sql.test.ts :: a row slower than 2 s logs one [slow] line with the token, each GitHub request, the database and the version record",
+]
+
+[[claim]]
+id = "SP.6"
+claim = "Double commits stay impossible with the trailer scan skipped for a row without planned commits (the GitHub adapter recognises a landed row only by them; queue-and-jobs-v3 §3.1, Invariant P): a stale holder that recorded its commits is found by the new holder's scan whichever move lands first, one that records after the new claim is refused and never moves; a crash between the move and the finish is recovered without a second commit; two workers at once land each row once; a person's push between the decision and the move makes the move fail and the save is decided again (or waits for Door C)."
+oracle = "probe"
+bound_to = [
+  "packages/package-ops/src/course-committer.speed2.test.ts :: scanNeeded: a GitHub-like repo and a row without planned commits: no; planned commits, or a repo that may flag its own: yes",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a save on its first attempt reads no history; a row tried before (planned commits) is scanned and found landed",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a stale holder records its commits, then its lease lapses; the new holder (its row carries the planned commits: scanned) and the stale one race the move: the stale one lands, the new holder finds it",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: the same race, the new holder lands first: the stale one's update is refused as a moved head and it records nothing",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a stale holder that records after the new claim can't move: the new holder skips the scan (no planned commits) and lands once",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: the same for an Undo/Restore (applied alone, commit and move in one): recording after the new claim is refused, one commit",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: an Undo/Restore whose stale attempt recorded and then landed before the new holder's move: found by the scan before the move, one commit",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a crash between the ref move and the finish, then a retry by the same worker: found landed, never committed again",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: two workers at once: one holds the course; every row lands exactly once",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a person pushes between the decision to skip the scan and the move: the move fails, the save is decided again on top (no line kept)",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: the same with the line kept: the save waits for Door C, nothing written",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: a stale holder's record after the new claim is refused (false, nothing recorded); one made before it is read by the new claim",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a row whose landing is deeper than one page of history, found by the direct question, is not applied again when the batch is decided again",
+]
+note = "The adversarial fakes keep the rules the proof rests on (fast-forward-only moves after a head read, no commit flagged as Alembic's, fenced writes on the database's own clock); the last binding runs the real SQL functions (PGlite). Breaking scanNeeded (always skip) fails four of these tests."
+
+[[claim]]
+id = "SP.7"
+claim = "The lease is renewed only when less than the next step needs is left (the row's deadline + 5 s before a row, 30 s before the claims check, the move and each record), by a conservative monotonic local clock, and only with a store that declares its lease length; safety never rests on it: after a lapse the local clock didn't foresee, the database refuses the claims check and the records, and nothing moves."
+oracle = "probe"
+bound_to = [
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a lapse the committer's clock didn't foresee: its claims check and its records are refused by the database, nothing moved",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a store that doesn't say its lease length is renewed before every step, as before",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a batch of 3 saves: the lease is renewed only when less than a step needs is left (once at the start, once at the end)",
+]
+
+[[claim]]
+id = "SP.8"
+claim = "A one-file save costs at most 7 GitHub requests once the token is kept and the head is Alembic's own last commit (no history scan, the head's tree remembered across passes), the head's tree read again only after someone else's commit, and at most 11 database statements (renewal with the claims, the finish with its versions); an Undo/Restore reads no history (it read it twice) and reads the settings with its text, at most 7 requests."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-speed.sql.test.ts :: at most 7 GitHub requests per save once the token is kept: the token is minted once across passes, the head's tree known from the last save, no history scan, the texts read together",
+  "apps/web/src/lib/committer-speed.sql.test.ts :: a one-file save: at most 11 database statements (the course's place, the claim with the lease, the line, the role, the base, the record, the next in the batch, the claims check, the line's move, the finish with its versions, the next claim)",
+  "apps/web/src/lib/committer-speed.sql.test.ts :: after someone else's commit the head's tree is read again; after Alembic's own, not",
+  "apps/web/src/lib/committer-speed.sql.test.ts :: an Undo/Restore: no history read (it read it twice), the settings with its text: at most 7 requests",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: a one-file save: GitHub head, 2 reads, build, move, no history; 9 store statements, the lease renewed only with the claims",
+  "packages/package-ops/src/course-committer.speed2.test.ts :: an Undo/Restore: no history read; the settings read with its text",
+]
+
+[[claim]]
+id = "SP.9"
+claim = "Migration 0116 is additive and safe in either order with the worker: committer_take renews (or takes) the lease and claims the next row in one call exactly as committer_acquire then committer_next (a fence no longer the lease's claims nothing; the outage mark returned); committer_finish_landed finishes exactly as committer_finish, clears a wait's held_since on a retry, and records the row's landed versions with recordLandedVersion's upsert in the same transaction under the same fence (a lost lease records neither); service role only; before 0116 the store uses the separate calls."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/committer-0116.sql.test.ts :: takes the lease and claims the next row in one call, as acquire then next; a fence that is no longer the lease's claims nothing",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: only the service role may call it",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: finishes the row and records its versions in one transaction; a lost lease records neither",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: a version the page had before moves to the new commit (open editors hear of it, §22.6 #1)",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: a version that can't be recorded never undoes the finish (self-audit M2): the row is done, the error reaches the worker as before",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: a retry ends a wait for Door C (held_since cleared), as the separate statement did",
+  "apps/web/src/lib/committer-0116.sql.test.ts :: the store takes, records and finishes the old way: same rows, same versions",
+]
+note = "Not verified live. Apply 0116 on testing, then production, before deploying the worker (the fallback covers the other order)."

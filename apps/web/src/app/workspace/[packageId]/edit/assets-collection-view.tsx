@@ -15,11 +15,13 @@ import {
   type HandlingClass,
 } from "@alembic/package-contract";
 import { permalinkUrl } from "@/lib/app-url";
-import {
-  collectionItemPath,
-  type CollectionScopeTree,
-  type FileLeaf,
-  type FolderNode,
+// The client imports the collections module only: the package index also holds server code (the version rule
+// uses orz-markdown, which must not reach this bundle, A5).
+import { collectionItemPath } from "@alembic/package-ops/collections";
+import type {
+  CollectionScopeTree,
+  FileLeaf,
+  FolderNode,
 } from "@alembic/package-ops";
 import { isBinaryPath } from "@/lib/collection-upload";
 import {
@@ -553,7 +555,7 @@ function FileRow({
           className="btn btn-ghost btn-xs"
           aria-expanded={panelOpen}
           onClick={() => setPanelOpen((v) => !v)}
-          title="Description, tags, license, and sharing"
+          title="Description, tags, licence, and sharing"
         >
           Metadata
         </button>
@@ -722,7 +724,7 @@ function MetadataPanel({
           <span className="mt-1 block text-faint">Comma-separated.</span>
         </label>
         <label className="text-xs">
-          <span className="mb-1 block text-muted">License</span>
+          <span className="mb-1 block text-muted">Licence</span>
           <input
             value={license}
             onChange={(e) => {

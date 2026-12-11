@@ -26,6 +26,7 @@ import {
   seedDoc,
   seedPackage,
   seedUser,
+  MIGRATED_DB_TIMEOUT,
 } from "./discovery-pglite";
 
 let db: PGlite;
@@ -36,7 +37,7 @@ beforeAll(async () => {
   db = await freshDatabase();
   victim = await seedUser(db, "victim");
   attacker = await seedUser(db, "attacker");
-}, 120_000);
+}, MIGRATED_DB_TIMEOUT); // a cold cache replays every migration (~2 min)
 afterAll(async () => {
   await db?.close();
 });
@@ -598,7 +599,8 @@ describe("Improvement 2 the API role can write no column that feeds ranking, lis
     // Owner-asserted by design (the course's own text and consent decisions),
     // the owner's private workspace, or log rows; none is a ranking,
     // listability, recency or byte-source signal another educator relies on.
-    const HARMLESS_TABLES = new Set(["ai_invocations", "package_changes", "rate_limit_counters"]);
+    // push_subscriptions: a person's own notification devices (0078, RLS own rows; read by no ranking).
+    const HARMLESS_TABLES = new Set(["ai_invocations", "package_changes", "rate_limit_counters", "push_subscriptions"]);
     const HARMLESS_COLUMNS = new Set([
       "packages.id", "packages.owner_id", "packages.title", "packages.manifest", "packages.review_all",
       "packages.last_synced_sha", "packages.updated_at",
@@ -613,6 +615,8 @@ describe("Improvement 2 the API role can write no column that feeds ranking, lis
       "suggestions.chapter_path", "suggestions.source_block_id", "suggestions.suggested_title",
       "suggestions.suggested_body", "suggestions.note", "suggestions.created_at",
       "profiles.display_name",
+      // 0105: what a person says about themselves; shown beside their name, never ranked on.
+      "profiles.title", "profiles.affiliation", "profiles.bio", "profiles.website",
     ]);
     const unknown = rows
       .map((r) => `${r.t}.${r.c}`)
@@ -691,5 +695,5 @@ describe("NEW-2 upgrade: 0028 clamps existing future timestamps", () => {
     } finally {
       await old.close();
     }
-  }, 180_000);
+  }, MIGRATED_DB_TIMEOUT); // the replay of every migration after 0028 (~95 s idle)
 });

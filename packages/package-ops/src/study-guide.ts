@@ -2,11 +2,11 @@ import {
   assertPathAllowedInRepo,
   assertPublicMarkdownReferences,
   newBlockId,
-  parseStudyGuide,
   serializeStudyGuide,
   validateBlockIds,
   type StudyGuideBlock,
 } from "@alembic/package-contract";
+import { parseStudyGuide } from "@alembic/package-contract/block-parse";
 import type { PackageFile, PackageStore } from "./store";
 
 /**

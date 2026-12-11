@@ -33,6 +33,7 @@ export function Reports({ reports }: { reports: ReportItem[] }) {
           </div>
           <div className="mt-1 flex gap-2">
             <button
+              type="button"
               onClick={() => resolve(r.id, "resolved")}
               disabled={pending}
               className="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-elevated disabled:opacity-50 dark:border-zinc-700"
@@ -40,6 +41,7 @@ export function Reports({ reports }: { reports: ReportItem[] }) {
               Mark resolved
             </button>
             <button
+              type="button"
               onClick={() => resolve(r.id, "dismissed")}
               disabled={pending}
               className="rounded border border-zinc-300 px-2 py-1 text-xs text-muted hover:bg-elevated disabled:opacity-50 dark:border-zinc-700"

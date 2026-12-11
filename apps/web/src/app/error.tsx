@@ -14,6 +14,7 @@ export default function Error({ reset }: { error: Error; reset: () => void }) {
       </p>
       <div className="flex justify-center gap-3">
         <button
+          type="button"
           onClick={reset}
           className="btn btn-primary"
         >

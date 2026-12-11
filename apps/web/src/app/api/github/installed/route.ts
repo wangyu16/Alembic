@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { pendingAdapt, PENDING_ADAPT_COOKIE } from "@/lib/github-connect";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { installationAccount } from "@/lib/github";
 import { githubUserIdOf, installationOwnership } from "@/lib/github-installation-owner";
+import { requestOrigin } from "@/lib/request-origin";
 
 /**
  * GitHub App post-install redirect target. GitHub appends installation_id,
@@ -24,7 +27,8 @@ import { githubUserIdOf, installationOwnership } from "@/lib/github-installation
  * lib/github-installation-owner.ts). Otherwise nothing is written.
  */
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const origin = requestOrigin(request);
   const installationId = searchParams.get("installation_id");
   const state = searchParams.get("state"); // the package id, if we set it
 
@@ -70,9 +74,13 @@ export async function GET(request: Request) {
   // Return to the package and auto-resume publishing when we know which one.
   // Land on the new editor (the default "Open editor"); its publish header runs
   // the same auto-resume on ?publish=1.
+  // An adaptation waiting for GitHub (blind round A H1): back to its form, with the title the person typed.
+  const adapt = pendingAdapt((await cookies()).get(PENDING_ADAPT_COOKIE)?.value, user.id);
   const target =
     state && /^pkg-/.test(state)
       ? `${origin}/workspace/${state}/edit?publish=1`
-      : `${origin}/workspace?connected=1`;
+      : adapt
+        ? `${origin}/workspace?connected=1&adapt=${encodeURIComponent(adapt.id)}&t=${encodeURIComponent(adapt.title)}#adapt`
+        : `${origin}/workspace?connected=1`;
   return NextResponse.redirect(target);
 }

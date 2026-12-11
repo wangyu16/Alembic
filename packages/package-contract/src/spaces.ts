@@ -122,11 +122,11 @@ function isRootAllowlisted(path: string): boolean {
 export class SpaceBoundaryViolation extends Error {
   constructor(
     public readonly path: string,
-    public readonly space: PackageSpace,
+    public readonly space: string,
     public readonly targetRepo: RepoKind,
   ) {
     super(
-      `Space "${space}" (path "${path}") belongs to the ${SPACE_REPO[space]} repository and must never be written to the ${targetRepo} repository`,
+      `Space "${space}" (path "${path}") belongs to the ${SPACE_REPO[space as PackageSpace] ?? (space === "private" ? "private" : "public")} repository and must never be written to the ${targetRepo} repository`,
     );
     this.name = "SpaceBoundaryViolation";
   }

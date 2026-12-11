@@ -1,0 +1,144 @@
+# Assistant sessions, phase 3: the panel (docs/specs/v3/assistant-sessions-v3.md §18). One falsifiable sentence per
+# requirement, bound to its tests. (AS.P*: kept apart from AS.<n> so phase 2's claims can grow without colliding.)
+
+[[claim]]
+id = "AS.P1"
+claim = "The panel's thread is built from the conversation's stored events and the streamed deltas alone: the person's message (its page context a mark, not the bubble), each reply's steps by a fixed verb with the page's name and seconds (a running step counts up; an ended turn's steps stop running), its text as plain text, shown once whichever of a stored block and its deltas arrives first, questions with one-click choices on the newest reply only, the end line in plain words, and the reply's credits (about until final)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: steps with their page names and seconds, the text, the end line and the credits of a finished reply; Bash never shows",
+  "apps/web/src/lib/assistant-thread.test.ts :: a working reply: the running step counts its seconds, deltas show as live text, Thinking… before any text",
+  "apps/web/src/lib/assistant-thread.test.ts :: a stored text block replaces the streamed text it covers, whichever arrives first (never shown twice)",
+  "apps/web/src/lib/assistant-thread.test.ts :: Stop, a limit, the budget: the end line in plain words, Raise offered only above the budget; an ended turn's steps stop being live",
+  "apps/web/src/lib/assistant-thread.test.ts :: a question: its choices are offered on the newest reply only; queued follow-ups wait; the page context is a mark, not the bubble",
+  "apps/web/src/lib/assistant-thread.test.ts :: a turn's credits: final from its row (a stopped call counts a moment later), about until then",
+]
+
+[[claim]]
+id = "AS.P2"
+claim = "The tray lists the draft's files (names, the private mark) with the latest +/- the relay reported; the state and lifecycle lines say Ready / Working / Waiting its turn / Resting / Ended, that nothing is charged while waiting, and when someone else waits for the box."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: the tray lists the draft's files with the latest counts the relay reported; none without a draft",
+  "apps/web/src/lib/assistant-thread.test.ts :: state and lifecycle lines: ready, working, waiting its turn, resting, someone waiting, ended",
+]
+
+[[claim]]
+id = "AS.P3"
+claim = "Realtime is only a signal: the panel reads events by cursor from the server, so events missed while the connection was down are read on the next signal or reconnect, page by page, none lost and none twice; signals during a read fold into one more read; a failed read keeps the cursor."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: events missed while the connection was down are read on the reconnect, page by page, none twice",
+  "apps/web/src/lib/assistant-thread.test.ts :: signals during a read fold into one more read; a failed read keeps the cursor (the next signal reads them)",
+  "apps/web/src/lib/assistant-thread.test.ts :: a Realtime row and the re-read bring the same event once",
+]
+
+[[claim]]
+id = "AS.P4"
+claim = "Keep pressed twice before the screen updates sends one request (single flight, UI-1), and the server keeps a draft once (AS.4c)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: a second press while the first Keep is on its way sends nothing more and gets the same answer",
+]
+
+[[claim]]
+id = "AS.P5"
+claim = "Only the starter reads their conversation through the panel's endpoints: a co-author learns only who is talking (the snapshot), the conversation reads as non-existent to a co-author, the owner and another course's member; the view never carries a file's text or the sandbox's paths; events come by cursor in order, paged."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: the panel's snapshot: the starter gets their conversation; a co-author gets only who is talking; another course nothing",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: the conversation by cursor: its starter reads it all; a co-author, the owner and another course's member read it as one that doesn't exist",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: catch-up after a reconnect: only the events after the cursor, page by page (none lost, none twice)",
+]
+
+[[claim]]
+id = "AS.P6"
+claim = "A question asked while the starter's panel is closed raises one Needs-you item for them alone that names nothing of the question; none while the panel is open; it goes when the panel opens or the person writes."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: one Needs-you item for the starter alone, naming nothing of the question; none while the panel is open; it goes when the panel opens",
+]
+
+[[claim]]
+id = "AS.P7"
+claim = "Continue starts a new conversation (the starter's only, once the old one ended) whose first message carries a recap of what was said and what became of its changes, never a file's text, within the note's limit; History offers Undo only beside versions a conversation's Keep made."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: History: a version a conversation's Keep made is offered for Undo; a request's own hand-in and other versions are not",
+]
+
+[[claim]]
+id = "AS.P8"
+claim = "Rendered, a co-author's panel on a busy course shows who is talking and nothing else, with the composer closed; every control in the thread and the tray is type=button or a disabled-while-busy submit, the waiting ones BusyButtons; Keep and Discard wait while a reply works; the assistant's text is escaped."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a co-author on a busy course: who is talking, nothing of the conversation, the box closed",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the thread (UI-1, UI-2): Raise and End on a budget stop, choices of an open question, each a page button with busy words; the reply is plain text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the tray (UI-1, UI-2): files with their marks, Keep and Discard waiting for the reply while it works",
+]
+
+[[claim]]
+id = "AS.P9"
+claim = "The panel reads Ready only when the turn's end event has arrived and the stored text covers what streamed (§19.3 #8); a stopped reply whose last words are never stored settles a bounded time after the panel saw it end, its words kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-thread.test.ts :: the end event before the last text row: still Working, the streamed words stay on screen; both arrived: Ready",
+  "apps/web/src/lib/assistant-thread.test.ts :: all text stored but no end event yet: Working; a working turn: Working; nothing streamed: settled by the turn's row",
+  "apps/web/src/lib/assistant-thread.test.ts :: a stopped reply whose last words are never stored: settled DRAIN_MS after the panel saw it end, its words kept",
+]
+
+[[claim]]
+id = "AS.P11"
+claim = "Blind check 2026-12-08 (§22): opening shows a skeleton; a Stop's line names unsaved changes only when there are some, with a stop-sign icon; a reply's cost line has no balance (the balance now is shown once, in the state line); one list of earlier conversations with Continue, and Continue in the read view (or why not); Pin says 'Keep the assistant beside the page'."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: opening shows the shape of the panel (a skeleton), never a blank panel",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a Stop's line names unsaved changes only when there are some; its icon is a stop sign, not an empty box",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a reply's cost line carries no balance (an old reply would show today's balance as then's)",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: one list of earlier conversations, each with Continue (a continued one marked); reading one offers Continue too, or says why not",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the assistant page lists conversations once (the panel's list); its own list keeps the background requests",
+]
+
+[[claim]]
+id = "AS.P12"
+claim = "Second blind check 2026-12-08 (§22.5): Continue's recap tells the whole conversation within its budget and what became of every changed file (paths and outcomes only); replies render Markdown safely through the one parser; a failed step the reply recovered from reads in plain words; the balance counts the set-aside credit and says what a credit is; credit page rows name their course and kind; an open editor takes no typing while a kept change comes in; the phone tray opens on one file with 44 px targets; a sent follow-up shows at once; a working mark and the cached transcript on reopening; More careful in visible words; a conversation continued by the current one says so."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-recap.test.ts :: a long one: the start is never dropped; older turns are told more briefly; it fits",
+  "apps/web/src/lib/assistant-recap.test.ts :: what happened to the changes: each outcome with its paths, never file text; bounded, every outcome kept",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: kept (History), kept then undone, left out, discarded, both kept, refused: each path with its outcome, oldest first",
+  "packages/renderer/src/chat.test.ts :: shows raw HTML as text, never markup",
+  "packages/renderer/src/chat.test.ts :: keeps only http(s) and mailto links, each opening apart with noopener; other addresses leave their words",
+  "packages/renderer/src/chat.test.ts :: never loads an image (inside or outside the course): its description as text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a reply's stored text shows as the server rendered it (Markdown as formatting); the streaming tail stays plain text",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a step that didn't work, where the reply went on: one plain line, not an error",
+  "apps/web/src/lib/assistant-thread.test.ts :: one set of step words: an older row's Working… reads as today's; a failed step the reply recovered from is one plain line; the check's own failure stays",
+  "apps/web/src/lib/assistant-thread.test.ts :: credits in clear words: no 'about 0.0'; the reply and the conversation; the balance counts what is set aside; what a credit is",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation: open while it is, ended with a short countdown once it ended",
+  "apps/web/src/lib/assistant-live.test.ts :: a Keep concerns the open page only when it names it on the same course",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the phone's tray: open with one file, folded with several; its toggle and file rows are 44 px tall",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: a message sent shows at once: after this reply while one runs, else Sending…",
+  "apps/web/src/lib/assistant-thread.test.ts :: a message just sent shows until the server lists it (an identical earlier message doesn't hide it), at most a minute",
+  "apps/web/src/lib/assistant-live.test.ts :: a running reply is remembered for the Assistant button, forgotten after 30 minutes or when it ends",
+  "apps/web/src/lib/assistant-live.test.ts :: the transcript is kept bounded, in order, its cursor at the last event kept; read back for the next opening",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: opening the panel shows a skeleton at once (the cached transcript once the tab has one)",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: More careful is explained in visible words, and the balance counts the set-aside credit and says what a credit is",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the earlier list: the conversation the current one continues says so instead of offering Continue",
+]
+
+[[claim]]
+id = "AS.P13"
+claim = "Third blind check 2026-12-08 (§22.6 #3–#9): End stays busy until the ended state is shown; every panel control is at least 44 px on a phone; a message sent marks the reply running at once (Back right after Send keeps the working dot); the panel and its opening placeholder open at the newest line; a failed step mid-reply reads as trying another way, failing only if the reply ends without recovering, said once; each reply line keeps the conversation total at its own end; a message written while another is on its way is sent after it."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #3 End stays busy (Ending…, disabled) until the panel has read the ended state, not only until the request answers",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #4 every control of the panel is at least 44 px on a phone: the panel's tabs, Pin, Close; More careful, End, the tasks summary, Working on, Send, Stop; the tray's buttons and Changes/Before/After",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #5 a message sent marks the reply running at once (Back right after Send still shows the working dot); a message waiting to be listed counts as running",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #6 the panel and its opening placeholder follow the newest line",
+  "apps/web/src/lib/stick-bottom.test.ts :: goes to the end at once, then again on each change while following; not once the person scrolled up",
+  "apps/web/src/lib/assistant-thread.test.ts :: #7 a step that didn't work while the reply runs reads as trying another way, never as failed; it fails only if the reply ends without recovering",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: #7 a failed step says so once, with no second didn't-work after its words",
+  "apps/web/src/lib/assistant-thread.test.ts :: #8 each reply's line keeps the conversation's total at its own end, whatever later replies cost",
+  "apps/web/src/lib/assistant-thread.test.ts :: #9 a message written while the first is still on its way is sent after it, in order; one that fails takes the ones behind it back",
+]

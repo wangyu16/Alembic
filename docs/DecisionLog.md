@@ -6,6 +6,439 @@ design, and what is deferred to the future. Complements [Status.md](Status.md)
 
 ---
 
+## 2026-12-10 — The file drive: one way to keep files, nested private folders
+
+Owner request 2026-12-10 ("Private Files is like a mini cloud storage … same in other places where users add multiple
+types of files"); design note `specs/v3/file-drive-v3.md`. Decisions: (1) **One drive, three places:** Private → Files,
+Pictures & media (and the private pages' pictures) and This semester's item files share one pure plan module
+(package-contract `file-drive.ts`) and one client; each place keeps its own upload route, checks and ledger. (2)
+**Private folders nest (≤ 6 levels)**, lifting the one-level rule of 2026-12-05: the web path checks, the upload's folder
+header (a path), `filesScopePath` and `sourceMarks` follow; **a source folder covers its subfolders**, as Coursewerk's
+register already reads it (`startsWith`). Term item folders stay one level (the item binding). (3) **No marker files:**
+a folder is where files are; a new empty folder is kept on the person's device until a file is in it (a marker would
+need publish and Door C exceptions in public places). (4) **One change per operation:** the sync entry takes up to 1000
+entries when at most 50 carry bytes, so 500 moves are one commit and one History line, rather than chunking (which
+would split History and could half-land). (5) **The kind rule's one exception:** a move between two kinds kept as they
+are (a private/term `file` and a picture) passes when the committer checks the bytes as the new kind, as an upload's;
+text never changes kind; the ending never changes. (6) **Rename to a taken name is refused; a move gives "(2)"**; folders
+are never merged. (7) **A file a page uses is never deleted from the drive** (as Pictures & media's remove), and never
+moved into Private while a public page uses it (V6); otherwise links follow in the same change. A folder holding pages
+Alembic edits can't be deleted from the drive (the pages are Pages'). (8) Left out on purpose: copy, merge, a trash
+apart from History, drag between Private and a public place, uploading whole folders, previews of private files.
+
+## 2026-12-08 — Save speed, low-risk batch: how the worker is woken, and what the editor may skip
+
+Owner-approved batch (write-path-v3 §13, queue-and-jobs-v3 §11, assistant-sessions-v3 §22.8). Decisions: (1) **The
+wake is a trigger on `write_queue`, not a call from the web action or a change to `queue_insert`:** every way into the
+queue (saves, Keep, hand-ins, Door C, course operations, system rows, functions inserting directly) wakes the worker
+alike; NOTIFY goes out at commit, so the worker never hears of a row it can't read; `queue_insert`'s 0037 body stays
+untouched. A notify from the web after its insert would cover saves only and add a statement to the save. (2) **One
+listening connection, checked by a ping, the poll kept:** a LISTEN on a dropped session fails silently, so the worker
+pings its own channel every minute and reopens the connection when unheard; the 3 s poll stays as the floor. (3) **The
+editor's wait is a plain request that polls the database every 250 ms**, not LISTEN: the web's connection may be pooled
+per transaction, and 40 indexed reads per 10 s per waiting editor are cheap; a server action was not used because they
+run one at a time per page. (4) **The own-echo shortcut is limited to the latest save with nothing of anyone else's in
+since it was sent**: only then is the text the editor sent exactly what `readVersionAction` would return (a version
+names its text) and no older-commit check can apply; the §22.7 rule then decides as before. (5) **A Keep ignores only
+its own person's saves**, because their open page is held by the kept event; a job's hand-in still waits for its asker,
+whose editor isn't held. (6) **The trailer scan and the per-row database statements are left for a second batch.**
+
+---
+
+## 2026-12-06 — One fact, one home (course-map-v3 step 3): how the derived detail and the generated list are kept
+
+Decisions taken while building §4.1/§4.2 (for the owner to confirm): (1) **The description's stored value is the public
+copy's** (`alembic.json` details as Publish wrote them): Publish takes it from the course map going out now, else keeps
+what the public copy holds, else the typed text; the working copy keeps only the choice (`detailSources`) and the typed
+text, so no Publish ever writes to the working repository. (2) **An edit inside the generated list is noticed by
+comparing the region with what Alembic would have written for the chapters before the change** (block ids, trailing
+spaces and blank lines aside), not by a stored hash: a hash in alembic.json would go stale with every page save Alembic
+doesn't make, and the comparison needs no record. (3) **The markers may sit anywhere in the heading's section**, so a
+sentence above the list doesn't break it; anything that only looks like a marker, a second pair, or markers outside the
+section leave the page untouched (Needs you: "needs repairing"). (4) **The assistant can't propose** the switch or the
+first "bring up to date": both are the teacher's choices. (5) Until Coursewerk's site type 1.0.0-dev.11 is released and
+vendored, nothing changes for any course (both fields absent: today's behaviour, tested).
+
+---
+
+## 2026-12-03 — The Private tab takes any file, and starts private pages
+
+Owner request. Decisions: (1) **Where:** `private/files/<name>`, Alembic's own place (in `ALEMBIC_PATHS` beside
+`private/sources/`), not a Coursewerk folder: "a place to keep any file" is mechanism, and a file is private by where
+it is. Coursewerk must accept `private/files/**` (any name, any kind) without flagging it. (2) **Bytes:** the figures'
+path, unchanged in shape — the server streams the body (an `/api` route, past the middleware's 10 MB buffer), creates
+the GitHub blob in the private working repo, records it in `course_blobs` (kind `file`, 0111) and queues a blob
+reference; the committer accepts it only from the ledger and only at a `private/files/` path. Rejected: a staging
+bucket (a second copy, a cleanup job, Supabase's 50 MB object limit) and base64 in the queue (the 0104 bloat). (3)
+**Limit:** "Largest private file" next to the other operator settings in `credit_settings` (25 MB default, hard 95 MB
+because GitHub refuses >100 MB); the whole 95 MB is held in memory once per upload and sent to GitHub as base64 JSON
+(~127 MB) — fine on the VM; if GitHub's blob API ever refuses near the top, lower the setting. (4) **Never out:** not
+handed out to a computer (large, and nothing to edit there) nor taken back; not offline; not in Adapt (public-only
+already); Door C accepts them as private edits up to the limit. (5) **New private pages:** the three page formats of
+the site-type schema (Page, Slides, Printable page), each starting with its header and title only (the type's
+starters are chapter-shaped content), in the type's first `private` place with `who: editor` (Coursewerk's
+`private/instructor/`), not `private/<slug>`, which the contract refuses (§3: private files live in a subfolder).
+(6) Text files other than pages (`.csv`, `.json`, `.txt`) have no editor in Alembic (the editors are the three page
+formats): they are listed and downloaded like any file.
+
+## 2026-12-03 — The web build carries its own fonts
+
+Owner decision: the build fetches nothing from the network for fonts (deploy builds failed intermittently when Google
+Fonts could not be reached). `apps/web/src/app/layout.tsx` uses `next/font/local` with the files and their SIL OFL
+licences committed in `apps/web/src/app/fonts/`: Geist and Geist Mono (google/fonts `ofl/geist`, `ofl/geistmono`, the
+same versions Google served, 1.800 / 1.701) and Source Serif 4 (`ofl/sourceserif4`, optical size fixed at 14 and
+weight cut to 400–600 as Google serves it, latin + latin-ext). Same CSS variables, weights and `display: swap`; pages
+render pixel-identical. The `geist` npm package was not used: its fonts are a newer version (1.900) than the site
+showed. The document-page CSP keeps `fonts.googleapis.com` / `fonts.gstatic.com`: the editors' preview themes
+(renderer theme CSS, orz-paged, reveal.js themes) still load Google fonts in the browser; only the site's own
+fonts moved.
+
+## 2026-12-01 — The job time limit is the operator's; a job's credits are the meter's; task scopes; progress lines
+
+Owner decisions the same day. (1) The fixed 30-minute kill becomes **Longest single assistant job** on Admin → Credit
+(default 90, 5–240), stored in the same versioned `credit_settings` (a row may set only the time; newest row that sets
+each wins) rather than a second table or an env var. A job records the limit it started with, so lowering the setting
+never cuts a running job short; conversations keep their own idle/warm/turn rules, each capped by it. (2) A job that
+used 30.02 credits in 66 calls showed 0. Cause found in the code: `spent_credits` was written in one place only, at
+settle, from the hold's captured amount at that moment, and nothing else ever corrected it; calls the meter had
+recorded but whose charge was still pending (the gateway's charge failed, waiting for the 5-minute retry) were left
+out of the figure and then charged after the release as overruns into debt. Chosen: settle charges those calls first,
+then writes the meter's sum, and the page reads the meter itself (so rows already settled at 0 show what they used).
+Testing's rows for that job were not read (no database access in this session), so whether every one of its 66
+charges was pending at settle is unconfirmed; the fix covers it either way. (3) Ready-made tasks may declare
+content-neutral `scopes` (`chapter`, `course`); Alembic shows the picker and writes one fixed scope line into the
+request; what the task does with it is Coursewerk's instruction. Unknown scope ids are accepted (forward-compatible).
+(4) `alembic progress "<text>"`: a dedicated route with its own bounds (200 characters, 12 a minute, 500 a job),
+stored as a marked `progress` event, so no new event kind (no migration of the kind list) and the phase-1 read rules
+apply unchanged.
+
+---
+
+## 2026-12-01 — One meter, one rule: credit is regulated only by Alembic
+
+Owner decision after a production ready-made task ran out of headroom on its size's 40-credit hold. The type package
+says nothing about cost; Alembic sets one ceiling per assistant job (operator setting, default 300) and holds that or
+the person's free credit when lower; the person pays only what is used and can stop at any time. Chosen: the setting
+lives in a versioned `credit_settings` table like `credit_prices` (newest row in force), not an env var, so the
+operator changes it on Admin → Credit without a deploy; a minimum of 5 free credits to start (below it the first call
+could not be paid); conversations keep the owner's 200 default under the ceiling. The gateway's per-call bound stays
+an upper bound but stops pricing every token as a 1-hour cache write: it proves what the job's previous call cached
+(hash-compared prefix, Anthropic's own numbers, 4-minute trust, 15-block look-back) and prices the rest at the rate
+the request's markers allow. Accepted residual: a best-effort cache miss can overrun one call (charged exactly, debt
+per ledger L.5). Rejected: a fixed bytes-per-token ratio (a crafted dense request could under-reserve) and trusting
+a cache discount without comparing the prefix.
+
+---
+
+## 2026-11-30 — Assistant sessions phase 1: how a Stop is charged (G-1), the harness pin (G-3), and the phase's design choices
+
+Owner approved G-1 and G-3. **G-1:** a reply the person stops is cancelled upstream at once; the gateway charges the
+exact input from message_start and an upper-leaning estimate of the output it read (passed on or not): ASCII at 3
+characters a token, other text at its UTF-8 bytes (tokens never exceed bytes), at least one token per delta, hidden
+thinking by its time at 250 tokens/s, +20 % and +32 tokens, never above max_tokens; recorded `gateway_usage.estimated`.
+A deliberate disconnect therefore pays for everything it could have received. Other early ends keep the max_tokens
+rule. **G-3:** `ASSISTANT_HARNESS_VERSION = "2.1.288"` (the version the gateway's beta list came from; phase 0 verified
+the protocol on it), checked at prepare for conversations only so a box on another version can't stop background jobs
+on deploy. **Choices** (design §16.2): the busy queue derived from jobs (no stored copy); a 2 s quick pass instead of
+NOTIFY; questions in a conversation stay in the conversation (Needs-you rows are member-readable); Keep idempotent per
+draft id through a `keeping` status; turn credits windowed to the next turn's start; the unsaved-changes item carries
+no file names. **Open for the owner:** the hand-out is still refused while a conversation is warm.
+
+---
+
+## 2026-11-24 — A1 keeps accounts: what the cut-over reset carries into the v3 schema
+
+The switch (runbook §The switch, step 5.3) resets the existing production Supabase project to the v3 schema "keeping
+accounts" (production-hosting-plan.md:28, :93, :141). Built as `apps/backup/src/a1-reset.ts` +
+`ops/production/a1-reset.ts`; rehearsed on a restored backup with `restore-drill.sh --then a1-reset`.
+
+**Kept, and why:**
+
+- **`auth.*` untouched** (users, GitHub identities, sessions, refresh tokens, bans in `auth.users.banned_until`): the
+  reset never drops anything outside `public` but what depends on `public` and the migrations make again in the same
+  transaction: the sign-up trigger on `auth.users` (0001), the staging bucket's storage policies (0020), and, only on a
+  database that already had them, the presence policies (0058) and the realtime publication entries (0056). Only
+  migrations 0097/0102 change `auth` rows (null tokens, times, metadata, double-encoded JSON → as the sign-in service
+  writes them), the same repairs testing got.
+- **`public.profiles`, every column** (`github_username`, `display_name`, `created_at`, `github_installation_id`,
+  `is_admin`, `ai_status` + its dates and decider): the account's own record. `is_admin` gates `/admin`
+  (`apps/web/src/lib/admin.ts:25-28`); the installation id is still how v3 finds the person's App installation
+  (`apps/web/src/lib/github.ts:129-133`, `github-connect.ts:97-109`, which also clears a stale one), and the App stays the
+  same App (only its permissions and webhook change at the switch), so the ids stay valid; `ai_status` is still read
+  and written (`app/workspace/ai-access-actions.ts`, `app/admin/users/`). The 0035 and v3 shapes of `profiles` are
+  identical (no migration after 0035 alters it; a test checks).
+- **`public.admin_bootstrap_logins` and `public.admin_audit`**: account governance, not course data (0017: who may
+  administer, who disabled or approved whom and why); tiny; the audit explains the bans that `auth` keeps. Restored
+  exactly: a bootstrap login production had removed stays removed (0017 seeds the owner's login again).
+- **A profile for every account**: an account without one gets it as the sign-up trigger would have made it.
+
+**Not kept** (left in the final kept dump `keep/old-production-final-<date>.dump.age`, kept permanently, plan :93):
+packages, documents, sandbox files, changes, suggestions, portal registrations and reports, discovery rows, listing
+history, retired ids, rate-limit counters, AI invocation logs and **research events**. Courses move in separately (A14)
+from their repos, the source of truth (CLAUDE.md rule 4); everything else is a projection of course content or
+operational history of the old model. So **permissions-v3.md:190** ("the cut-over inserts an owner row for each
+remaining package") does not apply: no package remains; A14 creates the v3 courses and their owner rows. Credit:
+production never had the ledger (ledger-v3.md:342-347), so there are no balances to carry; opening grants, if any, are an
+owner decision after the switch (open question).
+
+**How (choices):**
+
+- **Rebuild from the files, not upgrade in place:** drop every object in `public` (the schema, its grants and
+  Supabase's default privileges stay), apply 0001…0035, restore the kept rows, apply 0036…the newest. The result is
+  exactly what a fresh build of every migration gives (tested: full fingerprint of definitions and grants equal, PGlite
+  and Postgres 17), whatever drift the old production had; v3's migrations meet existing accounts as they met
+  testing's.
+- **One transaction** for all of it, so a failure anywhere (a check, a migration, the verification) changes nothing in
+  the schema, data, roles or jobs (only non-transactional counters such as OIDs move); a `--trial` runs everything and
+  rolls back, so the real run at the switch has already been seen passing on the same database minutes before; the
+  trial is pinned to testing's schema fingerprint and the real run to the trial's (`--expect-schema`). After a failure
+  the runner checks the state on a new connection instead of guessing from the error text.
+- **The rehearsal proves the data path, not Supabase's permissions** (superuser in the container): the tests run the
+  reset as Supabase's non-superuser owner on stand-ins, and the first run against the real permissions is a `--trial`
+  (a pre-window trial on the live project is recommended, the owner's call).
+- **Migration records as testing's script writes them** (`version` = the number, `name` = the rest, the first file of a
+  shared number wins).
+- **Refuse rather than guess:** an old schema that differs from the 0001-0035 build is refused until its exact
+  fingerprint is accepted (`--accept-old-schema`, after the rehearsal lists the difference by name); anything outside
+  `public` depending on it beyond the four known kinds is refused (it would be lost); a v3 database is refused (a second
+  run, or testing).
+- **Rehearsal marker** instead of a hostname rule alone: a rehearsal needs a local address *and* the table
+  `a1_rehearsal.marker` *and* a database that isn't Supabase's; production mode needs the production ref in the pooler
+  user or host, `--confirm <ref>`, a Supabase database and no marker.
+
+## 2026-11-24 — Production on a shared machine: its own rootless Docker, capped
+
+Owner decision: production runs on `yu-oracle1`, which also runs the owner's other services under the machine's
+Docker. Production runs as the unprivileged user `alembic` with its own rootless Docker daemon (systemd `--user`), never
+sudo, every container capped (memory, CPU share, rotated logs). Choices:
+
+- **Two modes, chosen in the env file** (`VM_DOCKER=rootless|system`, default `system`): the sudo mode stays for a VM of
+  production's own (it was built and tested; a dedicated VM may come back when usage grows). The VM records its mode
+  (`.docker-mode`) and every remote command refuses a mismatch, so a rootless machine never receives a sudo command.
+- **Root in the user namespace** for the gateway and the backup (`user: "0:0"`), not the VM user's uid: under rootless
+  Docker that is `alembic` on the host, the owner of the bind-mounted folders; any other uid would be a subordinate id.
+- **What it does not protect against:** root on the machine, which includes the machine's `docker` group (the owner's
+  `ubuntu`). Accepted: that is the owner.
+- Caps are estimates from the apps' design (not measured on testing): to check with `docker stats` after the first
+  deploy. The fetch proxy's read budget is halved (64 MB, 2 reads) to fit 160 MB.
+
+## 2026-11-21 — O-DC1: a leaked private file is removed from the public copy's current version at once
+
+Owner decision. When Door C's public-repo watcher finds private-space files in a course's public repo, Alembic's App
+removes them from the current version at once (door-c-v3 §3.1): one new commit per branch, deleting only paths
+`inPrivateSpace` names (enforced in github-bridge's `removePrivateFiles`, before any call), never a history rewrite.
+This is the one write to the public repo besides Publish (R18 otherwise stands). Choices:
+
+- **Every branch, not only main**: GitHub shows every branch's files to anyone. Tags are never moved (a tag names a
+  fixed version; moving it would rewrite what it names).
+- The leak **stays open** (earlier versions still hold the files): Publish and website builds stay paused until a
+  check finds every version clean, as before. The urgent item says the files were removed from the current version
+  and that earlier versions still hold them; when removal failed it says so and asks the owner to delete them.
+- Guarded move (a person's push at the same moment is re-read and checked, never written over); GitHub busy → tried
+  again with the push; removal commits recorded before the move (migration 0103) so their own push raises nothing.
+
+## 2026-11-17 — "Not started" is a mechanical test against the starter (G9 critic 4)
+
+The G9 new-teacher walkthrough's "Mark 7 website drafts completed" put untouched Slides and Practice starters
+("First objective", "Write the question here.") on the website. Alembic must not judge whether a page is ready
+(FD-09/FD-10: that is Coursewerk's), so the fix is a byte comparison, not a reading:
+
+- A page is **not started** when the text after its header equals the text after the header of the starter its
+  course type gives that place in the course, with `{{title}}`/`{{uid}}` filled from the page's own header,
+  ignoring only line endings, spaces at line ends and blank lines at the very start and end. One character
+  changed anywhere in the body and it is started; a document without a starter is never "not started"; the
+  header is not compared (an editor may add settings to it). `stillStarter` / `starterTemplateFor` in
+  `packages/package-contract/src/site-type/starter-check.ts`, read once per file version (`lib/untouched-starters.ts`).
+- Publish and the overview label such drafts "not started (still the starter text)"; the bulk "Mark … completed"
+  buttons (the whole course and each chapter) leave them as drafts. Each can still be marked completed from the
+  page itself: nothing is refused, only the one-click bulk step skips them.
+- "Contains the starter's placeholder lines" was considered and rejected: deciding which lines are placeholders
+  would be a content rule.
+
+## 2026-11-16 — Extension seams part 2: each course's own type, add-ons as rows, reserved names
+
+Extensibility review after part 1 (docs/specs/v3/extension-seams-v3.md §5–§9, no migration):
+
+- **A course follows its own type.** `profileFor`/`siteTypeOf(manifest)` replace the global default wherever a course
+  is in hand; a type Alembic doesn't carry is refused in plain words, never read as the default (that would apply
+  another type's places and rules). Courses that record no type keep the default. The contract's path rules
+  (`canWritePath`, `fileKind`, spaces, `isPage`) stay path-level with the default type's placement until the core reads
+  definitions directly (SITE-TYPE-CONTRACT §14); the remaining no-course places are pinned by a scan test with reasons.
+  Where only a course's id is in hand, its type comes from the projection (`packages.manifest->>'type'`), which is
+  written at creation and never changes (`type` is Alembic's, Door C undoes a change).
+- **Add-ons are rows** (`ADDONS`), the course website the first; `alembic.json` `addons` is `[{id, major}]` (contract
+  §10), the old id list still read, and the new shape written only by an add-on change so untouched courses are never
+  rewritten. `addonData` keeps any add-on's data (16 KB each) across every write; the rest of the schema still drops
+  unknown keys.
+- **Reserved, no behaviour:** task `tools` (known command ids; unknown fails the load), `rules` (any declared rule
+  refuses the definition until defined: a regulation is never silently ignored), add-on `tasks`/`tools`/`rules`
+  (contract draft 15, family root).
+- **One command table** (`AGENT_COMMANDS`) generates the helper, guide and allowedTools; grants select rows, the core
+  commands always. The assistant's model names moved to `packages/ai-assist` (CLAUDE.md rule 6).
+
+## 2026-11-16 — Extension seams: kinds, tasks and sizes as data
+
+Owner (2026-11-16): add-ons, Coursewerk revisions and display changes must plug in additively. Decisions
+(docs/specs/v3/extension-seams-v3.md, migration 0099):
+
+- **Needs-you kinds are rows, not lists.** `needs_you.kind` references `needs_you_kinds` instead of a CHECK list (the
+  additive option: a new kind is an insert, no constraint rewrite). A kind without a decider is the owner's or
+  deputy's; unknown kinds get a generic card. This also closed a hole: a kind missing from `needs_you_answer`'s list
+  was any member's.
+- **`method-version` is legacy.** The course type's update offer is kind `update`, decided by owner and deputy, per the
+  owner's 2026-11-05 decision (course-type-upgrades.md), which supersedes design §2.2/§5.8 "owner-only".
+  `method-version` stays registered, owner-only, never raised, so no meaning changes.
+- **One rank order** (design §6.3): the checkpoint and the email had drifted; the registry's order is now both.
+- **A ready-made task is recorded by id** (`agent_jobs.task_id`, `task_source`); its title isn't recovered from the
+  request text. Sizes are one table; an unknown size is refused, not read as `small`.
+- **Agent event kinds** equal the database's; a newer kind is stored as `progress` with `payload.kind`.
+- **`ai_jobs.kind` is a billing class**; a new task maps to an existing one (ledger-v3 §4.1).
+
+## 2026-11-13 — Door C, the rest: snapshot before restore, leaks by place, public edits brought in at Publish
+
+Spec: [specs/v3/door-c-v3.md](specs/v3/door-c-v3.md) (S1 / B1).
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | A force-push restore first keeps the lost version as a snapshot tag (`snapshot/before-github-<7 hex>`, named "Before changes made on GitHub (date)"), then writes it forward as one forced `system` row. | "History is never lost" (design §7.3) without merge commits or a new write path; the owner gets a plain name in History. |
+| 2 | The restore target is the newest of Alembic's last commit and the last head accepted from GitHub, never a head whose push was undone. | Accepted GitHub edits are kept versions too; an undone push must never come back. |
+| 3 | A leak is a private-space file in the public repo, by place only. The design's fingerprint match is not done in Alembic. | Owner ruling 2026-10-30 (public or private by place); content comparison is Coursewerk's (FD-09/FD-10, B5). |
+| 4 | The public-repo watcher reports a person's edits; Publish's existing drift step brings them in. Alembic never writes or rewrites the public repo outside Publish. | One place knows the acknowledged public head and Alembic's crashed runs (R18). O-DC1 (2026-11-21, below) adds one exception: removing leaked private files from the current version. |
+| 5 | The sweep's pusher comes from GitHub's repository activity record, never Alembic's App; its first look at a course is a baseline. | The build plan's recommended option; a replay after deploy would duplicate items. |
+
+## 2026-10-31 — Agent harness: Claude Code first, then `coursewerk-agent` on pi; Alembic harness-neutral
+
+**Decision (owner).** The hosted assistant starts with Claude Code (headless, the Agent SDK form) running Coursewerk's
+skills. Coursewerk then builds `coursewerk-agent` on pi (minimal TypeScript harness, many providers) and Alembic switches to
+it once it is complete. Production sandboxes: Fly Sprites, with instabox kept as a working second provider behind
+`SandboxProvider`; a one-day comparison on the real C4 harness decides before production.
+
+| # | Ruling | Why |
+|---|---|---|
+| 1 | **Alembic is harness-neutral.** C4's contract with a harness: a command started in the sandbox with the gateway key, the job budget and the hand-in endpoint; results only through the hand-in; questions only through the digest. | Mechanism vs content (FD-09/FD-10): a harness tuned for course authoring is the type package's; switching harnesses never needs an Alembic release; future site types bring their own. |
+| 2 | **Coursewerk's skills stay harness-neutral** (instructions + command-line scripts; nothing that only one harness can run in the core). | The same skills run under Claude Code now, `coursewerk-agent` later, and locally. To raise with the Coursewerk project. |
+| 3 | **Switch by evaluation:** the same GenChem tasks under both harnesses, scored by Coursewerk's own checks, cost and time per task. | Choose by numbers, not taste. |
+
+Supersedes the "harness selection" open item of 2026-08-28.
+
+---
+
+## 2026-10-30 — Owner rulings: whole-course restore; public or private by place, not by text
+
+Guiding principle (owner): **easy authoring over strict rules.**
+
+1. **Whole-course restore (history-v3 §8), as recommended:**
+   - it brings back the documents that existed at the snapshot to their text
+     then; documents and chapters added since are **kept** (listed as "added
+     since the snapshot", each removable in one click);
+   - a snapshot "Before restoring to <name>" is made first, so undoing it is
+     one more restore;
+   - **no lock and no agent pause:** edits made meanwhile follow the usual
+     version rule (the newer text on top, the other version kept);
+   - course plans come back approved only if that exact text was approved
+     (approvals follow content); no batch Approve;
+   - the licence, the Coursewerk version and the mechanics stay as they are now.
+2. **Whether a file is public depends only on where it is** (O23, and wider):
+   a file is public unless the author puts it in the private category. Its
+   text is never compared with private files to decide. So Publish no longer
+   runs the answer-key check, and a restore no longer refuses a version
+   because it repeats private text or because the file was later moved into
+   `private/`. Supersedes the "always block" part of R27 for answer keys,
+   and history-v3 H.8's private-move rule.
+3. **Content is not Alembic's business** (owner, later the same day):
+   "Coursewerk is responsible to check copyright issues. Anything about
+   contents is not Alembic's business." Publish no longer runs the copying
+   check against sources either; it runs no content checks at all. It keeps
+   platform safety (safe figures, raw HTML cleaned), the profile's structure
+   rules and privacy by place. Family FD-09 is clarified to match.
+4. **The person publishes, and is responsible** (owner, same day): "Alembic
+   does not need to see the verdict for publication. The human user clicks
+   'publish', the platform publishes it. It is the user's responsibility for
+   published contents." Alembic asks the type package (Coursewerk) nothing at
+   Publish. Interface draft: family `docs/SITE-TYPE-CONTRACT.md`.
+5. **No checkpoints of Alembic's own** (owner, same day): "asking users to
+   approve the course plan and alike are Coursewerk's job. It does so. But if
+   a user creates contents completely without agent, without Coursewerk, and
+   decides to publish at any stage, the user has freedom to do so. Alembic
+   does not add additional warnings or checkpoints." Today's course-plan gate
+   and draft hold-back in Publish are to be removed with the site type
+   contract (inventory: family `docs/ALEMBIC-CONTENT-LOGIC.md`).
+6. **Draft or completed per file** (owner, same day): "it should be explicit
+   that a file is in draft stage or completed. When publishing a course,
+   only completed will be published."
+7. **Element-level sharing** (owner): "a nice graphic illustration, a
+   chart/diagram, a block of math of important proof, etc. can be shared as
+   individual elements allowing other people to use."
+8. **Course-website add-ons** (owner): "for course materials development,
+   not in Coursewerk, per semester items, private items such as exams,
+   should be added as add-on features to make it convenient to use as
+   course websites." All three are written into the site type contract
+   (family `docs/SITE-TYPE-CONTRACT.md` draft 6, §7, §9, §10).
+9. **Answers (owner, same day):** a new document starts as draft; the
+   course-website add-on is a small side package within Alembic; and "there
+   should be a way for user to retract a published file completely to draft
+   status, i.e., not to list that file in the published site" (status
+   `withdrawn`, taken off at once; contract draft 7 §7).
+10. **Draft keeps the last published version** (owner, same day: "A"): a
+    published page set back to draft keeps its last published version on
+    the website until it is completed again; "Take off the website" is the
+    complete retraction, taking effect at the next Publish (contract
+    draft 9 §7).
+11. **On Coursewerk's review** (owner, same day): concept map and
+    assessment guide are required in every chapter; Coursewerk works inside
+    an Alembic site only through the hand-in; the definition schema is
+    published in Alembic's repository. Asked whether npm publishing of the
+    definition is necessary (proposed instead: a vendored copy from a tagged
+    Coursewerk release). Answered: the vendored copy. And (family FD-11):
+    Alembic, Coursewerk and the orz-markdown series are sibling projects,
+    designed together, each with a clear boundary and usable on its own.
+12. **Overnight 2026-10-30/31** (owner): Coursewerk is bringing the whole
+    General Chemistry package up to its new version and delivers it once as a
+    new testing course (Alembic doesn't touch the testing copy's content
+    meanwhile). An optional course setting "an edit returns a completed page
+    to draft" (default off). Element sharing defaults as proposed. The
+    current-semester area is flexible: a per-term place where the instructor
+    adds any files, with recommended ones offered as starters; the course home
+    page is an editable page the instructor (or the assistant, on their
+    instructions) arranges. AI spending as needed within the owner's 5-hour
+    usage window.
+13. **Morning 2026-10-31** (owner, "both agreed"): (a) orz-markdown's option to
+    turn raw HTML off for shared authoring (D-127) becomes the next
+    orz-markdown change; Alembic will use it for every course page, with the
+    cleaner and render backstop kept as a second layer. (b) The type package's
+    public records (Coursewerk's attribution page and CHECKED.json) are
+    published as they are, without "completed", limited to 1 MB and the kinds
+    the type package declares; the person can still take them off the website.
+
+## 2026-10-29 (evening) — Owner rulings for the overnight foundations run
+
+1. **History restore rights:** anyone who may edit a document may restore an
+   earlier version of it (a restore is an edit; both versions stay in
+   history). Restoring a whole course to an earlier date is owner/deputy only.
+2. **History depth:** a document's history lists its last 50 versions; older
+   ones remain reachable on GitHub.
+3. **Contact-form sorting on testing:** a dedicated AI key with a small daily
+   budget (the 200-a-day cap already holds).
+4. **Order:** foundations step 2 (history and restore) first, then Alembic's
+   half of the agent hand-in format; if time remains, UI polish (with the
+   impeccable skill).
+5. **Raw HTML in Markdown:** Publish writes a clean copy (K1.20); the
+   orz-markdown option rides along with its next planned release (D-127).
+
+## 2026-10-29 — Owner rulings after the real-course loop (v3 workspace)
+
+1. **Idle sync: 30 seconds.** A document goes to the course 30 s after the
+   last keystroke (still at most 2 min while typing goes on). This replaces
+   design §7.1's 2 minutes. Teachers who stop typing expect the course to
+   have it within seconds (RC.13).
+2. **Assessment guides stay public.** The v3 contract publishes them with
+   their chapter. Answer keys remain instructor-only (`private/`).
+3. **Multiple-choice options go on their own lines in 1.x.** The move helper
+   does this by default for documents (not slides). `A. …`, `(A) …` and the
+   escaped `\(C) …` runs get Markdown hard breaks; `--keep-option-lines`
+   opts out. It was applied to the GenChem testing copy: 53 runs in 19
+   practice pages, checked in the live preview.
+4. **Workshop contact:** asked of the owner; open.
 
 ## 2026-10-27 — Owner rulings after blind-critique round 2
 

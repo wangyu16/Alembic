@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   formatBlock,
-  parseStudyGuide,
   serializeStudyGuide,
   type StudyGuideBlock,
 } from "./block-source";
+import { parseStudyGuide } from "./block-parse";
 
 describe("parseStudyGuide", () => {
   it("splits H2-bounded blocks and extracts IDs", () => {
@@ -112,5 +112,40 @@ describe("serializeStudyGuide / formatBlock", () => {
     parsed[0]!.body = "Completely rewritten.";
     const out = parseStudyGuide(serializeStudyGuide("", parsed));
     expect(out.blocks[0]?.id).toBe("blk-aaaaaaaa");
+  });
+});
+
+describe("parseStudyGuide reads sections from orz-markdown's splitBlocks (A5.6)", () => {
+  it("[A5.6] a `## ` line inside a container, a list or a quote is not a section; nor is a setext or `#` heading", () => {
+    const { preamble, blocks } = parseStudyGuide(
+      "{{nyml\nkind: document\nformat: 1\nuid: doc-abcdefghijkl\n}}\n\n# Title\n\n## A{{attrs[#blk-aaaaaaaa]}}\n\n::: note\n## inside\n:::\n\n> ## quoted\n\nSetext\n------\n\n# Again\n\n## B\n\nb\n",
+    );
+    expect(preamble).toBe("{{nyml\nkind: document\nformat: 1\nuid: doc-abcdefghijkl\n}}\n\n# Title");
+    expect(blocks.map((b) => b.title)).toEqual(["A", "B"]);
+    expect(blocks[0]!.body).toBe("::: note\n## inside\n:::\n\n> ## quoted\n\nSetext\n------\n\n# Again");
+  });
+
+  it("[A5.6] fences are the parser's: an indented closing fence closes, a longer opening fence needs a longer closer", () => {
+    expect(parseStudyGuide("## A\n\n```\ncode\n  ```\n\n## B\n").blocks.map((b) => b.title)).toEqual(["A", "B"]);
+    expect(parseStudyGuide("## A\n\n````\n```\n## not a heading\n````\n\n## B\n").blocks.map((b) => b.title)).toEqual(["A", "B"]);
+  });
+
+  it("[A5.6] an id written `{{attrs[id=\"…\"]}}` is the block's and is not title text; serialize writes the canonical marker", () => {
+    const { blocks } = parseStudyGuide('## Heat{{attrs[id="blk-abcdefgh1234"]}}\n\nbody\n');
+    expect(blocks).toEqual([{ id: "blk-abcdefgh1234", title: "Heat", body: "body" }]);
+    expect(serializeStudyGuide("", blocks)).toBe("## Heat{{attrs[#blk-abcdefgh1234]}}\n\nbody\n");
+  });
+
+  it("[A5.6][L3] a heading with two well-formed markers: the one the parser does not read stays in the title, so a re-parse drops no id", () => {
+    const src = "## X{{attrs[#blk-aaaaaaaa1]}}{{attrs[#blk-bbbbbbbb2]}}\n\nt\n";
+    const { blocks } = parseStudyGuide(src);
+    expect(blocks).toHaveLength(1);
+    const ids = [blocks[0]!.id, ...[...blocks[0]!.title.matchAll(/blk-[a-z0-9]+/g)].map((m) => m[0])];
+    expect(ids.sort()).toEqual(["blk-aaaaaaaa1", "blk-bbbbbbbb2"]);
+    // Serialize and read again: the same block, both ids kept.
+    const again = parseStudyGuide(serializeStudyGuide("", blocks));
+    expect(again.blocks).toEqual(blocks);
+    // A malformed marker beside the parser's id is still stripped (its block takes the parser's id).
+    expect(parseStudyGuide("## Y{{attrs[#blk-bad-id]}}{{attrs[#blk-cccccccc3]}}\n").blocks).toEqual([{ id: "blk-cccccccc3", title: "Y", body: "" }]);
   });
 });

@@ -1,0 +1,545 @@
+# Assistant sessions, phase 1 (docs/specs/v3/assistant-sessions-v3.md §15, §16; owner answers 2026-11-29,
+# G-1 and G-3 2026-11-30). One falsifiable sentence per requirement, bound to its tests.
+
+[[claim]]
+id = "AS.1"
+claim = "A conversation, its turns, its events (also lines its job writes without a conversation id) and its Broadcast channel are readable only by its starter while they hold a role in the course; a co-author, the owner, another course's member, a removed member and anon read none of it; job events stay every member's."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: conversations and turns: the starter reads them; a co-author, the owner, another course's member, a removed member and anon read nothing",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: events: a conversation's lines (also one written without its conversation id) are the starter's; a request's lines stay every member's",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the Broadcast channel: its starter may join it, nobody else; nobody but the server sends",
+]
+
+[[claim]]
+id = "AS.2"
+claim = "Nobody reads a draft's payload or paths through the API (column grant); only the starter sees a draft's row; the relay's inbox is the server's alone; a conversation job's member-readable task is the fixed text; the person's actions on someone else's conversation answer as if none existed; diffs come only from the server after re-checking the person."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: drafts: only the starter sees the draft's row; nobody (the starter included) reads its payload or paths through the API",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the person's own actions: someone else's conversation reads exactly like none (message, stop, keep, diff, budget, end)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a busy course says who is talking, and nothing more",
+]
+
+[[claim]]
+id = "AS.3"
+claim = "The conversation's life (owner Q1, Q9): warm-up claims the box, holds the budget, keys for warm limit + a turn, no task on stdin; it ends 10 idle minutes after its last turn (2 when someone waits, 2 when nobody wrote and the panel is gone), at the warm limit, on a lost role, when its relay exits, or at the person's End; a resting box pauses its clocks."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: warm-up: the box is claimed, credit held for the conversation's budget, keys for its warm limit, the harness version checked and recorded, no task on stdin",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: idle 10 minutes after the last turn ends it (processes and home gone, key revoked); 2 minutes when someone waits; the warm limit; a lost role",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a warmed conversation nobody wrote in ends after 2 minutes (pre-warm costs nothing); the panel open keeps it",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay ending on its own ends the conversation; the person's End frees the box at the next pass",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation rests with its box (nothing sent, nothing charged), its idle clock waits, and it is ready again when the box wakes",
+]
+
+[[claim]]
+id = "AS.4"
+claim = "G-3: the harness version is pinned in packages/ai-assist, checked and recorded at prepare; a conversation on another version refuses warm-up in plain words, holds nothing and raises an operator setup problem."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a harness that isn't the pin refuses warm-up, tells the operators, holds nothing",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: checks against the pin exactly",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: the version script prints one HARNESS line and never fails",
+]
+
+[[claim]]
+id = "AS.5"
+claim = "One message in flight: the relay gets messages one at a time by cursor; Stop is sent once and returns queued messages; the stream takes only the closed kinds for this conversation's working turn, bounded, never storing tool inputs or deltas; another course's job gets no inbox or stream."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a second message waits until the first reply ends; the relay gets them one at a time, in order, by cursor",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the stream: only the closed kinds, a turn of this conversation, bounded; tool inputs never stored; deltas never stored",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: another course's job can't read this conversation's inbox or post to its stream; a request job has no inbox",
+  "packages/package-ops/src/agent-drafts.test.ts :: maps tools to plain verbs with the course-relative path only",
+]
+
+[[claim]]
+id = "AS.6"
+claim = "Per-turn metering from the gateway's usage rows (a stopped call's estimate counted, marked about); the 200-credit budget: reached says so with a one-click raise that holds more exactly once and never past the balance; More careful switches the model by set_model."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a second message waits until the first reply ends; the relay gets them one at a time, in order, by cursor",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the budget: reached → the turn says so with a one-click raise; the raise holds more (once for a double click); a balance that can't cover it raises nothing",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: More careful: the stronger model from the next turn, switched with set_model (no restart)",
+]
+
+[[claim]]
+id = "AS.7"
+claim = "Drafts: a conversation's hand-ins become one rolling draft checked like a hand-in, nothing queued; Keep sends one changeset through the queue (with files left out, reverted in the copy), keeps once on a double click, waits for a typing person, re-checks the person's rights and a paused course; Discard empties it; an ended conversation's draft is one content-free Needs-you item for its starter, purged after 7 days."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation's hand-ins (and its questions) become the one draft, checked like any hand-in; nothing is queued; the first base is kept",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Keep with a file left out: one changeset through the queue without it; the relay reverts it; the assistant hears of both",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Keep twice at once (a double click) keeps once; a third click says what happened",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Keep while someone types in the page waits (the typing rule), in the queue's own form",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Discard: the draft goes, the relay puts the files back, the assistant is told; Keep then has nothing",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the person's rights at Keep, not at drafting: a lost role keeps nothing; a paused course keeps nothing",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation ending with a draft: one Needs-you item for its starter only, naming no file; after 7 days the draft is purged and the item goes",
+  "packages/package-ops/src/agent-drafts.test.ts :: a path's newest content wins over the base it FIRST had in the draft; appends from one version join; ops dedupe",
+  "packages/package-ops/src/agent-drafts.test.ts :: leaving files out drops their entries, appends and a move from them; an empty draft is empty",
+]
+
+[[claim]]
+id = "AS.8"
+claim = "Undo this assistant change: one restore row per landed file, back to the version before it over the version it wrote; a created file is removed; any editor who may restore those pages."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Undo this assistant change: one restore row per file it landed, to the version before it, over the version it wrote; a file it created is removed",
+  "packages/package-ops/src/agent-drafts.test.ts :: undo restores each LANDED file to its version before the change, over the version the change wrote; a created file is removed; nothing to undo says so",
+]
+
+[[claim]]
+id = "AS.9"
+claim = "Background jobs are unchanged: a request job's hand-in lands directly and its task arrives on stdin."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a request job's hand-in still lands directly through the queue; its launch still reads the task from stdin",
+]
+
+[[claim]]
+id = "AS.10"
+claim = "The harness runs with stream-json in and out, partial messages, --permission-prompts none and an explicit model, the quiet environment (no experimental betas, no autoupdater, bash with no rc file), its own process group killed with SIGKILL; Stop is only the interrupt control message, never a signal; no secret or key on a command line."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: carries every required flag exactly once and an explicit model",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: is quiet, keeps the pin and uses bash",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: creates no rc file, removes any, and refuses to go on if one is left",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: starts run.sh with setsid, as the user, with no BASH_ENV or ENV",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: never puts the secret or a gateway key on a command line",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: sends SIGKILL to negative pgids, as the user, and keeps only the relay's session",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: interrupt and set_model have the exact shapes",
+]
+
+[[claim]]
+id = "AS.11"
+claim = "G-1: a client's Stop cancels the call upstream at once, frees the lock for the next call (no 429), charges exact input plus the output read with the margin (the text read counted by Anthropic's count, else a token per ASCII character and UTF-8 bytes for the rest, a token per delta, thinking by time, capped at max_tokens) recorded as an estimate, exactly once; final usage seen is charged exactly; other early ends keep the max_tokens rule; an unwritten usage keeps the job locked."
+oracle = "conformance"
+bound_to = [
+  "apps/gateway/src/gateway.stop.test.ts :: (a) Stop, then the next call at once: no 429; the first is charged exact input + estimated output, as an estimate; the lock is free",
+  "apps/gateway/src/gateway.stop.test.ts :: (b) a deliberate disconnect pays for everything read, passed on or not, plus the margin; upstream is cancelled and aborted",
+  "apps/gateway/src/gateway.stop.test.ts :: (c) a Stop inside a thinking block is charged by its time (injected clock), capped at max_tokens",
+  "apps/gateway/src/gateway.stop.test.ts :: (d) a double Stop, a Stop through the request's signal, a Stop racing the end: one record and one capture with the same numbers",
+  "apps/gateway/src/gateway.stop.test.ts :: (e) a Stop after message_delta's final usage is charged exactly, not as an estimate",
+  "apps/gateway/src/gateway.stop.test.ts :: (f) an upstream reset with the client still there keeps the max_tokens rule, recorded as an estimate",
+  "apps/gateway/src/gateway.stop.test.ts :: (g) a stopped call whose usage can't be written keeps the job locked: the next call gets 503 until it is written",
+  "apps/gateway/src/gateway.stop.test.ts :: (h) non-ASCII text is counted by its UTF-8 bytes, so CJK isn't undercharged",
+  "apps/gateway/src/gateway.stop.test.ts :: (i) a genuinely concurrent call (the first still streaming) gets 429 at once",
+  "apps/gateway/src/gateway.stop.test.ts :: (j) a Stop before message_start reads on (passing nothing) until it comes, then charges its exact input; with none in time, the max_tokens rule",
+  "apps/gateway/src/gateway.stop.test.ts :: (l) dense ASCII (base64) stopped before its final usage: counted by Anthropic's own count of the text read when it comes in time, else a token per character; never the third-of-a-token guess (audit B-M1)",
+]
+
+[[claim]]
+id = "AS.12"
+claim = "Text deltas go to the conversation's private Broadcast topic with the server's key, never stored."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: goes to the conversation's private topic with the server's key, and only when configured",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the stream: only the closed kinds, a turn of this conversation, bounded; tool inputs never stored; deltas never stored",
+]
+[[claim]]
+id = "AS.13"
+claim = "A course whose session is bound to a retired or unknown box is never stranded: its next job or conversation starts on the current box and says so; work left running on the retired box ends in plain words with its keys revoked."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the next job or conversation of a course last on a retired (or unknown) box starts on the current box and says so; work left running there ends in plain words",
+]
+
+# Phase 2: the sandbox side (relay.mjs, alembic sync, drafts, the course cache, the harness install). Local only:
+# the relay against a stand-in harness speaking phase 0's line shapes and a stand-in for the agent endpoints.
+
+[[claim]]
+id = "AS.14"
+claim = "The relay starts the harness at once (pre-warm), which prints nothing until the first message; a reply streams as text deltas (never stored) and one stored text line per block, then its end; every request carries the job's three headers; a thinking block is a content-free \"thinking\" delta."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: starts the harness at once and silently (pre-warm), then streams deltas, the stored text and the end",
+]
+
+[[claim]]
+id = "AS.15"
+claim = "A tool's step names only the tool and the course-relative path of its file; its step-done says ok or a fixed failure line; every file the turn changed is set aside in the conversation's draft (a file line with two counts) before the turn's end line."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: tool steps: a step per tool with its course path only, step-done, the changed file set aside (file event, draft) before the end",
+]
+
+[[claim]]
+id = "AS.16"
+claim = "One message in flight: a follow-up is written to the harness only after the running turn's result; a Stop for a message not yet written drops it and ends it as stopped."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: one message in flight: a follow-up that arrives while a reply runs is written only after its result",
+]
+
+[[claim]]
+id = "AS.17"
+claim = "Stop is the interrupt control line, never a signal: a running tool's command ends, the turn ends as stopped, the harness and its session stay; a Stop the harness doesn't answer kills its group, ends the turn as stopped and resumes the session."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: Stop mid-tool is the interrupt control line: the tool's command ends, the turn is stopped, the harness and session stay",
+  "packages/package-ops/src/agent-relay.test.ts :: a Stop the harness doesn't answer: its group goes, the turn ends stopped, the harness resumes the session",
+]
+
+[[claim]]
+id = "AS.18"
+claim = "When the harness ends on its own, its whole process group is killed, the turn in progress ends as an error, and the harness restarts with --resume (the same session); after a bounded number of restarts the relay gives up and exits."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: a harness crash: the turn ends as an error, its whole group is killed, the harness restarts with --resume (same session)",
+  "packages/package-ops/src/agent-relay.test.ts :: a harness that keeps crashing: the relay gives up after a bounded number of restarts",
+]
+
+[[claim]]
+id = "AS.19"
+claim = "SIGTERM (timeout at the warm limit) and the conversation's end kill the harness's whole group and end the relay."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: SIGTERM (timeout at the warm limit) kills the harness's whole group and ends the relay",
+  "packages/package-ops/src/agent-relay.test.ts :: the end from the inbox: the relay ends, the harness with it",
+]
+
+[[claim]]
+id = "AS.20"
+claim = "alembic sync brings the working copy up to the course's head and keeps the assistant's unsaved changes (their base unchanged), adopts equal ones, removes and adds; with no usable commit it merges the whole archive by the same rule."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: pull --base keeps each text file as pulled; sync with nothing new changes nothing",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: brings unchanged files up to the head, keeps the assistant's unsaved changes, adopts equal ones, removes and adds",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a removal here stays a removal; a removal in both is forgotten",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: with no usable commit (history rewritten), the whole archive, merged by the same rule",
+]
+
+[[claim]]
+id = "AS.21"
+claim = "alembic sync and the draft never write through or read through a link the assistant planted; nothing outside the working copy is read or sent."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: never writes through a link the assistant planted, and never reads outside the folder",
+]
+
+[[claim]]
+id = "AS.22"
+claim = "The relay's draft sets each changed file aside once (hand-in shape, based on the version read) and again only when it changed again; it prints paths and line counts, never text; a refusal is a line with the reason."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: sets each changed file aside once, with line counts and never its text on stdout; again only when it changed again",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a refusal is a line with the reason, and the file is tried again next time",
+]
+
+[[claim]]
+id = "AS.23"
+claim = "Revert puts the files the person left out (or all, for Discard) back as they were, between turns; a path outside the working copy is ignored."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: revert: the files the person left out go back as they were, between turns; a path outside the copy is ignored",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: revert puts files back: a changed one to its pulled text, a new one removed, a figure from the course; --all every one",
+]
+
+[[claim]]
+id = "AS.24"
+claim = "Inside a conversation alembic push sets changes aside in the draft without waiting or pulling again, and the folder keeps them; outside one it hands in and pulls again as before."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: push inside a conversation sets the change aside: no wait, no pull again, the folder keeps it",
+]
+
+[[claim]]
+id = "AS.25"
+claim = "set_model is a control line between turns; one that arrives during a turn waits for the turn's end; a message's own model is applied before it is written; a malformed model is ignored."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: set_model between turns is a control line; during a turn it waits for the turn's end; a message's model is applied before it",
+]
+
+[[claim]]
+id = "AS.26"
+claim = "A restarted relay resumes the inbox at its saved cursor, kills the group its predecessor's harness left, ends the turn that was in flight, and resumes the harness's session."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: after a relay restart: the inbox resumes at its cursor, the old harness's group is killed, the session resumes",
+]
+
+[[claim]]
+id = "AS.27"
+claim = "A 429 from the stream endpoint is waited out as told; every event is still sent once, in order, at most about four batches a second."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: 429 from the stream endpoint: waits as told and sends everything once, in order",
+]
+
+[[claim]]
+id = "AS.28"
+claim = "Malformed or oversized harness lines are skipped and the turn goes on; an error result ends the turn as an error."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: malformed lines are skipped (an oversized one whole); the turn goes on",
+]
+
+[[claim]]
+id = "AS.29"
+claim = "The relay never sends a tool's input or output, a secret, a file's text, or a path outside the working copy; a step names a command only from a fixed list; a course type's check's failure shows only its own first line."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: never sends a tool's input or output, a secret, a file's text or a path outside the working copy",
+  "packages/package-ops/src/agent-relay.test.ts :: a course type's check: its own first line on a failed step, bounded, nothing else of its output",
+]
+
+[[claim]]
+id = "AS.30"
+claim = "Every batch, event list, delta, text line and payload the relay sends is within the endpoint's bounds and the closed kinds; the relay's script reads only its configuration and its own state file."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: bounds every list and text it sends: batches, events per batch, deltas, text events, payload sizes, the closed kinds",
+  "packages/package-ops/src/agent-relay.test.ts :: the script reads only its configuration and its own state file; it has no way to read a course file",
+]
+
+[[claim]]
+id = "AS.31"
+claim = "Prepare installs relay.mjs beside sync.mjs and the pinned harness before it reports ready."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: prepare installs relay.mjs beside sync.mjs (755, root's) and the pinned harness, before it says ok",
+]
+
+[[claim]]
+id = "AS.32"
+claim = "G-3: prepare installs exactly the pinned harness package and version when the box has another or none, never when it has the pin, and never fails prepare (a failed install is retried at most hourly)."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: G-3: installs exactly <package>@<pin> when the box has another version or none; never when it has the pin; never fails prepare",
+]
+
+[[claim]]
+id = "AS.33"
+claim = "A conversation's working copy comes from the course's root-owned, course-private, read-only cache when it holds the recorded commit (then synced), else from one pull; the cache is refreshed from regular files only, and its commit is reported; relay.json and the guide name the working copy."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: the working copy: from the course's cache when it has the recorded commit (copied by the user, synced, a pull if that fails), else one pull; then CACHE <commit>",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: the launch makes the working copy after the job's settings and before the relay starts; relay.json names it; the guide says how drafts work",
+]
+
+[[claim]]
+id = "AS.34"
+claim = "When a Keep lands, the conversation's working copy takes the kept versions as its base (sync.mjs kept, once per item): after an Undo or a co-author's edit on top of a kept file, sync brings the course's version in and the kept text never comes back as a draft; a file changed again is a draft over the kept version; a combined file still as kept takes the course's copy; both-changed and refused Keeps move no base (a refused Keep's files go back to the draft); replays change nothing."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: Keep → Undo → the next edit never brings the kept text back (and without the kept step it would)",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: Keep → a co-author's edit → the assistant edits another file → Keep leaves the co-author's edit alone",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a Keep landing while the turn changes the file again: the draft is made over the kept version (server and working copy), and a later Undo isn't reversed",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: applying the same Keep again (a relay restart, a replay) changes nothing, also after a sync took an Undo",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a refused Keep moves no base: its files go back to the draft as they are",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: kept together with someone's edit (combined): a file still as kept takes the course's copy; both-changed is left as it is",
+  "packages/package-ops/src/agent-sync.conversation.test.ts :: a kept removal and a kept picture: the base follows; a path outside the copy is never touched",
+]
+
+[[claim]]
+id = "AS.35"
+claim = "The relay holds a kept item read during a turn and applies it after the turn (before any revert), tells Alembic which items it applied, and a kept item or a revert read before a relay restart is applied once after it."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: read while a turn runs, applied after it (never under the harness), then told to Alembic; a sync after it takes an Undo",
+  "packages/package-ops/src/agent-relay.test.ts :: a relay restart before it was applied: applied once at the start, never twice (the cursor moved past it; its record stays)",
+  "packages/package-ops/src/agent-relay.test.ts :: Leave out during a turn survives a relay restart too (applied at the start)",
+]
+
+[[claim]]
+id = "AS.36"
+claim = "The server notices a Keep the committer finished (done, refused) and adds one kept item per landing (paths and hashes only, once), read before the next message; until the relay applies it, draft entries made over a kept file's earlier version move onto the kept version (an entry that then changes nothing leaves the draft); Discard reverts exactly the draft's files."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: a Keep that landed (§20): entries made over a kept file's earlier version move onto the kept version, old and new; one that then changes nothing leaves the draft",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a landing is one kept item (paths and hashes only), read before the next message; a hand-in made over the old version meanwhile is moved onto the kept one",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: once the relay says it applied it, a hand-in is taken as it is (its working copy's base is the kept version)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Keep → Undo → Keep: the second Keep is made over the kept version, so it never lands over the Undo silently",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a refused Keep is a kept item with no new base; a draft that only held the kept text goes; Discard reverts exactly the draft's files",
+]
+
+[[claim]]
+id = "AS.37"
+claim = "A conversation does not start on an archived (read-only) course; the refusal is plain words."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation doesn't start on an archived (read-only) course, in plain words",
+]
+
+[[claim]]
+id = "AS.38"
+claim = "Round trips of the relay's routes are bounded: agent auth is one query; a stream batch is one read and one insert, its deltas broadcast before the insert; a quiet inbox look is one query."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: agent auth is one query; a stream batch with text is one read and one insert, its deltas sent before the insert; a quiet inbox look is one query",
+]
+
+[[claim]]
+id = "AS.39"
+claim = "Every common alembic command and the course type's check have their own step words, also after `cd <folder> &&` or VAR=value prefixes; nothing of the command line is shown."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: every common alembic command has its words (§19.3 #8), also past `cd <folder> &&` and VAR=value; anything else by its kind, else Working on it",
+]
+
+[[claim]]
+id = "AS.40"
+claim = "Phase 4 attack round H1: a conversation's draft holding Coursewerk records (a log's appends or a whole records file) is listed in the tray as the course type's records, its diff is served, and Keep lands it through the committer, by the hand-in's own rule (agentMayWrite: the person's rights, or records); Undo leaves records alone (append-only)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a records log (append) and a records file (whole) set aside are listed, opened and kept, landing through the committer",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Undo of a kept change leaves the type package's records alone (append-only, §6)",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: a Coursewerk records file in the draft is listed as the course type's records (the old list hid it), and proposed course changes in plain words",
+  "apps/web/src/app/workspace/[packageId]/(studio)/assistant/conversation/panel.test.tsx :: the tray (phase 4 attack round H1, L2): a Coursewerk records file is listed as the course type's records, openable like any file; proposed course changes are listed",
+]
+
+[[claim]]
+id = "AS.41"
+claim = "Phase 4 attack round M2: a person has at most one live conversation (0114's unique index); starting one elsewhere ends their unused pre-warm, or names the open one with its course so they can go there or end it; a pre-warm nobody wrote in never takes the box while other work waits."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation open on another course: an unused one is ended, one written in is named with what's needed to go there or end it; the database allows one",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the box goes to a conversation with a message before an older pre-warm nobody wrote in",
+]
+
+[[claim]]
+id = "AS.42"
+claim = "Phase 4 attack round M1: the server bounds a conversation's stream per conversation (POSTs incl. delta-only ~5/s, 1 MiB of stored lines a minute, 8 MiB per reply, 2 MiB of Broadcast text a minute; 429 with Retry-After), its draft (120 hand-ins an hour, 10 MB) and its inbox (one open long poll; a second answered at once with 429); the relay waits Retry-After without losing anything and sets files aside at most every 30 s mid-reply, always before the reply's end."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: stream posts are counted per conversation, delta-only ones too (each is a Broadcast): past ~5 a second, 429 with Retry-After, nothing sent",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: stored lines: past 1 MiB a minute the batch waits (429, Retry-After to the minute's end); past 8 MiB a reply stores no more lines, its end still is",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the draft: at most 120 hand-ins an hour, and never past 10 MB",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: at most one open long poll of the inbox per conversation: a second is answered at once (429, Retry-After), a look without waiting is not held back",
+  "packages/package-ops/src/agent-relay.test.ts :: an inbox poll answered 429 (one open long poll per job) waits Retry-After and polls again: no doubling, no exit",
+  "packages/package-ops/src/agent-relay.test.ts :: a 429 on the stream loses nothing: a delta-only batch is sent again as it was, the end line too, after Retry-After",
+  "packages/package-ops/src/agent-relay.test.ts :: many writing steps in quick succession: at most one set-aside per draftGapMs mid-turn, and every file's last text in the draft before the end line",
+]
+
+[[claim]]
+id = "AS.43"
+claim = "Phase 4 attack round L2–L5: proposals count against the open-proposal bound at the draft's fold and at Keep, and the tray lists them; a revert names only the draft's files, split into bounded items, never {}; Leave out and Discard answer 409 while a reply is being written; Keep is claimed with a token and only its claimer lands (a stale claim is taken over)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L2: proposals in a draft count against the open-proposal bound when folded and at Keep; the panel lists them",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L3: a revert names only the draft's files, split into items within the relay's bounds, never {} (everything)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L4: Leave out and Discard wait for the reply being written (409, after this reply); Keep with a file left out too",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: L5: a Keep on its way holds the draft; another request never lands it too; a claim left by a dead request is taken over",
+]
+
+[[claim]]
+id = "AS.44"
+claim = "Phase 4 attack round L1: a job's end cleanup reads its exit code; on failure it is logged, cleanup_pending stays true and it is retried every pass; it is cleared only after it worked."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the end's cleanup exit code is read: on failure cleanup_pending stays true and it is retried; cleared only after it worked",
+]
+
+[[claim]]
+id = "AS.45"
+claim = "Phase 4 attack round (Info): a conversation's job row (budget and spent credits among its columns) is readable only by its starter (0114's row rule); a request's job row stays every member's."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the relay's inbox is the server's alone; a conversation's job row (its credits among it) is its starter's alone (0114), and holds only the fixed task, never a message",
+]
+
+[[claim]]
+id = "AS.46"
+claim = "Blind check 2026-12-08 (§22): an AI call that fails for good ends its reply within seconds in one plain line, never the harness's own words (gateway host, status codes): the harness retries at most 2 times; the relay drops the harness's API-error line, bounds the model's silence (45 s after the message, a tool result or a reported retry: interrupt, then the group), and says `unreachable`; a 4xx the gateway gave on purpose stays a plain error; the server never stores the harness's API-error text and says 'Nothing was charged' only when nothing was; the web pass-through and the gateway answer an unreachable gateway or AI service at once with a 503 in Anthropic's error shape."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-relay.test.ts :: the harness's own API error never leaves the sandbox: no text, the turn ends at once as unreachable",
+  "packages/package-ops/src/agent-relay.test.ts :: a call the gateway refused on purpose (402: the budget) is a plain error, not 'unreachable'",
+  "packages/package-ops/src/agent-relay.test.ts :: an upstream that hangs: the model's silence is bounded (interrupt, then the turn ends as unreachable), also after a tool step",
+  "packages/package-ops/src/agent-relay.test.ts :: an interrupt the hung harness never answers: its group goes, the turn ends as unreachable, the harness resumes",
+  "packages/package-ops/src/agent-conversation-scripts.test.ts :: is quiet, keeps the pin and uses bash",
+  "apps/gateway/src/gateway.test.ts :: a call that can't reach the AI service (no DNS, no connection) is answered at once: 503, Anthropic's error shape, nothing charged, the lock freed",
+  "apps/gateway/src/gateway.test.ts :: a client that went away before the answer is still a Stop (the error is thrown, not answered)",
+  "apps/web/src/app/api/agent/ai/v1/messages/route.test.ts :: a gateway that refuses the connection: a plain 503 at once, in Anthropic's error shape (never a bodiless 500)",
+  "apps/web/src/app/api/agent/ai/v1/messages/route.test.ts :: EHOSTUNREACH (the outage's own error) likewise; a gateway that answers is passed through unchanged",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: an unreachable AI service ends the reply in one plain line (nothing charged, when nothing was); the harness's own words are never stored",
+]
+
+[[claim]]
+id = "AS.47"
+claim = "Blind check 2026-12-08 (§22): a conversation's hold is released a minute after its job ended (its processes already killed), not 11; a request's keeps 11 minutes, and so does a conversation whose cleanup failed; a charge landing after the release is an overrun, never lost; archiving the course ends its live conversation at the next pass; the credit page reads, on the server and for the person's own account only, whether each held task ended and whether it is a conversation (a member can't read the ledger id: the page's old read was refused, so every task read 'still running')."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: End releases a conversation's hold a minute after its job ended, not 11; a task's keeps the 11 minutes; a late charge after the release is never lost",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a conversation whose cleanup failed keeps its hold for the 11 minutes (its harness may still be calling)",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: archiving the course ends its live conversation at the next pass, a turn in progress too, and its hold comes back a minute later",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the credit page reads whether the person's own held tasks ended (and which are conversations), never anyone else's; a member can't read the ledger id itself",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation: open while it is, ended with a short countdown once it ended",
+  "apps/web/src/lib/credit-summary.test.ts :: a conversation whose cleanup is pending keeps the 11 minutes; a task is as before; nothing known reads as running",
+]
+
+[[claim]]
+id = "AS.48"
+claim = "Blind check 2026-12-08 (§22): Stop returns the follow-ups still queued to the composer and takes their turns back (never shown as sent); a follow-up the server had already handed out is the turn stopped, shown as sent, and not returned."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop: the relay is told once; queued messages come back to the composer; a stopped call's estimated usage, written just after, counts for that turn",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: Stop with a follow-up the server already handed out: that one is stopped and stays a sent turn, nothing comes back to the box",
+]
+
+[[claim]]
+id = "AS.49"
+claim = "Blind check 2026-12-08 (§22): Continue gives the new (or unused pre-warmed) conversation the recap and the earlier one's name; the panel says what it continues; the ended list marks it; a Continue right after End works; a refusal comes back in words."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: Continue: a new conversation whose first message carries what was said and what became of the changes, never a file's text; only for its starter",
+]
+
+[[claim]]
+id = "AS.50"
+claim = "Second blind check 2026-12-08 (§22.5): any other command is named by its kind only (look / arrange / check), never the command; the relay sends only the kind; a step with no words of its own reads 'Working on it'."
+oracle = "conformance"
+bound_to = [
+  "packages/package-ops/src/agent-drafts.test.ts :: any other command reads by its kind (second blind check: a continued conversation's steps all said Working…); the relay sends only the kind",
+  "packages/package-ops/src/agent-relay.test.ts :: never sends a tool's input or output, a secret, a file's text or a path outside the working copy",
+]
+
+[[claim]]
+id = "AS.51"
+claim = "Third blind check 2026-12-08 (§22.6 #1): a landing that brings back a version the page had before (any restore, an Undo in History, a revert on GitHub) moves that version's row to the new commit, so Realtime tells every open editor (it listens to INSERT and UPDATE); a stale editor's later save is combined over it or kept as both, never landed over it silently, and the editor says both were kept."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the restore of an earlier text is a row change an open editor hears (its version moves to the Undo's commit)",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: control: the old statement (`on conflict do nothing`) sent nothing for the Undo, so the editor kept the undone text",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the open editor listens to both INSERT and UPDATE of doc_versions",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: a stale editor (still on the kept text) typing elsewhere: combined over the Undo, the undone section stays out",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: a stale editor typing inside the undone section: both kept (never landed over it), and the editor is told",
+]
+
+[[claim]]
+id = "AS.52"
+claim = "Third blind check 2026-12-08 (§22.6 #2, #10): an Undo in History of a kept change leaves a note (paths and who, never text) for the person's live conversation it was kept in or that continues it, passed with the next message; Continue's recap tells each change with the reply it came after, so several changes to one page can be told apart; the panel's Keep line says it was undone."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: the conversation it was kept in hears it with its next message; the note names the path and who, never the text",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a change kept in an ended conversation: the live one that continues it hears it; another person's, or one that continues nothing, does not",
+  "apps/web/src/lib/assistant-panel.sql.test.ts :: three changes to ONE page (the third blind check): each told with the reply it came after, so kept / kept-then-undone / discarded can be told apart",
+  "apps/web/src/lib/assistant-thread.test.ts :: #10 a Keep undone from History says so",
+]
+
+[[claim]]
+id = "AS.53"
+claim = "Live re-check 2026-12-08 (§22.7): an Undo or a restore that brings back a text an open editor saved itself reaches its screen (a text equal to its last save is its own echo only while no one else's version came in after it); the editor's base always names a text its screen is in step with, so its next save is merged over the Undo and the Restore, never landed over them."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the live sequence (save, Keep, Undo, B saves, Restore, A types a word): A follows each, the course keeps the Undo and the Restore",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: control: the rule at f7601965 reproduces the live loss (the Undo taken as A's own echo, the stale tab's save landed whole)",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the rule: our own echo still moves only the base; once another version came in, our earlier text coming back is shown",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: save speed (2026-12-08): with its own latest save's live update taken without a read, the live sequence ends exactly as AS.53a; only that echo goes unread",
+  "apps/web/src/lib/undo-reaches-editor.sql.test.ts :: the own-echo shortcut: only our latest save's version, and only while nothing of anyone else's came in since it was sent",
+]
+
+[[claim]]
+id = "AS.54"
+claim = "Save speed 2026-12-08: a Keep is never held by its own person's saves (their open page is held by the kept event, §22.5 #5); another person's typing still holds it, and hand-ins still wait for anyone's typing; once that person pauses, the quick 2 s pass lets it in (the promotion runs there too)."
+oracle = "conformance"
+bound_to = [
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: save speed (2026-12-08): a Keep is never held by its own person's saves (their open page is held by the kept event); another person's still hold it",
+  "apps/web/src/lib/assistant-conversations.sql.test.ts :: a Keep held by another person's typing goes in once they pause, even while its own person keeps saving",
+  "apps/worker/src/agent-loop.rest.test.ts :: promotes waiting hand-ins and Keeps every 2 s, even when no conversation waits for the box",
+]

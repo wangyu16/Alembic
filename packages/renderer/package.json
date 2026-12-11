@@ -5,7 +5,8 @@
   "description": "orz-markdown wrapper: study-guide rendering, student-page HTML, dual-extension artifact generation.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./chat": "./src/chat.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -14,7 +15,7 @@
   "dependencies": {
     "@alembic/carriers": "workspace:*",
     "@alembic/package-contract": "workspace:*",
-    "orz-markdown": "^2.4.0"
+    "orz-markdown": "^2.10.0"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2"

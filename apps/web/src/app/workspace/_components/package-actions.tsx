@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   archivePackageAction,
   deletePackageAction,
@@ -23,6 +23,17 @@ export function PackageActions({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const isPublished = storage === "github";
+  const box = useRef<HTMLDivElement | null>(null);
+
+  // The open menu closes on Escape and on a click elsewhere, as the studio's menus do (blind round E2).
+  useEffect(() => {
+    if (mode !== "menu") return;
+    const onDown = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setMode("idle"); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMode("idle"); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [mode]);
 
   function close() {
     setMode("idle");
@@ -71,7 +82,7 @@ export function PackageActions({
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted">
           {isPublished
-            ? "Hide from workspace & unlist publicly? You can restore it."
+            ? "Hide it from your workspace and take it off Discover? You can restore it."
             : "Delete permanently? This can't be undone."}
         </span>
         <button
@@ -98,7 +109,7 @@ export function PackageActions({
 
   if (mode === "menu") {
     return (
-      <div className="flex items-center gap-2">
+      <div ref={box} className="flex items-center gap-2">
         <button type="button" onClick={() => setMode("rename")} className="btn btn-ghost btn-sm">
           Rename
         </button>

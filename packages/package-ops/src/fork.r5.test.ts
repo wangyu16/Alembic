@@ -17,7 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { formatBlockMarker } from "@alembic/package-contract";
 import { forkPackage } from "./adaptation";
-import { codeSpans, matchContainerFence, markdownCodeSpans, openTags } from "./fork-remint";
+import { codeSpans, definedBlockIds, markdownCodeSpans, openTags } from "./fork-remint";
 import type { PackageFile } from "./store";
 
 const M = formatBlockMarker;
@@ -53,6 +53,7 @@ const CRAFTED: Array<[string, string]> = [
 
 describe("fork code detection is linear (round 5, P5.B.1.ad)", () => {
   it("[P5.B.1.ad] crafted quote / space / tab lines are read in under 50 ms each, by markdownCodeSpans and by a whole fork", () => {
+    fork([["study-guide/warm.md", "## W\n"]]); // the Markdown parser's one-time set-up (A5: sections are orz-markdown's) is not the claim
     for (const [name, line] of CRAFTED) {
       const md = `para\n\n${line}\n`;
       expect(time(() => markdownCodeSpans(md)), `${name}: markdownCodeSpans`).toBeLessThan(50);
@@ -71,10 +72,6 @@ describe("fork code detection is linear (round 5, P5.B.1.ad)", () => {
   });
 });
 
-/** The pattern the scan replaces (round 4), for the differential test. Short lines only. */
-const OLD_CONTAINER_FENCE =
-  /^((?:[ \t]{0,3}>[ \t]?)*)([ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?([ \t]*)(`{3,}|~{3,})(.*)$/;
-
 /** Deterministic PRNG so a failure reproduces. */
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -85,36 +82,6 @@ function rng(seed: number) {
 }
 
 describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
-  it("[P5.B.1.ad] the fence scan agrees with the round-4 pattern on every short line", () => {
-    const alphabet = [" ", "\t", ">", "`", "~", "-", "*", "+", "1", "9", ".", ")", "x", "\r", " ", "```", "~~~", "> ", "   "];
-    const rand = rng(20261024);
-    const lines = new Set<string>();
-    for (let i = 0; i < 60_000; i++) {
-      const n = Math.floor(rand() * 12);
-      let s = "";
-      for (let k = 0; k < n; k++) s += alphabet[Math.floor(rand() * alphabet.length)];
-      lines.add(s);
-    }
-    for (const extra of ["```", "> ```js", ">    > ```", "     ```", "1. ```", "1234567890. ```", " - ~~~~ x", "```js\r", "> \t```", ">>```", "1)\t```a`b"])
-      lines.add(extra);
-    for (const line of lines) {
-      const old = OLD_CONTAINER_FENCE.exec(line);
-      const cur = matchContainerFence(line);
-      if (old === null) {
-        expect(cur, JSON.stringify(line)).toBeNull();
-        continue;
-      }
-      expect(cur, JSON.stringify(line)).toEqual({
-        quotes: old[1]!,
-        lead: old[2]!,
-        marker: old[3],
-        fence: old[5]!,
-        info: old[6]!,
-      });
-      expect(old[4], JSON.stringify(line)).toBe(""); // the second run was always empty
-    }
-  });
-
   it("[P5.B.1.ad] the open-tag scan agrees with the round-4 patterns", () => {
     const rand = rng(7);
     const parts = ["<code", "<pre", "<script", "<CODE", "<codex", " id='orz-src'", ">", " ", "a", "<", "\n", "</code>"];
@@ -136,6 +103,35 @@ describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
     }
   });
 
+  it("[A5.6] a heading after a fence orz-markdown closes (indented closer) is a section: its id is re-minted", () => {
+    const src = [`## Intro${M(I)}`, "", "```", "code", "  ```", "", `## Next${M("blk-next00000001")}`, "", "text"].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    expect(out).not.toContain(M("blk-next00000001"));
+    expect(out).toContain("## Next{{attrs[#blk-");
+  });
+
+  it("[A5.6][L2] code is orz-markdown's: after a fence the parser closes with an indented closer, links to re-minted ids are rewritten", () => {
+    const A = "blk-aaaaaaaa1";
+    const src = [`## A${M(A)}`, "", "```", "code", "  ```", "", `## B${M("blk-bbbbbbbb2")}`, "", "See [A](#" + A + ") and `#" + A + "`.", ""].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    const fresh = /^## A\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/.exec(out)![1]!;
+    expect(fresh).not.toBe(A);
+    expect(out).toContain(`See [A](#${fresh})`);
+    expect(out).toContain("`#" + A + "`"); // inline code is still code
+  });
+
+  it("[A5.6][L2] code is orz-markdown's: a marker inside a longer fence that holds a shorter one is not touched", () => {
+    const src = [`## A${M(I)}`, "", "````md", "```", `### Ex${M(I)}`, `see #${I}`, "````", "", `Link [A](#${I}).`, ""].join("\n");
+    const out = fork([["study-guide/ch1.md", src]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    expect(out.split("\n")[0]).not.toBe(`## A${M(I)}`);
+    expect(out).toContain(`### Ex${M(I)}\nsee #${I}\n`);
+    expect(out).not.toContain(`Link [A](#${I})`);
+    // The code regions are the parser's: the fence, a fence in a container, indented code.
+    const md = ["para `x`", "", "::: info", "```", "in", "```", ":::", "", "    indented", "", "````", "```", "````", ""].join("\n");
+    const spans = markdownCodeSpans(md).map((s) => md.slice(s.start, s.end)).sort();
+    expect(spans).toEqual(["````\n```\n````", "```\nin\n```", "`x`", "    indented"].sort());
+  });
+
   it("[P5.B.1.ad] fences inside quotes and lists are still code; a parser heading never is", () => {
     const cases: Array<{ name: string; src: string[]; kept: string[] }> = [
       { name: "quote fence", src: [`## Intro${M(I)}`, "", "> ```", `> ## Ex${M(I)}`, "> ```"], kept: [`> ## Ex${M(I)}`] },
@@ -149,5 +145,46 @@ describe("fork code detection is unchanged (round 5, P5.B.1.ad)", () => {
       expect(out.split("\n")[0], c.name).not.toBe(`## Intro${M(I)}`);
       for (const k of c.kept) expect(out.split("\n"), c.name).toContain(k);
     }
+  });
+});
+
+describe("A5 audit round 2: inline code is read where the parser reads inline text", () => {
+  const A = "blk-aaaaaaaa1";
+  /** The copy's text after the heading line, and the id the heading was re-minted to. */
+  const forked = (body: string) => {
+    const out = fork([["study-guide/ch1.md", `## A${M(A)}\n\n${body}\n`]]).files.find((f) => f.path === "study-guide/ch1.md")!.content;
+    const fresh = /^## A\{\{attrs\[#(blk-[a-z0-9]+)\]\}\}/.exec(out)![1]!;
+    return { rest: out.slice(out.indexOf("\n")), fresh };
+  };
+
+  it("[A5.6][R2-L2] a backtick in a math block, a `:::` line, an HTML comment or another table cell opens no code span: the link after it is rewritten", () => {
+    for (const [name, body] of [
+      ["math block with a backtick", `$$\nx\`\n$$\nSee [A](#${A}) and \`y\`.`],
+      ["container line with a backtick", `::: info\nnote \`x\n:::\nSee [A](#${A}) y\`.`],
+      ["HTML comment with a backtick", `<!-- a\`b -->\nSee [A](#${A}) \`c\`.`],
+      ["table cells", `| a | b | c |\n|---|---|---|\n| \`x | [A](#${A}) | y\` |`],
+    ] as const) {
+      const { rest, fresh } = forked(body);
+      expect(fresh, name).not.toBe(A);
+      expect(rest, name).toContain(`[A](#${fresh})`);
+      expect(rest, name).not.toContain(A);
+    }
+  });
+
+  it("[A5.6][R2-L2] inline code inside a paragraph, a heading, a list item, a quote and one table cell is still code", () => {
+    const md = ["para `p`", "", "### H `h`", "", "- item `l`", "", "> quote `q`", "", "| a | `c` |", "|---|---|", "| `d` | e |", ""].join("\n");
+    const spans = markdownCodeSpans(md).map((s) => md.slice(s.start, s.end)).sort();
+    expect(spans).toEqual(["`p`", "`h`", "`l`", "`q`", "`c`", "`d`"].sort());
+    const { rest } = forked(`| \`#${A}\` | x |\n|---|---|\n| y | z |`);
+    expect(rest).toContain(`\`#${A}\``);
+  });
+
+  it("[A5.6][R2-L3] a file defining ten thousand ids is read in linear time", () => {
+    const ids = Array.from({ length: 10_000 }, (_, k) => `blk-${k.toString(36).padStart(9, "0")}`);
+    const text = ids.map((id) => `## S${M(id)}\n`).join("");
+    const t0 = performance.now();
+    const got = definedBlockIds("study-guide/big.md", text, []);
+    expect(performance.now() - t0).toBeLessThan(100); // an array scan per id: about 10 s
+    expect(got).toEqual(ids);
   });
 });
