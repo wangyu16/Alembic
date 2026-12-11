@@ -30,6 +30,19 @@ export const offWebsiteDocs = def.documents.filter((d) => d.website === false);
 export const firstPageDoc = unitDocs.find((d) => d.format === "md" && !planning.has(d.id));
 export const slidesDoc = unitDocs.find((d) => d.format === "slides");
 
+/**
+ * A course detail the type takes from a page's section (`details[].from`), e.g. the description from the course map's
+ * "Summary": the detail's label, the page's label and the heading. Undefined when the type declares none.
+ */
+export const derivedDetail = (def.details ?? [])
+  .map((d) => (d.from ? { label: d.label, page: siteDocs.find((s) => s.id === d.from!.doc)?.label, heading: d.from.heading } : undefined))
+  .find((d): d is { label: string; page: string; heading: string } => !!d?.page);
+
+/** The course-wide page whose chapter list Alembic keeps in step with the chapters (`documents[].generated`). */
+export const chapterListDoc = def.documents
+  .filter((d) => d.generated)
+  .map((d) => ({ label: d.label, heading: d.generated!.heading }))[0];
+
 export const licences = def.licences?.choices ?? [];
 export const defaultLicence = licences.find((l) => l.id === def.licences?.default);
 

@@ -118,8 +118,8 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
     <div className="fixed inset-0 flex flex-col bg-canvas" data-testid="offline-page">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge bg-surface px-2 text-sm sm:gap-3 sm:px-3">
         {course ? (
-          <button type="button" onClick={() => setOutlineOpen((v) => !v)} aria-pressed={outlineOpen} className="rounded-md p-1.5 text-muted hover:bg-elevated hover:text-ink md:hidden" title="Course outline">
-            <PanelLeft aria-hidden className="size-[18px]" /><span className="sr-only">Course outline</span>
+          <button type="button" onClick={() => setOutlineOpen((v) => !v)} aria-pressed={outlineOpen} className="rounded-md p-1.5 text-muted hover:bg-elevated hover:text-ink md:hidden" title="The course list">
+            <PanelLeft aria-hidden className="size-[18px]" /><span className="sr-only">The course list</span>
           </button>
         ) : null}
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-muted">
@@ -163,7 +163,7 @@ export function OfflineApp({ nonce }: { nonce?: string }) {
 
       <div className="relative flex min-h-0 flex-1">
         {course ? (
-          <aside className={`${outlineOpen ? "absolute inset-y-0 left-0 z-30 flex shadow-lg" : "hidden"} w-72 max-w-[85vw] shrink-0 flex-col border-r border-edge bg-surface md:static md:flex md:shadow-none`} aria-label="Course outline">
+          <aside className={`${outlineOpen ? "absolute inset-y-0 left-0 z-30 flex shadow-lg" : "hidden"} w-72 max-w-[85vw] shrink-0 flex-col border-r border-edge bg-surface md:static md:flex md:shadow-none`} aria-label="The course list">
             <KeptOutline course={course} current={opened.kind === "course" && opened.page ? opened.page.path : null} onOpen={(p) => go(course.packageId, p)} />
           </aside>
         ) : null}

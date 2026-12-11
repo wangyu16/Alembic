@@ -78,7 +78,7 @@ export function StatusControl({ packageId, path, status: initial, published, can
             <p className="px-2 py-1 text-xs text-muted sm:hidden">This page: {word}</p>
             {planning ? <p className="px-2 py-1 text-xs text-muted">A planning page: public · not listed. When completed it is published (other teachers can adapt the course) but not listed on the website.</p> : null}
             {actions}
-            {editReturnsToDraft && status === "completed" ? <p className="px-2 py-1 text-xs text-muted">An edit makes it a draft again (a course option).</p> : null}
+            {editReturnsToDraft && status === "completed" ? <p className="px-2 py-1 text-xs text-muted">An edit makes it a draft again (Settings → Editing).</p> : null}
           </div>
         </details>
       ) : <span className="flex items-center">{badge}</span>}

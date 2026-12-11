@@ -14,7 +14,9 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
       <>
         In your own GitHub account, privately, with every version you saved. Your
         co-authors work on it through Alembic. Only what you publish becomes public: the
-        public copy and the course website. See <Link href="/guide/courses">Courses and chapters</Link>.
+        public copy and the course website. Only Private is private; everything else is
+        public once completed and published. See{" "}
+        <Link href="/guide/files">Private, files and pictures</Link>.
       </>
     ),
   },
@@ -42,7 +44,7 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     a: (
       <>
         Open the Publish page (<strong>Publish…</strong> in the bar). Only pages marked
-        completed go up: the badge beside each page says what Publish will do with it. Mark the page completed, then
+        completed (and outside Private) go up: the badge beside each page says what Publish will do with it. Mark the page completed, then
         press Publish again. If the page couldn’t be built, it is listed under
         the website’s address; open it to fix it. See{" "}
         <Link href="/guide/publish">Publishing and your website</Link>.
@@ -67,8 +69,8 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     a: (
       <>
         The course assistant drafts, revises and checks pages when you ask, paid from your
-        AI credit; every change is kept in History and nothing is published until someone
-        publishes. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
+        AI credit. Nothing it changes is saved until you choose Keep changes; what you keep
+        is in History, and nothing is published until someone publishes. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
       </>
     ),
   },

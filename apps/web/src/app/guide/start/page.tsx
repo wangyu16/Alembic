@@ -104,51 +104,42 @@ export default function StartPage() {
 
       <GuideSection heading="4 · Find your way around the course">
         <p>
-          The course opens on its <strong>overview</strong>. Under the title, one line
+          The course opens on its <strong>course home</strong>. Under the title, one line
           says what you can do in this course (as its owner, everything). Three cards
-          follow: <strong>Website pages completed</strong>, <strong>Website</strong> and{" "}
-          <strong>Assistant</strong>. Below them are your {UNITS} in order, each with its
-          documents: <LabelList labels={unitDocs.map((d) => d.label)} />. Which documents
-          a {UNIT} has comes from your course’s type. Every new page is a{" "}
-          <strong>draft</strong>, and drafts are not on your website. Click a document to
-          open it.
+          follow: <strong>Website</strong>, <strong>Pages completed</strong> and{" "}
+          <strong>Waiting for you</strong>, and below them the course’s{" "}
+          <strong>Settings</strong>.
         </p>
-        <GuideShot
-          src="/guide/course.webp"
-          width={1100}
-          height={700}
-          alt="A course overview: the bar at the top with Go to, Needs you, Assistant and Publish; the course title and a line saying what you can do; cards for pages completed, the website and the assistant; then the chapters, each with its documents marked completed or draft."
-        />
+        <p>
+          The <strong>Course list</strong> button at the left edge opens the list of the
+          whole course: <strong>Course</strong> (pages about the whole course), your{" "}
+          {UNITS} in order (each unfolds to its documents:{" "}
+          <LabelList labels={unitDocs.map((d) => d.label)} />), <strong>Pictures &
+          media</strong>, and <strong>Private</strong>. Click a page to open it; the pin
+          keeps the list beside the page. Every new page is a <strong>draft</strong>, and
+          drafts are not on your website. Only Private is private; everything else is
+          public once completed and published.
+        </p>
         <p>
           The bar at the top stays with you everywhere in the course:{" "}
           <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
           on a Mac) finds any page or section by name; the bell, <strong>Needs you</strong>,
-          shows what is waiting for a decision, with how many; the sparkle,{" "}
-          <strong>Assistant</strong>, asks for help; <strong>Publish…</strong> puts pages on
-          the website. The <strong>⋯</strong> menu holds the rest: the course overview,
-          Course sharing and People; All your courses, Discover and this guide;
-          Theme (light or dark); what this device keeps for working offline (with{" "}
-          <strong>Keep on this device</strong> and <strong>Install as an app</strong>); and
-          Sign out. The button at the left edge opens the{" "}
-          <strong>Course outline</strong>, the list of every page.
-        </p>
-        <p>
-          How the bar looks depends on the width of your screen. On a wide screen every
-          button has its name. On a narrower one (a tablet, or a small window), Go to,
-          Needs you and the Assistant show only their icons (a magnifier, a bell and a
-          sparkle); hold the pointer over one to see its name. On a phone, the bar keeps
-          only the <strong>⋯</strong> menu, which then also holds <strong>Go to…</strong>{" "}
-          and <strong>Publish…</strong>, and four tabs at the bottom of the screen take
-          you to the <strong>Course</strong>, the <strong>Page</strong>, the{" "}
-          <strong>Assistant</strong> and <strong>Needs you</strong>; the outline button
-          sits at the left of the bar.
+          shows what is waiting for a decision; the sparkle, <strong>Assistant</strong>,
+          asks for help; <strong>Publish…</strong> puts pages on the website. The{" "}
+          <strong>⋯</strong> menu holds the rest: Course home, People, Course sharing,
+          History & snapshots, your other courses, Discover, this guide, the theme,
+          working offline, and Sign out. On a phone, four tabs at the bottom take you to
+          the <strong>Course</strong>, the <strong>Page</strong>, the{" "}
+          <strong>Assistant</strong> and <strong>Needs you</strong>. More in{" "}
+          <Link href="/guide/courses">Courses, chapters and Settings</Link>.
         </p>
         {unstarted > 0 ? (
           <p>
             If you did not tick the box in step 3, each {UNIT} has only{" "}
-            <LabelList labels={requiredUnitDocs.map((d) => d.label)} />. Press{" "}
-            <strong>Start every document</strong> (it says how many are missing) to add the others. They appear after a
-            few seconds; the page refreshes by itself.
+            <LabelList labels={requiredUnitDocs.map((d) => d.label)} />; the others are
+            listed as <em>not started</em>. Click one to start it, or open the {UNIT}’s
+            page (its title in the course list) and press{" "}
+            <strong>Start every missing page</strong>.
           </p>
         ) : null}
       </GuideSection>
@@ -201,7 +192,7 @@ export default function StartPage() {
         <GuideSection heading="7 · Make a few slides and present them (10 minutes)">
           <p>
             Press <strong>Go to…</strong> and type <em>{slidesDoc.label.toLowerCase()}</em>,
-            or open <strong>{slidesDoc.label}</strong> from the overview. Each slide begins
+            or open <strong>{slidesDoc.label}</strong> from the course list. Each slide begins
             with a line <code>{"<!-- slide -->"}</code>. Change the title slide, then add
             two or three slides of your own: a line <code>{"<!-- slide -->"}</code>, a
             heading starting with <code>##</code>, and a few points starting with{" "}
@@ -232,36 +223,29 @@ export default function StartPage() {
           A page goes on the website only once it is marked <strong>completed</strong>.
           On an open page, press the <strong>Draft</strong> badge at the top and choose{" "}
           <strong>Mark completed</strong>. Or mark many at once: press{" "}
-          <strong>Publish…</strong>, where a table lists every {UNIT} with its pages and
-          what the next Publish will do with each, and press{" "}
-          <strong>Mark chapter completed</strong> in your {UNIT}’s row. A page you
-          leave as a draft stays off the website, and planning pages stay off it
-          completed or not.
+          <strong>Publish…</strong> in the bar, where a table lists every {UNIT} with its
+          pages and what the next Publish will do with each, and press{" "}
+          <strong>Mark chapter completed</strong> in your {UNIT}’s row. A page you leave
+          as a draft stays off the website.
         </p>
         <GuideNote>
           <p>
-            <strong>Before you mark a page completed:</strong> a page you started but
-            never changed is published as it is, starter text and all. Fill in or remove
-            what you don’t want students to see.
+            <strong>Before you mark a page completed:</strong> anything outside Private
+            that is completed becomes public at the next Publish. Fill in or remove starter
+            text you don’t want students to see, and keep what must stay secret in Private.
           </p>
         </GuideNote>
       </GuideSection>
 
       <GuideSection heading="10 · Publish">
         <p>
-          On the Publish page, press <strong>Publish</strong>. The page says{" "}
-          <em>Publishing… this page updates by itself.</em> When it is done,{" "}
-          <strong>The most recent Publish</strong> says <em>Published</em>, the time,
-          and how many {UNITS} have pages on the website. Above it,{" "}
-          <em>Website: being built…</em> turns into your website’s address after a
-          short wait.
+          On the Publish page, press <strong>Publish…</strong>. A dialog lists what
+          becomes public for the first time, each with a tick (untick anything to hold it
+          back until a later Publish), and what changes. Press <strong>Publish</strong>.
+          The page says <em>Publishing… this page updates by itself.</em> When it is done,{" "}
+          <strong>The most recent Publish</strong> says <em>Published</em> and the time,
+          and your website’s address appears after a short wait.
         </p>
-        <GuideShot
-          src="/guide/publish.webp"
-          width={1100}
-          height={800}
-          alt="The Publish page: what Publish does, the licence and whether the course is listed on Discover, the website address, the most recent Publish, the Publish button, and a table of chapters with each page's status."
-        />
         <p>
           With an open licence, publishing also lists your course on{" "}
           <Link href="/portal">Discover</Link>, where other teachers can find and adapt
@@ -292,8 +276,9 @@ export default function StartPage() {
       <GuideSection heading="Where next">
         <ul>
           <li>
-            <Link href="/guide/assistant">The assistant and AI credit</Link>: ask for
-            help with a page, a chapter or the whole course.
+            <Link href="/guide/assistant">The assistant and AI credit</Link>: talk with
+            the assistant about a page or the whole course, and keep only the changes you
+            want.
           </li>
           <li>
             <Link href="/guide/history">History, snapshots and restore</Link>: every

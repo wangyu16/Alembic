@@ -39,9 +39,9 @@ export default function FastPathPage() {
 
       <GuideSection heading="2 · Add chapters to a course you already have">
         <p>
-          On the course overview, press <strong>Edit chapters</strong> (the pencil beside
-          the <strong>Chapters</strong> heading); under <strong>Add chapters</strong>, paste the titles one
-          per line, keep the box to start every document ticked, and press{" "}
+          Open the course list and click the <strong>Chapters</strong> heading (or{" "}
+          <strong>✎ Add chapters</strong> at its end); under <strong>✎ Add chapters</strong>, paste the
+          titles one per line, keep the box to start every document ticked, and press{" "}
           <strong>Add</strong>. The new {UNITS} go at the end of the course, with their
           pages as drafts. They appear after a few seconds (up to a minute when the course
           is busy). Only the course’s owner or deputy sees this box.
@@ -50,15 +50,16 @@ export default function FastPathPage() {
 
       <GuideSection heading="3 · Start any missing documents">
         <p>
-          A {UNIT} with documents not yet started shows a <strong>Start …</strong>{" "}
-          button for each. Press <strong>Start every document</strong> (it says how many are missing) to start
-          them together.
+          A document not yet started is listed as <em>not started</em> in the course
+          list; click it to start it. Or open the {UNIT}’s own page (its title in the
+          course list) and press <strong>Start every missing page</strong> to start them
+          together.
         </p>
       </GuideSection>
 
       <GuideSection heading="4 · Write, or paste what you have">
         <p>
-          Open each document from the overview, or jump to it with{" "}
+          Open each document from the course list, or jump to it with{" "}
           <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>),
           and write, or paste text you already have. Text written in Markdown keeps its formatting; see{" "}
           <Link href="/guide/formats">Writing formats</Link>. Your words are saved to
@@ -79,7 +80,8 @@ export default function FastPathPage() {
           Press <strong>Publish…</strong> in the bar. Press <strong>Mark chapter completed</strong>{" "}
           in each {UNIT}’s row you want public, or{" "}
           <strong>Mark … website drafts completed</strong> for the whole course. Then press{" "}
-          <strong>Publish</strong> once. Pages still in draft are left out; they join a
+          <strong>Publish…</strong>, check what becomes public for the first time (untick
+          anything to hold it back), and press <strong>Publish</strong>. Pages still in draft are left out; they join a
           later Publish once they are completed. Completed planning pages are public · not listed: published, but not on the website’s lists.
         </p>
       </GuideSection>
@@ -97,8 +99,9 @@ export default function FastPathPage() {
         <ul>
           <li>
             An edit to a completed page goes public at the next Publish. If you want
-            every change looked at first, the owner or deputy can turn on the course
-            option that makes an edit return a completed page to draft.
+            every change looked at first, the owner or deputy can turn on{" "}
+            <strong>Settings → Editing</strong>: an edit then returns a completed page to
+            draft.
           </li>
           <li>
             Co-authors write everything and mark pages completed; only the owner or
@@ -106,14 +109,14 @@ export default function FastPathPage() {
             <Link href="/guide/together">Working together</Link>.
           </li>
           <li>
-            A title you mistyped or a {UNIT} in the wrong place is quick to fix: on the
-            overview, <strong>Edit chapters</strong> (the pencil beside the Chapters heading)
-            renames, moves and removes {UNITS}; see{" "}
-            <Link href="/guide/courses">Courses and chapters</Link>.
+            A title you mistyped or a {UNIT} in the wrong place is quick to fix: the{" "}
+            <strong>Chapters</strong> page (its heading in the course list) renames, moves
+            and removes {UNITS}; see{" "}
+            <Link href="/guide/courses">Courses, chapters and Settings</Link>.
           </li>
           <li>
             The assistant can fill gaps or check a whole {UNIT} for you, paid from your
-            AI credit. Have a course on your computer already? Bring it in instead; see{" "}
+            AI credit; you keep only the changes you want. Have a course on your computer already? Bring it in instead; see{" "}
             <Link href="/guide/computer">Working on your computer</Link>.
           </li>
         </ul>

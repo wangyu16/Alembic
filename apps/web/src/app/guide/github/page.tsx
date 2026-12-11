@@ -43,7 +43,7 @@ export default function GithubPage() {
         </p>
         <p>
           If too much changed to put back by itself, Alembic says so in Needs you instead:
-          open the snapshot (on the overview, under <strong>Snapshots</strong> beside the course title) to see what
+          open the snapshot (in <strong>History & snapshots</strong>, in the <strong>⋯</strong> menu) to see what
           changed since, and restore pages from their History (see{" "}
           <Link href="/guide/history">History, snapshots and restore</Link>).
         </p>

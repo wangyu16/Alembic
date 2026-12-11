@@ -129,7 +129,7 @@ export function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRem
                 <p>No page shows it.</p>
                 {canEdit ? (
                   <button type="button" className="btn btn-ghost btn-sm mt-2 text-danger" disabled={pending} data-testid="asset-remove"
-                    onClick={() => { if (!window.confirm("Remove this asset from the course? Its description goes too. It stays in the course's history.")) return;
+                    onClick={() => { if (!window.confirm("Remove this file from the course? Its description goes too. It stays in the course's history.")) return;
                       start(async () => { setNote(null); try { const r = await removeAssetAction(packageId, item.path); if (r.ok) onRemoved(); else setNote(r.message ?? "Not removed."); } catch { setNote("Couldn't reach Alembic; try again."); } }); }}>
                     {pending ? "Removing…" : "Remove it from the course"}
                   </button>
@@ -146,7 +146,7 @@ export function AssetDetails({ packageId, item, canEdit, onClose, onSaved, onRem
           {canEdit && !item.unreadable && item.alt && !form.shows ? (
             <p className="text-sm text-muted">A page already says: “{item.alt}” <button type="button" className="btn btn-ghost btn-sm ml-1" onClick={() => setForm({ ...form, shows: item.alt!, title: form.title || item.alt!.slice(0, 80) })}>Use it</button></p>
           ) : null}
-          {item.unreadable ? <p className="notice text-sm">This asset’s description file can’t be read, so it is left as it is.</p> : null}
+          {item.unreadable ? <p className="notice text-sm">This file’s description can’t be read, so it is left as it is.</p> : null}
           {FIELDS.map((f) => (
             <label key={f.k} className="block text-sm">
               <span className="text-ink">{f.label}</span>{f.ask ? null : <span className="text-muted"> (if you like)</span>}

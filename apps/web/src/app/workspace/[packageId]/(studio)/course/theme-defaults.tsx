@@ -41,7 +41,7 @@ function KindRow({ k, editReturnsToDraft }: { k: ThemeKind; editReturnsToDraft: 
     const every = k.pages
       ? `Every ${label} page (${k.pages === 1 ? "1 page" : `${k.pages} pages`}) will use “${name}”. Pages with their own theme change too.`
       : `There is no ${label} page yet.`;
-    const drafts = editReturnsToDraft && k.completed ? " Completed pages that change become drafts again (a course option is on)." : "";
+    const drafts = editReturnsToDraft && k.completed ? " Completed pages that change become drafts again (set in Settings → Editing)." : "";
     return `${every}${drafts} New ${label} pages start with “${name}”.`;
   };
   return (

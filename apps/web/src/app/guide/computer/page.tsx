@@ -33,15 +33,14 @@ export default function ComputerPage() {
         <p>
           At most 100 MB in all; a single file over 4 MB is left out, and the result lists
           anything left out and why. If the folder said which pages were ready, the
-          overview offers <strong>Mark them completed</strong>.
+          course home offers <strong>Mark them completed</strong>.
         </p>
       </GuideSection>
 
       <GuideSection heading="Hand the course to your computer">
         <p>
           The owner can work on the whole course on their computer for a while. On the
-          overview, press <strong>Work on it on your computer</strong> (the laptop button
-          beside the course title), then{" "}
+          course home, open <strong>Settings → On your computer</strong> and press{" "}
           <strong>Hand to my computer</strong>. One zipped folder downloads, with the
           sources you uploaded beside it. Unzip it and work there.
         </p>
@@ -59,7 +58,7 @@ export default function ComputerPage() {
             isn’t needed).
           </li>
           <li>
-            On the overview, choose the zip. Nothing changes yet: Alembic first says what
+            In Settings → On your computer, choose the zip. Nothing changes yet: Alembic first says what
             bringing it back would bring.
           </li>
           <li>
@@ -79,7 +78,7 @@ export default function ComputerPage() {
           <p>
             Lost the folder, or changed your mind? <strong>Download the folder
             again</strong>, or <strong>Take it back without the computer</strong>: the
-            course stays as it is in Alembic. If the folder turns up later, the overview
+            course stays as it is in Alembic. If the folder turns up later, the same place
             offers <strong>Took the course back here while it was on your computer? Bring in
             that folder’s page changes</strong>, which brings in its page changes.
           </p>

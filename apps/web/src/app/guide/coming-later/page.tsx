@@ -4,7 +4,7 @@ import { GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 export const metadata = {
   title: "Coming later — Alembic Guide",
   description:
-    "What is planned for Alembic but not available yet — changing a course's shape from the overview, converting your existing files, restoring a whole course at once, buying credit, workshops — and what to do meanwhile.",
+    "What is planned for Alembic but not available yet — converting your existing files, restoring a whole course at once, sending a downloaded file back, buying credit, workshops — and what to do meanwhile.",
 };
 
 export default function ComingLaterPage() {
@@ -14,33 +14,6 @@ export default function ComingLaterPage() {
       title="Coming later"
       lede="These are planned but not in Alembic yet. Nothing on this page works today; the rest of the guide describes only what does. If one of them matters to you, write to us: it helps us decide what comes first."
     >
-      <GuideSection heading="Changing the licence from the overview">
-        <p>
-          Changing the course’s licence with a button on the overview. (Renaming, moving
-          and removing chapters is there now: see{" "}
-          <Link href="/guide/courses">Courses and chapters</Link>.)
-        </p>
-        <p>
-          <strong>Meanwhile:</strong> ask the assistant (for example{" "}
-          <em>Change the licence to CC BY-SA</em>). It proposes the change in Needs you,
-          and the owner approves it. See{" "}
-          <Link href="/guide/assistant">The assistant and AI credit</Link>.
-        </p>
-      </GuideSection>
-
-      <GuideSection heading="Your own private pages">
-        <p>
-          Starting instructor-only pages of your own, anywhere in the course.
-        </p>
-        <p>
-          <strong>Meanwhile:</strong> with semester pages turned on, the private{" "}
-          <strong>Exams</strong> folder takes exam pages (see{" "}
-          <Link href="/guide/courses">Courses and chapters</Link>). Pages your course’s
-          type keeps private are listed under <strong>Private</strong>, a tab of the
-          course overview’s files.
-        </p>
-      </GuideSection>
-
       <GuideSection heading="Turning your existing files into pages">
         <p>
           Converting the slides, Word documents and PDFs you already have into pages of
@@ -48,7 +21,7 @@ export default function ComingLaterPage() {
         </p>
         <p>
           <strong>Meanwhile:</strong> add them under <strong>Private → Files</strong> in the course
-          overview, and ask the assistant to draft from them; or copy the text across
+          list, and ask the assistant to draft from them; or copy the text across
           and format it (see <Link href="/guide/formats">Writing formats</Link>). A whole
           course made on your computer can be brought in at once (see{" "}
           <Link href="/guide/computer">Working on your computer</Link>).

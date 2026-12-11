@@ -18,15 +18,15 @@ export async function saveAboutAction(packageId: string, assetPath: string, fiel
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, message: "Please sign in again." };
   let path: string;
-  try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That asset can't be found." }; }
-  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
+  try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That file can't be found." }; }
+  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't one of this course's pictures or media." };
   const sql = directDb();
   const c = await courseRepo(packageId);
   if (!sql || !c) return { ok: false, message: "Saving isn't available right now." };
   const head = await freshHead(packageId, c);
   const now = await c.repo.readFile(head, `${path}.about.json`);
   const before = readAbout(now);
-  if (now !== null && before === null) return { ok: false, message: "This asset's description file can't be read; it was left as it is." };
+  if (now !== null && before === null) return { ok: false, message: "This file's description can't be read; it was left as it is." };
   const clean: About = {};
   for (const k of Object.keys(ABOUT_FIELDS) as AboutField[]) { const v = fields[k]; if (typeof v === "string") clean[k] = v; }
   const text = writeAbout(clean, before?.rest ?? {});
@@ -44,7 +44,7 @@ export async function saveAboutAction(packageId: string, assetPath: string, fiel
     }
     return { ok: true, pending: true };
   } catch (e) {
-    return { ok: false, message: e instanceof SyncRefused ? "You can't change this asset's description." : "Couldn't save; try again in a moment." };
+    return { ok: false, message: e instanceof SyncRefused ? "You can't change this file's description." : "Couldn't save; try again in a moment." };
   }
 }
 
@@ -57,8 +57,8 @@ export async function removeAssetAction(packageId: string, assetPath: string): P
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, message: "Please sign in again." };
   let path: string;
-  try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That asset can't be found." }; }
-  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't an asset of this course." };
+  try { path = normalizePath(assetPath); } catch { return { ok: false, message: "That file can't be found." }; }
+  if (!(await courseAssetRoots(packageId)).some((r) => path.startsWith(r)) || !assetContentType(path)) return { ok: false, message: "That isn't one of this course's pictures or media." };
   const sql = directDb();
   if (!sql) return { ok: false, message: "Removing isn't available right now." };
   const idx = await assetsIndex(packageId);

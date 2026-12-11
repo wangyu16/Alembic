@@ -87,7 +87,7 @@ export default function OfflinePage() {
         </p>
         <p>
           What needs a connection says <em>offline</em>: Needs you, the assistant,
-          Publish, Share, History, Sources, People, and adding pictures. A course not kept
+          Publish, Share, History, People, and adding pictures or files. A course not kept
           on the device opens again when you are back online.
         </p>
       </GuideSection>

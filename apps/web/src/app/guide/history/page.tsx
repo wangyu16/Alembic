@@ -51,7 +51,7 @@ export default function HistoryPage() {
           Choose one version as <strong>from</strong> and another as <strong>to</strong>{" "}
           (or tick <strong>compare with the current text</strong>), then press{" "}
           <strong>Compare</strong>. The two are shown with what was taken out and what
-          was added.
+          was added. <strong>View this version</strong> shows one version as it was.
         </p>
       </GuideSection>
 
@@ -98,20 +98,42 @@ export default function HistoryPage() {
         </ul>
       </GuideSection>
 
+      <GuideSection heading="The whole course's History">
+        <p>
+          <strong>History & snapshots</strong>, in the <strong>⋯</strong> menu, lists
+          every saved change to the course, newest first: who, when, and which pages and
+          settings it changed. Open a page from there for its own History.
+        </p>
+        <ul>
+          <li>
+            A change you kept from the assistant has{" "}
+            <strong>Undo this assistant change</strong>: every page it saved comes back as
+            it was before; a later edit by someone else stays beside it.
+          </li>
+          <li>
+            Files deleted from Private → Files, Pictures & media or This semester have{" "}
+            <strong>Bring them back</strong> (<strong>Bring it back</strong> for one): each
+            comes back in its folder, in one change; a name taken meanwhile gets{" "}
+            <em>(2)</em>.
+          </li>
+        </ul>
+      </GuideSection>
+
       <GuideSection heading="Snapshots of the whole course">
         <p>
           A snapshot names the whole course as it is now, for example{" "}
-          <em>Fall 2026</em> at the start of a term. On the course overview, press{" "}
-          <strong>Snapshots</strong> (the clock with an arrow, beside the course title), type a name and press{" "}
-          <strong>Save a snapshot</strong>. Anyone who writes in the course can.
+          <em>Fall 2026</em> at the start of a term. Open <strong>History &
+          snapshots</strong> in the <strong>⋯</strong> menu, type a name under{" "}
+          <strong>Snapshots</strong> and press <strong>Save a snapshot</strong>. Anyone
+          who writes in the course can.
         </p>
         <p>
           Opening a snapshot later lists every page <em>added since</em>,{" "}
-          <em>changed since</em> or <em>removed since</em>. Each opens its History, where
+          <em>changed since</em>, <em>removed since</em> or <em>moved since</em>. Each opens its History, where
           you can restore the version you want. A page removed with its whole chapter comes
           back with the chapter: the owner or deputy brings it back under{" "}
           <strong>Removed chapters</strong> (see{" "}
-          <Link href="/guide/courses">Courses and chapters</Link>).
+          <Link href="/guide/courses">Courses, chapters and Settings</Link>).
         </p>
         <p>
           Alembic makes a snapshot of its own when it has to put a course back (see{" "}

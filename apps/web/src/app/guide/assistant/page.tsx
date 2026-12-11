@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
 import { UNIT, UNITS } from "../_components/course-type";
-import { DEFAULT_JOB_CEILING, DEFAULT_JOB_MINUTES, MIN_JOB_CREDITS } from "@alembic/package-ops";
+import { CONVERSATION_DEFAULT_BUDGET, DEFAULT_JOB_CEILING, DEFAULT_JOB_MINUTES, MIN_JOB_CREDITS } from "@alembic/package-ops";
 import { WHOLE_COURSE_REMINDER } from "../../workspace/[packageId]/(studio)/assistant/reminder";
 
 export const metadata = {
   title: "The assistant and AI credit — Alembic Guide",
   description:
-    "Ask the course assistant for work on a selection, a page or the whole course; follow it as it works; answer its questions; choose the sources it may read; and how AI credit is paid.",
+    "Talk with the course assistant: watch its steps, follow up, stop it, keep or discard its changes, undo them in History; ready-made tasks and long tasks in the background; your private files as its sources; and how AI credit is paid.",
 };
 
 export default function AssistantPage() {
@@ -15,158 +15,194 @@ export default function AssistantPage() {
     <GuidePageShell
       slug="assistant"
       title="The assistant and AI credit"
-      lede="The course assistant does work you ask for in your course: drafting, revising, checking, filling gaps. Everything it changes is saved like anyone's edit, kept in History, and nothing is published until someone publishes."
+      lede="The course assistant works with you in a conversation: you ask, it shows each step as it works, and nothing it changes is saved until you choose Keep changes. Only you see your conversations."
     >
-      <GuideSection heading="Ask for work">
+      <GuideSection heading="Start a conversation">
         <ol>
           <li>
             Press <strong>Assistant</strong>, the sparkle in the bar (<kbd>Ctrl</kbd>+<kbd>J</kbd>,{" "}
-            <kbd>⌘</kbd>+<kbd>J</kbd>). It opens beside the page. On the overview,{" "}
-            <strong>Ask about the whole course</strong> opens it for the whole course.
+            <kbd>⌘</kbd>+<kbd>J</kbd>). It opens beside the page; <strong>Pin beside</strong>{" "}
+            keeps it there. While it gets ready it says so; nothing is charged until you
+            send a message.
           </li>
           <li>
-            Under <strong>What should the assistant do?</strong>, write the request in
-            your own words, as you would to a colleague.
+            Write what you want in your own words, as you would to a colleague. Selected
+            text in the page goes with it (<strong>Leave out</strong> drops it).
           </li>
           <li>
-            Check <strong>Works on</strong>: <strong>This selection</strong> (when you
-            selected text first), <strong>This page</strong>, or{" "}
-            <strong>Whole course</strong>. If your request sounds bigger than the choice,
-            it says so and offers to widen it; it never widens on its own.
+            <strong>Working on</strong> says what you are looking at:{" "}
+            <strong>This page</strong> or <strong>Whole course</strong>; click it to
+            switch. The assistant can always work on the whole course; this only tells it
+            where you are.
           </li>
-          <li>
-            Read the line above <strong>Start</strong>:{" "}
-            <em>You pay only for what it uses, up to N credits; you can stop it at any
-            time.</em> Then press <strong>Start</strong>.
-          </li>
+          <li>Press <strong>Send</strong> (the arrow).</li>
         </ol>
-        <p>
-          <strong>Ready-made tasks</strong>, under the form, are requests your
-          course’s type prepares for you: press its <strong>Start</strong>. They are paid
-          the same way as anything you ask.
-        </p>
-        <p>
-          Some tasks can run on <strong>one {UNIT}</strong> or on{" "}
-          <strong>the whole course</strong>: pick which under the task, and choose the{" "}
-          {UNIT} from the list. Opened from a {UNIT}’s page, that {UNIT} is already
-          picked. When you start such a task on the whole course, it first tells you:{" "}
-          <em>{WHOLE_COURSE_REMINDER}</em> Press <strong>Start</strong> to go on, or{" "}
-          <strong>Cancel</strong> to pick one {UNIT} instead.
-        </p>
       </GuideSection>
 
       <GuideSection heading="While it works">
+        <ul>
+          <li>
+            Its reply appears as it is written, with a line for each step (for example{" "}
+            <em>Reading</em> or <em>Editing</em> a page, or{" "}
+            <em>Running the course type’s check</em>).
+          </li>
+          <li>
+            <strong>Stop</strong> (the square) stops the reply; the conversation stays
+            open, and what it changed so far stays in the list, not saved.
+          </li>
+          <li>
+            Write a follow-up at any time: it is sent when the reply ends, in the same
+            conversation, so the assistant remembers what you said.
+          </li>
+          <li>
+            When it needs a decision it asks you right there: choose an answer (a
+            suggested one is marked) or answer in your own words.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="Keep changes, Leave out, Discard">
         <p>
-          The panel shows <em>Getting ready…</em>, then <em>Working…</em>, with the credit
-          used so far, the most it may use and how long it may run, and a line for each step.
-          A longer task adds to its <strong>Progress</strong> list as it goes (for example{" "}
-          <em>{UNIT.charAt(0).toUpperCase() + UNIT.slice(1)} 5 Gases: checked</em>); the list grows while you watch, and stays
-          with the finished task. You can keep writing meanwhile, or close the
-          panel: the work goes on. If the assistant is busy, it says{" "}
-          <em>Waiting its turn…</em>; nothing is spent while it waits.
+          What the assistant changes collects in a list under the conversation:{" "}
+          <em>3 files changed · not saved yet</em>. Open a file to see{" "}
+          <strong>Changes</strong>, <strong>Before</strong> and <strong>After</strong>;
+          private files are marked <em>Instructors only</em>.
         </p>
+        <ul>
+          <li>
+            <strong>Keep changes</strong> saves them all to the course, as one entry in
+            History, checked like anyone’s edit. Nothing is published until someone
+            publishes.
+          </li>
+          <li>
+            <strong>Leave this file out</strong> drops one file; the assistant is told, so
+            it doesn’t do it again.
+          </li>
+          <li>
+            <strong>Discard</strong> drops them all (it asks first); the conversation goes
+            on.
+          </li>
+          <li>
+            Changed your mind after keeping? <strong>Undo in History</strong> (or{" "}
+            <strong>Undo this assistant change</strong> in History) puts every page it
+            saved back as it was before; a later edit by someone else stays beside it.
+          </li>
+        </ul>
         <p>
-          <strong>Stop</strong> ends it: what it already saved stays, and nothing else is
-          changed. When it finishes you see <em>Finished</em> (or <em>Didn’t
-          finish</em>), the credit used, how many changes it saved, and its report. Earlier
-          requests are listed under <strong>Earlier</strong>.
-        </p>
-        <p>
-          Its changes arrive in the open page like a co-author’s. Each page’s
-          History shows them as <em>the assistant, for</em> you, so you can compare or
-          restore (see <Link href="/guide/history">History, snapshots and restore</Link>).
-          A completed page it changed goes to the website only at the next Publish.
+          The assistant never changes the shape of the course by itself. Adding,
+          renaming, moving or removing {UNITS}, a new licence, or marking pages completed
+          are <strong>proposed course changes</strong>: Keep sends them to the owner or
+          deputy, who answers in Needs you with <strong>Approve</strong> or{" "}
+          <strong>Decline</strong>. It never publishes and never moves anything out of
+          Private.
         </p>
       </GuideSection>
 
-      <GuideSection heading="Its questions and proposals">
+      <GuideSection heading="Ending and going on later">
+        <ul>
+          <li>
+            A conversation stays ready while the panel is open, and 10 minutes after your
+            last message; <strong>End conversation</strong> ends it at once.
+          </li>
+          <li>
+            Changes not kept when it ends wait in <strong>Needs you</strong> for 7 days as{" "}
+            <em>Unsaved changes from the assistant</em>, with <strong>Keep changes</strong>,{" "}
+            <strong>Look at them</strong> and <strong>Discard</strong>.
+          </li>
+          <li>
+            <strong>Your earlier conversations (only you see them)</strong>:{" "}
+            <strong>Read</strong> one, or <strong>Continue</strong> it: a new conversation
+            starts from a summary of it.
+          </li>
+          <li>
+            Only you see your conversations, never the owner or your co-authors. They see
+            the changes you kept, in History, as <em>the assistant, for</em> you.
+          </li>
+          <li>
+            The assistant works on one conversation at a time. If it is busy, the panel
+            says so; write your request now and it is sent when it is free, with nothing
+            charged while you wait.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="Ready-made tasks and long tasks">
         <p>
-          When the assistant needs a decision, it asks in <strong>Needs you</strong>:
-          choose an answer (a suggested one is marked), add your own words if you like,
-          and press <strong>Send answers</strong>. Questions you leave empty stay open;
-          it reads your answers the next time it works on the course.
+          Under <strong>Ready-made tasks and earlier work</strong> in the panel:
         </p>
-        <p>
-          It never changes the shape of the course by itself. Adding, renaming, moving or
-          removing {UNITS}, changing the licence, or marking pages completed come as
-          proposals in Needs you, which the owner or deputy answers with{" "}
-          <strong>Approve</strong> or <strong>Decline</strong> (a licence change only the owner).
-        </p>
+        <ul>
+          <li>
+            <strong>Ready-made tasks</strong> are requests your course’s type prepares:
+            press its <strong>Start</strong>. Some run on one {UNIT} or on the whole
+            course; on the whole course it first says: <em>{WHOLE_COURSE_REMINDER}</em>
+          </li>
+          <li>
+            <strong>A long task in the background instead</strong>: write the request
+            under <strong>What should the assistant do?</strong> and press{" "}
+            <strong>Start</strong>. It works on its own and saves as it goes (no Keep); you
+            see what it did there and in each page’s History. <strong>Stop</strong> ends
+            it, and what it already saved stays.
+          </li>
+        </ul>
       </GuideSection>
 
       <GuideSection heading="What it may read: your private files">
         <p>
-          The files you work from (PDFs, pictures, notes, data) go in the course overview’s{" "}
-          <strong>Private</strong> tab, under <strong>Files</strong>, in folders you choose. They
-          are kept with the course for the people working on it and are never part of the
-          website; the assistant reads them as references and never changes them.
+          The files you work from (PDFs, notes, data) go in{" "}
+          <strong>Private → Files</strong>, in folders you choose. They are never
+          published; the assistant reads them as references and never changes them. When
+          your course type offers it, a file or folder’s <strong>Assistant…</strong> menu
+          has <strong>Use as a source</strong>, and it shows a <strong>Source</strong>{" "}
+          mark. See <Link href="/guide/files">Private, files and pictures</Link>.
         </p>
-        <ul>
-          <li>
-            When the course type offers it, a file or a whole folder has a button such as{" "}
-            <strong>Use as a source</strong>: the course type then checks facts against it, and
-            it shows a <strong>Source</strong> mark (a folder counts for every file in it, now
-            and later).
-          </li>
-          <li>
-            The old <strong>Sources</strong> page is gone: if you still had files, links or books
-            there, it offers <strong>Move my sources to Private → Files</strong>.
-          </li>
-        </ul>
       </GuideSection>
 
       <GuideSection heading="AI credit">
         <p>
           The assistant runs on credit, and <strong>whoever asks pays</strong>, from their
-          own credit. One rule covers everything the assistant does for you (a request, a
-          ready-made task, combining updates, a conversation):
+          own credit. <strong>You pay only for what it uses.</strong>
         </p>
         <ul>
           <li>
-            <strong>You pay only for what it uses.</strong> Starting sets aside up to N
-            credits; what it doesn’t use comes back when it finishes.
+            Each reply shows what it used: <em>This reply: 4.6 credits · this
+            conversation: 9.1 of {CONVERSATION_DEFAULT_BUDGET} credits</em>.
           </li>
           <li>
-            <strong>N is the same for every request:</strong> the largest single job the
-            Alembic team allows ({DEFAULT_JOB_CEILING} credits unless it sets another), or the credit
-            you have free when that is less. The line above <strong>Start</strong> always
-            says what N is for you.
+            A conversation has a budget, {CONVERSATION_DEFAULT_BUDGET} credits at first
+            (less when you have less free). That much of your balance is{" "}
+            <strong>set aside</strong> while it runs, and what it doesn’t use comes back
+            when it ends. When the budget is reached, <strong>Raise to …</strong> gives it
+            more, or <strong>End</strong>.
           </li>
           <li>
-            <strong>You can stop it at any time:</strong> <strong>Stop</strong> ends it,
-            what it already saved stays, and you pay only for the work done until then.
+            <strong>More careful</strong> switches to a stronger AI model from your next
+            message on: slower, and each reply costs more.
           </li>
           <li>
-            <strong>One job runs at most a set time:</strong> the longest single job the
-            Alembic team allows ({DEFAULT_JOB_MINUTES} minutes unless it sets another). A job still
-            working then is stopped, and what it already saved stays. A conversation keeps
-            its own limits, never longer than that.
+            A stopped reply costs only what was written before the Stop.
           </li>
           <li>
-            <strong>What a finished job shows is what it used:</strong> the credit the
-            assistant’s AI calls were measured at, however the job ended (finished,
-            stopped, or past its time).
+            A ready-made task or a background task sets aside up to the largest single job
+            the Alembic team allows ({DEFAULT_JOB_CEILING} credits unless it sets another),
+            runs at most {DEFAULT_JOB_MINUTES} minutes unless it sets another, and also
+            costs only what it uses.
           </li>
         </ul>
         <p>
           <strong>AI credit</strong>, on your Workspace, shows your balance and every
           recent use and return. The assistant uses AI, which costs real money each time
-          it runs; that is what credit pays for. For now, the Alembic team grants credit
-          to collaborators, for example through grant support, awards or workshops;
-          buying credit is planned for later. Everything else in Alembic is free, with
-          or without credit. With less than {MIN_JOB_CREDITS} credits free,{" "}
-          <strong>Start</strong> waits until you have more.
+          it runs; that is what credit pays for. For now, the Alembic team grants credit to
+          collaborators, for example through grant support, awards or workshops; buying
+          credit is planned for later. Everything else in Alembic is free. With less than{" "}
+          {MIN_JOB_CREDITS} credits free, nothing starts until you have more.
         </p>
         <GuideNote>
           <p>
             What a good {UNIT} contains, and how the assistant checks it, comes from your
             course’s type, not from Alembic. When the type has a new release,{" "}
-            <em>Course checks can be brought up to date</em> appears in Needs you, with
-            the same line about its cost. Updating brings the assistant’s records about
-            your course, and its plans, to the new version, so its checks read the course
-            the way the new version expects; your pages’ text stays as it is. It’s
-            optional: it uses credits because the assistant does the work, and with{" "}
-            <strong>Not now</strong> the assistant keeps helping as it does today.
+            <em>Course checks can be brought up to date</em> appears in Needs you. It’s
+            optional and uses credits; with <strong>Not now</strong> the assistant keeps
+            helping as it does today.
           </p>
         </GuideNote>
       </GuideSection>

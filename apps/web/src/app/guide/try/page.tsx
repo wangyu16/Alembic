@@ -70,8 +70,8 @@ export default function TryGuidePage() {
         <GuideNote>
           <p>
             In your own course, the same kind of help is the course assistant: it works
-            on your real pages, with the sources you allow it to read, every change kept
-            in History. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
+            on your real pages, with the files you give it, and you keep only the changes
+            you want, each in History. See <Link href="/guide/assistant">The assistant and AI credit</Link>.
           </p>
         </GuideNote>
       </GuideSection>

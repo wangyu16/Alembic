@@ -104,7 +104,29 @@ describe("guide", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("hard-codes no course structure: a unit's document names and folders come from the site type definition", () => {
+  it("names no retired place or control: the course list, the course home with Settings, This semester and conversations replaced them (course-map-v3, assistant-sessions-v3, file-drive-v3)", () => {
+    // The old overview and its tabs, its "Course options" and buttons, the outline, Assets, the semester home page,
+    // the Sources page, the Private tab's flat list, and the one-shot assistant's entry points.
+    const retired =
+      /\b(?:course options?|course overview|the overview|overview(?:’s|'s)? (?:tabs?|files)|course outline|the outline|course-wide files|Assets\b|home\.md|a home page you arrange|semester home page|Sources page|old Sources|Private tab|tab of the course|Edit chapters|Ask about the whole course|Start every document<|Choose files|the clock with an arrow|the sliders|the laptop button)/i;
+    const offenders: string[] = [];
+    for (const f of walk(GUIDE)) {
+      if (f.includes("_components")) continue;
+      readerText(readFileSync(f, "utf8")).split("\n").forEach((line, i) => {
+        if (retired.test(line)) offenders.push(`${f.slice(GUIDE.length + 1)}:${i + 1}: ${line.trim().slice(0, 80)}`);
+      });
+    }
+    for (const g of GUIDE_GROUPS) {
+      for (const t of [g.label, g.caption, ...g.pages.flatMap((p) => [p.title, p.blurb])]) if (retired.test(t)) offenders.push(`guide-nav: ${t}`);
+    }
+    expect(offenders).toEqual([]);
+    // The test itself catches them: each retired phrase, as the old guide had it.
+    for (const old of ["Course options", "the course overview", "Course outline", "Course-wide files", "listed under Assets", "home.md", "The old Sources page", "The Private tab", "Edit chapters", "Ask about the whole course"]) {
+      expect(retired.test(old), old).toBe(true);
+    }
+  });
+
+  it("hard-codes no course structure:a unit's document names and folders come from the site type definition", () => {
     const def = siteType(DEFAULT_SITE_TYPE).definition;
     // Multi-word labels only: single words such as "Slides" are also ordinary words for a format.
     const labels = def.documents.map((d) => d.label).filter((l) => /\s/.test(l));

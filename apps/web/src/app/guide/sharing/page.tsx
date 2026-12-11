@@ -28,9 +28,10 @@ export default function SharingPage() {
         </p>
         <p>
           The description and the course’s other details are yours to write: the
-          owner or deputy fills them in under{" "}
-          <Link href="/guide/courses">Course options → Course details</Link> on the
-          course overview. Discover and the course’s page show them from the last
+          owner or deputy fills them in under Settings →{" "}
+          <Link href="/guide/courses">Details & licence</Link>, on the course home
+          (the description can come from a course page instead). Discover and the course’s
+          page show them from the last
           Publish, so a change shows there after your next Publish (Publish offers one
           when only the details changed).
         </p>

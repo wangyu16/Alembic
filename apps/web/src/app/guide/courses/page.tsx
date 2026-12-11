@@ -1,32 +1,48 @@
 import Link from "next/link";
 import { GuideNote, GuidePageShell, GuideSection } from "../_components/guide-page-shell";
-import { aboutDoc, frontKinds, defaultLicence, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable, unitDocs } from "../_components/course-type";
+import { chapterListDoc, defaultLicence, derivedDetail, FIRST_UNIT, LabelList, licences, offWebsiteDocs, requiredUnitDocs, siteDocs, UNIT, UNITS, UnitDocsTable } from "../_components/course-type";
+
+const Units = UNITS.charAt(0).toUpperCase() + UNITS.slice(1);
 
 export const metadata = {
-  title: "Courses and chapters — Alembic Guide",
+  title: "Courses, chapters and Settings — Alembic Guide",
   description:
-    "What a course holds, how to create one, the course overview and outline, Go to, the documents of each chapter, adding, renaming, moving and removing chapters, course options (course details, themes) and semester pages.",
+    "Creating a course, the course list on the left, the course home and its Settings, the course's own pages, and adding, renaming, moving and removing chapters.",
 };
 
 export default function CoursesPage() {
   return (
     <GuidePageShell
       slug="courses"
-      title="Courses and chapters"
-      lede="A course is a title, a licence, and chapters in order. Which documents each chapter has comes from the course's type. This page covers creating a course, finding your way around it, and adding to it."
+      title="Courses, chapters and Settings"
+      lede="A course is a title, a licence, pages about the whole course, and chapters in order. The course list on the left shows all of it; the course's name opens its home and Settings."
     >
       <GuideSection heading="Where your course is kept">
         <p>
-          Your course is kept in <strong>your own GitHub account</strong>, privately.
-          Every version saved from Alembic is kept there too, so nothing you save is ever
-          lost, and the course stays yours even without Alembic. The people you invite
-          work on it through Alembic.
+          Your course is kept in <strong>your own GitHub account</strong>. Every version
+          saved from Alembic is kept there too, so nothing you save is ever lost, and the
+          course stays yours even without Alembic. The people you invite work on it
+          through Alembic.
         </p>
         <p>
-          When you publish, Alembic makes a <strong>public copy</strong> of the pages
-          marked completed, also in your GitHub account, and builds the{" "}
-          <strong>course website</strong> from it. The public copy and the website are
-          open to everyone. See <Link href="/guide/publish">Publishing and your website</Link>.
+          When you publish, Alembic puts the completed pages in the course’s{" "}
+          <strong>public copy</strong>, also in your GitHub account, and builds the{" "}
+          <strong>course website</strong> from it.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="Only Private is private; everything else is public">
+        <p>
+          This one rule decides what can become public. Everything in the{" "}
+          <strong>Private</strong> box of the course list is never published. Everything
+          else (the course’s pages, the {UNITS}, This semester, Pictures & media) is
+          public once it is completed and published. A page is private because of where it
+          is, never because of what it says.
+        </p>
+        <p>
+          So put anything students must not see (exams you are preparing, solutions,
+          notes) in Private. See{" "}
+          <Link href="/guide/files">Private, files and pictures</Link>.
         </p>
       </GuideSection>
 
@@ -50,25 +66,24 @@ export default function CoursesPage() {
                 </li>
               ))}
             </ul>
-            With an open licence, publishing lists the course on Discover. Choose with
-            care: the licence can’t be changed from the overview. The assistant can
-            propose a new one, which the owner approves in Needs you.
+            With an open licence, publishing lists the course on Discover. The owner can
+            change it later in Settings.
           </li>
           <li>
             <strong>Chapters, one per line</strong> (optional). Up to 30.
             {FIRST_UNIT ? <> Leave it empty and the course starts with one {UNIT} called <em>{FIRST_UNIT}</em>.</> : null}
           </li>
           <li>
-            <strong>A tick box</strong> to start every document of each {UNIT} now. Ticked: every {UNIT}{" "}
-            starts with all {unitDocs.length} of its documents. Not ticked: each {UNIT} starts
-            with only <LabelList labels={requiredUnitDocs.map((d) => d.label)} />, and you
-            start the others when you want them.
+            <strong>A tick box</strong> to start every document of each {UNIT} now. Not
+            ticked, each {UNIT} starts with only{" "}
+            <LabelList labels={requiredUnitDocs.map((d) => d.label)} />, and you start the
+            others when you want them.
           </li>
         </ul>
         <p>
           Press <strong>Create course</strong>. It takes about 15 seconds; then the
-          course opens. Your first course asks you to connect GitHub first (see step 3 of
-          the <Link href="/guide/start">Quick start</Link>).
+          course opens on its home. Your first course asks you to connect GitHub first (see
+          step 3 of the <Link href="/guide/start">Quick start</Link>).
         </p>
         <p>
           Two other ways in sit under the same box: <strong>Bring in a course from my
@@ -86,351 +101,254 @@ export default function CoursesPage() {
           <strong>Rename</strong> and <strong>Archive</strong>: an archived course is
           hidden from your Workspace and taken off Discover, while its website stays
           online. <strong>Archived</strong> at the bottom of the list shows them, each with{" "}
-          <strong>Restore</strong>.
+          <strong>Restore</strong>. Opening a course takes you back to the page you were
+          on last time.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="The course list">
+        <p>
+          The <strong>Course list</strong> button at the left edge (first in the bar on a
+          phone) opens the list of the whole course. Click a page to open it; click a
+          section’s heading to open that section’s own page, with everything you can do
+          there; click the course’s name at the top for the{" "}
+          <strong>course home and its settings</strong>. The pin keeps the list open
+          beside the page; <kbd>Esc</kbd> closes it.
+        </p>
+        <p>The sections, in order:</p>
+        <ul>
+          <li>
+            <strong>Course</strong> (Public): the pages about the whole course.
+          </li>
+          <li>
+            <strong>{Units}</strong> (Public): each {UNIT} with how many of its pages are
+            completed; its arrow unfolds its pages.
+          </li>
+          <li>
+            <strong>This semester</strong> (Public, only while semester pages are on): this
+            term’s items, and folded groups for earlier and upcoming terms. See{" "}
+            <Link href="/guide/semester">This semester</Link>.
+          </li>
+          <li>
+            <strong>Pictures & media</strong> (Public): the pictures the pages use.
+          </li>
+          <li>
+            <strong>Private</strong>, the highlighted box with a lock:{" "}
+            <strong>Pages</strong>, <strong>Exams</strong> and <strong>Files</strong>.
+          </li>
+        </ul>
+        <p>
+          The marks beside a page (the folded <strong>Marks</strong> box explains them):
+          a filled dot for <em>completed</em>, an open dot for <em>draft</em>, a dashed
+          dot for <em>not started</em> (a page your course type expects; click it to
+          start it), an eye crossed out for <em>public, not listed</em>
+          {offWebsiteDocs.length ? <> (planning pages such as <LabelList labels={offWebsiteDocs.map((d) => d.label)} />: published, but kept out of the website’s menus)</> : null}
+          , and a lock for <em>private</em>. A <strong>✎</strong> line at the end of a
+          section is where you add your own.
+        </p>
+      </GuideSection>
+
+      <GuideSection heading="The bar and Go to">
+        <ul>
+          <li>
+            <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
+            on a Mac): type part of a page’s or a section’s name and press{" "}
+            <kbd>Enter</kbd>. With nothing typed it lists recent pages.
+          </li>
+          <li>
+            <strong>Needs you</strong> (the bell, with how many), <strong>Assistant</strong>{" "}
+            (the sparkle) and <strong>Publish…</strong>.
+          </li>
+          <li>
+            The <strong>⋯</strong> menu: <strong>Course home</strong>,{" "}
+            <strong>People</strong>, <strong>Course sharing</strong>,{" "}
+            <strong>History & snapshots</strong>; then All your courses, Discover,
+            the Guide, Theme, what this device keeps for working offline, and Sign out.
+          </li>
+          <li>
+            On a page, <strong>Beside</strong> (the two-panel button) shows a related page
+            next to it, such as its plan. <strong>Focus</strong> (<kbd>Ctrl</kbd>+
+            <kbd>.</kbd>, <kbd>⌘</kbd>+<kbd>.</kbd>) hides everything but the page;{" "}
+            <strong>Show bars</strong> brings them back.
+          </li>
+          <li>
+            On a narrow screen Go to, Needs you and the Assistant show only their icons.
+            On a phone the <strong>⋯</strong> menu also holds Go to and Publish, and four
+            tabs at the bottom take you to the <strong>Course</strong>, the{" "}
+            <strong>Page</strong>, the <strong>Assistant</strong> and{" "}
+            <strong>Needs you</strong>.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="The course home">
+        <p>
+          Click the course’s name at the top of the course list (or{" "}
+          <strong>Course home</strong> in the <strong>⋯</strong> menu). Under the title, a
+          line says what you can do in this course: as owner, deputy or co-author. Three
+          cards follow:
+        </p>
+        <ul>
+          <li>
+            <strong>Website</strong>: whether it is published and when, what changed since
+            (for example <em>Since then: 3 pages go up at the next Publish</em>), and{" "}
+            <strong>Publish…</strong>.
+          </li>
+          <li>
+            <strong>Pages completed</strong>: the pages your course type expects,
+            completed of all of them.
+          </li>
+          <li>
+            <strong>Waiting for you</strong>: how many questions and decisions wait in
+            Needs you, with <strong>Open Needs you</strong>.
+          </li>
+        </ul>
+        <p>Below the cards are the course’s <strong>Settings</strong>.</p>
+      </GuideSection>
+
+      <GuideSection heading="Settings">
+        <p>
+          Everything about the course that isn’t a page, in five tabs. Anyone can look;
+          the owner or deputy changes them (the licence and On your computer: the owner).
+          Most changes reach the website <strong>at your next Publish</strong>.
+        </p>
+        <ul>
+          <li>
+            <strong>Details & licence.</strong> The course <strong>Title</strong>{" "}
+            (<strong>Rename</strong>). <strong>Course details</strong>: one field for each
+            detail your course type asks for (its description, number, level …);{" "}
+            <strong>Save details</strong> saves the ones you changed. Discover and the
+            website show them after your next Publish.{" "}
+            {derivedDetail ? (
+              <>
+                The {derivedDetail.label.toLowerCase()} can come from the{" "}
+                {derivedDetail.page.toLowerCase()}’s “{derivedDetail.heading}” section:
+                press <strong>Use the {derivedDetail.page.toLowerCase()}’s “{derivedDetail.heading}”</strong>{" "}
+                and from then on you edit it there, and each Publish takes it from the
+                published {derivedDetail.page.toLowerCase()}. <strong>Type it here
+                instead</strong> switches back; your typed text is kept.{" "}
+              </>
+            ) : null}
+            <strong>Licence</strong> (owner): choose one and press{" "}
+            <strong>Change the licence</strong>; it takes effect at your next Publish.
+          </li>
+          <li>
+            <strong>Look.</strong> <strong>Page themes</strong>: one theme for every page
+            of a kind; <strong>Apply to every page</strong> changes them all in one change
+            (also pages that chose their own). <strong>Front page</strong>: the first page
+            of the website. Keep <strong>Default</strong> (the simple list) or choose a
+            template (Classic, Cards, Sidebar, Compact), switch its blocks on or off and
+            put them in order; the <strong>Preview</strong> shows it at a computer’s or a
+            phone’s width. <strong>Save front page</strong>; the website shows it after
+            your next Publish.
+          </li>
+          <li>
+            <strong>Website.</strong> <strong>Semester pages</strong>:{" "}
+            <strong>Turn on semester pages</strong> adds This semester to the course list
+            and its items to the website (see{" "}
+            <Link href="/guide/semester">This semester</Link>). Turning them off deletes
+            nothing; their pages simply aren’t published.
+          </li>
+          <li>
+            <strong>Editing.</strong> <strong>An edit returns a completed page to
+            draft</strong>. Off at first: an edit to a completed page goes public at the
+            next Publish. Turned on, an edit makes the page a draft again, so a change goes
+            public only after someone marks it completed.
+          </li>
+          <li>
+            <strong>On your computer</strong> (owner): hand the whole course to your
+            computer and bring it back; see{" "}
+            <Link href="/guide/computer">Working on your computer</Link>.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection heading="Course: pages about the whole course">
+        <p>
+          Click <strong>Course</strong> in the course list. It lists the pages your course
+          type expects
+          {siteDocs.length ? <> (<LabelList labels={siteDocs.map((d) => d.label)} />)</> : null}
+          ; one not started yet has <strong>Start</strong>.
         </p>
         <p>
-          Opening a course takes you back to where you were last time.
+          <strong>✎ Add a course page</strong> (owner or deputy) adds a page of your own,
+          with any title (for example <em>Lab safety</em>): type it and press{" "}
+          <strong>Add</strong>. It starts as a draft and is listed after the others, and on
+          the website once completed and published. Your own pages have{" "}
+          <strong>Rename</strong>, the arrows to put them in order, and{" "}
+          <strong>Remove…</strong> (its versions stay in History).
         </p>
       </GuideSection>
 
       <GuideSection heading="The documents of a chapter">
         <p>
-          Which documents a {UNIT} has, what they are called and where they are kept
-          come from your course’s <strong>type</strong>, not from Alembic. Your
-          course’s type gives every {UNIT} these:
+          Which documents a {UNIT} has, what they are called and where they are kept come
+          from your course’s <strong>type</strong>, not from Alembic:
         </p>
         <UnitDocsTable />
         <p>
-          Each document starts from the type’s own starter: a few headings or an
-          example to show its shape. Keep what helps; replace the rest.
-        </p>
-        {siteDocs.length ? (
-          <p>
-            Documents for the whole course rather than one {UNIT}:{" "}
-            <LabelList labels={siteDocs.map((d) => d.label)} />.
-            {siteDocs.some((d) => d.required) && siteDocs.some((d) => !d.required) ? (
-              <>
-                {" "}Every course starts with{" "}
-                <LabelList labels={siteDocs.filter((d) => d.required).map((d) => d.label)} />; the
-                others show under <strong>Course-wide files</strong> once the course has
-                them (for example, a course brought in from your computer).
-              </>
-            ) : null}
-          </p>
-        ) : null}
-        <GuideNote>
-          <p>
-            Every page you mark completed is public after the next Publish. Planning pages
-            {offWebsiteDocs.length ? <> (<LabelList labels={offWebsiteDocs.map((d) => d.label)} />)</> : null} are
-            public too, just not listed on the website.
-            Don’t put anything students must not see in a page for the website: only
-            files in the <strong>Private</strong> part of the course stay private, because
-            of where they are (see{" "}
-            <Link href="/guide/publish">Publishing and your website</Link>).
-          </p>
-        </GuideNote>
-      </GuideSection>
-
-      <GuideSection heading="The course overview">
-        <p>
-          <strong>Course overview</strong> in the <strong>⋯</strong> menu brings you here.
-          From top to bottom:
-        </p>
-        <ul>
-          <li>
-            The course title, and one line saying what you can do in this course: as
-            owner, deputy or co-author (see <Link href="/guide/together">Working together</Link>).
-          </li>
-          <li>
-            Beside the title, buttons for the whole course; hold the pointer over one (or
-            move to it with <kbd>Tab</kbd>) for its name. <strong>Course options</strong>{" "}
-            (the sliders; owner and deputy only), <strong>Work on it on your computer</strong>{" "}
-            (the laptop; owner only, see <Link href="/guide/computer">Working on your computer</Link>;
-            a dot on it while the course is on your computer) and <strong>Snapshots</strong>{" "}
-            (the clock with an arrow; see{" "}
-            <Link href="/guide/history">History, snapshots and restore</Link>). Each opens
-            its panel right under the title; press it again, the close button or{" "}
-            <kbd>Esc</kbd> to close it.
-          </li>
-          <li>
-            Three cards: <strong>Website pages completed</strong> (how many of the pages
-            meant for the website are completed; planning pages are counted on their own
-            line below it),{" "}
-            <strong>Website</strong> (once published, <strong>open the website</strong> and
-            when it was last published; then <strong>Publish…</strong>) and{" "}
-            <strong>Assistant</strong> (<strong>Ask about the whole course</strong>).
-          </li>
-          <li>
-            The course’s files in one box with tabs: <strong>Course-wide files</strong>{" "}
-            (shown first: the documents for the whole course), <strong>Private</strong>{" "}
-            (the course’s private pages and files, never published; see below) and, when semester pages are on,{" "}
-            <strong>This semester</strong>. Each tab says how many pages it holds, for
-            example <em>Private (1)</em>; an empty one says so.
-          </li>
-          <li>
-            <strong>Chapters</strong>, with the <strong>Edit chapters</strong> button (a
-            pencil in a square; owner and deputy only) beside the heading: add, rename, move
-            and remove {UNITS} (below).
-          </li>
-          <li>
-            The {UNITS}, numbered in order, each with how many of its website pages are
-            completed and its documents, each marked completed or draft
-            {offWebsiteDocs.length ? <>; planning pages are marked <em>public · not listed</em></> : null}.
-            A document not yet started has a <strong>Start</strong> button, and{" "}
-            <strong>Start every document</strong> (with how many are missing) appears when more than one is missing.
-          </li>
-        </ul>
-        <p>
-          When you add {UNITS} or start documents, they appear after a few seconds, and
-          the page refreshes by itself until they do.
-        </p>
-      </GuideSection>
-
-      <GuideSection heading="The Private tab: private pages and files">
-        <p>
-          The <strong>Private</strong> tab holds what only the people working on the
-          course see: it is never published, never on the website and never copied when
-          someone adapts your course. It is kept in the course’s private part, on GitHub,
-          like everything else in the course.
-        </p>
-        <ul>
-          <li>
-            <strong>New private page</strong>: choose the kind (<em>Page</em>,{" "}
-            <em>Slides</em> or <em>Printable page</em>), give it a title and press the
-            button. The page opens in the editor a moment later, like any other page.
-          </li>
-          <li>
-            <strong>Files</strong>: drag files onto the box, or press{" "}
-            <strong>Choose files</strong>; several at once, of any kind (PDF, Word, Excel,
-            PowerPoint, data, archives, pictures …). Each is listed with its size and the
-            day it was added. A file with the same name as one already there is kept as{" "}
-            <em>name (2)</em>. Text pages you add this way (<em>.md</em>) open in the
-            editor; every other file is only downloaded, never shown in the browser.
-          </li>
-          <li>
-            Each file has <strong>Download</strong>, <strong>Replace</strong> (choose a new
-            version; the file keeps its name), <strong>Versions</strong> (its earlier
-            versions; <strong>Restore</strong> brings one back) and, for the owner and
-            deputy, <strong>Delete</strong> (it asks first). A deleted file is listed under{" "}
-            <strong>Deleted files</strong>, where it can be brought back.
-          </li>
-          <li>
-            <strong>Size:</strong> each file may be up to 25 MB (the site’s administrator
-            may set another limit, at most 95 MB; the box says the one in force). A larger
-            file is refused with both sizes said: make it smaller (split or compress it) and
-            add it again.
-          </li>
-          <li>
-            Private files are not handed to your computer with the course, and are not kept
-            on your device for working offline (private pages are, when you choose{" "}
-            <em>Also keep instructor-only pages</em>).
-          </li>
-        </ul>
-      </GuideSection>
-
-      <GuideSection heading="Finding your way: the bar, Go to and the outline">
-        <ul>
-          <li>
-            <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
-            on a Mac) opens a box: type part of a page’s or a section’s name
-            and press <kbd>Enter</kbd>. With nothing typed it lists the pages you opened
-            recently.
-          </li>
-          <li>
-            <strong>Course outline</strong> (the button at the left edge) opens the list of
-            every page, grouped:{" "}
-            <em>Course</em>, the {UNITS}, <em>Assets</em> (the course’s pictures and
-            files) and <em>Private</em>. Pin it to keep it open beside the page.
-          </li>
-          <li>
-            On a page, <strong>Beside</strong> (the two-panel button) shows a related page
-            next to it, such as its plan, read-only; <strong>Open it</strong> switches to it.
-          </li>
-          <li>
-            <strong>Focus</strong> (the arrows button, or <kbd>Ctrl</kbd>+<kbd>.</kbd>,{" "}
-            <kbd>⌘</kbd>+<kbd>.</kbd>) hides everything but the page; the same keys, or <strong>Show bars</strong>,
-            bring the bars back.
-          </li>
-          <li>
-            The bar changes with the width of the screen. Wide: every button has its name.
-            Narrower (a tablet, a small window): Go to, Needs you and the Assistant show
-            only their icons; hold the pointer over one for its name. On a phone the bar
-            keeps the outline button and the <strong>⋯</strong> menu, which then also
-            holds <strong>Go to…</strong> and <strong>Publish…</strong>; four tabs at the
-            bottom take you to the <strong>Course</strong>, the <strong>Page</strong>, the{" "}
-            <strong>Assistant</strong> and <strong>Needs you</strong>.
-          </li>
-        </ul>
-      </GuideSection>
-
-      <GuideSection heading="Assets: the course's pictures and files">
-        <p>
-          <strong>Assets</strong> in the outline lists the pictures and files the
-          course’s pages use. Press <strong>Describe it</strong> to say what each
-          shows, where it comes from, its credit and its licence (leave the licence empty
-          for the course’s own), so it can be found by what it is about.{" "}
-          <strong>Where it is used</strong> lists its pages. A picture no page uses can be
-          removed.
+          Each document starts from the type’s own starter: a few headings or an example
+          to show its shape. Keep what helps; replace the rest. Click a {UNIT}’s title in
+          the course list for its own page: how many of its pages are completed,{" "}
+          <strong>Start</strong> for one not started, and{" "}
+          <strong>Start every missing page</strong>.
         </p>
       </GuideSection>
 
       <GuideSection heading="Adding, renaming, moving and removing chapters">
         <p>
-          The owner and deputy see <strong>Edit chapters</strong> on the overview: the
-          pencil button beside the <strong>Chapters</strong> heading. It opens a panel
-          under the heading: <strong>Add chapters</strong> first, then every {UNIT} in the
-          course’s order, each with four buttons, then any removed {UNITS}. Each change is saved
-          for everyone at once and takes a few seconds; while it goes in, the buttons wait
-          and the list updates by itself. A line at the top of the panel then says what
-          happened (for example <em>Moved “Gases” up to chapter 2</em>), or why nothing
-          changed.
+          Click <strong>{Units}</strong> in the course list. The owner or deputy changes
+          the {UNITS} there; everyone else sees the list. Each change is saved for everyone
+          at once, takes a few seconds, and a line says what happened.
         </p>
         <ul>
           <li>
-            <strong>Add chapters.</strong> Type or paste chapter titles, one per line; a
-            whole table of contents is fine, up to 30 at a time. Keep the tick box ticked
-            to start every document of each new {UNIT} too. Press <strong>Add</strong>. The{" "}
-            {UNITS} are added at the end of the course; their pages start as drafts.
+            <strong>✎ Add {UNITS}</strong>: type or paste titles, one per line (a whole
+            table of contents is fine, up to 30 at a time). Keep the box ticked to start
+            every document of each new {UNIT}. Press <strong>Add</strong>. They go at the
+            end, as drafts.
           </li>
           <li>
-            <strong>Rename</strong> (the pencil): type the new title (up to 200
-            characters, not empty) and press <strong>Save</strong>, or <kbd>Esc</kbd> to
-            leave it as it was. Only the title changes: the {UNIT}’s pages, their
-            addresses and their History stay as they are.
+            <strong>Rename</strong>: only the title changes; the pages, their addresses
+            and their History stay.
           </li>
           <li>
-            <strong>Move up</strong> and <strong>Move down</strong> (the arrows) move a{" "}
-            {UNIT} one place. A move puts it next to the {UNIT} you saw there, even if
-            someone else changed the list a moment before; if that {UNIT} was removed
-            meanwhile, nothing moves and the panel says so.
+            <strong>Move up</strong> and <strong>Move down</strong>: one place at a time.
           </li>
           <li>
-            <strong>Remove</strong> (the bin) first asks, naming the {UNIT}: how many of
-            its pages go with it, which of them are on the website now, and what stays.
-            Press <strong>Remove chapter</strong> to go ahead, or <strong>Keep it</strong>.
+            <strong>Remove…</strong> first says how many pages go with it and which are on
+            the website. <strong>Remove chapter</strong> goes ahead;{" "}
+            <strong>Keep it</strong> doesn’t.
+          </li>
+          <li>
+            <strong>Removed chapters</strong>: <strong>Bring it back</strong> puts a{" "}
+            {UNIT} back at its old place, its pages as they were.
           </li>
         </ul>
         <p>
-          <strong>On the website</strong>, nothing changes until your next{" "}
-          <Link href="/guide/publish">Publish</Link>: then its front page lists the {UNITS}{" "}
-          with their new titles in the new order, and each page’s Previous and Next
-          links follow that order. A removed {UNIT}’s pages stay on the website until that
-          Publish, which takes them off. After a rename or a move alone, Publish offers
-          to update the website.
+          The website follows at your next <Link href="/guide/publish">Publish</Link>:
+          new titles, the new order, and a removed {UNIT}’s pages taken off.
         </p>
-        <p>
-          <strong>Bringing a {UNIT} back.</strong> A removed {UNIT} is listed under{" "}
-          <strong>Removed chapters</strong> in the same panel. <strong>Bring it back</strong>{" "}
-          puts it back at its old place, right after the {UNIT} that was before it (if
-          that one was removed too, at its old number; the panel says where, for example{" "}
-          <em>Brought back chapter “Gases” as chapter 3</em>), with its pages as they were
-          when it was removed, each completed or draft as it was. Pictures its pages
-          used stay in the course’s assets all along. If someone was still writing in one
-          of its pages, what they saved afterwards waits in <strong>Needs you</strong>,
-          which also offers to bring the {UNIT} back.
-        </p>
-        <GuideNote>
-          <p>
-            Other pages kept in a {UNIT}’s own folders (beyond its usual documents) are
-            not removed with it: they stay in the course, listed under{" "}
-            <strong>Course-wide files</strong>. The confirmation says how many there are.
-          </p>
-        </GuideNote>
-      </GuideSection>
-
-      <GuideSection heading="Course options">
-        <p>
-          The owner and deputy see <strong>Course options</strong> on the overview: the
-          sliders button beside the course title. It opens one panel with:
-        </p>
-        <ul>
-          <li>
-            <strong>Course details.</strong> What the course says about itself: one field
-            for each detail the course’s kind asks for (such as its description, who
-            it’s for, its subject and level), filled in with what it has now. The
-            description takes several paragraphs; each field shows how many characters it
-            may have. <strong>Save details</strong> saves only the fields you changed, as
-            one change in History (“Course details updated (description)”). They
-            show on Discover, on the course’s page there and on its website{" "}
-            <strong>after your next Publish</strong>; until then those keep the details of
-            the last Publish. While the details are all empty, the overview says so, with a
-            link here.
-          </li>
-          <li>
-            <strong>Make an edit return a completed page to draft.</strong> Off at
-            first: an edit to a completed page goes public at the next Publish. Turned on,
-            any saved edit makes the page a draft again, so a change goes public only after
-            someone marks it completed again.
-          </li>
-          <li>
-            <strong>Themes.</strong> One theme for every page of a kind (one line for each
-            kind of page your {UNITS} and course have): choose it from the list (the dot
-            shows its colours) and press{" "}
-            <strong>Apply to every page</strong>. After you confirm, every page of that kind
-            uses it, also pages that had chosen their own, in one change you can see in
-            History; new pages of that kind start with it. Applying a theme is an edit: with
-            the option above on, completed pages it changes become drafts again. A theme
-            chosen inside one page’s settings changes only that page.
-          </li>
-          <li>
-            <strong>Front page.</strong> How the first page of the course’s website looks.
-            Choose a <strong>template</strong> from the four small pictures (Classic, Cards,
-            Sidebar, Compact), or keep <strong>Default</strong>, the simple list. With a
-            template, arrange its <strong>blocks</strong>: switch each one on or off and move
-            it up or down (the title stays first). For <strong>Chapters</strong>, tick which
-            pages each {UNIT} lists (from <LabelList labels={frontKinds} />; at first the
-            first two); the {UNIT}’s title opens the first one ticked.{" "}
-            <strong>{aboutDoc?.label ?? "About"}</strong> shows the opening of that page,
-            and only once it is published (until then it says so); a description from
-            Course details is shown in its place when there is one. <strong>Instructor</strong>{" "}
-            shows the owner’s name, title, affiliation and bio from{" "}
-            <Link href="/workspace/settings">About you</Link> (with no name there, their
-            GitHub name). The <strong>Preview</strong> beside the choices draws the page
-            with your course as your next Publish will put it up, at a computer’s or a
-            phone’s width. <strong>Save front page</strong> saves the choice as one change in
-            History (“Front page: Cards template; …”); the website shows it{" "}
-            <strong>after your next Publish</strong>, which is offered
-            even when nothing else changed.
-          </li>
-          <li>
-            <strong>Turn on semester pages.</strong> Adds a home page you arrange (it
-            becomes the website’s front page, above the {UNITS}), a{" "}
-            <strong>This semester</strong> place for pages of the current term, and a
-            private <strong>Exams</strong> folder.
-          </li>
-        </ul>
-      </GuideSection>
-
-      <GuideSection heading="Semester pages">
-        <p>
-          With semester pages on, the overview’s files box has a <strong>This semester</strong> tab:
-        </p>
-        <ul>
-          <li>
-            <strong>Start syllabus</strong>, <strong>Start schedule</strong>,{" "}
-            <strong>Start announcements</strong> and the like start a page for this term;{" "}
-            <strong>Add page</strong> starts one with a name of your own.
-          </li>
-          <li>
-            <strong>New term</strong> adds the next term, optionally starting from the
-            current term’s pages (copies arrive as drafts). <strong>Make current</strong>{" "}
-            switches the term the website shows, from the next Publish.
-          </li>
-          <li>
-            <strong>Exams (private, never published)</strong>: <strong>Add exam
-            page</strong> starts a private page for an exam.
-          </li>
-        </ul>
-        <p>
-          Turning semester pages off deletes nothing; those pages are simply not published.
-        </p>
+        {chapterListDoc ? (
+          <GuideNote>
+            <p>
+              The <strong>{chapterListDoc.label}</strong> has a list of the {UNITS} under
+              “{chapterListDoc.heading}”, which Alembic keeps in step: each change of the{" "}
+              {UNITS} rewrites that list, and nothing else in the page. For a course made
+              earlier, the {Units} page first offers{" "}
+              <strong>Bring the {chapterListDoc.label.toLowerCase()}’s chapter list up to
+              date</strong>, showing the list before and after. If the list can’t be kept
+              in step, Needs you says so.
+            </p>
+          </GuideNote>
+        ) : null}
       </GuideSection>
 
       <GuideSection heading="If GitHub is busy">
         <p>
           Sometimes a page says GitHub is limiting how often Alembic may read this course
-          right now, or that GitHub can’t be reached. Nothing was changed and
-          nothing is lost. Wait a few minutes and try again.
+          right now, or that GitHub can’t be reached. Nothing was changed and nothing is
+          lost. Wait a few minutes and try again.
         </p>
       </GuideSection>
     </GuidePageShell>

@@ -5,7 +5,7 @@ import { listText, SITE, UNIT, unitDocs } from "./_components/course-type";
 export const metadata = {
   title: "Guide — Alembic",
   description:
-    "Learn Alembic: a quick start for your first hour, a fast path for experienced users, and detailed help on courses, writing, history, working together, the assistant, publishing, sharing, offline use and formats.",
+    "Learn Alembic: a quick start for your first hour, a fast path for experienced users, and detailed help on courses and Settings, Private and files, This semester, writing, history, working together, the assistant, publishing, sharing, offline use and formats.",
 };
 
 /* Small two-tone line vignettes: base strokes inherit the muted color from
@@ -288,11 +288,42 @@ function ShieldVignette() {
   );
 }
 
+function FolderLockVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <path d="M6 14a2 2 0 0 1 2-2h9l3 4h20a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <rect x="20" y="25" width="10" height="8" rx="1.5" />
+        <path d="M22.5 25v-2a2.5 2.5 0 0 1 5 0v2" />
+      </g>
+    </svg>
+  );
+}
+
+function CalendarVignette() {
+  return (
+    <svg viewBox="0 0 48 48" className={vg} aria-hidden>
+      <g {...stroke}>
+        <rect x="7" y="10" width="34" height="30" rx="2" />
+        <path d="M7 18h34M15 6v8M33 6v8" />
+        <path d="M13 25h4M22 25h4M31 25h4M13 32h4M22 32h4" opacity="0.45" />
+      </g>
+      <g {...stroke} className="text-[var(--accent)]">
+        <rect x="30" y="29" width="6" height="6" rx="1" />
+      </g>
+    </svg>
+  );
+}
+
 /** A small line vignette per guide page, reused as card art on the hub. */
 const CARD_ART: Record<string, React.ReactNode> = {
   start: <AssuranceVignette />,
   "fast-path": <SmallPieceVignette />,
   courses: <PackageVignette />,
+  files: <FolderLockVignette />,
+  semester: <CalendarVignette />,
   writing: <PencilVignette />,
   history: <ClockBackVignette />,
   together: <AdaptVignette />,
@@ -361,11 +392,12 @@ export default function GuidePage() {
           <p>
             Alembic helps you build a {SITE} {UNIT} by {UNIT}, with the documents your
             course’s type gives each {UNIT}: {listText(unitDocs.map((d) => d.label.toLowerCase()))}.
-            Your course is kept privately in your own GitHub account; your words are
-            saved to it as you write, every version kept, even when you work offline.
-            Co-authors write with you, and a course assistant helps when you ask. When
-            pages are completed, one Publish puts them on an open course website for
-            your students, and on Discover for other teachers to adapt.
+            Your course is kept in your own GitHub account; your words are saved to it
+            as you write, every version kept, even when you work offline. Co-authors
+            write with you, and a course assistant works with you in a conversation.
+            Only Private is private: when pages are completed, one Publish puts the rest
+            on an open course website for your students, and on Discover for other
+            teachers to adapt.
           </p>
           <p>
             New here? Start with the <Link href="/guide/start" className="link">Quick start</Link>.

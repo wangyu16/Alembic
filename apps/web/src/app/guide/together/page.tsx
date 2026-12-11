@@ -10,18 +10,18 @@ export const metadata = {
 const ROLES: Array<{ role: string; can: string; cannot: string }> = [
   {
     role: "Owner",
-    can: "Everything: writes every page, adds, renames, moves and removes chapters, marks pages completed or back to draft, takes pages off the website and brings them back, sets the course options, publishes (the first Publish is always the owner's), approves the assistant's course changes, invites and removes people, names a deputy, hands the course to their computer, archives it.",
+    can: "Everything: writes every page, adds, renames, moves and removes chapters, marks pages completed or back to draft, takes pages off the website and brings them back, changes Settings and the licence, moves pages out of Private, changes This semester, publishes (the first Publish is always the owner's), approves the assistant's course changes, invites and removes people, names a deputy, hands the course to their computer, archives it.",
     cannot: "—",
   },
   {
     role: "Deputy",
-    can: "A co-author the owner trusts with more, until a date the owner chooses (at most six months ahead): adds, renames, moves and removes chapters, takes pages off the website and brings them back, sets the course options, publishes, approves the assistant's course changes, decides suggestions and updates from other courses.",
+    can: "A co-author the owner trusts with more, until a date the owner chooses (at most six months ahead): adds, renames, moves and removes chapters, takes pages off the website and brings them back, changes Settings, moves pages out of Private, changes This semester, publishes, approves the assistant's course changes, decides suggestions and updates from other courses.",
     cannot: "Invite or remove people, name a deputy, change the licence, publish the very first time.",
   },
   {
     role: "Co-author",
-    can: "Writes every page of every chapter, marks pages completed or back to draft, restores earlier versions, saves snapshots, asks the assistant (paid from their own credit). Sees the Publish page.",
-    cannot: "Add, rename, move or remove chapters, take pages off the website, change the course options, publish, or approve course changes.",
+    can: "Writes every page of every chapter and in Private, marks pages completed or back to draft, moves pages into Private, restores earlier versions, saves snapshots, talks with the assistant (paid from their own credit). Sees the Publish page and Settings.",
+    cannot: "Add, rename, move or remove chapters, take pages off the website, change Settings or This semester, move pages out of Private, publish, or approve course changes.",
   },
 ];
 
@@ -55,7 +55,7 @@ export default function TogetherPage() {
         </div>
         <p>
           The person who creates a course is its owner. The line under the course title
-          on the overview always says which role you have there.
+          on the course home always says which role you have there.
         </p>
       </GuideSection>
 
@@ -112,14 +112,16 @@ export default function TogetherPage() {
         <p>
           When someone else has the same page open, a line at the top says{" "}
           <em>Also here:</em> with their name. Their saved changes appear in your editor
-          as you work, with a brief highlight. If you both change the same place, both
-          versions are kept and you choose in Needs you. Details are in{" "}
+          as you work, with a brief highlight. Changes to different paragraphs are
+          combined; if you both change the same paragraph, both versions are kept and you
+          choose in Needs you. Details are in{" "}
           <Link href="/guide/writing">Writing and saving</Link>.
         </p>
         <p>
           When anyone edits a completed page, the change goes public at the next
-          Publish, unless the owner or deputy has turned on the course option that
-          returns an edited completed page to draft.
+          Publish, unless the owner or deputy has turned on Settings → Editing, which
+          returns an edited completed page to draft. Your conversations with the
+          assistant are yours alone: the others see only the changes you keep.
         </p>
       </GuideSection>
 
@@ -136,8 +138,11 @@ export default function TogetherPage() {
             <Link href="/guide/history">History, snapshots and restore</Link>).
           </li>
           <li>
-            <strong>Questions from the assistant</strong>, and course changes it proposes
-            (<strong>Approve</strong> or <strong>Decline</strong>); see{" "}
+            <strong>Questions from the assistant</strong>, course changes it proposes
+            (<strong>Approve</strong> or <strong>Decline</strong>), and{" "}
+            <strong>Unsaved changes from the assistant</strong> left when a conversation
+            ended (<strong>Keep changes</strong> or <strong>Discard</strong>; only for
+            the person who had the conversation); see{" "}
             <Link href="/guide/assistant">The assistant and AI credit</Link>.
           </li>
           <li>

@@ -26,7 +26,7 @@ export default function WritingPage() {
     >
       <GuideSection heading="Opening a page">
         <p>
-          Click one of a chapter’s documents on the overview, for example{" "}
+          Click one of a chapter’s documents in the course list, for example{" "}
           <strong>{unitDocs[0]?.label}</strong>, or find it with <strong>Go to…</strong>{" "}
           (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>). The bar at the top
           shows where the page is in the course, then the page’s own controls:
@@ -159,17 +159,18 @@ export default function WritingPage() {
           When a co-author has the same page open, a line at the top says{" "}
           <em>Also here:</em> and their name. When they save, their changes appear in
           your editor as you work, with a brief highlight; your cursor and your own
-          unsaved typing stay where they are. The same happens with a change made by the
-          assistant, or on GitHub.
+          unsaved typing stay where they are. The same happens with assistant changes you
+          keep, and with changes made on GitHub.
         </p>
         <p>
-          If you both changed the same place, a note says so:{" "}
+          If you both changed the part you are editing, a note says so:{" "}
           <em>
-            Someone else also changed the part you are editing. When your text is saved
-            to the course, both versions are kept.
+            Someone else also changed the part you are editing. Your text stays here; when
+            it is saved, the two are combined, or both are kept and Needs you asks which to
+            keep.
           </em>{" "}
-          Alembic never throws either away. One version is what the page shows; the
-          other waits in <strong>Needs you</strong> as{" "}
+          Alembic never throws either away. When both are kept, one version is what the
+          page shows; the other waits in <strong>Needs you</strong> as{" "}
           <em>Two versions of “…”</em>, where you can see the two side by side and choose{" "}
           <strong>Use the other version</strong> or <strong>Keep it as it is</strong>.
         </p>
@@ -177,10 +178,11 @@ export default function WritingPage() {
           {sectionDocs.length ? (
             <>
               In the <LabelList labels={sectionDocs.map((d) => d.label.toLowerCase())} />,
-              each section that starts with a <code>##</code> heading counts as its own
-              place: two people writing in different sections at the same time never
-              get in each other’s way. In the other documents, the whole document
-              is one place, so agree who is writing which.
+              changes to different sections (each starts with a <code>##</code> heading),
+              and to different paragraphs of one section, are combined. Only when two
+              people change the same paragraph, list or table are both versions kept, for
+              you to choose in Needs you. In the other documents the whole document is one
+              place, so agree who is writing which.
             </>
           ) : (
             <>The whole document is one place, so agree who is writing which.</>
@@ -191,9 +193,10 @@ export default function WritingPage() {
       <GuideSection heading="Pictures">
         <p>
           Add a picture of your own from the editor (up to 4 MB; adding one needs a
-          connection). It is kept with the course and listed under{" "}
-          <strong>Assets</strong>, where you can describe it. A picture added to a
-          private page is kept in the private part too, so it is never published. A
+          connection). It is kept with the course in{" "}
+          <strong>Pictures & media</strong>, where you can describe it (see{" "}
+          <Link href="/guide/files">Private, files and pictures</Link>). A picture added
+          to a private page is kept in Private too, so it is never published. A
           picture already on the web can be shown by its address:{" "}
           <code>![A short description](https://…/picture.png)</code>. Always write the
           description; it is read aloud to students who can’t see the picture.
@@ -207,7 +210,7 @@ export default function WritingPage() {
           <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>.</kbd>: Focus, only the page.</li>
           <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>: save now.</li>
           <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd>: Editor, Split or Preview.</li>
-          <li><kbd>Esc</kbd>: close a menu, the outline or the side panel.</li>
+          <li><kbd>Esc</kbd>: close a menu, the course list or the side panel.</li>
         </ul>
       </GuideSection>
     </GuidePageShell>
