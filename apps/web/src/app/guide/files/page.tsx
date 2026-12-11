@@ -28,7 +28,7 @@ export default function FilesPage() {
             press <strong>✎ New private page</strong>.
           </li>
           <li>
-            <strong>Exams</strong>: exams and quizzes, with their solutions, while you prepare them.
+            <strong>Exams</strong>: exams and quizzes, with their answer keys, while you prepare them.
             Type a title and press <strong>✎ New exam page</strong>. To give students a
             past exam to review, add it under This semester → Past exams (public).
           </li>

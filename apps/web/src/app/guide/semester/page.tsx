@@ -83,7 +83,7 @@ export default function SemesterPage() {
         </p>
         <GuideNote>
           <p>
-            Exams you are preparing, and their solutions, belong in{" "}
+            Exams you are preparing, and their answer keys, belong in{" "}
             <strong>Private → Exams</strong>, never here: This semester is public.
           </p>
         </GuideNote>

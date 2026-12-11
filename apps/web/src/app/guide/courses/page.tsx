@@ -40,7 +40,7 @@ export default function CoursesPage() {
           is, never because of what it says.
         </p>
         <p>
-          So put anything students must not see (exams you are preparing, solutions,
+          So put anything students must not see (exams you are preparing, answer keys,
           notes) in Private. See{" "}
           <Link href="/guide/files">Private, files and pictures</Link>.
         </p>

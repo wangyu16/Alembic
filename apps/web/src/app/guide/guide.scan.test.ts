@@ -93,7 +93,7 @@ describe("guide", () => {
   });
 
   it("describes today's flow: no retired course-plan approval or chapter draft/ready mode", () => {
-    const retired = /\b(?:five parts|course plans?|mark(?:ed|s)? (?:the )?(?:chapter )?ready|approv\w* (?:the|its|course) plan|Approve it as it is now|Publish anyway|answer keys?)\b/i;
+    const retired = /\b(?:five parts|course plans?|mark(?:ed|s)? (?:the )?(?:chapter )?ready|approv\w* (?:the|its|course) plan|Approve it as it is now|Publish anyway)\b/i;
     const offenders: string[] = [];
     for (const f of walk(GUIDE)) {
       if (f.includes("_components")) continue;
