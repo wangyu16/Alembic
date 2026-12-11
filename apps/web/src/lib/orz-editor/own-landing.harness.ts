@@ -3,7 +3,7 @@
  * it: shared by the editor's own tests (own-landing.test.ts) and This semester's forms (term-form write path), so a
  * form's change is tested through exactly the path typing takes. Test support only (no app code imports it).
  */
-import { decideFile, kindForPath, ownLandedVersion } from "@alembic/package-ops";
+import { decideFile, keepPageHeader, kindForPath, ownLandedVersion } from "@alembic/package-ops";
 import { sha256Hex } from "@alembic/package-contract";
 import { SyncScheduler, type Draft, type SendResult } from "@/lib/device-save/scheduler";
 import { BOTH_KEPT_ON_TOP, OTHER_KEPT_ON_TOP, sendAndConfirm, type OwnLanded } from "./own-landing";
@@ -65,11 +65,15 @@ export class Course {
   private async workOnce() {
     if (this.gate) await this.gate;
     for (const r of this.rows.filter((x) => x.status === "queued")) {
-      const d = await decideFile({
+      // As the course committer: the page keeps its header whatever text comes (2026-12-11), and a text written not as
+      // sent is never reported "landed".
+      const incoming = keepPageHeader(r.path, this.text, r.text);
+      const d0 = await decideFile({
         path: r.path, kind: kindForPath(r.path), baseVersion: r.baseVersion,
-        baseText: r.baseVersion === null ? null : this.versions.get(r.baseVersion), currentText: this.text, incomingText: r.text, fromOpenEditor: true,
+        baseText: r.baseVersion === null ? null : this.versions.get(r.baseVersion), currentText: this.text, incomingText: incoming, fromOpenEditor: true,
         openItemWithOther: this.openItemWithOther,
       });
+      const d = incoming !== r.text && d0.outcome === "landed" ? { ...d0, outcome: "combined" as const, write: d0.write ?? this.text } : d0;
       if (d.outcome === "landed" || d.outcome === "combined") this.text = d.write ?? this.text;
       if (d.outcome === "both-changed") this.text = d.top ?? this.text;
       this.head = this.commit();

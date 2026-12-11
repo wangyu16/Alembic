@@ -11,6 +11,7 @@
 import { isTermFilePath, privateTermsOf, generatedDocument, themePagesOf, pageKindOf, siteTypeOf, profileFor, siteTypeKeyOf, SITE_TYPES, UnknownCourseType, editsFor, type ContentProfile, type SiteType, type WorkingManifestV3, can, canWritePath, citationFileName, isPrivateFilesPath, editsForPath, termFormPathKind, licenceFileNames, fileKind, isRecordsPath, isServerOnlyPath, isSvgPath, mediaProblems, newDocId, normalizePath, svgProblems, unitPartForPath, sha256Hex, followFiles, followCoursePages, legacyOnPages, setStatuses, termPagesStatusWritten, followTermItems, termsWithItems, termItemPath, type TermEntry, WorkingManifestV3Schema, type Role, type StatusMap } from "@alembic/package-contract";
 import { applyCourseOp, CHAPTER_OPS, TERM_ITEM_OPS, TERM_OPS, MAX_THEME_PAGES, parseCourseOp, type ChapterSnapshot } from "./course-ops";
 import { decideFile, type FileDecision, type FileKind } from "./version-rule";
+import { keepPageHeader } from "./page-header";
 import { relicenceCheck } from "./upstream-v3";
 import { COMPACTED_REFUSAL, isCompactedStub } from "./queue-retention";
 import { mapLimit, READ_CONCURRENCY } from "./publish-job";
@@ -674,7 +675,8 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
         throw e;
       }
       if (line && "wait" in line) return (await refusedFirst()) ?? line.wait;
-      const decisions: Array<{ file: RowFile; d: FileDecision }> = [];
+      // `incoming`: the text decided on (the page's header kept, `keepPageHeader`); `repaired` when it isn't the text sent.
+      const decisions: Array<{ file: RowFile; d: FileDecision; incoming?: string | null; repaired?: boolean }> = [];
       // The course's own type decides how its text files combine (read once, only when a text file is decided).
       const settings = settingsReader(repo, head);
       // The text decisions' reads, asked together (current and base texts, the settings), alongside the tree's.
@@ -705,14 +707,19 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
           continue;
         }
+        // A page keeps its header and its own uid whatever text comes for it (2026-12-11: select-all and type in the
+        // editor saved six pages without theirs): a person's save, a restore, the assistant's change. Not Door C's
+        // rows (they record what GitHub already holds) nor Alembic's own (course operations edit headers on purpose).
+        const incoming = row.kind === "system" || row.kind === "outside" ? file.text : keepPageHeader(file.path, currentText, file.text);
+        const repaired = incoming !== file.text;
         // A restore (history-v3 §3) is never combined: it lands on the version it was made from, else both are
         // kept with the current version on top (G0r1 B6).
         if (row.kind === "restore") {
           const current = currentText === null ? null : await sha256Hex(currentText);
-          if (current === file.baseVersion || currentText === file.text) {
-            decisions.push({ file, d: { outcome: "landed", write: file.text, noop: currentText === file.text } });
+          if (current === file.baseVersion || currentText === incoming) {
+            decisions.push({ file, d: { outcome: "landed", write: incoming, noop: currentText === incoming }, incoming, repaired });
           } else {
-            decisions.push({ file, d: { outcome: "both-changed", top: currentText, kept: file.text, reason: "restore-vs-edit" } });
+            decisions.push({ file, d: { outcome: "both-changed", top: currentText, kept: incoming, reason: "restore-vs-edit" }, incoming, repaired });
           }
           continue;
         }
@@ -731,7 +738,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           baseVersion: file.baseVersion,
           baseText,
           currentText,
-          incomingText: file.text,
+          incomingText: incoming,
           // Only on a first attempt that didn't wait through an outage: the editor may be long gone (spec §5, §7).
           fromOpenEditor: row.kind === "sync" && row.payload.fromOpenEditor === true && row.attempts <= 1 && row.afterOutage !== true,
           openItemWithOther: row.payload.openItemsWithOther?.includes(file.path) ?? false,
@@ -739,7 +746,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
           ...(opts.validate ? { validate: (t: string) => opts.validate!(file.path, t) } : {}),
         });
         if (d.outcome === "refused") return { status: "refused", reason: `${file.path}: ${d.reason === "records-stale" ? "the record changed since it was read; read it again and send the change again" : d.reason}` };
-        decisions.push({ file, d });
+        decisions.push({ file, d, incoming, repaired });
       }
 
       // Records and content in one changeset: content lands by the version rule (a both-changed file raises the
@@ -748,13 +755,13 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       // 3. Build the chain: kept versions first (only those not already in history), then the top.
       const kept: ChainEntry[] = [...special.kept];
       const top: ChainEntry[] = [...special.top];
-      for (const { file, d } of decisions) {
+      for (const { file, d, incoming = file.text } of decisions) {
         if (d.outcome === "landed") {
           if (!d.noop) top.push({ path: file.path, content: d.write });
         } else if (d.outcome === "combined") {
           top.push({ path: file.path, content: d.write });
         } else if (d.outcome === "both-changed") {
-          const currentOnTop = d.top !== file.text;
+          const currentOnTop = d.top !== incoming;
           if (currentOnTop) {
             // The incoming version is kept: commit it, then restore the current version on top.
             kept.push({ path: file.path, content: d.kept });
@@ -769,9 +776,12 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       // a restored file gets back the status it had.
       const statusWrite = await followStatus(row, repo, head, top, store, settings);
       if (statusWrite) top.push(statusWrite);
-      const files: FileOutcome[] = [...special.outcomes, ...decisions.map(({ file, d }) => ({
+      const files: FileOutcome[] = [...special.outcomes, ...decisions.map(({ file, d, repaired }) => ({
         path: file.path,
-        outcome: d.outcome,
+        // Written, but not as sent (its header kept): never "landed", which says the course holds exactly the text sent
+        // (the editor edits on from that version; the worker records it without reading it back). The editor then
+        // brings in the course's text, the header back on screen, as after a change combined with a co-author's.
+        outcome: repaired && d.outcome === "landed" ? "combined" as const : d.outcome,
         ...(d.outcome === "both-changed" ? { reason: d.reason } : {}),
       }))];
       if (kept.length === 0 && top.length === 0) {
@@ -786,7 +796,7 @@ export async function processRow(row: QueueRow, store: QueueStore, repo: Working
       const names = row.payload.files.map((f) => f.path.split("/").pop()).slice(0, 3).join(", ") + (row.payload.files.length > 3 ? ` and ${row.payload.files.length - 3} more` : "");
       const plain = row.kind === "sync" ? `Saved ${names}` : row.kind === "restore" ? `Restored ${names}` : row.kind === "changeset" ? `Changes by the assistant: ${names}` : row.kind === "outside" ? `Changes made on GitHub: ${names}` : `Updated ${names}`;
       // Per file (audit round 3 LOW): every file kept as the other version → the kept line; some → the summary names them.
-      const keptPaths = decisions.filter(({ file, d }) => d.outcome === "both-changed" && d.top !== file.text).map(({ file }) => file.path);
+      const keptPaths = decisions.filter(({ file, d, incoming = file.text }) => d.outcome === "both-changed" && d.top !== incoming).map(({ file }) => file.path);
       const allKept = keptPaths.length > 0 && keptPaths.length === decisions.length;
       const headline = (allKept && row.payload.keptSummary) || row.payload.summary || plain;
       // Some files kept aside: the summary stays the change's own (it shows on every page of the change); which pages

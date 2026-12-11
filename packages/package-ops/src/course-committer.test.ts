@@ -1124,3 +1124,90 @@ describe("[R3] This semester's one-time rule in the committer (closed-loop round
     }
   });
 });
+
+describe("a page keeps its header through the write path (2026-12-11)", () => {
+  const G = "study-guide/gases.md";
+  const UID = "doc-aaaaaaaaaaaaaaaa";
+  const head = (uid: string, title = "Gases") => `{{nyml\nkind: document\nformat: 1\ntitle: ${title}\nuid: ${uid}\n}}`;
+  const page = head(UID) + "\n\n" + base;
+  const withPage = () => {
+    const { repo, q } = setup();
+    repo.push({ [G]: page });
+    q.remember(page);
+    return { repo, q };
+  };
+  const outcome = (q: MemQueue, i = 0) => (q.rows[i]!.result as { files: Array<{ outcome: string }> }).files[0]!.outcome;
+
+  it("select-all and type from the editor: the header comes back, reported as written but not as sent", async () => {
+    const { repo, q } = withPage();
+    q.add(sync("r1", "owner", G, page, "Hello"));
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(`${head(UID)}\n\nHello`);
+    // Never "landed": that says the course holds exactly the text sent (the editor would edit on from a version the
+    // course doesn't hold, and the worker would record it without reading it back).
+    expect(outcome(q)).toBe("combined");
+  });
+
+  it("delete everything: the page keeps its header", async () => {
+    const { repo, q } = withPage();
+    q.add(sync("r1", "owner", G, page, ""));
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(`${head(UID)}\n`);
+  });
+
+  it("paste a different page's text with its header: never adopts that page's uid", async () => {
+    const { repo, q } = withPage();
+    const other = `${head("doc-bbbbbbbbbbbbbbbb", "Liquids")}\n\n# Liquids\n`;
+    q.add(sync("r1", "owner", G, page, other));
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(`${head(UID, "Liquids")}\n\n# Liquids\n`);
+    expect(outcome(q)).toBe("combined");
+  });
+
+  it("the assistant's change without a header: the header is kept", async () => {
+    const { repo, q } = withPage();
+    q.add({ id: "c1", packageId: P, kind: "changeset", actorId: null, invokerId: "owner", payload: { files: [{ path: G, baseVersion: h(page), text: sg("agent", "two", "three") }] } });
+    await drainCourse(P, "w", q, repo);
+    expect(q.status("c1")).toBe("done");
+    expect(repo.file(G)).toBe(`${head(UID)}\n\n${sg("agent", "two", "three")}`);
+  });
+
+  it("restoring a version saved without its header (the damage this fixes) keeps the header", async () => {
+    const { repo, q } = withPage();
+    q.add({ id: "rest", packageId: P, kind: "restore", actorId: "owner", invokerId: null, payload: { files: [{ path: G, baseVersion: h(page), text: base, restoreOf: "c0" }] } });
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(`${head(UID)}\n\n${base}`);
+  });
+
+  it("a headerless save that meets a co-author's change: both versions keep the header", async () => {
+    const { repo, q } = withPage();
+    const coText = page.replace("three", "THREE");
+    q.add(sync("a", "co", G, page, coText));
+    q.add(sync("b", "owner", G, page, "Replaced"));
+    await drainCourse(P, "w", q, repo);
+    for (const c of repo.commits.slice(-2)) expect(c.files.get(G)!.startsWith(head(UID))).toBe(true);
+    expect(repo.file(G)!.startsWith(head(UID))).toBe(true);
+  });
+
+  it("the same text sent again (a replay) changes nothing more", async () => {
+    const { repo, q } = withPage();
+    q.add(sync("r1", "owner", G, page, "Hello"));
+    await drainCourse(P, "w", q, repo);
+    const moves = repo.refMoves;
+    const now = repo.file(G)!;
+    q.remember(now);
+    q.add(sync("r2", "owner", G, now, "Hello"));
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(now);
+    expect(repo.refMoves).toBe(moves);
+  });
+
+  it("an ordinary save is untouched and still lands as sent", async () => {
+    const { repo, q } = withPage();
+    const edited = page.replace("one", "ONE");
+    q.add(sync("r1", "owner", G, page, edited));
+    await drainCourse(P, "w", q, repo);
+    expect(repo.file(G)).toBe(edited);
+    expect(outcome(q)).toBe("landed");
+  });
+});

@@ -34,6 +34,7 @@ export * from "./validate-package";
 export * from "./import-package";
 export * from "./populate-package";
 export * from "./version-rule";
+export * from "./page-header";
 export * from "./course-committer";
 export * from "./door-c";
 export * from "./course-create-v3";

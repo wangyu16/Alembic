@@ -71,6 +71,32 @@ function holdsOwn(base: string, sent: string, remote: string): boolean {
   return m.applied && m.text === remote;
 }
 
+/** A page's header (FC-18: a leading `{{nyml … }}` block), as the course reads it at the top of the text. */
+const HEADER = /^\uFEFF?[ \t\r\n]*\{\{nyml[ \t]*\r?\n[\s\S]*?\r?\n\}\}/;
+const splitHeader = (t: string): { head: string | null; body: string } => {
+  const m = HEADER.exec(t);
+  return m ? { head: m[0], body: t.slice(m[0].length) } : { head: null, body: t };
+};
+const lead = (t: string): string => /^[ \t\r\n]*/.exec(t)![0];
+
+/**
+ * The screen's text under the course's header, when `remote` is our last save (`unadopted`, written not as sent) with
+ * only the page's header put back: the same body under a header (2026-12-11, `keepPageHeader` in the course
+ * committer). Else null (the general merge decides). What was typed since stays: only the header is the course's.
+ */
+function headerKept(s: VersionState, remote: string, local: string): string | null {
+  const u = s.unadopted;
+  if (!u || u.kept) return null;
+  const r = splitHeader(remote);
+  if (r.head === null) return null;
+  const sent = splitHeader(u.text);
+  if (sent.body.trimStart() !== r.body.trimStart() || (sent.head === r.head && sent.body === r.body)) return null;
+  if (local === u.text) return remote;
+  const here = splitHeader(local).body;
+  const rest = here.trimStart();
+  return r.head + (rest ? lead(r.body) || "\n\n" : lead(r.body)) + rest;
+}
+
 /** How many earlier bases are remembered (a save is sent within moments of its text being kept). */
 const APPLIED_KEPT = 16;
 
@@ -136,6 +162,18 @@ export function takeRemote(s: VersionState, remote: { text: string; version: str
     return { kind: "echo" };
   }
   if (resumingUnsynced) return { kind: "waiting" };
+  // Our last save, written with the page's header kept (sent without it, or with another page's uid: the course puts
+  // the page's own back, `keepPageHeader`, 2026-12-11): the screen takes the course's header over what it holds now.
+  const headed = headerKept(s, remote.text, local);
+  if (headed !== null) {
+    s.unadopted = null;
+    s.base = remote.version;
+    s.baseText = remote.text;
+    noteApplied(s, remote.version);
+    s.lastSent = null;
+    s.taken += 1;
+    return { kind: "show", text: headed };
+  }
   // A version holding our last save as the course combined it: merged from the text we sent (our change is in both).
   const m = mergeRemote(mergeBase(s, remote.text), local, remote.text);
   if (!m.applied) return { kind: "conflict" };
