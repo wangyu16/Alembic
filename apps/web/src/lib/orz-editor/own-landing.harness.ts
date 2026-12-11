@@ -34,7 +34,17 @@ export class Course {
   async record(text: string) { const v = await sha256Hex(text); this.versions.set(v, text); return v; }
   enqueue(d: Draft, syncId: string): SendResult {
     if (!this.rows.some((r) => r.syncId === syncId)) this.rows.push({ syncId, path: this.path, text: d.text, baseVersion: d.baseVersion, status: "queued", result: null });
+    for (const w of this.queueWaiters.filter((x) => this.rows.length >= x.n)) { this.queueWaiters.splice(this.queueWaiters.indexOf(w), 1); w.done(); }
     return { ok: true };
+  }
+  private queueWaiters: Array<{ n: number; done(): void }> = [];
+  /**
+   * Resolves once `n` saves are in the queue. Two saves started together reach the queue in an order set by Web
+   * Crypto's hashing (a thread pool, not the event loop): a test that means "A's save arrives first" starts B's after
+   * `queued(1)` (BV12 D2 flake, 2026-12-10).
+   */
+  queued(n: number): Promise<void> {
+    return this.rows.length >= n ? Promise.resolve() : new Promise<void>((done) => { this.queueWaiters.push({ n, done }); });
   }
   private gate: Promise<void> | null = null;
   private turns: Promise<void> = Promise.resolve();

@@ -48,6 +48,21 @@ async function twoTabs(course: Course) {
   return { A, B, settle };
 }
 
+/**
+ * Both saves on their way at once (the worker busy), `first`'s reaching the course first. Started together, the order
+ * they reach the queue is set by Web Crypto's hashing in the editor's send (a thread pool, not the event loop), so the
+ * order is fixed here: unfixed, about one run in three swapped it and a test expecting B on top failed (2026-12-10).
+ */
+async function bothOnTheirWay(course: Course, first: Ed, second: Ed) {
+  const release = course.hold();
+  const one = first.saveNow();
+  await course.queued(1);
+  const two = second.saveNow();
+  await course.queued(2);
+  await release();
+  await Promise.all([one, two]);
+}
+
 /** After every save settled and every version is in: both show the course's text. */
 function invariant(course: Course, eds: Ed[], msg = "") {
   for (const [k, e] of eds.entries()) expect(e.getText(), `${msg} editor ${"AB"[k]} shows the course's text`).toBe(course.text);
@@ -73,10 +88,7 @@ describe("D1: neighbouring paragraphs of one section, two tabs", () => {
     const { A, B, settle } = await twoTabs(course);
     A.typeText(page("PA anchor. e1", "PB anchor."));
     B.typeText(page("PA anchor.", "PB anchor. f1"));
-    const release = course.hold();
-    const saves = Promise.all([A.saveNow(), B.saveNow()]);
-    await release();
-    await saves;
+    await bothOnTheirWay(course, A, B);
     await settle();
     expect(course.bothChanged).toBe(0);
     invariant(course, [A, B]);
@@ -101,10 +113,8 @@ describe("D1: neighbouring paragraphs of one section, two tabs", () => {
           if (r() < 0.5) await settle((n) => Math.floor(r() * n)); // sometimes the first's version reaches the other first
           await y.saveNow();
         } else {
-          const release = course.hold();
-          const saves = Promise.all([A.saveNow(), B.saveNow()]);
-          await release();
-          await saves;
+          const [x, y] = r() < 0.5 ? [A, B] : [B, A];
+          await bothOnTheirWay(course, x, y);
         }
         await settle((n) => Math.floor(r() * n));
         const msg = `seed ${seed} round ${round}`;
@@ -122,7 +132,7 @@ describe("D2: after a conflict, each tab shows the course's text (the tab on top
     { name: "Schedule table", path: SCHEDULE, base: table("Gases", "Liquids"), a: table("Gases A", "Liquids"), b: table("Gases", "Liquids B") },
   ];
   for (const pg of PAGES) {
-    for (const mode of ["alternating", "simultaneous"] as const) {
+    for (const mode of ["alternating", "simultaneous, A's first in", "simultaneous, B's first in"] as const) {
       for (const late of ["in order", "other's read back last", "random"] as const) {
         it(`${pg.name}, ${mode}, ${late}: the tab on top shows its own text with "saved on top"; the other shows it too; the next save lands`, async () => {
           for (let seed = 1; seed <= (late === "random" ? 20 : 1); seed++) {
@@ -132,20 +142,28 @@ describe("D2: after a conflict, each tab shows the course's text (the tab on top
             A.typeText(pg.a);
             B.typeText(pg.b);
             if (mode === "alternating") { await A.saveNow(); await B.saveNow(); }
-            else { const release = course.hold(); const saves = Promise.all([A.saveNow(), B.saveNow()]); await release(); await saves; }
+            else if (mode === "simultaneous, A's first in") await bothOnTheirWay(course, A, B);
+            else await bothOnTheirWay(course, B, A);
+            // The save that reached the course second, from the version before the other's, is on top.
+            const [top, other] = mode === "simultaneous, B's first in" ? [A, B] : [B, A];
+            const own = top === B
+              ? { text: pg.b, mine: pg.name === "study guide" ? "f1" : "Liquids B", next: pg.name === "study guide" ? "f1 f2" : "Liquids B2", theirs: pg.name === "study guide" ? "e1" : "Gases A" }
+              : { text: pg.a, mine: pg.name === "study guide" ? "e1" : "Gases A", next: pg.name === "study guide" ? "e1 e2" : "Gases A2", theirs: pg.name === "study guide" ? "f1" : "Liquids B" };
             await settle(late === "in order" ? () => 0 : late === "other's read back last" ? (n) => n - 1 : (n) => Math.floor(r() * n));
             const msg = `${pg.name} ${mode} ${late} seed ${seed}`;
             expect(course.bothChanged, msg).toBe(1);
-            expect(course.text, msg).toBe(pg.b); // B saved second, from the version before A's: on top
+            expect(course.text, msg).toBe(own.text);
             invariant(course, [A, B], msg);
-            expect(B.banner, msg).toBe(BOTH_KEPT_ON_TOP);
-            // B goes on typing and saves: no second Needs you item, A's text is not put back.
-            B.typeText(B.getText().replace(pg.name === "study guide" ? "f1" : "Liquids B", pg.name === "study guide" ? "f1 f2" : "Liquids B2"));
-            await B.saveNow();
+            expect(top.banner, msg).toBe(BOTH_KEPT_ON_TOP);
+            expect(other.banner, msg).toBe(null);
+            // The tab on top goes on typing and saves: no second Needs you item, the other's text is not put back.
+            top.typeText(top.getText().replace(own.mine, own.next));
+            await top.saveNow();
             await settle((n) => Math.floor(r() * n));
             expect(course.bothChanged, msg).toBe(1);
-            expect(course.text, msg).not.toContain(pg.name === "study guide" ? "e1" : "Gases A");
-            invariant(course, [A, B], `${msg}, after B's next save`);
+            expect(course.text, msg).toContain(own.next);
+            expect(course.text, msg).not.toContain(own.theirs);
+            invariant(course, [A, B], `${msg}, after the next save of the tab on top`);
           }
         });
       }
@@ -162,10 +180,7 @@ describe("D2: after a conflict, each tab shows the course's text (the tab on top
     // B hears A's version only (its own echo is lost: a background tab can miss a live update).
     let first = true;
     course.onRecorded((row) => { if (first) heldForB.push(B.announce(row)); first = false; });
-    const release = course.hold();
-    const saves = Promise.all([A.saveNow(), B.saveNow()]);
-    await release();
-    await saves; // B's own save adopted from the wait (both changed, on top)
+    await bothOnTheirWay(course, A, B); // B's own save adopted from the wait (both changed, on top)
     heldForB[0]!.finish();
     expect(await heldForB[0]!.done).toBeNull(); // asked again: older than the commit B now holds
     expect(B.getText()).toBe(course.text);
@@ -205,10 +220,7 @@ describe("D2: after a conflict, each tab shows the course's text (the tab on top
       const { A, B, settle } = await twoTabs(course);
       A.typeText(pg.a);
       B.typeText(pg.b);
-      const release = course.hold();
-      const saves = Promise.all([A.saveNow(), B.saveNow()]);
-      await release();
-      await saves;
+      await bothOnTheirWay(course, A, B);
       await settle((n) => n - 1);
       expect(course.bothChanged).toBe(0);
       invariant(course, [A, B]);

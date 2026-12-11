@@ -23,6 +23,7 @@ import {
   seedDoc,
   seedPackage,
   seedUser,
+  MIGRATED_DB_TIMEOUT,
 } from "./discovery-pglite";
 
 let db: PGlite;
@@ -33,7 +34,7 @@ beforeAll(async () => {
   db = await freshDatabase();
   victim = await seedUser(db, "victim");
   attacker = await seedUser(db, "attacker");
-}, 60_000);
+}, MIGRATED_DB_TIMEOUT); // a cold cache replays every migration (~2 min)
 afterAll(async () => {
   await db?.close();
 });
@@ -321,5 +322,5 @@ describe("H1 upgrade: 0025 removes registration rows the package owner did not w
     } finally {
       await old.close();
     }
-  }, 180_000); // two databases and a replay of every later migration (as loop-r2-sec's upgrade test)
+  }, MIGRATED_DB_TIMEOUT); // two databases and a replay of every later migration (as loop-r2-sec's upgrade test)
 });

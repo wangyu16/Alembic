@@ -24,12 +24,23 @@
  * `freshDatabase()` reopens a copy (~1 s). Editing any migration changes the
  * key, so the cache can never serve a stale schema.
  *
+ * A cold build replays only from the longest prefix already cached (2026-12-10):
+ * with ~116 migrations a full fresh-session replay takes ~2 min idle, longer
+ * under load, past the 60–180 s setup timeouts of most `.sql` tests, so every
+ * new or edited migration made them fail until one run had rebuilt the cache.
+ * A key is a prefix's hash, so a new migration replays one file from the
+ * previous full dump; a full build also keeps the dump before its last file,
+ * so editing the newest migration replays one file too. The result is the
+ * same fresh-session replay, file by file. A builder's lock names its process:
+ * a lock left by a killed run (a timed-out worker) is taken over at once
+ * instead of making the next run wait five minutes.
+ *
  * It is NOT Supabase: PGlite runs a newer Postgres and a single connection, so
  * it proves behaviour, privileges and SQL shape, not performance. Never
  * imported by app code.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,47 +193,94 @@ export async function replayMigrations(
   return dump;
 }
 
-function cacheKey(files: string[]): string {
+/** keys[i]: the cache key of the first `i` files (the stub, the PGlite version and each file's name + bytes). */
+function prefixKeys(files: string[]): string[] {
   const h = createHash("sha256").update(HARNESS_VERSION).update(PGLITE_VERSION).update(SUPABASE_STUB);
-  for (const f of files) h.update(`\0${f}\0`).update(readMigration(f));
-  return h.digest("hex").slice(0, 32);
+  const keys = [h.copy().digest("hex").slice(0, 32)];
+  for (const f of files) {
+    h.update(`\0${f}\0`).update(readMigration(f));
+    keys.push(h.copy().digest("hex").slice(0, 32));
+  }
+  return keys;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const cacheDir = () => join(tmpdir(), "alembic-pglite-cache");
+const cacheFile = (key: string) => join(cacheDir(), `${key}.tar`);
+
+async function writeCache(key: string, dump: Dump): Promise<void> {
+  const file = cacheFile(key);
+  if (existsSync(file)) return;
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  writeFileSync(tmp, Buffer.from(await dump.arrayBuffer()));
+  renameSync(tmp, file);
+}
+
+/** The lock's builder is gone (its process ended without removing it), or the lock is older than 5 min. */
+function staleLock(lock: string): boolean {
+  try {
+    const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+    if (pid > 0) {
+      try {
+        process.kill(pid, 0);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ESRCH") return true;
+      }
+    }
+  } catch {
+    /* no pid yet (just made) or an old-style lock: go by age */
+  }
+  try {
+    return Date.now() - statSync(lock).mtimeMs > 300_000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build the dump of `files` from the longest prefix already cached, file by file in fresh sessions; the dump before
+ * the last file is kept too (the newest migration is the one being edited).
+ */
+async function buildDump(files: string[], keys: string[]): Promise<Dump> {
+  let at = Math.max(files.length - 1, 0);
+  while (at > 0 && !existsSync(cacheFile(keys[at]!))) at--;
+  let dump: Dump | undefined = at > 0 ? new Blob([readFileSync(cacheFile(keys[at]!))]) : undefined;
+  if (files.length - at > 1) {
+    dump = await replayMigrations(files.slice(at, files.length - 1), dump ? { from: dump } : {});
+    await writeCache(keys[files.length - 1]!, dump);
+    at = files.length - 1;
+  }
+  return replayMigrations(files.slice(at), dump ? { from: dump } : {});
+}
 
 /** The migrated data directory for `files`, built once (fresh sessions) and cached on disk. */
 async function migratedDump(files: string[]): Promise<Dump> {
-  const key = cacheKey(files);
+  const keys = prefixKeys(files);
+  const key = keys[files.length]!;
   let p = memo.get(key);
   if (!p) {
     p = (async () => {
-      const dir = join(tmpdir(), "alembic-pglite-cache");
-      mkdirSync(dir, { recursive: true });
-      const file = join(dir, `${key}.tar`);
+      mkdirSync(cacheDir(), { recursive: true });
+      const file = cacheFile(key);
       const lock = `${file}.lock`;
       for (;;) {
         if (existsSync(file)) return new Blob([readFileSync(file)]);
         try {
           mkdirSync(lock);
         } catch {
-          // Another worker is building it; a lock older than 5 min is stale.
-          try {
-            if (Date.now() - statSync(lock).mtimeMs > 300_000) rmdirSync(lock);
-          } catch {
-            /* gone already */
-          }
+          // Another worker is building it (or a killed one left its lock).
+          if (staleLock(lock)) rmSync(lock, { recursive: true, force: true });
           await sleep(500);
           continue;
         }
         try {
+          writeFileSync(join(lock, "pid"), String(process.pid));
           if (existsSync(file)) continue;
-          const dump = await replayMigrations(files);
-          const tmp = `${file}.${process.pid}.tmp`;
-          writeFileSync(tmp, Buffer.from(await dump.arrayBuffer()));
-          renameSync(tmp, file);
+          const dump = await buildDump(files, keys);
+          await writeCache(key, dump);
           return dump;
         } finally {
-          rmdirSync(lock);
+          rmSync(lock, { recursive: true, force: true });
         }
       }
     })();
@@ -231,6 +289,12 @@ async function migratedDump(files: string[]): Promise<Dump> {
   }
   return p;
 }
+
+/**
+ * Setup time for a test that opens a migrated database or replays migrations (an upgrade test): enough for a cold
+ * build of every migration under load (~2 min idle at 116 migrations; the cache makes it ~1 s after that).
+ */
+export const MIGRATED_DB_TIMEOUT = 600_000;
 
 /**
  * A fresh database with every migration applied, in order — or, with

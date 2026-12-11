@@ -26,6 +26,7 @@ import {
   seedDoc,
   seedPackage,
   seedUser,
+  MIGRATED_DB_TIMEOUT,
 } from "./discovery-pglite";
 
 let db: PGlite;
@@ -36,7 +37,7 @@ beforeAll(async () => {
   db = await freshDatabase();
   victim = await seedUser(db, "victim");
   attacker = await seedUser(db, "attacker");
-}, 120_000);
+}, MIGRATED_DB_TIMEOUT); // a cold cache replays every migration (~2 min)
 afterAll(async () => {
   await db?.close();
 });
@@ -694,5 +695,5 @@ describe("NEW-2 upgrade: 0028 clamps existing future timestamps", () => {
     } finally {
       await old.close();
     }
-  }, 180_000);
+  }, MIGRATED_DB_TIMEOUT); // the replay of every migration after 0028 (~95 s idle)
 });
