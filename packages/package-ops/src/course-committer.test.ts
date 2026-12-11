@@ -1155,12 +1155,12 @@ describe("a page keeps its header through the write path (2026-12-11)", () => {
     expect(repo.file(G)).toBe(`${head(UID)}\n`);
   });
 
-  it("paste a different page's text with its header: never adopts that page's uid", async () => {
+  it("paste a different page's text with its header: never adopts that page's header (uid or title)", async () => {
     const { repo, q } = withPage();
     const other = `${head("doc-bbbbbbbbbbbbbbbb", "Liquids")}\n\n# Liquids\n`;
     q.add(sync("r1", "owner", G, page, other));
     await drainCourse(P, "w", q, repo);
-    expect(repo.file(G)).toBe(`${head(UID, "Liquids")}\n\n# Liquids\n`);
+    expect(repo.file(G)).toBe(`${head(UID)}\n\n# Liquids\n`);
     expect(outcome(q)).toBe("combined");
   });
 

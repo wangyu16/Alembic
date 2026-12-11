@@ -9,6 +9,7 @@
  * `keepPageHeader` against the version the course holds before the version rule decides.
  *
  * - Incoming text with no header: the page's own header is put back at its top, the incoming text after it.
+ * - Incoming text with another page's header (its uid differs): the page keeps its whole own header over the body.
  * - Incoming text with a header: kept as written (a changed title or theme is an edit like any other), except its
  *   `uid`, which is always the page's own: a header pasted from another page never brings that page's identity, and a
  *   uid edited by hand is put back. A page without a uid gets none from incoming text.
@@ -48,7 +49,12 @@ export function keepPageHeader(path: string, current: string | null, incoming: s
     return current.slice(0, own.end) + eol + (body ? eol + body : "");
   };
   if (!theirs) return reattached();
-  if ((theirs.fields["uid"]?.trim() || null) === uid) return incoming;
+  const theirUid = theirs.fields["uid"]?.trim() || null;
+  if (theirUid === uid) return incoming;
+  // Another page's header (pasted with its text, live check 2026-12-11): none of it is this page's, so the page keeps
+  // its whole own header (title, kind, theme) over the pasted body. Only a header with no uid (removed by hand) is
+  // taken as an edit, with the page's uid put back.
+  if (theirUid !== null) return current.slice(0, own.end) + incoming.slice(theirs.end);
   try {
     const out = editHeader(incoming, { uid });
     if (pageUid(out) === uid) return out;

@@ -37,11 +37,13 @@ describe("keepPageHeader", () => {
     expect(keepPageHeader(P, current, "\n\n  \n")).toBe(`${header(UID, "Gases", "theme: paper\n")}\n`);
   });
 
-  it("paste a different page's whole text, header included: its text is taken, never its uid", () => {
+  it("paste a different page's whole text, header included: its text is taken, never its header (live check 2026-12-11)", () => {
     const other = page(OTHER, "# Liquids\n\nOther body.\n", "Liquids");
     const out = keepPageHeader(P, current, other)!;
     expect(pageUid(out)).toBe(UID);
-    expect(readHeader(out)!.fields["title"]).toBe("Liquids"); // a title is an edit like any other
+    // Another page's header is that page's, not an edit of this one: title, kind and theme stay this page's own.
+    expect(readHeader(out)!.fields["title"]).toBe("Gases");
+    expect(readHeader(out)!.fields["theme"]).toBe("paper");
     expect(withoutHeader(out).body).toBe(withoutHeader(other).body);
     expect(out).not.toContain(OTHER);
   });
