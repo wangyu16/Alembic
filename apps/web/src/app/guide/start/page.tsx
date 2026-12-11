@@ -120,6 +120,12 @@ export default function StartPage() {
           drafts are not on your website. Only Private is private; everything else is
           public once completed and published.
         </p>
+        <GuideShot
+          src="/guide/course.webp"
+          width={1100}
+          height={800}
+          alt="A course home with the course list pinned at the left: Course with its pages and Add a course page, Chapters with how many pages each has completed, This semester with its items, Pictures & media, and the Private box with Pages, Exams and Files. Beside it, the course title, the line about Private, the Website, Pages completed and Waiting for you cards, and Settings with its tabs."
+        />
         <p>
           The bar at the top stays with you everywhere in the course:{" "}
           <strong>Go to…</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>⌘</kbd>+<kbd>K</kbd>{" "}
@@ -246,6 +252,12 @@ export default function StartPage() {
           <strong>The most recent Publish</strong> says <em>Published</em> and the time,
           and your website’s address appears after a short wait.
         </p>
+        <GuideShot
+          src="/guide/publish.webp"
+          width={1100}
+          height={800}
+          alt="The Publish page with its dialog open under the Publish button: Becoming public for the first time, with a tick beside each page, one page left unticked to hold it back; a planning page under Public, not listed; and the This semester items that go on the website."
+        />
         <p>
           With an open licence, publishing also lists your course on{" "}
           <Link href="/portal">Discover</Link>, where other teachers can find and adapt

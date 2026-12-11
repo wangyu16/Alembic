@@ -4,6 +4,8 @@
 // Uses the owner's saved testing session (~/.alembic-testing/sessions/owner.json) and Chrome. Pictures are 1100 px
 // wide, encoded as WebP by Chrome itself (no image library needed). Names: new-course, course, doc-study, publish,
 // history, try (try needs no session; pass TRY_ORIGIN to take it from another site, e.g. a local production server).
+// Note (2026-12-11): course, publish, history and doc-study were retaken by hand from a demo course (course list
+// pinned, the Publish dialog open with ticks, the owner's name swapped); rerunning them here gives the older, plainer views.
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";

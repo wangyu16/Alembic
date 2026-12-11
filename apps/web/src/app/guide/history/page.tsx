@@ -37,7 +37,7 @@ export default function HistoryPage() {
           src="/guide/history.webp"
           width={1100}
           height={600}
-          alt="A page's History: a line saying restoring brings a version back as the newest one, then a table of versions with when, who and what, from and to choices for comparing, and a Restore button on each older version."
+          alt="A page's History: a line saying restoring brings a version back as the newest one, then a table of versions with when, who and what, from and to choices for comparing, View this version on every version, and a Restore button on each older one."
         />
         <p>
           <strong>← Back to the document</strong> returns to the page. A page with more

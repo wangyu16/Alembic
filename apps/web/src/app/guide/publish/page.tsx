@@ -115,6 +115,12 @@ export default function PublishPage() {
             or file. Remove the link to publish it.
           </li>
         </ul>
+        <GuideShot
+          src="/guide/publish.webp"
+          width={1100}
+          height={800}
+          alt="The Publish page with its dialog open under the Publish button: Becoming public for the first time, with a tick beside each page, one page left unticked to hold it back; a planning page under Public, not listed; and the This semester items that go on the website."
+        />
         <p>
           Press <strong>Publish</strong>. The page says{" "}
           <em>Publishing… this page updates by itself.</em> When it is done,{" "}
