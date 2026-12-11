@@ -66,5 +66,13 @@ export function moveTargets(r: DriveReading, places: ReadonlyMap<string, Labeled
   if (!can(r.role, "delete.private")) return [];
   const term = currentTerm ? places.get(`term:${currentTerm}`) : undefined;
   const keys = from === "private" ? ["media", term?.key] : from === "media" || from.startsWith("term:") ? ["private"] : [];
-  return keys.filter((k): k is string => !!k && k !== from && places.has(k)).map((k) => placeView(r, places.get(k)!));
+  const source = places.get(from);
+  const moving = source ? placeFiles(r, source) : [];
+  return keys.filter((k): k is string => !!k && k !== from && places.has(k)).map((k) => {
+    const target = places.get(k)!;
+    const refusals: Record<string, string> = {};
+    // The place's own rule, as the plan asks it of files coming in (D2): the same words the server would refuse with.
+    for (const f of moving) { const why = target.refuses?.(f.path.slice(f.path.lastIndexOf("/") + 1), f.size); if (why) refusals[f.path] = why; }
+    return { ...placeView(r, target), refusals };
+  });
 }

@@ -7,7 +7,7 @@ import "server-only";
  */
 import { randomUUID } from "node:crypto";
 import {
-  can, canWritePath, driveBaseName, driveCrossing, driveTargetFolder, fileKind, isPrivateFilesPath, isTermFilePath, MAX_UPLOAD_BYTES, planDriveBringBack, planDriveDelete,
+  can, canWritePath, driveBaseName, driveCrossing, driveParent, driveTargetFolder, fileKind, isPrivateFilesPath, isTermFilePath, MAX_UPLOAD_BYTES, planDriveBringBack, planDriveDelete,
   planDriveMove, planDriveRename, registeredSourcePaths, SITE_TYPES, siteTypeKeyOf, siteTypeOf, TERM_FILE_MAX_BYTES, type DriveItem, type DriveTree, type Role, type SiteType,
 } from "@alembic/package-contract";
 import { enqueueSync, pageName, privateFileLimitBytes, SqlQueueStore, syncQueueKey, SyncRefused, type RowFile } from "@alembic/package-ops";
@@ -17,7 +17,7 @@ import { githubBusy } from "./github-busy";
 import { othersLinks } from "./page-move-server";
 import { kindOfPath } from "./orz-editor/kit";
 import { retargetLinks, rewriteLinksForMove } from "./page-move";
-import { deletesOfRow, drivePlaces, driveSummary, folderWords, linkDecision, pagesList, plainRefusal, sourcesMoved, type LabeledPlace } from "./file-drive-plan";
+import { deletesOfRow, drivePlaces, driveSummary, placeFolderWords, linkDecision, pagesList, plainRefusal, sourcesMoved, type LabeledPlace } from "./file-drive-plan";
 import type { DriveOp, DriveResult } from "./file-drive-types";
 
 /** The course at its newest version, as the drive needs it. */
@@ -184,20 +184,22 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
         ? {
           title: one ? `Make “${names[0]}” public?` : `Make ${names.length} files public?`,
           lines: [
-            `Moving to ${folderWords(to, targetFolder)} makes ${it} public: anyone can download ${it} from your course’s public GitHub repository once it is published${to.fixedFolders ? `, and students see ${it} on the website while ${one ? "its" : "their"} item is on` : ""}.`,
+            `Moving to ${placeFolderWords(to, targetFolder)} makes ${it} public: anyone can download ${it} from your course’s public GitHub repository once it is published${to.fixedFolders ? `, and students see ${it} on the website while ${one ? "its" : "their"} item is on` : ""}.`,
             `Will become public: ${list}.`,
             `The Publish dialog marks ${it} “came out of Private”.`,
           ],
           confirm: one ? "Move it and make it public" : "Move them and make them public",
+          keep: one ? "Keep it where it is" : "Keep them where they are",
         }
         : {
           title: one ? `Make “${names[0]}” private?` : `Make ${names.length} files private?`,
           lines: [
-            `Moving to ${folderWords(to, targetFolder)} makes ${it} private: never published.`,
+            `Moving to ${placeFolderWords(to, targetFolder)} makes ${it} private: never published.`,
             `Will become private: ${list}.`,
             one ? "If it is on the website now, it leaves at your next Publish." : "If they are on the website now, they leave it at your next Publish.",
           ],
           confirm: one ? "Move it into Private" : "Move them into Private",
+          keep: one ? "Keep it where it is" : "Keep them where they are",
         },
     };
   }
@@ -238,11 +240,15 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
   const item0 = op.op === "rename" ? cleanItems([op.item])[0]! : null;
   const items = op.op === "rename" ? [item0!] : cleanItems(op.items);
   const folderItem = items.length === 1 && items[0]!.kind === "folder" ? items[0]!.path : null;
+  // A folder moved on its own is named as the folder, with the name it got where its own was taken.
+  const folderAs = folderItem ? plan.renamed.find((r) => r.folder && r.from === folderItem) ?? null : null;
+  const parents = new Set(items.map((x) => driveParent(x.path)));
+  const fromFolder = parents.size === 1 ? [...parents][0]! : null;
   const summary = op.op === "move"
-    ? driveSummary({ op: "move", from: place, to, folder: targetFolder, items: items.length, files: plan.files, only: plan.files === 1 && visible[0] ? visible[0].from : null, links: followed })
+    ? driveSummary({ op: "move", from: place, to, folder: targetFolder, items: items.length, files: plan.files, only: plan.files === 1 && visible[0] && !folderItem ? visible[0].from : null, links: followed, item: folderItem, as: folderAs ? folderAs.to : null, fromFolder })
     : op.op === "rename"
       ? driveSummary({ op: "rename", place, was: item0!.path, now: plan.name ?? String(op.name).normalize("NFC").replace(/[ \t]+/g, " ").trim(), folder: item0!.kind === "folder", files: plan.files, links: followed })
-      : driveSummary({ op: "delete", place, files: plan.files, only: plan.files === 1 && !folderItem ? plan.deletes[0]!.path : null, folder: folderItem });
+      : driveSummary({ op: "delete", place, files: plan.files, only: plan.files === 1 && !folderItem ? plan.deletes[0]!.path : null, folder: folderItem, fromFolder });
 
   const syncId = randomUUID();
   try {
@@ -254,8 +260,10 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
 
   // What the person is told (UI-3), and anything they should know. (The links followed are said once, in the line.)
   const notes: string[] = [];
-  for (const r of plan.renamed.slice(0, 3)) notes.push(r.folder ? `The folder “${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a folder or file there already had its name; folders are never merged).` : `“${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a file there already had its name).`);
-  if (op.op === "rename" && plan.name && plan.name !== String(op.name ?? "").normalize("NFC").replace(/[ \t]+/g, " ").trim()) notes.push(`Its ending stays: it is “${plan.name}”.`);
+  // A name taken there: said once (the folder moved on its own says its new name in the line already). A rename's
+  // line names the name kept (its ending added back), so nothing more is said of it.
+  if (folderAs) notes.push("A folder or file there already had its name; folders are never merged.");
+  for (const r of plan.renamed.filter((x) => x !== folderAs).slice(0, 3)) notes.push(r.folder ? `The folder “${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a folder or file there already had its name; folders are never merged).` : `“${driveBaseName(r.from)}” is “${driveBaseName(r.to)}” there (a file there already had its name).`);
   // Whether a source moved (D8): read while the change lands, never after it.
   const sourcesNote = course.def?.sources && plan.moves.some((m) => isPrivate(m.from)) ? (async () => {
     let reg: string | null = null;
@@ -272,7 +280,7 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
   if (op.op === "delete") {
     head = done ? landedHead : `${summary.replace(/^Deleted/, "Deleting")}…`;
     notes.push(`Every version stays in History, where ${plan.files === 1 ? "it" : "they"} can be brought back.`);
-    if (place.visibility === "public") notes.push("If it is on the website now, it leaves at your next Publish.");
+    if (place.visibility === "public") notes.push(plan.files === 1 ? "If it is on the website now, it leaves at your next Publish." : "If they are on the website now, they leave it at your next Publish.");
   } else {
     head = done ? landedHead : `${summary.replace(/^Moved/, "Moving").replace(/^Renamed/, "Renaming")}…`;
     if (crossing === "to-public") notes.push("Public now: on the website and in the public repository from your next Publish.");
@@ -281,6 +289,21 @@ export async function runDriveOp(packageId: string, actor: { id: string; role: R
   const doneWords = [landedHead, ...notes].join(" ");
   if (!done) notes.push("The list follows in a few seconds.");
   return { ok: true, pending: !done, ...(done ? {} : { syncId: syncQueueKey(syncId), done: doneWords }), message: [head, ...notes].join(" ") };
+}
+
+/**
+ * What "Bring them back" says of files it left out because their very bytes are in the course now: where they are, never
+ * a guess at how (2026-12-10 browser check: a file deleted and added again with the same content was called "moved or
+ * renamed since"). The same place: it is there again; another name: it is there as that.
+ */
+export function alreadyWords(list: ReadonlyArray<{ from: string; at: string }>): string | null {
+  if (!list.length) return null;
+  const one = (x: { from: string; at: string }) => (x.at === x.from
+    ? `“${driveBaseName(x.from)}” is in the course again already`
+    : driveBaseName(x.at) === driveBaseName(x.from) ? `“${driveBaseName(x.from)}” is in the course already, in another folder`
+      : `“${driveBaseName(x.from)}” is in the course already as “${driveBaseName(x.at)}”`);
+  if (list.length <= 3) return `${list.map(one).join("; ")}, so ${list.length === 1 ? "it was" : "they were"} left as ${list.length === 1 ? "it is" : "they are"}.`;
+  return `${list.length} of them are in the course already (the same content), so they were left as they are.`;
 }
 
 /** The course's finished changes that deleted something under `root` (newest first, at most `limit`), as queued. */
@@ -361,6 +384,7 @@ export async function bringBack(packageId: string, actor: { id: string; role: Ro
   }
   const notes: string[] = [];
   for (const r of plan.renamed.slice(0, 3)) notes.push(`“${driveBaseName(r.from)}” is back as “${driveBaseName(r.to)}” (a file there has its name now).`);
-  if (plan.already.length) notes.push(`${plan.already.length === 1 ? "One was" : `${plan.already.length} were`} in the course already (moved or renamed since), so ${plan.already.length === 1 ? "it was" : "they were"} left as ${plan.already.length === 1 ? "it is" : "they are"}.`);
+  const kept = alreadyWords(plan.alreadyAs);
+  if (kept) notes.push(kept);
   return { ok: true, pending: true, syncId: `restore:${id}`, message: [`Bringing back ${shown.length === 1 ? `“${driveBaseName(shown[0]!.from)}”` : `${shown.length} files`}…`, ...notes].join(" ") };
 }

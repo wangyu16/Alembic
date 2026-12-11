@@ -154,7 +154,7 @@ describe("[7] [8] [9] [12] the drive's own behaviour", () => {
   it("[9] Move to… opens with nothing chosen; Move here waits for a choice", () => {
     const dialog = src.slice(src.indexOf("function MoveDialog"));
     expect(dialog).toMatch(/const \[pick, setPick\] = useState\(""\)/);
-    expect(dialog).toMatch(/disabled=\{!chosen \|\| chosen\.off \|\| busy !== null\}/);
+    expect(dialog).toMatch(/disabled=\{!chosen \|\| !!chosen\.off \|\| busy !== null\}/);
   });
   it("[12] words: one file; the sort kept per place; a delete a page stops refused before the dialog; focus back to the opener", () => {
     expect(filesHere(1)).toBe("1 file here");
@@ -167,7 +167,7 @@ describe("[7] [8] [9] [12] the drive's own behaviour", () => {
     expect(deleteRefusal([{ kind: "file", path: "assets/b.png", sha: S(1) }], used)).toEqual({ state: "ok" });
     expect(deleteRefusal([{ kind: "file", path: "private/files/x.pdf", sha: S(1) }], [entry("private/files/x.pdf")])).toEqual({ state: "unknown" });
     expect(src).toMatch(/onClick=\{\(\) => void askDelete\(\)\}/);
-    expect(src).toMatch(/back\?\.focus\(\)/);
+    expect(read("components/file-drive/focus-return.ts")).toMatch(/button\.focus\(\)/);
     expect(src).toMatch(/block min-h-6 truncate font-medium leading-6/); // ≥ 24 px tall file links
     expect(src).toMatch(/made\.includes\(r\.path\) \? "empty: kept on this device until you add a file" : "no files yet"/);
   });

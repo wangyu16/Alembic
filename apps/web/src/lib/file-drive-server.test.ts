@@ -95,7 +95,7 @@ describe("[D1] [D5] one change per operation, links follow", () => {
     expect(r).toMatchObject({ ok: true, pending: false });
     expect(state.inserted).toHaveLength(1);
     const row = state.inserted[0]!;
-    expect(row.summary).toBe("Moved 2 files to Archive/2025; links updated in 1 page");
+    expect(row.summary).toBe("Moved the folder “Exams” to Archive / 2025 (2 files); links updated in 1 page");
     expect(row.files.filter((x) => x.movedFrom).map((x) => [x.movedFrom, x.path])).toEqual([
       ["private/files/Exams/a.pdf", "private/files/Archive/2025/Exams/a.pdf"],
       ["private/files/Exams/b.pdf", "private/files/Archive/2025/Exams/b.pdf"],
@@ -119,7 +119,7 @@ describe("[D1] [D5] one change per operation, links follow", () => {
     expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/A page uses it: “.*”.*nothing was deleted/) });
     expect(state.inserted).toHaveLength(0);
     const ok = await runDriveOp("p", { id: "u", role: "owner" }, { op: "delete", place: "private", items: [f("private/files/Exams/b.pdf")] });
-    expect(ok).toMatchObject({ ok: true, message: expect.stringMatching(/Deleted “b\.pdf” from Private → Files\..*History/) });
+    expect(ok).toMatchObject({ ok: true, message: expect.stringMatching(/Deleted “b\.pdf” from Exams\..*History/) });
     expect(state.inserted[0]!.files).toEqual([{ path: "private/files/Exams/b.pdf", baseVersion: null, text: null, baseBlob: sha("%PDF b") }]);
   });
 });
@@ -226,7 +226,9 @@ describe("[2026-12-10 browser check] rename: the refusal said, the wait short, t
     const r = await runDriveOp("p", { id: "u", role: "owner" }, { op: "rename", place: "private", item: f("private/files/Exams/a.pdf"), name: "midterm" });
     expect(r.ok).toBe(true);
     expect(state.inserted[0]!.summary).toBe("Renamed “a.pdf” to “midterm.pdf”; links updated in 1 page");
-    expect(r.message).toMatch(/Its ending stays: it is “midterm\.pdf”/);
+    // The line names the name kept; the ending isn't said again in another sentence.
+    expect(r.message).toMatch(/^Renamed “a\.pdf” to “midterm\.pdf”; links updated in 1 page\./);
+    expect(r.message).not.toMatch(/Its ending stays/);
     expect(r.message.match(/links? (were )?updated/gi)).toHaveLength(1);
     const other = await runDriveOp("p", { id: "u", role: "owner" }, { op: "rename", place: "private", item: f("private/files/Exams/b.pdf"), name: "b.docx" });
     expect(other).toMatchObject({ ok: false, message: expect.stringMatching(/Keep its ending “\.pdf”/) });
@@ -235,7 +237,8 @@ describe("[2026-12-10 browser check] rename: the refusal said, the wait short, t
   it("[item 11] a folder moved where one of its name is: “Exams (2)”, said; never merged", async () => {
     state.files.set("private/files/Archive/Exams/old.pdf", "%PDF old");
     const r = await runDriveOp("p", { id: "u", role: "owner" }, { op: "move", place: "private", items: [{ kind: "folder", path: "private/files/Exams" }], to: { place: "private", folder: "private/files/Archive" } });
-    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/The folder “Exams” is “Exams \(2\)” there/) });
+    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/^Moved the folder “Exams” to Archive as “Exams \(2\)” \(2 files\); links updated in 1 page\. A folder or file there already had its name; folders are never merged\./) });
+    expect(state.inserted[0]!.summary).toBe("Moved the folder “Exams” to Archive as “Exams (2)” (2 files); links updated in 1 page");
     expect(state.inserted[0]!.files.filter((x) => x.movedFrom).map((x) => x.path)).toEqual(["private/files/Archive/Exams (2)/a.pdf", "private/files/Archive/Exams (2)/b.pdf"]);
   });
 
@@ -267,7 +270,7 @@ describe("[2026-12-10 browser check] rename: the refusal said, the wait short, t
       const p = runDriveOp("p", { id: "u", role: "owner" }, { op: "delete", place: "private", items: [f("private/files/Exams/b.pdf")] });
       await vi.advanceTimersByTimeAsync(16_000);
       const r = await p;
-      expect(r).toMatchObject({ ok: true, pending: true, syncId: expect.stringMatching(/^sync:[0-9a-f-]{36}$/), done: expect.stringMatching(/^Deleted “b\.pdf” from Private → Files\./) });
+      expect(r).toMatchObject({ ok: true, pending: true, syncId: expect.stringMatching(/^sync:[0-9a-f-]{36}$/), done: expect.stringMatching(/^Deleted “b\.pdf” from Exams\./) });
       expect(r.message).toMatch(/^Deleting “b\.pdf”/);
     } finally {
       vi.useRealTimers();
@@ -295,7 +298,7 @@ describe("[items 2, 3] Bring them back: one change, each file back, never twice"
     state.files.set("private/files/Renamed y.pdf", "%PDF y"); // y's bytes: in the course now under another name
     const { bringBack } = await import("./file-drive-server");
     const r = await bringBack("p", { id: "u", role: "owner" }, "c".repeat(40));
-    expect(r).toMatchObject({ ok: true, pending: true, message: expect.stringMatching(/Bringing back 2 files….*“z\.pdf” is back as “z \(2\)\.pdf”.*One was in the course already/) });
+    expect(r).toMatchObject({ ok: true, pending: true, message: expect.stringMatching(/Bringing back 2 files….*“z\.pdf” is back as “z \(2\)\.pdf”.*“y\.pdf” is in the course already as “Renamed y\.pdf”, so it was left as it is\./) });
     expect(state.inserted).toHaveLength(1);
     expect(state.inserted[0]!.kind).toBe("restore");
     expect(state.inserted[0]!.files).toEqual([
@@ -323,5 +326,43 @@ describe("[items 2, 3] Bring them back: one change, each file back, never twice"
     expect(await bringBack("p", { id: "u", role: "owner" }, "c".repeat(40))).toMatchObject({ ok: false, message: expect.stringMatching(/in the course already/) });
     expect(state.inserted).toHaveLength(0);
     expect((await bringBack("p", { id: "u", role: "owner" }, "not-a-sha")).ok).toBe(false);
+  });
+});
+
+describe("[polish 2026-12-10] the server's words", () => {
+  it("[1] a folder holding one file is named as the folder, never the file", async () => {
+    state.files.set("private/files/Week 1/delta.txt", "delta");
+    const r = await runDriveOp("p", { id: "u", role: "owner" }, { op: "move", place: "private", items: [{ kind: "folder", path: "private/files/Week 1" }], to: { place: "private", folder: "private/files/Exams" } });
+    expect(r.ok).toBe(true);
+    expect(state.inserted[0]!.summary).toBe("Moved the folder “Week 1” to Exams (1 file)");
+    expect(r.message).not.toMatch(/delta/);
+  });
+
+  it("[4] ask-first: the way out it/them right; This semester's item by its title, never its id", async () => {
+    const one = await runDriveOp("p", { id: "u", role: "owner" }, { op: "move", place: "private", items: [f("private/files/Exams/b.pdf")], to: { place: "term:fall-2026", folder: "current/fall-2026/files/hw1" } });
+    expect(one.ask?.keep).toBe("Keep it where it is");
+    expect(one.ask?.lines[0]).toMatch(/^Moving to This semester \(Fall 2026\) · Assignments makes it public/);
+    const two = await runDriveOp("p", { id: "u", role: "owner" }, { op: "move", place: "private", items: [f("private/files/Exams/a.pdf"), f("private/files/Exams/b.pdf")], to: { place: "term:fall-2026", folder: "current/fall-2026/files/hw1" } });
+    expect(two.ask?.keep).toBe("Keep them where they are");
+    const r = await runDriveOp("p", { id: "u", role: "owner" }, { op: "move", place: "private", items: [f("private/files/Exams/b.pdf")], to: { place: "term:fall-2026", folder: "current/fall-2026/files/hw1" }, confirmed: true });
+    expect(state.inserted[0]!.summary).toBe("Moved “b.pdf” from Private → Files · Exams to This semester (Fall 2026) · Assignments");
+    expect(r.ok).toBe(true);
+  });
+
+  it("[4] a delete of several files says them, plural, and the folder they were in", async () => {
+    state.files.set("assets/gases/a.png", "a png");
+    state.files.set("assets/gases/b.png", "b png");
+    const two = await runDriveOp("p", { id: "u", role: "owner" }, { op: "delete", place: "media", items: [f("assets/gases/a.png"), f("assets/gases/b.png")] });
+    expect(two.message).toMatch(/^Deleted 2 files from gases\. .*If they are on the website now, they leave it at your next Publish\./);
+  });
+
+  it("[9] a file deleted and added again with the same content: in the course again, never “moved or renamed since”", async () => {
+    const { bringBack } = await import("./file-drive-server");
+    state.trees.set("parent1", new Map([["alembic.json", MANIFEST], ["private/files/data5.csv", "1,2,3"], ["private/files/delta.txt", "delta"]]));
+    state.doneRows = [{ sha: "c".repeat(40), payload: { files: ["private/files/data5.csv", "private/files/delta.txt"].map((p) => ({ path: p, baseVersion: null, text: null, baseBlob: sha(p.endsWith("csv") ? "1,2,3" : "delta") })) }, result: { commits: ["c".repeat(40)] } }];
+    state.files.set("private/files/data5.csv", "1,2,3"); // added again, same content
+    const r = await bringBack("p", { id: "u", role: "owner" }, "c".repeat(40));
+    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/^Bringing back “delta\.txt”… “data5\.csv” is in the course again already, so it was left as it is\.$/) });
+    expect(r.message).not.toMatch(/moved or renamed/);
   });
 });

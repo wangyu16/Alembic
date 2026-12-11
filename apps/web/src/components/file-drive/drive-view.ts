@@ -3,7 +3,7 @@
  * the filter across the whole place, sorting, the range a shift-click selects, and what a selection is as items for an
  * operation. No React here: the component (`file-drive.tsx`) only shows what this computes.
  */
-import { checkDriveName, driveBaseName, driveParent, type DriveItem } from "@alembic/package-contract";
+import { checkDriveName, DRIVE_NAME_MAX, driveBaseName, driveEnding, driveParent, type DriveItem } from "@alembic/package-contract";
 import type { DriveEntry, DrivePlaceView } from "@/lib/file-drive-types";
 
 export type SortBy = "name" | "date" | "size";
@@ -172,4 +172,103 @@ export function deleteRefusal(items: readonly DriveItem[], files: readonly Drive
   const one = used.length === 1;
   const list = `${pages.slice(0, 6).map((p) => `“${p}”`).join(", ")}${pages.length > 6 ? ` and ${pages.length - 6} more` : ""}`;
   return { state: "refused", message: `${one ? `“${driveBaseName(used[0]!.path)}” is` : `${used.length} of them are`} on ${pages.length === 1 ? "a page" : "pages"}: ${list}. Take ${one ? "it" : "them"} out of ${pages.length === 1 ? "that page" : "those pages"} first; nothing was deleted.` };
+}
+
+/**
+ * A rename's obvious refusals, said at once without asking the server (which checks again, at the course's newest
+ * version): the name's own rules (D3: empty, too long, a forbidden or invisible character, "..", a leading dot), the
+ * file's ending (kept when left out; another one refused), its name already, and a name taken in its folder as listed
+ * here (letter case aside). The same words as the server's (`planDriveRename`). Null: nothing obvious.
+ */
+export function renameProblem(item: DriveItem, raw: string, files: readonly DriveEntry[], folders: readonly string[]): string | null {
+  const named = checkDriveName(raw, item.kind);
+  if (!named.ok) return named.message;
+  const old = driveBaseName(item.path);
+  const was = item.kind === "file" ? driveEnding(old) : "";
+  const name = was && !driveEnding(named.name) ? `${named.name}${old.slice(old.length - was.length)}` : named.name;
+  if ([...name].length > DRIVE_NAME_MAX) return `A file's name may be at most ${DRIVE_NAME_MAX} characters.`;
+  if (name === old) return "That is its name already.";
+  if (item.kind === "file" && driveEnding(name) !== was) return was ? `Keep its ending “${was}” (it says what kind of file it is): for example “${name.replace(/\.[^.]*$/, "")}${was}”.` : "This file has no ending; its new name can't add one.";
+  const parent = driveParent(item.path);
+  const taken = new Set([...files.map((f) => f.path), ...folders].filter((p) => p !== item.path && driveParent(p) === parent).map((p) => driveBaseName(p).toLowerCase()));
+  if (taken.has(name.toLowerCase())) return `“${name}” is already taken in this folder. Choose another name.`;
+  return null;
+}
+
+/** The delete dialog's question: the file by name, a folder by name with its files, or how many files. */
+export function deleteTitle(items: readonly DriveItem[], files: number): string {
+  const n = files === 1 ? "1 file" : `${files} files`;
+  if (items.length === 1 && items[0]!.kind === "file") return `Delete “${driveBaseName(items[0]!.path)}”?`;
+  if (items.length === 1) return `Delete the folder “${driveBaseName(items[0]!.path)}” and its ${n}?`;
+  return `Delete ${n}?`;
+}
+
+/** One destination Move to… lists: a place's root (its head) or one of its folders, and why it can't be chosen. */
+export interface MoveChoice {
+  place: DrivePlaceView;
+  folder: string;
+  label: string;
+  depth: number;
+  head: boolean;
+  /** Why it can't be chosen (shown next to it), or null. */
+  off: string | null;
+  /** The reason is the whole place's, said once on its head: not repeated on each of its folders. */
+  quiet?: boolean;
+}
+
+/** The files a selection moves (a folder: every file in it), by path. */
+const movingFiles = (items: readonly DriveItem[], files: readonly DriveEntry[]): string[] =>
+  [...new Set(items.flatMap((x) => (x.kind === "file" ? [x.path] : files.filter((f) => f.path.startsWith(`${x.path}/`)).map((f) => f.path))))];
+
+/** Folder levels a selection brings along (a folder: itself and its folders; files: none). */
+function levelsOf(items: readonly DriveItem[], files: readonly DriveEntry[]): number {
+  let most = 0;
+  for (const x of items) {
+    if (x.kind !== "folder") continue;
+    let deepest = 0;
+    for (const f of files) {
+      if (!f.path.startsWith(`${x.path}/`)) continue;
+      const dir = driveParent(f.path);
+      deepest = Math.max(deepest, dir === x.path ? 0 : dir.slice(x.path.length + 1).split("/").length);
+    }
+    most = Math.max(most, 1 + deepest);
+  }
+  return most;
+}
+
+/**
+ * Every destination Move to… offers, each with why it can't be chosen (file-drive-v3 D2, D4, D6): never a place or
+ * folder that would then refuse. In this place: not where everything is now, not a folder being moved or one inside
+ * it, not deeper than the place allows. Another place: not a file it doesn't take (its own rule, as the server says
+ * it), not folders into a place of item folders, not its root when its folders are items.
+ */
+export function moveChoices(i: { place: DrivePlaceView; others: readonly DrivePlaceView[]; folders: readonly string[]; items: readonly DriveItem[]; files: readonly DriveEntry[] }): MoveChoice[] {
+  const levels = levelsOf(i.items, i.files);
+  const depthOf = (p: DrivePlaceView, f: string) => (f === p.root ? 0 : f.slice(p.root.length + 1).split("/").length);
+  const tooDeep = (p: DrivePlaceView, f: string) => (levels && depthOf(p, f) + levels > p.maxDepth ? `Too deep: folders go at most ${p.maxDepth} levels here` : null);
+  const parents = new Set(i.items.map((x) => driveParent(x.path)));
+  const here = parents.size === 1 ? [...parents][0]! : null;
+  const moving = i.items.filter((x) => x.kind === "folder").map((x) => x.path);
+  const own = [i.place.root, ...i.folders].map((f): MoveChoice => {
+    const off = f === here ? (i.items.length === 1 ? "It is here now" : "They are here now")
+      : moving.includes(f) ? "The folder being moved"
+        : moving.some((m) => f.startsWith(`${m}/`)) ? "Inside the folder being moved"
+          : i.place.fixed && f === i.place.root ? "Choose one of its items"
+            : tooDeep(i.place, f);
+    return { place: i.place, folder: f, label: f === i.place.root ? i.place.label : folderLabel(i.place, f), depth: depthOf(i.place, f), head: f === i.place.root, off };
+  });
+  const paths = movingFiles(i.items, i.files);
+  const rest = i.others.flatMap((o) => {
+    const refused = paths.filter((p) => o.refusals?.[p]);
+    const first = refused[0];
+    const whole = first ? `“${driveBaseName(first)}”${refused.length > 1 ? ` and ${refused.length - 1} more` : ""}: ${o.refusals![first]!.replace(/\.$/, "")}`
+      : moving.length && o.fixed ? "Folders can't go here; choose the files in them"
+        : null;
+    return [o.root, ...o.folders.map((f) => f.path)].map((f): MoveChoice => {
+      const head = f === o.root;
+      const off = whole ?? (o.fixed && head ? "Choose one of its items" : tooDeep(o, f));
+      return { place: o, folder: f, label: head ? o.label : folderLabel(o, f), depth: head ? 0 : depthOf(o, f), head, off, ...(whole && !head ? { quiet: true } : {}) };
+    });
+  });
+  return [...own, ...rest];
 }

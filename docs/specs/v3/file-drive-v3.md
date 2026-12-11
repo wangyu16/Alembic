@@ -1,6 +1,6 @@
 # File drive (v3) — one way to keep files, in every place that holds them
 
-**Status:** draft 2, 2026-12-10 (§5: fixes after the browser check); draft 1, 2026-12-10 (owner request 2026-12-10: "Private Files is like a mini cloud storage … essential
+**Status:** draft 3, 2026-12-10 (§5 "Polish": the second browser check); draft 2, 2026-12-10 (§5: fixes after the browser check); draft 1, 2026-12-10 (owner request 2026-12-10: "Private Files is like a mini cloud storage … essential
 operations convenient … avoid complex operations, only needed ones; same in other places where users add multiple types
 of files and organize them"). Built on `phase5/workspace-v3`; not deployed. No database migration.
 
@@ -38,7 +38,7 @@ Each place says Public or Private on itself every time (V7, `UploadAreaLabel`).
 ## 3. Rules
 
 - **D1. One change per operation.** A move, rename or delete of any number of files is ONE queued change, ONE commit,
-  ONE History entry ("Moved 5 files to Exams/2025", "Renamed the folder Exams to Tests (12 files)", "Deleted 3 files").
+  ONE History entry ("Moved 5 files to Exams / 2025", "Renamed the folder Exams to Tests (12 files)", "Deleted 3 files").
   Each file goes by the committer's move (`movedFrom` + the version seen, `baseBlob`): the same bytes at the new place,
   the old place removed, in one commit; a file changed meanwhile refuses the whole change.
 - **D2. Kind.** A move keeps a file's ending. It keeps its kind, or — only between two kinds kept as they are (a
@@ -114,6 +114,16 @@ queued change), `(studio)/drive-actions.ts`, `/api/drive/<course>/file/…` and 
   item folder without files says "no files yet"; History names files exactly as they are (`namePaths` re-names only
   `.md` pages, never inside “…”); a file's History goes "Back to the files" and says "the current version". The sort is
   kept per place on the device. File links are at least 24 px tall.
+- **Polish (second check, of `c2e4d9eb`).** A folder moved on its own is named as the folder ("Moved the folder “Week 1”
+  to … as “Week 1 (2)” (3 files)"). Success is said only once the list shows it: the busy words stay until the page's
+  next reading of the files (≤ 10 s). Folders by their real path ("to Week 2 / Week 1", "from Week 2"), the place named
+  only for its root or between places; an item folder by its item's title. The outcome line clears on the next action
+  (upload, selection, folder); an upload's line shows in its own folder only; a new folder's hint goes once a file is in
+  it. Move to… shows each destination that would refuse disabled, with the reason (the place's own rule, per file, from
+  the server; the term's root; folders into items; too deep). Focus returns to the opening button (waited for while it is
+  busy; once gone, the selection bar). Rename's obvious refusals are said as typed (the server checks again). "Before the
+  rename" for a rename, "Before the move" for a move; Versions on its own row, ≥ 24 px (44 with a finger). Bring them
+  back says where a file left out is now ("in the course again", "as “…”"), never guesses "moved or renamed".
 
 ## 6. Deliberately left out
 

@@ -389,13 +389,18 @@ export interface DriveDeleted { path: string; sha: string; size: number | null }
  * move's, and is said. A picture's description comes back beside it, under its new name. Never a page (Pages' own).
  */
 export function planDriveBringBack(i: { deleted: readonly DriveDeleted[]; tree: DriveTree; isPage?: (path: string) => boolean }):
-  { ok: true; files: Array<{ path: string; from: string; sha: string; size: number | null }>; renamed: Array<{ from: string; to: string }>; already: string[] } | { ok: false; message: string } {
+  {
+    ok: true; files: Array<{ path: string; from: string; sha: string; size: number | null }>; renamed: Array<{ from: string; to: string }>; already: string[];
+    /** Each file left out, by its deleted path and where its bytes are now (the same path: added again since). */
+    alreadyAs: Array<{ from: string; at: string }>;
+  } | { ok: false; message: string } {
   const there = new Map<string, string>();
   for (const [p, f] of i.tree) if (!there.has(f.sha)) there.set(f.sha, p);
   const byPath = new Map(i.deleted.map((d) => [d.path, d]));
   const files: Array<{ path: string; from: string; sha: string; size: number | null }> = [];
   const renamed: Array<{ from: string; to: string }> = [];
   const already: string[] = [];
+  const alreadyAs: Array<{ from: string; at: string }> = [];
   const takenIn = new Map<string, Set<string>>();
   const taken = (folder: string) => { let s = takenIn.get(folder); if (!s) { s = namesIn(i.tree, folder); takenIn.set(folder, s); } return s; };
   const mains = i.deleted.filter((d) => !(d.path.endsWith(COMPANION_SUFFIX) && byPath.has(d.path.slice(0, -COMPANION_SUFFIX.length))));
@@ -403,7 +408,12 @@ export function planDriveBringBack(i: { deleted: readonly DriveDeleted[]; tree: 
   for (const d of [...mains].sort((a, b) => (a.path < b.path ? -1 : 1))) {
     try { normalizePath(d.path); } catch { continue; }
     if (i.isPage?.(d.path)) continue;
-    if (i.tree.get(d.path)?.sha === d.sha || there.has(d.sha)) { already.push(i.tree.get(d.path)?.sha === d.sha ? d.path : there.get(d.sha)!); continue; }
+    if (i.tree.get(d.path)?.sha === d.sha || there.has(d.sha)) {
+      const at = i.tree.get(d.path)?.sha === d.sha ? d.path : there.get(d.sha)!;
+      already.push(at);
+      alreadyAs.push({ from: d.path, at });
+      continue;
+    }
     const folder = driveParent(d.path);
     const name = freeDriveName(driveBaseName(d.path), taken(folder));
     taken(folder).add(lower(name));
@@ -414,5 +424,5 @@ export function planDriveBringBack(i: { deleted: readonly DriveDeleted[]; tree: 
     if (c && !i.tree.has(`${to}${COMPANION_SUFFIX}`)) files.push({ path: `${to}${COMPANION_SUFFIX}`, from: c.path, sha: c.sha, size: c.size });
   }
   if (!files.length) return already.length ? { ok: false, message: already.length === 1 ? "It is in the course already; nothing to bring back." : "They are in the course already; nothing to bring back." } : { ok: false, message: "Nothing to bring back." };
-  return { ok: true, files, renamed, already };
+  return { ok: true, files, renamed, already, alreadyAs };
 }

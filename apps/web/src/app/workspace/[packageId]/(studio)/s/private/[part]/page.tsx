@@ -52,6 +52,8 @@ async function privateFiles(ctx: CourseContext) {
       at: (ledger.find((r) => r.path === f.path && r.sha === f.sha) ?? ledger.find((r) => r.sha === f.sha))?.at ?? null,
       history: historyLink(packageId, f.path),
       before: before ? historyLink(packageId, before.path) : null,
+      // A rename stays in its folder; a move goes to another ("Before the rename" / "Before the move").
+      ...(before ? { beforeWhat: driveParent(before.path) === driveParent(f.path) ? "rename" as const : "move" as const } : {}),
     };
   });
   // Deleted: what the course's own changes really deleted here (a move or rename is never a deletion; a folder's delete

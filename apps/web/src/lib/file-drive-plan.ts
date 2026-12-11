@@ -6,13 +6,15 @@
  */
 import {
   addonOn, COURSE_WEBSITE, DRIVE_MAX_DEPTH, driveBaseName, fileKind, isTermItemId, MAX_UPLOAD_BYTES, normalizePath, PRIVATE_FILES_FOLDER, termFileKind,
-  TERM_FILE_MAX_BYTES, type DriveMove, type DrivePlace, type SiteType,
+  TERM_FILE_MAX_BYTES, termsWithItems, type DriveMove, type DrivePlace, type SemesterManifest, type SiteType,
 } from "@alembic/package-contract";
 import { sizeLabel } from "./size-label";
 
 export interface LabeledPlace extends DrivePlace {
   /** Its name for people ("Private → Files", "Pictures & media", …). */
   label: string;
+  /** Its fixed folders' names for people (This semester: each item's title). */
+  folderLabels?: ReadonlyMap<string, string>;
 }
 
 const PICTURE_KINDS = new Set(["png", "jpeg", "gif", "webp", "svg"]);
@@ -31,6 +33,16 @@ export function termItemFolders(manifest: Record<string, unknown>, slug: string,
     if (rest.length === 2 && isTermItemId(rest[0])) ids.add(rest[0]!);
   }
   return [...ids].map((id) => `${root}/${id}`);
+}
+
+/** Each item folder's name for people: the item's title as the course keeps it (else its kind's name, else its id). */
+export function termItemLabels(manifest: Record<string, unknown>, slug: string, paths: Iterable<string>): Map<string, string> {
+  try {
+    const term = termsWithItems(manifest as SemesterManifest, paths).find((t) => t.slug === slug);
+    return new Map((term?.items ?? []).map((it) => [`current/${slug}/files/${it.id}`, it.title]));
+  } catch {
+    return new Map(); // a course's settings that don't read as terms: the folders' own names
+  }
 }
 
 /**
@@ -60,7 +72,7 @@ export function drivePlaces(i: { def: SiteType | undefined; manifest: Record<str
       if (typeof t?.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t.slug)) continue;
       out.set(`term:${t.slug}`, {
         key: `term:${t.slug}`, label: `This semester (${typeof t.title === "string" ? t.title : t.slug})`, root: `current/${t.slug}/files`, visibility: "public",
-        fixedFolders: termItemFolders(i.manifest, t.slug, paths), maxDepth: 1, companions: false,
+        fixedFolders: termItemFolders(i.manifest, t.slug, paths), folderLabels: termItemLabels(i.manifest, t.slug, paths), maxDepth: 1, companions: false,
         refuses: (name, size) => {
           if (!termFileKind(name)) return "students can't be given that kind of file here (PDF, Word, Excel, PowerPoint, OpenDocument, text, CSV, ZIP, pictures, sound and video can).";
           if (name.includes("#")) return "a file for students can't have # in its name; rename it first.";
@@ -72,11 +84,20 @@ export function drivePlaces(i: { def: SiteType | undefined; manifest: Record<str
   return out;
 }
 
-/** A folder as people read it: the place's name for its root, else its path below the root ("Exams/2025"). */
+/**
+ * A folder as people read it: the place's name for its root; its path below the root with " / " between folders
+ * ("Week 2 / Week 1"); an item folder of This semester by its item's title ("This semester (Fall 2026) · Assignments").
+ */
 export function folderWords(place: LabeledPlace, folder: string): string {
   if (folder === place.root) return place.label;
   const rel = folder.slice(place.root.length + 1);
-  return place.fixedFolders ? `${place.label} · ${rel}` : rel;
+  return place.fixedFolders ? `${place.label} · ${place.folderLabels?.get(folder) ?? rel}` : rel.split("/").join(" / ");
+}
+
+/** A folder with its place named too (a change between places): "Pictures & media · gases", the root as the place. */
+export function placeFolderWords(place: LabeledPlace, folder: string): string {
+  const w = folderWords(place, folder);
+  return folder === place.root || place.fixedFolders ? w : `${place.label} · ${w}`;
 }
 
 /**
@@ -109,20 +130,26 @@ export function linkDecision(i: {
 const quoted = (path: string) => `“${driveBaseName(path)}”`;
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 
-/** History's line for the change (D1): one line, plain words. */
+/**
+ * History's line for the change (D1): one line, plain words. A folder moved or deleted on its own is named as the folder
+ * (never a file inside it), with the name it got where one was taken; the folders are the real ones ("to Week 2 /
+ * Week 1", "from Week 2"), the place named only when the change goes between places.
+ */
 export function driveSummary(i:
-  | { op: "move"; from: LabeledPlace; to: LabeledPlace; folder: string; items: number; files: number; only: string | null; links: number }
+  | { op: "move"; from: LabeledPlace; to: LabeledPlace; folder: string; items: number; files: number; only: string | null; links: number; item?: string | null; as?: string | null; fromFolder?: string | null }
   | { op: "rename"; place: LabeledPlace; was: string; now: string; folder: boolean; files: number; links: number }
-  | { op: "delete"; place: LabeledPlace; files: number; only: string | null; folder: string | null; links?: number }): string {
+  | { op: "delete"; place: LabeledPlace; files: number; only: string | null; folder: string | null; links?: number; fromFolder?: string | null }): string {
   const linked = "links" in i && i.links ? `; links updated in ${i.links === 1 ? "1 page" : `${i.links} pages`}` : "";
   if (i.op === "move") {
-    const what = i.only ? quoted(i.only) : files(i.files);
-    const where = folderWords(i.to, i.folder);
-    return i.from.key === i.to.key ? `Moved ${what} to ${where}${linked}` : `Moved ${what} from ${i.from.label} to ${where === i.to.label ? where : `${i.to.label} · ${where}`}${linked}`;
+    const what = i.item ? `the folder ${quoted(i.item)}` : i.only ? quoted(i.only) : files(i.files);
+    const tail = `${i.as ? ` as ${quoted(i.as)}` : ""}${i.item ? ` (${files(i.files)})` : ""}${linked}`;
+    if (i.from.key === i.to.key) return `Moved ${what} to ${folderWords(i.to, i.folder)}${tail}`;
+    return `Moved ${what} from ${placeFolderWords(i.from, i.fromFolder ?? i.from.root)} to ${placeFolderWords(i.to, i.folder)}${tail}`;
   }
   if (i.op === "rename") return i.folder ? `Renamed the folder ${quoted(i.was)} to ${quoted(i.now)} (${files(i.files)})${linked}` : `Renamed ${quoted(i.was)} to ${quoted(i.now)}${linked}`;
-  if (i.folder) return `Deleted the folder ${quoted(i.folder)} (${files(i.files)}) from ${i.place.label}`;
-  return `Deleted ${i.only ? quoted(i.only) : files(i.files)} from ${i.place.label}`;
+  const from = folderWords(i.place, i.fromFolder ?? i.place.root);
+  if (i.folder) return `Deleted the folder ${quoted(i.folder)} (${files(i.files)}) from ${from}`;
+  return `Deleted ${i.only ? quoted(i.only) : files(i.files)} from ${from}`;
 }
 
 /** A list of pages for a sentence: their names, at most `max`, "and N more". */

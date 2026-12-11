@@ -83,7 +83,7 @@ describe("[D5] [D6] the pages a change touches", () => {
 describe("[D1] History's one line", () => {
   const priv = places.get("private")!, media = places.get("media")!;
   it("says what moved where, in plain words", () => {
-    expect(driveSummary({ op: "move", from: priv, to: priv, folder: "private/files/Exams/2025", items: 5, files: 5, only: null, links: 0 })).toBe("Moved 5 files to Exams/2025");
+    expect(driveSummary({ op: "move", from: priv, to: priv, folder: "private/files/Exams/2025", items: 5, files: 5, only: null, links: 0 })).toBe("Moved 5 files to Exams / 2025");
     expect(driveSummary({ op: "move", from: priv, to: priv, folder: "private/files", items: 1, files: 1, only: "private/files/A/x.pdf", links: 0 })).toBe("Moved “x.pdf” to Private → Files");
     expect(driveSummary({ op: "move", from: priv, to: media, folder: "assets/gases", items: 2, files: 2, only: null, links: 1 })).toBe("Moved 2 files from Private → Files to Pictures & media · gases; links updated in 1 page");
     expect(driveSummary({ op: "rename", place: priv, was: "private/files/Exams", now: "Tests", folder: true, files: 12, links: 0 })).toBe("Renamed the folder “Exams” to “Tests” (12 files)");

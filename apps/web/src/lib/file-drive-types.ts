@@ -23,7 +23,7 @@ export interface DriveResult {
   /** What to say once it has landed (while `pending`). */
   done?: string;
   /** A move between Private and a public place asks first (D6): the question; sending it again with `confirmed` does it. */
-  ask?: { title: string; lines: string[]; confirm: string };
+  ask?: { title: string; lines: string[]; confirm: string; /** The way out, it/them right ("Keep it where it is"). */ keep?: string };
 }
 
 /** One file as the drive lists it. */
@@ -41,8 +41,10 @@ export interface DriveEntry {
   words?: string;
   /** Its versions (History). */
   history?: string;
-  /** Moved here: its versions from before the move (History of its old place), if known. */
+  /** Moved or renamed here: its versions from before (History of its old place), if known. */
   before?: string | null;
+  /** What `before` was: a move to another folder, or a rename in its folder ("Before the move" / "Before the rename"). */
+  beforeWhat?: "move" | "rename";
   /** A short note under its name (e.g. "On 2 pages"). */
   note?: string;
   /**
@@ -63,4 +65,9 @@ export interface DrivePlaceView {
   /** Its folders (full paths), with the label to show (an item's title), in order. */
   folders: Array<{ path: string; label: string }>;
   maxDepth: number;
+  /**
+   * As a target of Move to… from another place: why it would refuse each file of the place moved from (path → the
+   * reason, the server's own words; files it takes aren't listed), so the dialog never offers what then refuses (D2).
+   */
+  refusals?: Record<string, string>;
 }
