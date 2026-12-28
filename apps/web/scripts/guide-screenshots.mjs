@@ -11,7 +11,7 @@ import { writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const require = createRequire("/Users/C00278943/Documents/orz-family/orz-paged/package.json");
+const require = createRequire(process.env.ORZ_PLAYWRIGHT_FROM ?? new URL("../../../../orz-paged/package.json", import.meta.url)) // Playwright from the sibling orz-paged checkout (orz-family layout);
 const { chromium } = require("playwright-core");
 const H = "https://alembic-test.orz.how";
 const C = `${H}/workspace/pkg-general-chemistry-tneui2rv`;

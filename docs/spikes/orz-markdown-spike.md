@@ -216,7 +216,7 @@ Priorities: **blocking-v0.1** (needed before Alembic's first end-to-end loop) / 
 
 ## 7. Sources consulted
 
-Local (installed package, `/Users/C00278943/Documents/Alembic/node_modules/.pnpm/orz-markdown@1.0.0_@types+markdown-it@14.1.2/node_modules/orz-markdown/`):
+Local (installed package, `<repo>/node_modules/.pnpm/orz-markdown@1.0.0_@types+markdown-it@14.1.2/node_modules/orz-markdown/`):
 `package.json`, `README.md`, `dist/index.js`, `dist/index.d.ts`, `dist/registry.js`, `dist/registry.d.ts`, `dist/prepare-sources.js`, `dist/prepare-sources.d.ts`, `dist/runtime.js`, `dist/rules/block-dispatcher.js`, `dist/rules/inline-dispatcher.js`, `dist/plugins/{attrs,smiles,mermaid,qrcode,span,emoji,space,youtube,toc,markdown-include,yaml,nyml,test}.js`, `themes/` listing.
 
 Local (Alembic): `docs/goal.md` (Requirements, §4 Package Model, §7 Self-Contained Editable Artifacts).

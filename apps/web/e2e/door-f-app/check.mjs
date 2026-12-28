@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const require = createRequire("/Users/C00278943/Documents/orz-family/orz-paged/package.json");
+const require = createRequire(process.env.ORZ_PLAYWRIGHT_FROM ?? new URL("../../../../../orz-paged/package.json", import.meta.url)) // Playwright from the sibling orz-paged checkout (orz-family layout);
 const { chromium } = require("playwright-core");
 const BASE = process.env.BASE ?? "http://localhost:3998";
 const SHOTS = "/tmp/door-f-app";
