@@ -1,7 +1,12 @@
 # Demo content — "Acid–Base Equilibria" (worked sample)
 
+> **History (note 2026-12-27):** written for the first version (v0.1) of the workspace. The sample text
+> (sections, concept map, objectives, the private answer key) is still usable as course material, but the
+> steps naming screens and buttons (Plan, Generate worksheet, Publish to GitHub, ...) describe v0.1. For the
+> current screens see the in-app guide at https://alembic.orz.how/guide.
+
 A complete, copy-paste teaching package for trying Alembic end to end. It
-matches the [Quickstart](Quickstart.md) and exercises every v0.1 feature:
+matched the v0.1 [Quickstart](archive/Quickstart-v0.1.md) and exercised every v0.1 feature:
 chemistry/math notation, AI draft, worksheet generation, the concept map +
 objectives ("hidden" planning layer), the public/private boundary, and publish.
 

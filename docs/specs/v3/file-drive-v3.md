@@ -2,7 +2,8 @@
 
 **Status:** draft 3, 2026-12-10 (§5 "Polish": the second browser check); draft 2, 2026-12-10 (§5: fixes after the browser check); draft 1, 2026-12-10 (owner request 2026-12-10: "Private Files is like a mini cloud storage … essential
 operations convenient … avoid complex operations, only needed ones; same in other places where users add multiple types
-of files and organize them"). Built on `phase5/workspace-v3`; not deployed. No database migration.
+of files and organize them"). Built on `phase5/workspace-v3`; not deployed. No database migration. *(Note 2026-12-27: live on production since; the
+lines above are as written.)*
 
 Mechanism only (CLAUDE.md): a file is public or private by **where it is**; the drive never reads a file to decide
 anything (the one exception, as for an upload: a file moved from Private into Pictures & media has its bytes checked as

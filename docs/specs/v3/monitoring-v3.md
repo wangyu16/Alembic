@@ -1,6 +1,6 @@
 # Monitoring (C9, provider-independent part) — mini-spec
 
-**Status:** built 2026-11-13, audit rounds 1 and 2 fixed the same day (migrations 0090 and 0092, not yet applied). Sentry (errors) and the choice of uptime service are
+**Status:** built 2026-11-13, audit rounds 1 and 2 fixed the same day (migrations 0090 and 0092, not yet applied; *note 2026-12-27: since applied on testing and production*). Sentry (errors) and the choice of uptime service are
 the provider-dependent part of C9 (production-hosting-plan.md, Monitoring row) and are not here.
 
 **Why.** On testing the VM's Docker network went down: worker, gateway and web lost DNS and nobody was told until the

@@ -1,5 +1,9 @@
 # Alembic Roadmap — the 2026-07 module plan
 
+> **History (note 2026-12-27):** this is the 2026-07 plan. The work since is specified in [specs/v3/](specs/v3/)
+> (workspace v3, in production at https://alembic.orz.how since 2026-11-25); where things stand now is the summary
+> at the top of [Status.md](Status.md).
+
 **Status:** direction locked with the owner (2026-07-04). Supersedes the
 phase-based 2026-06 roadmap ([archive/Roadmap-2026-06.md](archive/Roadmap-2026-06.md));
 everything that plan built (phases 0–7, v0.1 deployed) stands and is

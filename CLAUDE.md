@@ -110,8 +110,8 @@ All three must pass before any push.
    rebuildable projection of repository content.
 5. **`packages/github-bridge` is the only code that talks to GitHub.**
 6. **AI is provider-swappable.** Workflow code depends only on `AIProvider`
-   (`packages/ai-assist`). Development-phase provider is Gemini; never
-   hardcode a provider or model name outside `packages/ai-assist`.
+   (`packages/ai-assist`); AI calls go through the gateway, which meters them.
+   Never hardcode a provider or model name outside `packages/ai-assist`.
 7. **Block IDs are immutable and never reused.** AI rewrites must preserve
    them; validate with `validateBlockIds` on every save path.
 8. **Publish/registration always requires explicit educator approval**

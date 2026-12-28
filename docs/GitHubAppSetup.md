@@ -9,6 +9,10 @@ Why an App (not the OAuth token): a GitHub App installed on a personal account
 creates repositories via the **generate-from-template** endpoint, so we set up
 two template repositories first.
 
+> **Note 2026-12-27:** the App setup below still holds; the button names in §3 and §5 ("Connect publishing",
+> "Publish to GitHub") are from the v0.1 workspace. Today the workspace says **Connect GitHub** (asked when you
+> create your first course) and a course has one **Publish** page.
+
 ---
 
 ## 1. Create the two template repositories
@@ -36,7 +40,9 @@ GitHub → **Settings → Developer settings → GitHub Apps → New GitHub App*
 - **Callback URL:** `http://localhost:3000/api/github/installed`
 - **Setup URL (after installation):** `http://localhost:3000/api/github/installed`
   and check **"Redirect on update."**
-- **Webhook:** uncheck **Active** (not needed for v0.1).
+- **Webhook:** optional for local work: leave **Active** unchecked unless you need edits made directly on
+  GitHub to be picked up. If you check it, the URL is `<your app URL>/api/github/webhook` and its secret goes in
+  `GITHUB_WEBHOOK_SECRET` (without it the endpoint answers 503).
 - **Repository permissions:**
   - **Administration:** Read & write (create repositories from templates)
   - **Contents:** Read & write (commits, file reads, restore)

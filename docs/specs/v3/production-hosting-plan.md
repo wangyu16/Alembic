@@ -1,5 +1,10 @@
 # Production hosting plan (before the cut-over, gate G9) — draft 2
 
+> **Done (note 2026-12-27):** the plan was carried out. Production runs v3 on `yu-oracle1` at https://alembic.orz.how
+> since the switch on 2026-11-25; the Vercel project and the Fly app `alembic-worker` have been deleted. Present-tense
+> lines below ("Today", "Production today") describe 2026-11-21. How it runs now: [Deployment.md](../../Deployment.md),
+> [runbooks/production.md](../../runbooks/production.md).
+
 Status: **draft 2, 2026-11-21**, for the owner. Nothing changed in production. Draft 2 adds **Start: minimal cost**
 (owner, 2026-11-21: *"I plan to pay minimal at the beginning. I will start to author course packages, one or two at a
 time, myself and a few other collaborators, and publish 5 to 10 courses before real large-scale public usage. Services

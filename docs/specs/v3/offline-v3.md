@@ -1,6 +1,6 @@
 # Offline courses in the installed app (Door F, stage 2) — draft 1
 
-Status: **approved 2026-11-06** (owner: the limits, with room to keep more when the device nears them; instructor files only when turned on per course). **Built 2026-11-06** on `phase5/workspace-v3` (not committed or deployed yet), with audit rounds 1–3 fixed (below; round 3 found no HIGH, so the stop rule is met). Blind block on testing still to run. Design: family `ALEMBIC-WORKSPACE-DESIGN.md` §7.7 (R22).
+Status: **approved 2026-11-06** (owner: the limits, with room to keep more when the device nears them; instructor files only when turned on per course). **Built 2026-11-06** on `phase5/workspace-v3` (not committed or deployed yet; *note 2026-12-27: in production since the 2026-11-25 switch*), with audit rounds 1–3 fixed (below; round 3 found no HIGH, so the stop rule is met). Blind block on testing still to run. Design: family `ALEMBIC-WORKSPACE-DESIGN.md` §7.7 (R22).
 Stage 1 is built (`ad293e2`, `c40e9e0`): a change kept on the device asks the browser to keep it, and says "for now"
 where it won't.
 

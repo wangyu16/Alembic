@@ -17,7 +17,7 @@ adapter, A6 outage handling). Design source: `ALEMBIC-WORKSPACE-DESIGN.md`
   own transaction), so **no database lock is held across GitHub calls from
   Vercel**. Committing moves to the worker.
 
-## 2. Entry points (Vercel, fast, no GitHub calls)
+## 2. Entry points (the web app, fast, no GitHub calls; on Vercel when written, on the VM since 2026-11-25)
 
 ```ts
 sync(input: { packageId; docPath; baseVersion: string | null; text; actor; fromOpenEditor: boolean; syncId: uuid })

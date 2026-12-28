@@ -1,5 +1,10 @@
 # Worker Tier — agent lane, platform-key model
 
+> **History (note 2026-12-27):** the vendor choices below (Fly.io lanes, Vercel) are no longer current. Since
+> 2026-11-25 production runs on a self-hosted VM (web, worker, AI gateway, fetch proxy) and Vercel and Fly have
+> been deleted; see [Deployment.md](../Deployment.md) and, for agent runs, [v3/agent-runtime-v3.md](v3/agent-runtime-v3.md).
+> The boundaries (harness seam, gateway, queue/job contract, review flow) still hold.
+
 **Status:** adopted (owner decision, **2026-08-28**).
 **Revisit posture (owner):** choices here are expected to be re-evaluated as
 the agent-infrastructure market shifts — not within ~a month of adoption, but

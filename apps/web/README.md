@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# @alembic/web
 
-## Getting Started
+The Alembic web app (Next.js App Router, TypeScript): the workspace, the course pages, the assistant, Discover, the
+Guide (`/guide`) and the public permalinks. It runs in production at https://alembic.orz.how (testing:
+https://alembic-test.orz.how) as a container on a self-hosted VM, not on Vercel; see
+[docs/Deployment.md](../../docs/Deployment.md).
 
-First, run the development server:
+## Develop
+
+From the repository root:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+pnpm dev:web                         # http://localhost:3000
+pnpm --filter @alembic/web build     # production build (CI runs this)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Local setup (Supabase, GitHub sign-in, the GitHub App) is in [docs/LocalSetup.md](../../docs/LocalSetup.md) and
+[docs/GitHubAppSetup.md](../../docs/GitHubAppSetup.md). Secrets go in `apps/web/.env.local` (gitignored).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pages live under `src/app/`. The visual system is described in [DESIGN.md](DESIGN.md) and the product register in
+[PRODUCT.md](PRODUCT.md).
 
-The site's fonts (Geist, Geist Mono, Source Serif 4; SIL OFL) are committed in `src/app/fonts/` and loaded with `next/font/local`, so the build fetches nothing from the network for them.
+The site's fonts (Geist, Geist Mono, Source Serif 4; SIL OFL) are committed in `src/app/fonts/` and loaded with
+`next/font/local`, so the build fetches nothing from the network for them.
 
-## Learn More
+## Deploy
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`scripts/deploy-testing.sh` and `scripts/deploy-production.sh` build the image and start it on the testing or
+production VM; [docs/runbooks/production.md](../../docs/runbooks/production.md) has the production steps.

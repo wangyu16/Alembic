@@ -1,5 +1,8 @@
 # Alembic Initial Release (v0.1) — Implementation Plan
 
+> **History (note 2026-12-27):** the v0.1 plan (June 2026). Its hosting (Vercel, a Fly/Railway worker) is no
+> longer used: production runs Alembic v3 on a self-hosted VM since 2026-11-25; see [Deployment.md](Deployment.md).
+
 Companion to [Roadmap.md](Roadmap.md) Phase 0–1 and [InitialRelease.md](InitialRelease.md). The target is the end-to-end loop from goal.md: **create a small chemistry module → outline concepts/study guide → edit blocks in the browser → AI-generate one derived artifact → export one dual-extension artifact → preview the student page → publish through the two-repo GitHub flow → register on a minimal index page → log basic research events — with public/private separation enforced throughout.**
 
 Validation target: *one non-developer chemist finds this loop magical.*

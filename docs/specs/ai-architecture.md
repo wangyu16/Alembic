@@ -1,5 +1,9 @@
 # AI Architecture — execution & model access (design note)
 
+> **History (note 2026-12-27):** a design note from the v0.1 era; "now" below means v0.1. Current AI plumbing:
+> [ai-operations.md](ai-operations.md), [v3/agent-runtime-v3.md](v3/agent-runtime-v3.md),
+> [v3/assistant-sessions-v3.md](v3/assistant-sessions-v3.md).
+
 Forward-looking design decision for how Alembic employs AI. **Not a v0.1
 change** — v0.1 uses direct, single-call model access via the `AIProvider`
 interface (`packages/ai-assist`, Gemini). This note records the options, the

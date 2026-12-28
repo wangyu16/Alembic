@@ -1,6 +1,7 @@
 # One course map (v3) — design and build plan
 
-**Status:** draft 4, 2026-12-06; steps 1–4 built, closed-loop round 1 fixed (§9, §5 as-built round 1, 2026-12-07) (step 4 as-built notes in §5, 2026-12-07, incl. the owner decisions of 2026-12-07: term item titles in their pages, a term in Private stays pages and can come back) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
+**Status:** *(note 2026-12-27: steps 1–5 are live on production; the semester item editors, `ALEMBIC_TERM_FORMS`, are on
+testing only. The "not deployed" remarks in the as-built notes below were true when written.)* Draft 4, 2026-12-06; steps 1–4 built, closed-loop round 1 fixed (§9, §5 as-built round 1, 2026-12-07) (step 4 as-built notes in §5, 2026-12-07, incl. the owner decisions of 2026-12-07: term item titles in their pages, a term in Private stays pages and can come back) (after a final check of draft 3). Design agreed with the owner 2026-12-06 (mock-up: AgentPortal "Alembic — one course
 map", `orz-family/output/course-map-mockup`). Draft 1 was read by three context-free reviewers (an implementer, a
 workshop teacher, an adversary), draft 2 by two more (implementer, adversary); draft 3 resolves both rounds (§9). Decisions the elephant took on the owner's
 behalf, for the owner to confirm, are marked **[confirm]**.

@@ -61,7 +61,7 @@ and queue specs.
   reachability of a peer sandbox, the worker, `.internal` or metadata
   addresses.
 
-## 4. Endpoints (Vercel, service role behind token checks)
+## 4. Endpoints (the web app, service role behind token checks; on Vercel when written, on the VM since 2026-11-25)
 
 ### 4.1 `POST /api/agent/changesets`
 
@@ -170,7 +170,7 @@ paused:budget, unavailable}`.
 | paused:budget | accepted for the current step; the next step needs `extend` on the job's hold (ledger §9.9) | accepted | accepted |
 | unavailable | — | — | — |
 
-**Quick asks** use no sandbox. Vercel calls the gateway with a per-ask key
+**Quick asks** use no sandbox. The web app calls the gateway with a per-ask key
 and a hold on the asker's account. The answer returns to the asker's editor
 and goes through the sync path when accepted.
 

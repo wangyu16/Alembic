@@ -1,5 +1,9 @@
 # Demo content — "Motion in One Dimension" (Physics)
 
+> **History (note 2026-12-27):** written for the first version (v0.1) of the workspace; the sample text is
+> still usable, but the steps naming screens and buttons describe v0.1. Current guide:
+> https://alembic.orz.how/guide.
+
 A small worked sample for trying Alembic in **physics**. One module, three
 sections — enough to see equations, vectors, and a worked example render
 natively. Companion to the chemistry sample in [DemoContent.md](../DemoContent.md).

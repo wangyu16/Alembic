@@ -57,9 +57,9 @@ The part of the URL before `.supabase.co` (here `abcdefgh`) is your
 
 > **Beyond M1 sign-in.** `0001` + `0002` are the minimum to sign in and author.
 > To exercise later features locally, run the rest of
-> [`supabase/migrations/`](../supabase/migrations/) in order too — the full list
-> and the ones needing special handling are in
-> [Deployment.md §1](Deployment.md). Two matter most for local work:
+> [`supabase/migrations/`](../supabase/migrations/) in order too — each file's
+> header says if it needs special handling (the old notes on the early ones are
+> in [archive/Deployment-v0.1.md §1](archive/Deployment-v0.1.md)). Two matter most for local work:
 > **`0020_staging_bucket`** is required before the whole-course **zip upload**
 > works at all (the zip goes straight to a private `staging` bucket via a signed
 > URL), and it must be run **as the project owner** in the SQL editor because it

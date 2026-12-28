@@ -2,7 +2,7 @@
   "name": "@alembic/worker",
   "version": "0.1.0",
   "private": true,
-  "description": "Container worker tier: site builds and Pages publication behind a job queue. v0.1 runs build jobs in-process during local dev.",
+  "description": "Alembic worker: the job queue consumer (saves to GitHub, Publish and site builds, assistant runs, notifications); runs as a container beside the web app.",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",

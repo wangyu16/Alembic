@@ -6,19 +6,23 @@ educators organize knowledge and pedagogy while the platform handles
 structure, versioning, publication, provenance, and reuse on GitHub-backed
 infrastructure.
 
-**Status: pre-release (v0.1 in development).** See
-[docs/goal.md](docs/goal.md) for the product vision,
-[docs/Roadmap.md](docs/Roadmap.md) for the phased plan, and
-[docs/InitialReleasePlan.md](docs/InitialReleasePlan.md) for the current
-milestone plan.
+**Status:** Alembic v3 runs in production at **https://alembic.orz.how** (since
+2026-11-25); the testing site is https://alembic-test.orz.how. Both run on
+self-hosted VMs with Supabase as the database; see
+[docs/Deployment.md](docs/Deployment.md). Rule of thumb for course files: only
+Private is private; everything else is public. What is built and what is next:
+[docs/Status.md](docs/Status.md). Product vision: [docs/goal.md](docs/goal.md).
 
 ## Repository layout
 
 ```
 apps/
   web/                  Next.js app (authoring workspace, API routes)
-  worker/               Fly worker: generates the self-editing .md.html /
-                        .slides.html / .paged.html files (Node-only generators)
+  worker/               background worker: write-queue committer, site builds
+                        and publishing, scheduled jobs
+  gateway/              AI gateway: meters every AI call against the credit ledger
+  fetch-proxy/          the course assistant's only way to read web pages
+  backup/               nightly encrypted database backups (production)
 packages/
   package-contract/     package schema, block identity, two-repo invariant (pure TS)
   package-ops/          UI-independent package operations; the validated write path
@@ -27,6 +31,7 @@ packages/
   generators/           worker-side generation through orz-mdhtml/-slides/-paged
   editor-kit/           host-agnostic editor-module interface
   github-bridge/        the only code that talks to GitHub
+  notify/               email: notifications, invitations, one-click links
   ai-assist/            provider-swappable AI interface (AIProvider)
   ai-operations/        typed catalog of AI operations (pure metadata)
   a11y/                 accessibility checks over rendered HTML (pure TS)

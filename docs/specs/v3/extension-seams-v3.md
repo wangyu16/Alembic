@@ -1,7 +1,8 @@
 # Extension seams (v3)
 
 Status: **built 2026-11-16** on phase5/workspace-v3 (migration 0099); **part 2 built 2026-11-16** (§5–§9, ES-11…ES-16;
-no migration); **audit round 1 fixed 2026-11-16** (§10; 0099 edited in place, not yet applied anywhere). Why: the owner (2026-11-16) said add-ons that
+no migration); **audit round 1 fixed 2026-11-16** (§10; 0099 edited in place, not yet applied anywhere; *note 2026-12-27: since applied on testing and production, migrations
+now run through 0116*). Why: the owner (2026-11-16) said add-ons that
 regulate task types or provide task tools, Coursewerk revisions and display changes come later and must plug in
 **additively, without changing the existing design**. An extensibility review found five places where a new kind,
 task or size meant editing several hard-coded lists (and one where forgetting a list was a security hole). This spec

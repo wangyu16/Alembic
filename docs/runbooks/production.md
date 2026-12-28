@@ -7,7 +7,9 @@ gateway, fetch proxy** in docker compose behind a **Cloudflare tunnel**; the dat
 R2 bucket (`alembic-backups`); AI is on the owner's **Anthropic credit** (Console spend limit just under $400/month);
 assistant jobs run on a **second free instabox account** made for production at the switch.
 
-Nothing here has been run against production yet: the owner creates the resources first (plan §Owner checklist).
+In use: production has run on this setup since the switch on 2026-11-25 (`yu-oracle1`, https://alembic.orz.how). Note
+2026-12-27: the old production's Vercel project and Fly app `alembic-worker` have been deleted, so the rollback to
+them in §The switch no longer exists; recovery is §Rebuild the VM from scratch and §Restore drill.
 
 **Owner decision 2026-11-24:** production runs on `yu-oracle1`, a machine **shared** with the owner's other services,
 as the user `alembic` with **its own rootless Docker** (`VM_DOCKER=rootless`, §Shared machine). The scripts keep the
@@ -362,6 +364,9 @@ dry run included:
 6. Delete the old VM.
 
 ## The switch (S8), from the plan
+
+> Done 2026-11-25. Kept as the record of how it was done. The rollback steps below pointed at Vercel and the Fly
+> worker, which have since been deleted (note 2026-12-27).
 
 1. Owner creates the accounts and resources (plan §Owner checklist), fills in `PRODUCTION_REF` in
    `ops/production/guard.sh`, writes `~/alembic-production.env`.

@@ -1,7 +1,7 @@
 # Discovery index — projection, search, ranking (Phase 5 Track A)
 
 Status: **A.1–A.4 built** (2026-10-23, branch `phase5/trackA-core`, migration
-`0022_trackA_discovery.sql` not yet applied anywhere). Binding inputs:
+`0022_trackA_discovery.sql` not yet applied anywhere; *note 2026-12-27: since applied on testing and production*). Binding inputs:
 [goal.md](../goal.md) §6 (portal: search facets, quality "gates prominence,
 not censorship", the portal consumes the same standard metadata) and §9
 (adaptation entry points); [Roadmap.md](../Roadmap.md) rule 3 (one metadata

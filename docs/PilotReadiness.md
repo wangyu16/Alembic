@@ -1,5 +1,9 @@
 # Pilot Readiness (v0.1)
 
+> **History (note 2026-12-27):** this runbook was written for v0.1 on Vercel and Fly. Production now runs Alembic v3
+> on a self-hosted VM (since 2026-11-25) and Vercel and Fly are no longer used; the operator steps below that name them
+> no longer apply. Current deployment: [Deployment.md](Deployment.md); current state: [Status.md](Status.md).
+
 The end-to-end product is built and deployed at **https://alembic.orz.how**.
 Two of the six v0.1 release criteria remain open because they can only be met by
 a real educator using the live system:

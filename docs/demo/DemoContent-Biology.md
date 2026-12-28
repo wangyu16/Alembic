@@ -1,5 +1,9 @@
 # Demo content — "Mendelian Inheritance" (Biology)
 
+> **History (note 2026-12-27):** written for the first version (v0.1) of the workspace; the sample text is
+> still usable, but the steps naming screens and buttons describe v0.1. Current guide:
+> https://alembic.orz.how/guide.
+
 A small worked sample for trying Alembic in **biology**. One module, three
 sections. It deliberately leans on tables and ratios rather than equations —
 showing the platform is not only for formula-heavy subjects. Companion to the

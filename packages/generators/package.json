@@ -2,7 +2,7 @@
   "name": "@alembic/generators",
   "version": "0.1.0",
   "private": true,
-  "description": "Worker-tier generation of self-contained orz-family files (.md.html/.slides.html/.paged.html) via the upstream libraries. Node-only (reads package assets). Runs in the worker, never in Vercel serverless.",
+  "description": "Worker-tier generation of self-contained orz-family files (.md.html/.slides.html/.paged.html) via the upstream libraries. Node-only (reads package assets). Runs in the worker, never in the web app.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

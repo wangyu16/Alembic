@@ -1,6 +1,6 @@
 # Applying a course's waiting saves together (write path v3, amendment) — draft 1
 
-Status: **built, 2026-11-06** (branch `phase5/workspace-v3`, not yet deployed; round 1 below); owner asked to go on
+Status: **built, 2026-11-06** (branch `phase5/workspace-v3`, not yet deployed; round 1 below; *note 2026-12-27: in production since the 2026-11-25 switch*); owner asked to go on
 after the load test (`load-test-2026-11-06.md`). Amends
 `write-path-v3.md` (the per-course drain) without changing what anyone sees.
 

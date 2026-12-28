@@ -2,7 +2,7 @@
   "name": "@alembic/ai-assist",
   "version": "0.1.0",
   "private": true,
-  "description": "Provider-swappable AI interface. Development-phase provider: Google Gemini.",
+  "description": "Provider-swappable AI interface: task routing over an OpenAI-compatible gateway (Gemini as the direct fallback), and the one place that names the course assistant's models.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
