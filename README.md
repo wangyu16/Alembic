@@ -7,8 +7,7 @@ structure, versioning, publication, provenance, and reuse on GitHub-backed
 infrastructure.
 
 **Status:** Alembic v3 runs in production at **https://alembic.orz.how** (since
-2026-11-25); the testing site is https://alembic-test.orz.how. Both run on
-self-hosted VMs with Supabase as the database; see
+2026-11-25), on a self-hosted VM with Supabase as the database; see
 [docs/Deployment.md](docs/Deployment.md). Rule of thumb for course files: only
 Private is private; everything else is public. What is built and what is next:
 [docs/Status.md](docs/Status.md). Product vision: [docs/goal.md](docs/goal.md).

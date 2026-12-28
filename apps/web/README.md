@@ -1,8 +1,7 @@
 # @alembic/web
 
 The Alembic web app (Next.js App Router, TypeScript): the workspace, the course pages, the assistant, Discover, the
-Guide (`/guide`) and the public permalinks. It runs in production at https://alembic.orz.how (testing:
-https://alembic-test.orz.how) as a container on a self-hosted VM, not on Vercel; see
+Guide (`/guide`) and the public permalinks. It runs in production at https://alembic.orz.how as a container on a self-hosted VM; see
 [docs/Deployment.md](../../docs/Deployment.md).
 
 ## Develop
