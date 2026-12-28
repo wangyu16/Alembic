@@ -1,6 +1,7 @@
 # Alembic worker tier — self-contained file generation service.
-# Build context is the REPO ROOT (pnpm monorepo): `fly deploy` is run from the
-# root with `--config apps/worker/fly.toml`. Runs the worker via tsx (workspace
+# Build context is the REPO ROOT (pnpm monorepo). Written for the Fly worker (Fly
+# is no longer used, 2026-12-27); the VM deploy (scripts/deploy-*.sh) bundles
+# with esbuild and does not use this file. Runs the worker via tsx (workspace
 # packages are consumed as TS source), so no build step is needed.
 
 FROM node:22-slim
